@@ -1228,6 +1228,90 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        struct value_t *guard_pair = nullptr;
+        std::string guard_error;
+        const bool made = script_eval(
+            "func other(n: int): int { return 500 + n; }\n"
+            "func f(n: int): int {\n"
+            "  if (n <= 0) { return 1; }\n"
+            "  return f(n - 1) + 1;\n"
+            "}\n"
+            "let g = f;\n"
+            "f = other;\n"
+            "[g, other]\n",
+            options, guard_pair, guard_error);
+        bool guard_ok = made && guard_pair && guard_pair->type == T_list &&
+                        ((struct list_value_t *)guard_pair)->payload &&
+                        ((struct list_value_t *)guard_pair)
+                                ->payload->items.size() == 2;
+        struct value_t *guard_fn = nullptr;
+        struct value_t *other_val = nullptr;
+        if (guard_ok) {
+            auto *items = &((struct list_value_t *)guard_pair)
+                                ->payload->items;
+            guard_fn = (*items)[0];
+            other_val = (*items)[1];
+            guard_ok = guard_fn && guard_fn->type == T_func &&
+                       other_val && other_val->type == T_func;
+        }
+        if (!guard_ok) {
+            std::fprintf(stderr, "recursive scalar guard compile failed: %s\n",
+                         guard_error.c_str());
+        } else {
+            std::shared_ptr<function_def> guard_def =
+                ((struct func_value_t *)guard_fn)->def;
+            ski::bc::ProtoPtr guard_proto =
+                ski_vm_prepare_function_body(guard_def);
+            std::shared_ptr<function_def> other_def =
+                ((struct func_value_t *)other_val)->def;
+            ski::bc::ProtoPtr other_proto =
+                ski_vm_prepare_function_body(other_def);
+            guard_ok = guard_proto && guard_proto->scalar_plan.eligible &&
+                       other_proto;
+            if (!guard_ok)
+                std::fprintf(stderr,
+                             "recursive scalar guard missing scalar plan\n");
+            compiled_provider compiled;
+            if (guard_ok &&
+                !compile_provider({guard_proto.get(), other_proto.get()},
+                                  compiled, guard_error)) {
+                std::fprintf(stderr,
+                             "recursive scalar guard lowering failed: %s\n",
+                             guard_error.c_str());
+                guard_ok = false;
+            }
+            if (guard_ok) {
+                struct value_t *vm_result =
+                    call_value_args(guard_fn, {newintval(3)});
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                struct value_t *native_result =
+                    call_value_args(guard_fn, {newintval(3)});
+                ski::aot::set_active_native_provider(nullptr);
+                const bool match =
+                    vm_result && vm_result->type == T_int &&
+                    ((struct int_value_t *)vm_result)->value == 503 &&
+                    native_result && native_result->type == T_int &&
+                    ((struct int_value_t *)native_result)->value == 503;
+                freeval(vm_result);
+                freeval(native_result);
+                if (!match) {
+                    std::fprintf(stderr,
+                                 "recursive scalar guard mismatch\n");
+                    guard_ok = false;
+                }
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(guard_pair);
+        if (!guard_ok) {
+            std::fprintf(stderr,
+                         "recursive scalar guard probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *work = nullptr;
         std::string work_error;
         const bool made = script_eval(

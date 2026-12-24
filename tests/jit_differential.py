@@ -746,6 +746,44 @@ CASES = [
         expect_debug="[jit] enter fib",
     ),
     case(
+        "scalar-plan-self-recursion-mixed",
+        "import std;\n"
+        "func half(n: int, x: float): float {\n"
+        "  if (n <= 0) { return x; }\n"
+        "  return half(n - 1, x * 0.5) + 0.25;\n"
+        "}\n"
+        "func pick(n: int, b: bool, c: byte): int {\n"
+        "  if (n <= 0) { return (b ? 1 : 0) + c; }\n"
+        "  return pick(n - 1, !b, c + byte(1));\n"
+        "}\n"
+        "std.console.write_line(str(half(5, 8.0)));\n"
+        "std.console.write_line(str(pick(3, true, byte(10))));\n",
+        expect_debug="[jit] enter half",
+    ),
+    case(
+        "scalar-plan-self-recursion-guard",
+        "import std;\n"
+        "func other(n: int): int { return 500 + n; }\n"
+        "func f(n: int): int {\n"
+        "  if (n <= 0) { return 1; }\n"
+        "  return f(n - 1) + 1;\n"
+        "}\n"
+        "let g = f;\n"
+        "f = other;\n"
+        "std.console.write_line(str(g(3)));\n",
+        expect_debug="[jit] enter f",
+    ),
+    case(
+        "scalar-plan-self-recursion-error",
+        "import std;\n"
+        "func f(n: int): int {\n"
+        "  if (n <= 0) { return 10 / n; }\n"
+        "  return f(n - 1) + 1;\n"
+        "}\n"
+        "std.console.write_line(str(f(3)));\n",
+        expect_debug="[jit] enter f",
+    ),
+    case(
         "scalar-plan-switch-off",
         "import std;\n"
         "func sum(n: int): int {\n"

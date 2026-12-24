@@ -615,6 +615,25 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind,
     }
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_scalar_self_guard(
+    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    uint32_t name_index) {
+    if (!def || !def->code || !proto || name_index >= proto->consts.size())
+        return 0;
+    const char *name = proto->consts[name_index].name.c_str();
+    if (!name || !*name)
+        return 0;
+    symbol *sym =
+        ski::jit::internal::resolve_global_symbol(slot, name);
+    if (!sym || sym->is_uninitialized || !sym->val ||
+        sym->val->type != T_func)
+        return 0;
+    struct func_value_t *fn = (struct func_value_t *)sym->val;
+    if (!fn->def || !fn->def->code)
+        return 0;
+    return fn->def->code.get() == def->code.get() ? 1 : 0;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     jit_set_location(line, column);

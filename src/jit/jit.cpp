@@ -75,6 +75,9 @@ SKI_JIT_SYSV int ski_jit_scalar_negate_bits(uint64_t bits,
                                             uint64_t *out_bits, int kind,
                                             int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
+SKI_JIT_SYSV int ski_jit_scalar_self_guard(
+    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    uint32_t name_index);
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
                       int line, int column);
 SKI_JIT_SYSV int ski_jit_truthy(value_t *value);
@@ -554,6 +557,9 @@ constexpr int kHandlerMarkOff = 64;
 constexpr int kTypeEnvMarkOff = 72;
 constexpr int kHeaderSize = 80;
 #endif
+/* The scalar frame leaves the slot at -kHeaderSize unused; internal
+ * recursive scalar entries keep their output pointer there. */
+constexpr int kScalarOutOff = kHeaderSize;
 
 int slot_op_char(uint8_t opcode) {
     switch (static_cast<ski::bc::Op>(opcode)) {
@@ -2032,6 +2038,22 @@ bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
             case ski::bc::Op::ClearSlot:
             case ski::bc::Op::Return:
                 break;
+            case ski::bc::Op::LoadGlobal:
+            case ski::bc::Op::LoadName: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
+                    ins.b >= proto.consts.size() ||
+                    proto.consts[ins.b].kind !=
+                        ski::bc::ConstantKind::Name)
+                    return false;
+                break;
+            }
+            case ski::bc::Op::Call: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
+                    (ins.flags & (1u | 2u | 4u | 8u)) != 0 ||
+                    ins.b != proto.nparams)
+                    return false;
+                break;
+            }
             case ski::bc::Op::LoadConst: {
                 if (ins.b >= proto.consts.size())
                     return false;
@@ -9317,12 +9339,26 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         }
     }
 
+    bool has_self_calls = false;
+    for (const ski::bc::Instr &ins : proto.code) {
+        if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
+            has_self_calls = true;
+            break;
+        }
+    }
+    const bool recursive = has_self_calls;
+    const asmjit::Label internal_entry = a.new_label();
+
     const uint32_t nparams = proto.nparams;
     const uint32_t nslots =
         static_cast<uint32_t>(proto.slots.size());
     const uint32_t max_stack = proto.max_stack;
+    const uint32_t raw_arg_count = nparams > 0 ? nparams : 1;
+    const uint32_t scratch_count =
+        recursive ? raw_arg_count + 1 : kScalarScratchSlots;
+    const uint32_t out_scratch_index = raw_arg_count;
     const uint32_t value_count =
-        nparams + nslots + max_stack + kScalarScratchSlots;
+        nparams + nslots + max_stack + scratch_count;
     if (value_count > 512)
         return nullptr;
     const int values_low = kHeaderSize + static_cast<int>(value_count) * 8;
@@ -9360,112 +9396,339 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
     auto frame_store = [&](int off, const Gp &reg) {
         a.mov(qword_ptr(rbp, off), reg);
     };
-    /* Entry guard: validate argument count and scalar kinds without
-     * disturbing the incoming ABI registers, then jump to the generic
-     * compiled entry if anything does not match. */
-#if defined(_WIN32)
-    a.cmp(r9d, asmjit::imm(nparams));
-#else
-    a.cmp(ecx, asmjit::imm(nparams));
-#endif
-    a.jne(fallback_label);
-    if (nparams > 0) {
-#if defined(_WIN32)
-        a.test(r8, r8);
-        a.jz(fallback_label);
-#else
-        a.test(rdx, rdx);
-        a.jz(fallback_label);
-#endif
-    }
-    for (uint32_t i = 0; i < nparams; ++i) {
-#if defined(_WIN32)
-        a.mov(r11, qword_ptr(r8, static_cast<int>(i) * 8));
-#else
-        a.mov(r11, qword_ptr(rdx, static_cast<int>(i) * 8));
-#endif
-        a.test(r11, r11);
-        a.jz(fallback_label);
-        a.cmp(dword_ptr(r11, 0),
-              asmjit::imm(scalar_expected_value_type(plan.params[i].kind)));
-        a.jne(fallback_label);
-    }
 
-    /* Prologue. */
-    a.push(rbp);
-    a.mov(rbp, rsp);
-    a.sub(rsp, frame_size);
-#if defined(_WIN32)
-    a.mov(qword_ptr(rbp, -kSavedRdiOff), rdi);
-    a.mov(qword_ptr(rbp, -kSavedRsiOff), rsi);
-    a.mov(qword_ptr(rbp, -kTsOff), rcx);
-    a.mov(qword_ptr(rbp, -kDefOff), rdx);
-#else
-    a.mov(qword_ptr(rbp, -kTsOff), rdi);
-    a.mov(qword_ptr(rbp, -kDefOff), rsi);
-#endif
-    a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
-    a.mov(qword_ptr(rbp, -kStatusOff), asmjit::imm(0));
-    a.mov(qword_ptr(rbp, -kRootMarkOff),
-          asmjit::imm(static_cast<int64_t>(-1)));
-    a.mov(qword_ptr(rbp, -kCellMarkOff),
-          asmjit::imm(static_cast<int64_t>(-1)));
-    a.mov(qword_ptr(rbp, -kHandlerMarkOff),
-          asmjit::imm(static_cast<int64_t>(-1)));
-
-    a.xor_(eax, eax);
-    for (uint32_t i = 0; i < value_count; ++i)
-        a.mov(qword_ptr(rbp, value_off(i)), rax);
-    for (uint32_t i = 0; i < nparams; ++i) {
-        const SK kind = plan.params[i].kind;
-#if defined(_WIN32)
-        a.mov(r11, qword_ptr(r8, static_cast<int>(i) * 8));
-#else
-        a.mov(r11, qword_ptr(rdx, static_cast<int>(i) * 8));
-#endif
-        switch (kind) {
-            case SK::Int:
-                a.mov(rax, qword_ptr(
-                                r11, static_cast<int>(
-                                         offsetof(int_value_t, value))));
-                break;
-            case SK::Float:
-                a.mov(rax, qword_ptr(
-                                r11, static_cast<int>(
-                                         offsetof(float_value_t, value))));
-                break;
-            case SK::Bool:
-                a.movzx(eax, byte_ptr(
-                                 r11, static_cast<int>(
-                                          offsetof(bool_value_t, value))));
-                break;
-            case SK::Char:
-                a.mov(eax, dword_ptr(
-                               r11, static_cast<int>(
-                                        offsetof(char_value_t, value))));
-                break;
-            case SK::Byte:
-                a.mov(eax, dword_ptr(
-                               r11, static_cast<int>(
-                                        offsetof(byte_value_t, value))));
-                break;
-            default:
+    if (recursive) {
+        struct guard_site {
+            uint32_t slot = 0;
+            uint32_t name = 0;
+        };
+        std::vector<guard_site> guards;
+        for (const ski::bc::Instr &ins : proto.code) {
+            const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+            if (op != ski::bc::Op::LoadGlobal &&
+                op != ski::bc::Op::LoadName)
+                continue;
+            if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                continue;
+            if (ins.b >= proto.consts.size())
                 return nullptr;
+            bool duplicate = false;
+            for (const guard_site &existing : guards) {
+                if (existing.slot == ins.a &&
+                    existing.name == ins.b) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate)
+                guards.push_back(
+                    {static_cast<uint32_t>(ins.a),
+                     static_cast<uint32_t>(ins.b)});
         }
-        frame_store(param_off(i), rax);
-    }
 
-    a.mov(rdi, qword_ptr(rbp, -kTsOff));
-    a.mov(rsi, qword_ptr(rbp, -kDefOff));
+        uint32_t w_slot_count = 0;
+        auto w_alloc = [&]() {
+            return -8 * static_cast<int>(++w_slot_count);
+        };
+        const int w_ts = w_alloc();
+        const int w_def = w_alloc();
+        const int w_args = w_alloc();
+        const int w_argc = w_alloc();
+        const int w_orig_rdi = w_alloc();
+        const int w_orig_rsi = w_alloc();
+        const int w_out = w_alloc();
+        const int w_raw_base =
+            -8 * static_cast<int>(w_slot_count + raw_arg_count);
+        const int w_frame_size =
+            (8 * static_cast<int>(w_slot_count + raw_arg_count) + 15) & ~15;
+
+        const asmjit::Label wrapper_fail = a.new_label();
+        const asmjit::Label wrapper_epilogue = a.new_label();
+
+        /* Boxed recursive entry wrapper: validate boxed arguments, enforce
+         * the self-binding guard, unbox into a raw i64 array, call the
+         * internal unboxed entry, then box and coerce the result. */
+        a.push(rbp);
+        a.mov(rbp, rsp);
+        a.sub(rsp, w_frame_size);
 #if defined(_WIN32)
-    a.mov(rdx, r8);
-    a.mov(rcx, r9);
+        frame_store(w_ts, rcx);
+        frame_store(w_def, rdx);
+        frame_store(w_args, r8);
+        frame_store(w_argc, r9);
+        frame_store(w_orig_rdi, rdi);
+        frame_store(w_orig_rsi, rsi);
+#else
+        frame_store(w_ts, rdi);
+        frame_store(w_def, rsi);
+        frame_store(w_args, rdx);
+        frame_store(w_argc, rcx);
+        frame_store(w_orig_rdi, rdi);
+        frame_store(w_orig_rsi, rsi);
 #endif
-    a.lea(r8, ptr(rbp, -values_low));
-    a.xor_(r9d, r9d);
-    call_addr(fn_address(&ski_jit_enter_frame));
-    a.test(eax, eax);
-    a.jz(abort_label);
+        a.cmp(dword_ptr(rbp, w_argc), asmjit::imm(nparams));
+        a.jne(fallback_label);
+        if (nparams > 0) {
+            a.mov(r11, qword_ptr(rbp, w_args));
+            a.test(r11, r11);
+            a.jz(fallback_label);
+        }
+        for (uint32_t i = 0; i < nparams; ++i) {
+            a.mov(r11, qword_ptr(rbp, w_args));
+            a.mov(r11, qword_ptr(r11, static_cast<int>(i) * 8));
+            a.test(r11, r11);
+            a.jz(fallback_label);
+            a.cmp(dword_ptr(r11, 0),
+                  asmjit::imm(
+                      scalar_expected_value_type(plan.params[i].kind)));
+            a.jne(fallback_label);
+        }
+        for (const guard_site &guard : guards) {
+            a.mov(rdi, qword_ptr(rbp, w_def));
+            a.mov(rsi, asmjit::imm(static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(&proto))));
+            a.mov(edx, asmjit::imm(guard.slot));
+            a.mov(ecx, asmjit::imm(guard.name));
+            call_addr(fn_address(&ski_jit_scalar_self_guard));
+            a.test(eax, eax);
+            a.jz(fallback_label);
+        }
+        for (uint32_t i = 0; i < nparams; ++i) {
+            a.mov(r11, qword_ptr(rbp, w_args));
+            a.mov(r11, qword_ptr(r11, static_cast<int>(i) * 8));
+            switch (plan.params[i].kind) {
+                case SK::Int:
+                    a.mov(rax, qword_ptr(
+                                    r11, static_cast<int>(
+                                             offsetof(int_value_t, value))));
+                    break;
+                case SK::Float:
+                    a.mov(rax, qword_ptr(
+                                    r11, static_cast<int>(
+                                             offsetof(float_value_t, value))));
+                    break;
+                case SK::Bool:
+                    a.movzx(eax, byte_ptr(
+                                     r11, static_cast<int>(
+                                              offsetof(bool_value_t, value))));
+                    break;
+                case SK::Char:
+                    a.mov(eax, dword_ptr(
+                                   r11, static_cast<int>(
+                                            offsetof(char_value_t, value))));
+                    break;
+                case SK::Byte:
+                    a.mov(eax, dword_ptr(
+                                   r11, static_cast<int>(
+                                            offsetof(byte_value_t, value))));
+                    break;
+                default:
+                    return nullptr;
+            }
+            frame_store(w_raw_base + static_cast<int>(i) * 8, rax);
+        }
+        a.mov(rdi, qword_ptr(rbp, w_ts));
+        a.mov(rsi, qword_ptr(rbp, w_def));
+        a.lea(rdx, ptr(rbp, w_raw_base));
+        a.lea(rcx, ptr(rbp, w_out));
+        a.call(internal_entry);
+        a.test(eax, eax);
+        a.jz(wrapper_fail);
+        a.mov(rsi, qword_ptr(rbp, w_out));
+        a.mov(edi, asmjit::imm(
+                       static_cast<int>(plan.return_kind)));
+        call_addr(fn_address(&ski_jit_scalar_box));
+        a.test(rax, rax);
+        a.jz(wrapper_epilogue);
+        frame_store(w_out, rax);
+        if (proto.checks_return_type && !proto.returns_exact) {
+            const asmjit::Label ret_done = a.new_label();
+            a.mov(rdi, qword_ptr(rbp, w_def));
+            a.test(rdi, rdi);
+            a.jz(ret_done);
+            a.lea(rsi, ptr(rbp, w_out));
+            call_addr(fn_address(&ski_jit_coerce_return));
+            a.bind(ret_done);
+        }
+        a.mov(rax, qword_ptr(rbp, w_out));
+        a.jmp(wrapper_epilogue);
+
+        a.bind(wrapper_fail);
+        a.xor_(eax, eax);
+        a.bind(wrapper_epilogue);
+        a.mov(rdi, qword_ptr(rbp, w_orig_rdi));
+        a.mov(rsi, qword_ptr(rbp, w_orig_rsi));
+        a.mov(rsp, rbp);
+        a.pop(rbp);
+        a.ret();
+
+        a.bind(fallback_label);
+#if defined(_WIN32)
+        a.mov(rcx, qword_ptr(rbp, w_ts));
+        a.mov(rdx, qword_ptr(rbp, w_def));
+        a.mov(r8, qword_ptr(rbp, w_args));
+        a.mov(r9, qword_ptr(rbp, w_argc));
+        a.mov(rdi, qword_ptr(rbp, w_orig_rdi));
+        a.mov(rsi, qword_ptr(rbp, w_orig_rsi));
+#else
+        a.mov(rdi, qword_ptr(rbp, w_ts));
+        a.mov(rsi, qword_ptr(rbp, w_def));
+        a.mov(rdx, qword_ptr(rbp, w_args));
+        a.mov(rcx, qword_ptr(rbp, w_argc));
+#endif
+        a.mov(rsp, rbp);
+        a.pop(rbp);
+        a.mov(r11, asmjit::imm(
+                       static_cast<uint64_t>(
+                           reinterpret_cast<uintptr_t>(fallback_entry))));
+        a.jmp(r11);
+
+        /* Internal unboxed entry:
+         *   int entry(thread_state *ts, function_def *def,
+         *             uint64_t *raw_args, uint64_t *out)
+         * The custom register convention is rdi/rsi/rdx/rcx on every x86
+         * host; helper calls already use the SysV register convention on
+         * Windows as well. */
+        a.bind(internal_entry);
+        a.push(rbp);
+        a.mov(rbp, rsp);
+        a.sub(rsp, frame_size);
+        frame_store(-kTsOff, rdi);
+        frame_store(-kDefOff, rsi);
+        frame_store(-kScalarOutOff, rcx);
+        a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
+        a.mov(qword_ptr(rbp, -kStatusOff), asmjit::imm(0));
+        a.mov(qword_ptr(rbp, -kRootMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+        a.mov(qword_ptr(rbp, -kCellMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+        a.mov(qword_ptr(rbp, -kHandlerMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+        a.xor_(eax, eax);
+        for (uint32_t i = 0; i < value_count; ++i)
+            a.mov(qword_ptr(rbp, value_off(i)), rax);
+        for (uint32_t i = 0; i < nparams; ++i) {
+            a.mov(rax, qword_ptr(rdx, static_cast<int>(i) * 8));
+            frame_store(param_off(i), rax);
+        }
+        a.mov(rdi, qword_ptr(rbp, -kTsOff));
+        a.mov(rsi, qword_ptr(rbp, -kDefOff));
+        a.xor_(edx, edx);
+        a.xor_(ecx, ecx);
+        a.lea(r8, ptr(rbp, -values_low));
+        a.xor_(r9d, r9d);
+        call_addr(fn_address(&ski_jit_enter_frame));
+        a.test(eax, eax);
+        a.jz(abort_label);
+    } else {
+        /* Entry guard: validate argument count and scalar kinds without
+         * disturbing the incoming ABI registers, then jump to the generic
+         * compiled entry if anything does not match. */
+#if defined(_WIN32)
+        a.cmp(r9d, asmjit::imm(nparams));
+#else
+        a.cmp(ecx, asmjit::imm(nparams));
+#endif
+        a.jne(fallback_label);
+        if (nparams > 0) {
+#if defined(_WIN32)
+            a.test(r8, r8);
+            a.jz(fallback_label);
+#else
+            a.test(rdx, rdx);
+            a.jz(fallback_label);
+#endif
+        }
+        for (uint32_t i = 0; i < nparams; ++i) {
+#if defined(_WIN32)
+            a.mov(r11, qword_ptr(r8, static_cast<int>(i) * 8));
+#else
+            a.mov(r11, qword_ptr(rdx, static_cast<int>(i) * 8));
+#endif
+            a.test(r11, r11);
+            a.jz(fallback_label);
+            a.cmp(dword_ptr(r11, 0),
+                  asmjit::imm(
+                      scalar_expected_value_type(plan.params[i].kind)));
+            a.jne(fallback_label);
+        }
+
+        /* Prologue. */
+        a.push(rbp);
+        a.mov(rbp, rsp);
+        a.sub(rsp, frame_size);
+#if defined(_WIN32)
+        a.mov(qword_ptr(rbp, -kSavedRdiOff), rdi);
+        a.mov(qword_ptr(rbp, -kSavedRsiOff), rsi);
+        a.mov(qword_ptr(rbp, -kTsOff), rcx);
+        a.mov(qword_ptr(rbp, -kDefOff), rdx);
+#else
+        a.mov(qword_ptr(rbp, -kTsOff), rdi);
+        a.mov(qword_ptr(rbp, -kDefOff), rsi);
+#endif
+        a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
+        a.mov(qword_ptr(rbp, -kStatusOff), asmjit::imm(0));
+        a.mov(qword_ptr(rbp, -kRootMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+        a.mov(qword_ptr(rbp, -kCellMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+        a.mov(qword_ptr(rbp, -kHandlerMarkOff),
+              asmjit::imm(static_cast<int64_t>(-1)));
+
+        a.xor_(eax, eax);
+        for (uint32_t i = 0; i < value_count; ++i)
+            a.mov(qword_ptr(rbp, value_off(i)), rax);
+        for (uint32_t i = 0; i < nparams; ++i) {
+            const SK kind = plan.params[i].kind;
+#if defined(_WIN32)
+            a.mov(r11, qword_ptr(r8, static_cast<int>(i) * 8));
+#else
+            a.mov(r11, qword_ptr(rdx, static_cast<int>(i) * 8));
+#endif
+            switch (kind) {
+                case SK::Int:
+                    a.mov(rax, qword_ptr(
+                                    r11, static_cast<int>(
+                                             offsetof(int_value_t, value))));
+                    break;
+                case SK::Float:
+                    a.mov(rax, qword_ptr(
+                                    r11, static_cast<int>(
+                                             offsetof(float_value_t, value))));
+                    break;
+                case SK::Bool:
+                    a.movzx(eax, byte_ptr(
+                                     r11, static_cast<int>(
+                                              offsetof(bool_value_t, value))));
+                    break;
+                case SK::Char:
+                    a.mov(eax, dword_ptr(
+                                   r11, static_cast<int>(
+                                            offsetof(char_value_t, value))));
+                    break;
+                case SK::Byte:
+                    a.mov(eax, dword_ptr(
+                                   r11, static_cast<int>(
+                                            offsetof(byte_value_t, value))));
+                    break;
+                default:
+                    return nullptr;
+            }
+            frame_store(param_off(i), rax);
+        }
+
+        a.mov(rdi, qword_ptr(rbp, -kTsOff));
+        a.mov(rsi, qword_ptr(rbp, -kDefOff));
+#if defined(_WIN32)
+        a.mov(rdx, r8);
+        a.mov(rcx, r9);
+#endif
+        a.lea(r8, ptr(rbp, -values_low));
+        a.xor_(r9d, r9d);
+        call_addr(fn_address(&ski_jit_enter_frame));
+        a.test(eax, eax);
+        a.jz(abort_label);
+    }
 
     auto load_operand = [&](const Gp &reg, bool is_const, uint64_t bits,
                             int off) {
@@ -9892,6 +10155,54 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 a.xor_(eax, eax);
                 frame_store(stack_off(depth), rax);
                 break;
+            case ski::bc::Op::LoadGlobal:
+            case ski::bc::Op::LoadName: {
+                if (!recursive ||
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return nullptr;
+                a.xor_(eax, eax);
+                frame_store(stack_off(depth), rax);
+                break;
+            }
+            case ski::bc::Op::Call: {
+                if (!recursive ||
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return nullptr;
+                const uint32_t argc = ins.b;
+                if (argc != nparams ||
+                    depth < static_cast<int>(argc) + 1)
+                    return nullptr;
+                for (uint32_t i = 0; i < argc; ++i) {
+                    const int arg_depth =
+                        depth - static_cast<int>(argc) +
+                        static_cast<int>(i);
+                    frame_load(rax, stack_off(arg_depth));
+                    frame_store(scratch_off(i), rax);
+                }
+                a.mov(r10, qword_ptr(rbp, -kTsOff));
+                a.mov(r11, qword_ptr(
+                               r10, static_cast<int>(offsetof(
+                                        ski::jit::thread_state,
+                                        error_line_slot))));
+                a.mov(dword_ptr(r11, 0), asmjit::imm(loc.line));
+                a.mov(r11, qword_ptr(
+                               r10, static_cast<int>(offsetof(
+                                        ski::jit::thread_state,
+                                        error_column_slot))));
+                a.mov(dword_ptr(r11, 0), asmjit::imm(loc.column));
+                a.mov(rdi, qword_ptr(rbp, -kTsOff));
+                a.mov(rsi, qword_ptr(rbp, -kDefOff));
+                a.lea(rdx, ptr(rbp, scratch_off(0)));
+                a.lea(rcx, ptr(rbp, scratch_off(out_scratch_index)));
+                a.call(internal_entry);
+                a.test(eax, eax);
+                a.jz(abort_label);
+                frame_load(rax, scratch_off(out_scratch_index));
+                frame_store(stack_off(depth -
+                                      static_cast<int>(argc) - 1),
+                            rax);
+                break;
+            }
             case ski::bc::Op::LoadConst: {
                 uint64_t bits = 0;
                 if (info.result_kind != SK::None &&
@@ -10123,6 +10434,14 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 break;
             }
             case ski::bc::Op::Return: {
+                if (recursive) {
+                    frame_load(rax, stack_off(depth - 1));
+                    a.mov(r10, qword_ptr(rbp, -kScalarOutOff));
+                    a.mov(qword_ptr(r10, 0), rax);
+                    a.mov(qword_ptr(rbp, -kStatusOff), asmjit::imm(1));
+                    a.jmp(epilogue_label);
+                    break;
+                }
                 frame_load(rsi, stack_off(depth - 1));
                 a.mov(edi, asmjit::imm(static_cast<int>(info.lhs_kind)));
                 call_addr(fn_address(&ski_jit_scalar_box));
@@ -10138,43 +10457,66 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
     }
 
     a.bind(end_label);
-    call_addr(fn_address(&ski_jit_null));
-    a.mov(qword_ptr(rbp, -kResultOff), rax);
-    a.jmp(epilogue_label);
+    if (recursive) {
+        a.jmp(abort_label);
+    } else {
+        call_addr(fn_address(&ski_jit_null));
+        a.mov(qword_ptr(rbp, -kResultOff), rax);
+        a.jmp(epilogue_label);
+    }
 
     a.bind(epilogue_label);
-    if (proto.checks_return_type && !proto.returns_exact) {
-        const asmjit::Label ret_done = a.new_label();
-        a.mov(rdi, qword_ptr(rbp, -kDefOff));
-        a.test(rdi, rdi);
-        a.jz(ret_done);
-        a.lea(rsi, ptr(rbp, -kResultOff));
-        call_addr(fn_address(&ski_jit_coerce_return));
-        a.bind(ret_done);
-    }
-    a.mov(rdi, qword_ptr(rbp, -kTsOff));
-    a.lea(rsi, ptr(rbp, -values_low));
-    a.xor_(edx, edx);
-    a.mov(rcx, asmjit::imm(static_cast<int64_t>(-1)));
-    call_addr(fn_address(&ski_jit_finish_frame));
-    a.mov(rax, qword_ptr(rbp, -kResultOff));
+    if (recursive) {
+        a.mov(rdi, qword_ptr(rbp, -kTsOff));
+        a.lea(rsi, ptr(rbp, -values_low));
+        a.xor_(edx, edx);
+        a.mov(rcx, asmjit::imm(static_cast<int64_t>(-1)));
+        call_addr(fn_address(&ski_jit_finish_frame));
+        a.mov(eax, dword_ptr(rbp, -kStatusOff));
+        a.mov(rsp, rbp);
+        a.pop(rbp);
+        a.ret();
+    } else {
+        if (proto.checks_return_type && !proto.returns_exact) {
+            const asmjit::Label ret_done = a.new_label();
+            a.mov(rdi, qword_ptr(rbp, -kDefOff));
+            a.test(rdi, rdi);
+            a.jz(ret_done);
+            a.lea(rsi, ptr(rbp, -kResultOff));
+            call_addr(fn_address(&ski_jit_coerce_return));
+            a.bind(ret_done);
+        }
+        a.mov(rdi, qword_ptr(rbp, -kTsOff));
+        a.lea(rsi, ptr(rbp, -values_low));
+        a.xor_(edx, edx);
+        a.mov(rcx, asmjit::imm(static_cast<int64_t>(-1)));
+        call_addr(fn_address(&ski_jit_finish_frame));
+        a.mov(rax, qword_ptr(rbp, -kResultOff));
 #if defined(_WIN32)
-    a.mov(rdi, qword_ptr(rbp, -kSavedRdiOff));
-    a.mov(rsi, qword_ptr(rbp, -kSavedRsiOff));
+        a.mov(rdi, qword_ptr(rbp, -kSavedRdiOff));
+        a.mov(rsi, qword_ptr(rbp, -kSavedRsiOff));
 #endif
-    a.mov(rsp, rbp);
-    a.pop(rbp);
-    a.ret();
+        a.mov(rsp, rbp);
+        a.pop(rbp);
+        a.ret();
+    }
 
     a.bind(abort_label);
-    a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
-    a.jmp(epilogue_label);
+    if (recursive) {
+        a.mov(qword_ptr(rbp, -kStatusOff), asmjit::imm(0));
+        a.jmp(epilogue_label);
+    } else {
+        a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
+        a.jmp(epilogue_label);
+    }
 
-    a.bind(fallback_label);
-    a.mov(r11, asmjit::imm(
-                   static_cast<uint64_t>(
-                       reinterpret_cast<uintptr_t>(fallback_entry))));
-    a.jmp(r11);
+    if (!recursive) {
+        a.bind(fallback_label);
+        a.mov(r11, asmjit::imm(
+                       static_cast<uint64_t>(
+                           reinterpret_cast<uintptr_t>(fallback_entry))));
+        a.jmp(r11);
+    }
 
     if (dump) {
         std::fprintf(stderr, "[jit] scalar compile %s\n%s\n",
@@ -15553,12 +15895,26 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         }
     }
 
+    bool has_self_calls = false;
+    for (const ski::bc::Instr &ins : proto.code) {
+        if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
+            has_self_calls = true;
+            break;
+        }
+    }
+    const bool recursive = has_self_calls;
+    const asmjit::Label internal_entry = a.new_label();
+
     const uint32_t nparams = proto.nparams;
     const uint32_t nslots =
         static_cast<uint32_t>(proto.slots.size());
     const uint32_t max_stack = proto.max_stack;
+    const uint32_t raw_arg_count = nparams > 0 ? nparams : 1;
+    const uint32_t scratch_count =
+        recursive ? raw_arg_count + 1 : kScalarScratchSlots;
+    const uint32_t out_scratch_index = raw_arg_count;
     const uint32_t value_count =
-        nparams + nslots + max_stack + kScalarScratchSlots;
+        nparams + nslots + max_stack + scratch_count;
     if (value_count > 512)
         return nullptr;
     const int values_low = kHeaderSize + static_cast<int>(value_count) * 8;
@@ -15612,75 +15968,297 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             a.str(reg, ptr(x15, 0));
         }
     };
-
-    /* Entry guard. */
-    a.cmp(x3, asmjit::imm(nparams));
-    a.b(CondCode::kNE, fallback_label);
-    if (nparams > 0)
-        a.cbz(x2, fallback_label);
-    for (uint32_t i = 0; i < nparams; ++i) {
-        a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
-        a.cbz(x9, fallback_label);
-        a.ldr(w10, ptr(x9, 0));
-        a.cmp(w10,
-              asmjit::imm(scalar_expected_value_type(plan.params[i].kind)));
-        a.b(CondCode::kNE, fallback_label);
-    }
-
-    /* Prologue. */
-    a.sub(sp, sp, 16);
-    a.stp(x29, x30, ptr(sp, 0));
-    a.mov(x29, sp);
-    for (int remaining = frame_size; remaining > 0;) {
-        const int chunk = std::min(remaining, 4080);
-        a.sub(sp, sp, asmjit::imm(chunk));
-        remaining -= chunk;
-    }
-    frame_store(-kTsOff, x0);
-    frame_store(-kDefOff, x1);
-    a.str(xzr, ptr(x29, -kResultOff));
-    a.str(xzr, ptr(x29, -kStatusOff));
-    a.mov(x9, asmjit::imm(static_cast<int64_t>(-1)));
-    frame_store(-kRootMarkOff, x9);
-    frame_store(-kCellMarkOff, x9);
-    frame_store(-kHandlerMarkOff, x9);
-    for (uint32_t i = 0; i < value_count; ++i)
-        frame_store(value_off(i), xzr);
-    for (uint32_t i = 0; i < nparams; ++i) {
-        const SK kind = plan.params[i].kind;
-        a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
-        switch (kind) {
-            case SK::Int:
-                a.ldr(x10, ptr(x9, static_cast<int>(
-                                       offsetof(int_value_t, value))));
-                break;
-            case SK::Float:
-                a.ldr(x10, ptr(x9, static_cast<int>(
-                                       offsetof(float_value_t, value))));
-                break;
-            case SK::Bool:
-                a.ldrb(w10, ptr(x9, static_cast<int>(
-                                      offsetof(bool_value_t, value))));
-                break;
-            case SK::Char:
-                a.ldr(w10, ptr(x9, static_cast<int>(
-                                      offsetof(char_value_t, value))));
-                break;
-            case SK::Byte:
-                a.ldr(w10, ptr(x9, static_cast<int>(
-                                      offsetof(byte_value_t, value))));
-                break;
-            default:
-                return nullptr;
+    auto w_load = [&](const Gp &reg, int off) {
+        if (off >= -256) {
+            a.ldr(reg, ptr(x29, off));
+        } else {
+            address_of(x14, off);
+            a.ldr(reg, ptr(x14, 0));
         }
-        frame_store(param_off(i), x10);
+    };
+    auto w_store = [&](int off, const Gp &reg) {
+        if (off >= -256) {
+            a.str(reg, ptr(x29, off));
+        } else {
+            address_of(x14, off);
+            a.str(reg, ptr(x14, 0));
+        }
+    };
+    auto w_addr = [&](const Gp &reg, int off) {
+        const uint64_t magnitude =
+            static_cast<uint64_t>(-static_cast<int64_t>(off));
+        if (magnitude <= 4095) {
+            a.sub(reg, x29, asmjit::imm(magnitude));
+        } else {
+            a.mov(x16, asmjit::imm(magnitude));
+            a.sub(reg, x29, x16);
+        }
+    };
+
+    if (recursive) {
+        struct guard_site {
+            uint32_t slot = 0;
+            uint32_t name = 0;
+        };
+        std::vector<guard_site> guards;
+        for (const ski::bc::Instr &ins : proto.code) {
+            const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+            if (op != ski::bc::Op::LoadGlobal &&
+                op != ski::bc::Op::LoadName)
+                continue;
+            if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                continue;
+            if (ins.b >= proto.consts.size())
+                return nullptr;
+            bool duplicate = false;
+            for (const guard_site &existing : guards) {
+                if (existing.slot == ins.a &&
+                    existing.name == ins.b) {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate)
+                guards.push_back(
+                    {static_cast<uint32_t>(ins.a),
+                     static_cast<uint32_t>(ins.b)});
+        }
+
+        uint32_t w_slot_count = 0;
+        auto w_alloc = [&]() {
+            return -8 * static_cast<int>(++w_slot_count);
+        };
+        const int w_ts = w_alloc();
+        const int w_def = w_alloc();
+        const int w_args = w_alloc();
+        const int w_argc = w_alloc();
+        const int w_out = w_alloc();
+        const int w_raw_base =
+            -8 * static_cast<int>(w_slot_count + raw_arg_count);
+        const int w_frame_size =
+            (8 * static_cast<int>(w_slot_count + raw_arg_count) + 15) & ~15;
+
+        const asmjit::Label wrapper_fail = a.new_label();
+        const asmjit::Label wrapper_epilogue = a.new_label();
+
+        /* Boxed recursive entry wrapper. */
+        a.sub(sp, sp, 16);
+        a.stp(x29, x30, ptr(sp, 0));
+        a.mov(x29, sp);
+        for (int remaining = w_frame_size; remaining > 0;) {
+            const int chunk = std::min(remaining, 4080);
+            a.sub(sp, sp, asmjit::imm(chunk));
+            remaining -= chunk;
+        }
+        w_store(w_ts, x0);
+        w_store(w_def, x1);
+        w_store(w_args, x2);
+        w_store(w_argc, x3);
+        w_load(x9, w_argc);
+        a.cmp(x9, asmjit::imm(nparams));
+        a.b(CondCode::kNE, fallback_label);
+        if (nparams > 0) {
+            w_load(x9, w_args);
+            a.cbz(x9, fallback_label);
+        }
+        for (uint32_t i = 0; i < nparams; ++i) {
+            w_load(x9, w_args);
+            a.ldr(x10, ptr(x9, static_cast<int>(i) * 8));
+            a.cbz(x10, fallback_label);
+            a.ldr(w11, ptr(x10, 0));
+            a.cmp(w11, asmjit::imm(
+                           scalar_expected_value_type(
+                               plan.params[i].kind)));
+            a.b(CondCode::kNE, fallback_label);
+        }
+        for (const guard_site &guard : guards) {
+            w_load(x0, w_def);
+            a.mov(x1, asmjit::imm(static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(&proto))));
+            a.mov(x2, asmjit::imm(guard.slot));
+            a.mov(x3, asmjit::imm(guard.name));
+            call_addr(fn_address(&ski_jit_scalar_self_guard));
+            a.cbz(w0, fallback_label);
+        }
+        for (uint32_t i = 0; i < nparams; ++i) {
+            w_load(x9, w_args);
+            a.ldr(x10, ptr(x9, static_cast<int>(i) * 8));
+            switch (plan.params[i].kind) {
+                case SK::Int:
+                    a.ldr(x10, ptr(x10, static_cast<int>(
+                                            offsetof(int_value_t, value))));
+                    break;
+                case SK::Float:
+                    a.ldr(x10, ptr(x10, static_cast<int>(
+                                            offsetof(float_value_t, value))));
+                    break;
+                case SK::Bool:
+                    a.ldrb(w10, ptr(x10, static_cast<int>(
+                                             offsetof(bool_value_t, value))));
+                    break;
+                case SK::Char:
+                    a.ldr(w10, ptr(x10, static_cast<int>(
+                                            offsetof(char_value_t, value))));
+                    break;
+                case SK::Byte:
+                    a.ldr(w10, ptr(x10, static_cast<int>(
+                                            offsetof(byte_value_t, value))));
+                    break;
+                default:
+                    return nullptr;
+            }
+            w_store(w_raw_base + static_cast<int>(i) * 8, x10);
+        }
+        w_load(x0, w_ts);
+        w_load(x1, w_def);
+        w_addr(x2, w_raw_base);
+        w_addr(x3, w_out);
+        a.bl(internal_entry);
+        a.cbz(w0, wrapper_fail);
+        w_load(x1, w_out);
+        a.mov(x0, asmjit::imm(
+                       static_cast<int>(plan.return_kind)));
+        call_addr(fn_address(&ski_jit_scalar_box));
+        a.cbz(x0, wrapper_epilogue);
+        w_store(w_out, x0);
+        if (proto.checks_return_type && !proto.returns_exact) {
+            const asmjit::Label ret_done = a.new_label();
+            w_load(x0, w_def);
+            a.cbz(x0, ret_done);
+            w_addr(x1, w_out);
+            call_addr(fn_address(&ski_jit_coerce_return));
+            a.bind(ret_done);
+        }
+        w_load(x0, w_out);
+        a.b(wrapper_epilogue);
+
+        a.bind(wrapper_fail);
+        a.mov(x0, xzr);
+        a.bind(wrapper_epilogue);
+        a.mov(sp, x29);
+        a.ldp(x29, x30, ptr(sp, 0));
+        a.add(sp, sp, 16);
+        a.ret(x30);
+
+        a.bind(fallback_label);
+        w_load(x0, w_ts);
+        w_load(x1, w_def);
+        w_load(x2, w_args);
+        w_load(x3, w_argc);
+        a.mov(x16, asmjit::imm(
+                       static_cast<uint64_t>(
+                           reinterpret_cast<uintptr_t>(fallback_entry))));
+        a.mov(sp, x29);
+        a.ldp(x29, x30, ptr(sp, 0));
+        a.add(sp, sp, 16);
+        a.br(x16);
+
+        /* Internal unboxed entry:
+         *   int entry(thread_state *ts, function_def *def,
+         *             uint64_t *raw_args, uint64_t *out) */
+        a.bind(internal_entry);
+        a.sub(sp, sp, 16);
+        a.stp(x29, x30, ptr(sp, 0));
+        a.mov(x29, sp);
+        for (int remaining = frame_size; remaining > 0;) {
+            const int chunk = std::min(remaining, 4080);
+            a.sub(sp, sp, asmjit::imm(chunk));
+            remaining -= chunk;
+        }
+        frame_store(-kTsOff, x0);
+        frame_store(-kDefOff, x1);
+        frame_store(-kScalarOutOff, x3);
+        a.str(xzr, ptr(x29, -kResultOff));
+        a.str(xzr, ptr(x29, -kStatusOff));
+        a.mov(x9, asmjit::imm(static_cast<int64_t>(-1)));
+        frame_store(-kRootMarkOff, x9);
+        frame_store(-kCellMarkOff, x9);
+        frame_store(-kHandlerMarkOff, x9);
+        for (uint32_t i = 0; i < value_count; ++i)
+            frame_store(value_off(i), xzr);
+        for (uint32_t i = 0; i < nparams; ++i) {
+            a.ldr(x10, ptr(x2, static_cast<int>(i) * 8));
+            frame_store(param_off(i), x10);
+        }
+        frame_load(x0, -kTsOff);
+        frame_load(x1, -kDefOff);
+        a.mov(x2, xzr);
+        a.mov(x3, xzr);
+        address_of(x4, -values_low);
+        a.mov(x5, xzr);
+        call_addr(fn_address(&ski_jit_enter_frame));
+        a.cbz(w0, abort_label);
+    } else {
+        /* Entry guard. */
+        a.cmp(x3, asmjit::imm(nparams));
+        a.b(CondCode::kNE, fallback_label);
+        if (nparams > 0)
+            a.cbz(x2, fallback_label);
+        for (uint32_t i = 0; i < nparams; ++i) {
+            a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
+            a.cbz(x9, fallback_label);
+            a.ldr(w10, ptr(x9, 0));
+            a.cmp(w10, asmjit::imm(
+                           scalar_expected_value_type(
+                               plan.params[i].kind)));
+            a.b(CondCode::kNE, fallback_label);
+        }
+
+        /* Prologue. */
+        a.sub(sp, sp, 16);
+        a.stp(x29, x30, ptr(sp, 0));
+        a.mov(x29, sp);
+        for (int remaining = frame_size; remaining > 0;) {
+            const int chunk = std::min(remaining, 4080);
+            a.sub(sp, sp, asmjit::imm(chunk));
+            remaining -= chunk;
+        }
+        frame_store(-kTsOff, x0);
+        frame_store(-kDefOff, x1);
+        a.str(xzr, ptr(x29, -kResultOff));
+        a.str(xzr, ptr(x29, -kStatusOff));
+        a.mov(x9, asmjit::imm(static_cast<int64_t>(-1)));
+        frame_store(-kRootMarkOff, x9);
+        frame_store(-kCellMarkOff, x9);
+        frame_store(-kHandlerMarkOff, x9);
+        for (uint32_t i = 0; i < value_count; ++i)
+            frame_store(value_off(i), xzr);
+        for (uint32_t i = 0; i < nparams; ++i) {
+            const SK kind = plan.params[i].kind;
+            a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
+            switch (kind) {
+                case SK::Int:
+                    a.ldr(x10, ptr(x9, static_cast<int>(
+                                           offsetof(int_value_t, value))));
+                    break;
+                case SK::Float:
+                    a.ldr(x10, ptr(x9, static_cast<int>(
+                                           offsetof(float_value_t, value))));
+                    break;
+                case SK::Bool:
+                    a.ldrb(w10, ptr(x9, static_cast<int>(
+                                          offsetof(bool_value_t, value))));
+                    break;
+                case SK::Char:
+                    a.ldr(w10, ptr(x9, static_cast<int>(
+                                          offsetof(char_value_t, value))));
+                    break;
+                case SK::Byte:
+                    a.ldr(w10, ptr(x9, static_cast<int>(
+                                          offsetof(byte_value_t, value))));
+                    break;
+                default:
+                    return nullptr;
+            }
+            frame_store(param_off(i), x10);
+        }
+        frame_load(x0, -kTsOff);
+        frame_load(x1, -kDefOff);
+        address_of(x4, -values_low);
+        a.mov(x5, xzr);
+        call_addr(fn_address(&ski_jit_enter_frame));
+        a.cbz(w0, abort_label);
     }
-    frame_load(x0, -kTsOff);
-    frame_load(x1, -kDefOff);
-    address_of(x4, -values_low);
-    a.mov(x5, xzr);
-    call_addr(fn_address(&ski_jit_enter_frame));
-    a.cbz(w0, abort_label);
 
     auto load_operand = [&](const Gp &reg, bool is_const, uint64_t bits,
                             int off) {
@@ -16068,6 +16646,54 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             case ski::bc::Op::LoadNull:
                 frame_store(stack_off(depth), xzr);
                 break;
+            case ski::bc::Op::LoadGlobal:
+            case ski::bc::Op::LoadName: {
+                if (!recursive ||
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return nullptr;
+                frame_store(stack_off(depth), xzr);
+                break;
+            }
+            case ski::bc::Op::Call: {
+                if (!recursive ||
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return nullptr;
+                const uint32_t argc = ins.b;
+                if (argc != nparams ||
+                    depth < static_cast<int>(argc) + 1)
+                    return nullptr;
+                for (uint32_t i = 0; i < argc; ++i) {
+                    const int arg_depth =
+                        depth - static_cast<int>(argc) +
+                        static_cast<int>(i);
+                    frame_load(x10, stack_off(arg_depth));
+                    frame_store(scratch_off(i), x10);
+                }
+                frame_load(x9, -kTsOff);
+                a.ldr(x10, ptr(
+                                x9, static_cast<int>(offsetof(
+                                        ski::jit::thread_state,
+                                        error_line_slot))));
+                a.mov(x11, asmjit::imm(loc.line));
+                a.str(w11, ptr(x10, 0));
+                a.ldr(x10, ptr(
+                                x9, static_cast<int>(offsetof(
+                                        ski::jit::thread_state,
+                                        error_column_slot))));
+                a.mov(x11, asmjit::imm(loc.column));
+                a.str(w11, ptr(x10, 0));
+                frame_load(x0, -kTsOff);
+                frame_load(x1, -kDefOff);
+                address_of(x2, scratch_off(0));
+                address_of(x3, scratch_off(out_scratch_index));
+                a.bl(internal_entry);
+                a.cbz(w0, abort_label);
+                frame_load(x10, scratch_off(out_scratch_index));
+                frame_store(stack_off(depth -
+                                      static_cast<int>(argc) - 1),
+                            x10);
+                break;
+            }
             case ski::bc::Op::LoadConst: {
                 uint64_t bits = 0;
                 if (info.result_kind != SK::None &&
@@ -16292,6 +16918,15 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 break;
             }
             case ski::bc::Op::Return: {
+                if (recursive) {
+                    frame_load(x10, stack_off(depth - 1));
+                    frame_load(x11, -kScalarOutOff);
+                    a.str(x10, ptr(x11, 0));
+                    a.mov(x9, asmjit::imm(1));
+                    frame_store(-kStatusOff, x9);
+                    a.b(epilogue_label);
+                    break;
+                }
                 frame_load(x1, stack_off(depth - 1));
                 a.mov(x0, asmjit::imm(static_cast<int>(info.lhs_kind)));
                 call_addr(fn_address(&ski_jit_scalar_box));
@@ -16306,39 +16941,63 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
     }
 
     a.bind(end_label);
-    call_addr(fn_address(&ski_jit_null));
-    frame_store(-kResultOff, x0);
-    a.b(epilogue_label);
+    if (recursive) {
+        a.b(abort_label);
+    } else {
+        call_addr(fn_address(&ski_jit_null));
+        frame_store(-kResultOff, x0);
+        a.b(epilogue_label);
+    }
 
     a.bind(epilogue_label);
-    if (proto.checks_return_type && !proto.returns_exact) {
-        const asmjit::Label ret_done = a.new_label();
-        frame_load(x0, -kDefOff);
-        a.cbz(x0, ret_done);
-        a.sub(x1, x29, kResultOff);
-        call_addr(fn_address(&ski_jit_coerce_return));
-        a.bind(ret_done);
+    if (recursive) {
+        frame_load(x0, -kTsOff);
+        address_of(x1, -values_low);
+        a.mov(x2, asmjit::imm(0));
+        a.mov(x3, asmjit::imm(static_cast<int64_t>(-1)));
+        call_addr(fn_address(&ski_jit_finish_frame));
+        frame_load(x0, -kStatusOff);
+        a.mov(sp, x29);
+        a.ldp(x29, x30, ptr(sp, 0));
+        a.add(sp, sp, 16);
+        a.ret(x30);
+    } else {
+        if (proto.checks_return_type && !proto.returns_exact) {
+            const asmjit::Label ret_done = a.new_label();
+            frame_load(x0, -kDefOff);
+            a.cbz(x0, ret_done);
+            a.sub(x1, x29, kResultOff);
+            call_addr(fn_address(&ski_jit_coerce_return));
+            a.bind(ret_done);
+        }
+        frame_load(x0, -kTsOff);
+        address_of(x1, -values_low);
+        a.mov(x2, asmjit::imm(0));
+        a.mov(x3, asmjit::imm(static_cast<int64_t>(-1)));
+        call_addr(fn_address(&ski_jit_finish_frame));
+        frame_load(x0, -kResultOff);
+        a.mov(sp, x29);
+        a.ldp(x29, x30, ptr(sp, 0));
+        a.add(sp, sp, 16);
+        a.ret(x30);
     }
-    frame_load(x0, -kTsOff);
-    address_of(x1, -values_low);
-    a.mov(x2, asmjit::imm(0));
-    a.mov(x3, asmjit::imm(static_cast<int64_t>(-1)));
-    call_addr(fn_address(&ski_jit_finish_frame));
-    frame_load(x0, -kResultOff);
-    a.mov(sp, x29);
-    a.ldp(x29, x30, ptr(sp, 0));
-    a.add(sp, sp, 16);
-    a.ret(x30);
 
     a.bind(abort_label);
-    a.str(xzr, ptr(x29, -kResultOff));
-    a.b(epilogue_label);
+    if (recursive) {
+        frame_store(-kStatusOff, xzr);
+        a.b(epilogue_label);
+    } else {
+        a.str(xzr, ptr(x29, -kResultOff));
+        a.b(epilogue_label);
+    }
 
-    a.bind(fallback_label);
-    a.mov(x16, asmjit::imm(
-                   static_cast<uint64_t>(
-                       reinterpret_cast<uintptr_t>(fallback_entry))));
-    a.br(x16);
+    if (!recursive) {
+        a.bind(fallback_label);
+        a.mov(x16, asmjit::imm(
+                       static_cast<uint64_t>(
+                           reinterpret_cast<uintptr_t>(fallback_entry))));
+        a.br(x16);
+    }
 
     if (dump) {
         std::fprintf(stderr, "[jit] scalar compile %s\n%s\n",
