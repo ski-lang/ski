@@ -196,6 +196,8 @@ option(SKI_BUILD_MYSQL_PLUGIN
   "Build the example MySQL native module when client headers are available" OFF)
 option(SKI_BUILD_OPENBLAS_PLUGIN
   "Build the optional OpenBLAS/LAPACK tensor backend plugin" OFF)
+option(SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV
+  "Fail the native strict corpus scan when an env-gated script skips" OFF)
 
 option(SKI_USE_MIMALLOC "Use mimalloc for C++ allocations (Windows/Linux)" OFF)
 option(SKI_STATIC_CORE_DEPS
@@ -2014,6 +2016,38 @@ if(BUILD_TESTING)
           TIMEOUT 600
         )
       endforeach()
+    endif()
+    if(NOT SKI_SANITIZE AND NOT SKI_TSAN AND NOT WIN32
+       AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
+       AND SKI_LLC_EXECUTABLE AND SKI_LLD_EXECUTABLE)
+      set(SKI_NATIVE_STRICT_SCAN_COMMAND
+        ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/native_strict_scan.py
+        --bin $<TARGET_FILE:${PROJECT_NAME}>
+        --out $<TARGET_FILE_DIR:${PROJECT_NAME}>/native_strict_scan.json
+        --serial
+      )
+      if(NOT SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV)
+        list(APPEND SKI_NATIVE_STRICT_SCAN_COMMAND --allow-env-skip)
+      endif()
+      add_test(
+        NAME native_strict_scan_test
+        COMMAND ${SKI_NATIVE_STRICT_SCAN_COMMAND}
+      )
+      set(SKI_NATIVE_STRICT_SCAN_ENV
+        "SKI_TEST_TENSOR_PLUGIN=$<TARGET_FILE:ski_tensor_plugin>"
+      )
+      if(TARGET ski_openblas_plugin)
+        list(APPEND SKI_NATIVE_STRICT_SCAN_ENV
+          "SKI_TEST_OPENBLAS_PLUGIN=$<TARGET_FILE:ski_openblas_plugin>"
+        )
+      endif()
+      set_tests_properties(native_strict_scan_test PROPERTIES
+        ENVIRONMENT "${SKI_NATIVE_STRICT_SCAN_ENV}"
+        LABELS "core;native"
+        RUN_SERIAL TRUE
+        TIMEOUT 900
+      )
     endif()
     if(NOT SKI_SANITIZE)
       add_test(

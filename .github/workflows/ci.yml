@@ -70,11 +70,13 @@ jobs:
             cmake \
             flex \
             g++ \
+            clang \
             libboost-context-dev \
             libbrotli-dev \
             libffi-dev \
             liblz4-dev \
             libmariadb-dev \
+            libopenblas-dev \
             libnghttp2-dev \
             libpcre2-dev \
             libpq-dev \
@@ -82,6 +84,8 @@ jobs:
             libssl-dev \
             libuv1-dev \
             libzstd-dev \
+            lld \
+            llvm \
             ninja-build \
             pkg-config \
             python3 \
@@ -94,7 +98,9 @@ jobs:
             -DBUILD_TESTING=ON \
             -DSKI_ENABLE_SQLITE=ON \
             -DSKI_ENABLE_POSTGRES=ON \
-            -DSKI_ENABLE_MYSQL=ON
+            -DSKI_ENABLE_MYSQL=ON \
+            -DSKI_BUILD_OPENBLAS_PLUGIN=ON \
+            -DSKI_NATIVE_STRICT_SCAN_REQUIRE_ENV=ON
 
       - name: Build
         run: cmake --build build --parallel

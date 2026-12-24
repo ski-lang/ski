@@ -190,7 +190,20 @@ def main():
         help="JSON report path",
     )
     parser.add_argument("--keep-images", action="store_true")
-    parser.add_argument("--serial", action="store_true")
+    parser.add_argument(
+        "--serial",
+        action="store_true",
+        help="run corpus entries one at a time",
+    )
+    parser.add_argument(
+        "--allow-env-skip",
+        action="store_true",
+        help=(
+            "allow scripts that explicitly skip because an external test "
+            "environment is missing; failures, static lowering skips and "
+            "runtime fallbacks still fail the scan"
+        ),
+    )
     args = parser.parse_args()
 
     binary = os.path.abspath(args.bin)
@@ -340,6 +353,26 @@ def main():
         "skipped_runs": skipped_runs,
         "results": results,
     }
+    gate_failures = []
+    if skip_counts:
+        gate_failures.append(
+            f"{len(skip_counts)} statically skipped Proto(s)"
+        )
+    if fallback_counts:
+        gate_failures.append(
+            f"{len(fallback_counts)} runtime fallback Proto(s)"
+        )
+    if build_failures:
+        gate_failures.append(f"{len(build_failures)} build failure(s)")
+    if runtime_failures:
+        gate_failures.append(f"{len(runtime_failures)} runtime failure(s)")
+    if skipped_runs and not args.allow_env_skip:
+        gate_failures.append(
+            f"{len(skipped_runs)} env-skipped script(s) "
+            "(use --allow-env-skip to permit them)"
+        )
+    report["gate_passed"] = not gate_failures
+    report["gate_failures"] = gate_failures
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as handle:
         json.dump(report, handle, indent=2, ensure_ascii=False)
@@ -390,8 +423,14 @@ def main():
             print(
                 f"  {result['file']} rc={result['run_rc']}: {detail}"
             )
+    if gate_failures:
+        print("strict scan failed:")
+        for failure in gate_failures:
+            print(f"  {failure}")
+    else:
+        print("strict scan passed")
     print(f"report: {args.out}")
-    return 0
+    return 0 if not gate_failures else 1
 
 
 if __name__ == "__main__":
