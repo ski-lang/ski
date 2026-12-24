@@ -186,12 +186,21 @@ bool macos_cache_topology(cache_topology &topology) {
         if (sysctlbyname(name, &value, &size, nullptr, 0) == 0 && value > 0) {
             target = static_cast<std::size_t>(value);
             found = true;
+            return true;
         }
+        return false;
     };
     query("hw.l1dcachesize", topology.l1d);
     query("hw.l2cachesize", topology.l2);
-    query("hw.l3cachesize", topology.l3);
+    /* Apple Silicon has no L3; keep zero rather than the generic fallback
+     * so it can never sort below a large shared L2. */
+    if (!query("hw.l3cachesize", topology.l3))
+        topology.l3 = 0;
     query("hw.cachelinesize", topology.line_size);
+    if (topology.l2 != 0 && topology.l2 < topology.l1d)
+        topology.l2 = 0;
+    if (topology.l3 != 0 && topology.l2 != 0 && topology.l3 < topology.l2)
+        topology.l3 = 0;
     return found;
 }
 #endif

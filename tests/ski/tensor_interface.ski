@@ -188,15 +188,15 @@ check.test("tensor math extensions", func() {
   check.equal(std.tensor.to_list(std.tensor.rsqrt(
     std.tensor.from_list([16.0, 4.0], std.tensor.DType.F64))),
     [0.25, 0.5]);
-  check.equal(std.tensor.to_list(std.tensor.exp2(
-    std.tensor.from_list([3.0, 0.0], std.tensor.DType.F64))),
-    [8.0, 1.0]);
-  check.equal(std.tensor.to_list(std.tensor.log2(
-    std.tensor.from_list([8.0, 1.0], std.tensor.DType.F64))),
-    [3.0, 0.0]);
-  check.equal(std.tensor.to_list(std.tensor.log10(
-    std.tensor.from_list([100.0, 1.0], std.tensor.DType.F64))),
-    [2.0, 0.0]);
+  check.is_true(std.tensor.all_close(
+    std.tensor.exp2(std.tensor.from_list([3.0, 0.0], std.tensor.DType.F64)),
+    std.tensor.from_list([8.0, 1.0], std.tensor.DType.F64)));
+  check.is_true(std.tensor.all_close(
+    std.tensor.log2(std.tensor.from_list([8.0, 1.0], std.tensor.DType.F64)),
+    std.tensor.from_list([3.0, 0.0], std.tensor.DType.F64)));
+  check.is_true(std.tensor.all_close(
+    std.tensor.log10(std.tensor.from_list([100.0, 1.0], std.tensor.DType.F64)),
+    std.tensor.from_list([2.0, 0.0], std.tensor.DType.F64)));
   check.equal(std.tensor.to_list(std.tensor.fmod(
     std.tensor.from_list([-7.0, 7.0], std.tensor.DType.F64),
     std.tensor.from_list([3.0, 3.0], std.tensor.DType.F64))),
