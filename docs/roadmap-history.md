@@ -1565,3 +1565,9 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | FFI fuzz | 需要对 manifest / bindgen 输入做持续健壮性验证 | fuzz 目标覆盖 manifest JSON、头文件解析、类型与布局校验；配合 sanitizers |
 | AOT / 磁盘字节码缓存 | A0 / A1 已完成，A2 / A3 待定 | A0 字节码缓存与 A1 应用镜像（build / inspect / run、压缩、strip-source、hermetic、std 按需）已落地；A2 / A3 视数据与需求再定；不冻结字节码 ABI，不预编译 stdlib。见 [`aot-plan.md`](aot-plan.md) |
 | Windows x64 CI | 正式发布前 | 仅 MinGW-w64/GCC 构建与 CI 进入发布门槛，不含 MSVC |
+
+---
+
+## 2026-12-24 `tensor-plan.md` 删除前补充记录
+
+- 寄存器分块实验（2026-12-24）：实现了 4×4 f64 微内核 + 列/行宏分块，但**未打包**时更慢（1024³ 单线程 166 ms vs 行内核 109 ms；512³ 20.6 ms vs 13 ms）。原因是 A 块逐行跨步读取、微内核每个 p 的广播/加载开销高于顺序行内核，且精确性契约排除了 FMA。要兑现分块收益需要 A/B 面板打包 + Kc 分块 + 允许 FMA（需容差契约），属于独立的大工程，本次未继续。

@@ -6,7 +6,7 @@
 
 ```text
 L0 Runtime           docs/stdlib.md
-L1 Tensor Core       docs/stdlib.md#stdtensor, docs/tensor-plan.md
+L1 Tensor Core       docs/stdlib.md#stdtensor, docs/tensor-interface-plan.md
 L2 Linalg Foundation docs/stdlib.md#stdlinalg, docs/linalg-plan.md
 L3 NN Primitives     docs/stdlib.md#stdnn, docs/ml-inference-plan.md
 L4 Inference Runtime [examples/llm](../examples/llm/README.md)（解码、cache、generate）

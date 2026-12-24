@@ -10,8 +10,8 @@ OpenMP 或异步 backend 的前提下，完成 LU、`det`、`solve` 和 `inverse
 项目的整体目标定位是 **基础矩阵库**，不是完整的 dense 线性代数库；基础
 矩阵库的后续 API 收尾见 §13。
 
-对应路线图按需项见 [`roadmap.md`](roadmap.md)，tensor 基础见
-[`tensor-plan.md`](tensor-plan.md)。
+对应路线图按需项见 [`roadmap.md`](roadmap.md)，tensor 基础 API 与语义见
+[`stdlib.md`](stdlib.md)。
 
 ## 1. 范围
 

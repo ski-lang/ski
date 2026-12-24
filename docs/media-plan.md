@@ -5,7 +5,7 @@
 
 前置能力：
 
-- [`tensor-plan.md`](tensor-plan.md)：COW tensor、dtype、视图、逐元素/归约/矩阵乘；
+- [`stdlib.md`](stdlib.md)：COW tensor、dtype、视图、逐元素/归约/矩阵乘；
 - [`gpu-backend-plan.md`](gpu-backend-plan.md)：统一 device backend 接口与未来 GPU kernel；
 - [`architecture.md`](architecture.md)：std 分层、native/script 边界与模块注册策略。
 

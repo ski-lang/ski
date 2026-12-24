@@ -3,7 +3,7 @@
 | 项 | 内容 |
 | --- | --- |
 | 状态 | 阶段 A：设计 |
-| 关联 | [`tensor-plan.md`](tensor-plan.md)、[`ml-inference-plan.md`](ml-inference-plan.md)、[`stdlib.md`](stdlib.md) |
+| 关联 | [`tensor-interface-plan.md`](tensor-interface-plan.md)、[`ml-inference-plan.md`](ml-inference-plan.md)、[`stdlib.md`](stdlib.md) |
 | 定位 | 用分块 + online softmax 消除 `S×S` 中间矩阵；v1 面向推理，反向设计记录在 7 节 |
 
 ## 1. 目标与非目标

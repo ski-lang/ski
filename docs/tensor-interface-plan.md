@@ -36,7 +36,7 @@
 
 相关文档：
 
-- [`tensor-plan.md`](tensor-plan.md)：tensor 值语义、存储、视图和既有 API；
+- [`stdlib.md`](stdlib.md)：tensor 值语义、存储、视图和既有 API；
 - [`gpu-backend-plan.md`](gpu-backend-plan.md)：G0/G0.5 设备接口与 G1+ device backend；
 - [`media-plan.md`](media-plan.md)：图像/音频基础算法与第三方 codec 边界；
 - [`graphics-plan.md`](graphics-plan.md)：图形学基础算法；

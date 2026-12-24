@@ -182,7 +182,6 @@
 | --- | --- |
 | [`architecture.md`](architecture.md) | 运行时 / 解释器 / builtins 分层架构、平台矩阵、长期架构决策 |
 | [`embedding.md`](embedding.md) | 宿主嵌入 C API：生命周期、求值、调用、值所有权和错误处理 |
-| [`tensor-plan.md`](tensor-plan.md) | Tensor / Vector / Matrix 的按需开发计划、里程碑与验收标准；P1 已完成 |
 | [`tensor-interface-plan.md`](tensor-interface-plan.md) | Tensor 通用接口补全：T0–T5 已实现，T6 随 GPU G1/G6 按需 |
 | [`linalg-plan.md`](linalg-plan.md) | 原生 LU / det / solve / inverse 契约、dtype、错误 kind、测试与基础矩阵库收尾 |
 | [`tensor-plugin-plan.md`](tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、backend override 与 unload 生命周期 |

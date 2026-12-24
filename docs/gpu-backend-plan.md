@@ -1,7 +1,7 @@
 # GPU 后端与统一 Tensor Backend 接口实现计划
 
 状态：**规划中；G0/G0.5 接口骨架已实现（CPU-only）**。CPU 仍是默认且唯一的必需后端；GPU 为可选加速设备后端。
-本计划与 [`tensor-plan.md`](tensor-plan.md)、[`tensor-plugin-plan.md`](tensor-plugin-plan.md)、
+本计划与 [`tensor-interface-plan.md`](tensor-interface-plan.md)、[`tensor-plugin-plan.md`](tensor-plugin-plan.md)、
 [`backends.md`](backends.md) 配套；落地后需同步修正后两者中“CUDA 走 op 插件 ABI”的旧描述。
 
 实施状态（2026-12-24）：G0/G0.5 的公开查询/选择接口已落地：`device` / `devices` /

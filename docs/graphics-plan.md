@@ -6,7 +6,7 @@
 相关文档：
 
 - [`architecture.md`](architecture.md)：std 分层、native/script 边界与模块注册策略；
-- [`tensor-plan.md`](tensor-plan.md)：COW tensor、dtype、视图、归约与矩阵运算；
+- [`stdlib.md`](stdlib.md)：COW tensor、dtype、视图、归约与矩阵运算；
 - [`linalg-plan.md`](linalg-plan.md)：Vector / Matrix 与线性代数接口；
 - [`media-plan.md`](media-plan.md)：图像/音频基础算法与第三方 codec 边界；
 - [`gpu-backend-plan.md`](gpu-backend-plan.md)：device backend 插件与 GPU 加速边界；
