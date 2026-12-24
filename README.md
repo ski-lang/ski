@@ -252,7 +252,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 - **GPU / device backend**：G0/G0.5 设备查询与选择接口已完成；G1 设备分配 / 显式传输 / 同步 → G2 逐元素 kernel → G3 cuBLAS matmul → G4 归约 / NN → G5 attention → G6 fiber / 流协同 → G7 内存池按需推进；
 - **Tensor 后续**：T0–T5 通用接口与 T1/T2/T3 SIMD 已完成；T6 异步 / stream 公开接口等待 G1 与 G6 前置，SIMD / 线程扩展以 benchmark / profile 为依据；
 - **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，要求镜像内 Proto 全部可 lowering（编译器生成的字节码路径已全部覆盖），不回退 VM）；后续在现有 A0–A3 边界上继续扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
-- **Native AOT 性能**：作为下一阶段优先方向，先建立编译器类负载与 C / Rust 对照基准，再按数据优化未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；运行时继续由 C++ 实现，不改默认的 `bytecode` / `native` 两级产物；
+- **Native AOT 性能**：作为下一阶段优先方向，先建立编译器类负载与 C / Rust 对照基准，再按 [`backend-optimization-plan.md`](docs/backend-optimization-plan.md) 建立 VM / JIT / AOT 共享的静态标量元数据与语义契约，优化未装箱标量 / 槽位 / 参数 / 返回值、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；运行时继续由 C++ 实现，不改默认的 `bytecode` / `native` 两级产物；
 - **前端 / 中端自举**：在 `ski_native_runtime`、值运行时、GC / fiber、builtins 与镜像 / 对象加载器保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造等前端和中端逐步改用 Ski 实现；先打通「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」闭环，并以 native AOT 性能达标和前端冷启动 / REPL 性能不回退为前置门槛，未达标前直接脚本与 REPL 继续保留 C++ 前端；不重写 runtime；
 - **嵌入与宿主**：E0/E1 已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
 - **长尾能力**：配置新格式（TOML 写入 / YAML / INI）、旧编码后端、HTTP/2 extended CONNECT、QUIC / HTTP3、server runtime 抽取、私有包生态等按需求触发；
@@ -272,6 +272,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 | [docs/architecture.md](docs/architecture.md) | 运行时、解释器、builtins 分层与源码边界 |
 | [docs/embedding.md](docs/embedding.md) | 宿主嵌入 C API：生命周期、求值、调用、值与错误 |
 | [docs/aot-plan.md](docs/aot-plan.md) | AOT / 字节码缓存与 `.skim` 应用镜像方案 |
+| [docs/backend-optimization-plan.md](docs/backend-optimization-plan.md) | VM / JIT / Native AOT 共享静态元数据与标量快路径的计划 |
 | [docs/package-manager.md](docs/package-manager.md) | module、缓存、锁、信任模型与依赖解析 |
 | [docs/tensor-interface-plan.md](docs/tensor-interface-plan.md) | Tensor 通用接口：T0–T5 已实现，T6 按需 |
 | [docs/linalg-plan.md](docs/linalg-plan.md) | Tensor / linalg、LU / det / solve / inverse 契约与基础矩阵库 |

@@ -1,0 +1,342 @@
+# Ski 三后端共同优化计划（VM / JIT / Native AOT）
+
+| 项 | 内容 |
+| --- | --- |
+| 状态 | 规划中（2026-12-24）：尚未开始实现；按 U0 → U8 推进 |
+| 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
+| 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
+
+## 1. 目标与非目标
+
+### 1.1 目标
+
+- 建立 VM / JIT / Native AOT 共用的**静态类型事实**与**标量运算契约**；
+- 在 native AOT 中先把已证明的 `int` / `float` / `bool` 参数、局部槽位、返回值、算术和比较原生化，减少 `value_t*` 装箱、helper 调用与引用计数开销；
+- 把同一套元数据和契约反哺给 JIT（受限标量快路径）和 VM（选择性专用快路），避免三后端各自复制规则；
+- 保持语言语义、值语义 / COW、引用计数 + 环收集、渐进类型、fiber / generator、handler / defer、`ref` / `weak` 与 FFI 行为不变；
+- 为前端 / 中端自举准备可用的 native 编译性能基线与编译器类负载基准；
+- 所有优化可通过开关关闭，关闭后恢复现有通用路径，并保持 VM 作为参考实现。
+
+### 1.2 非目标
+
+- 不重写 `ski_native_runtime`、值运行时、GC、fiber、builtins 或镜像 / 对象加载器；运行时继续由 C++ 实现；
+- 不实现完整 V8 式多级 JIT、类型反馈推测优化、OSR / deopt / per-pc liveness；
+- 不引入 moving / compacting GC；
+- 第一阶段不重写全局 `value_t` 表示（不做 NaN-boxing / 全量 tagged union 改造）；
+- 不冻结字节码 / Proto ABI，不预编译 stdlib；
+- 不改变用户可见语法、类型规则或公共 API；
+- 不优化 AST 解释器；AST 仅作为语义对照路径保留；
+- 不承诺达到 C / Rust 级别性能；以可复现基准和回归门限验收。
+
+## 2. 现状与约束
+
+### 2.1 已有基础
+
+- **静态类型事实**：`src/interpreter/static_type.h` 的 `TypeNode`、`typecheck_facts`、`exact_reference_trust`、`static_exact` / `static_enforced_exact` 已在类型检查阶段记录精确类型信任；
+- **Proto 元数据**：`Proto::param_types`、`return_type`、`returns_exact`、`SlotDesc::type`、`kInstrFlagStoreExact`、`kInstrFlagReturnExact`、`CallDesc::static_args` 已存在，但还没有按函数 / 槽位 / 指令组织的统一标量计划；
+- **VM**：已有 fast frame、`slots_direct_safe` / `params_direct`、`LoadParam` / `StoreParam` / `BinarySlots` / `BinarySlotConst` 等字节码路径；槽位和参数仍是 `value_t*`，算术主要经共享 `apply_binary_value` / `do_compare` 路径；
+- **JIT**：`src/jit/jit.cpp` 使用 asmjit 在 x86-64 和 AArch64 上做逐 opcode 基线翻译；已有静态快路径、字段 / 下标 / 调用 IC、tiny leaf call、直接调用快路；帧槽位在内存中，很多操作调用 C++ helper；按调用阈值触发，不覆盖的方法 / 控制流回退 VM；
+- **AOT**：`src/interpreter/aot_lower.cpp` 将 Proto lowering 为 LLVM IR，经 `opt` / `llc` 生成可重定位对象并嵌入镜像；`ski_native_runtime` 无 VM / JIT / 前端，严格零回退；目前是 helper 风格 lowering，函数参数和返回值仍以 `value_t*` 进出；
+- **运行时契约**：`src/interpreter/value_runtime.cpp` 的 `apply_binary_value` / `do_compare` / `new_int_checked` 是现有多后端共用的语义基准；AOT helper 表版本化，`kSkiAotHelpersVersion = 60`。
+
+### 2.2 关键约束
+
+1. **语义优先**：类型检查关闭、`any`、union / intersection、`as`、动态调用、typecheck 之后重新检查（deferred recheck / statement re-record）都可能让静态事实失效或不存在；后端只能使用保守且可验证的事实。
+2. **ABI 边界明确**：
+   - AOT 生成代码不能直接依赖 `value_t` 布局，必须通过版本化 helper 表做边界检查和装箱 / 解箱；
+   - JIT 与 runtime 同进程，可调用内部 C++ helper，但仍要通过共享语义入口；
+   - VM、JIT、AOT、builtin、FFI、镜像之间传递的值仍遵守现有所有权规则。
+3. **GC 根与所有权**：未装箱标量不持有 GC 指针；一旦装箱 / 存入容器 / 被闭包捕获 / 跨调用边界，必须恢复现有 `dupval` / `freeval`、COW 与 GC root 规则。
+4. **控制流复杂语义**：handler / defer / generator / fiber / `&self` 写回 / 异常 unwinding 都有帧状态；首阶段对这些结构采取排除或整体 fallback，不能局部拆开处理。
+5. **序列化版本化**：新增元数据必须覆盖 `proto_codec`、`thread_transfer_serialize`、`proto_store`、`image_store`、`aot_provider` helper 表与缓存 key；任何不匹配都按现有策略失效或拒绝，不静默使用旧产物。
+6. **双架构**：JIT / AOT 都必须同时维护 x86-64 与 AArch64；不能只改一端。
+7. **性能验证**：当前只有 `work(300)` 等少量微基准；必须先补编译器类负载与真实对照基线，再决定实现优先级。
+
+## 3. 核心决策
+
+- **D1 单一事实源**：静态标量事实由类型检查 + 编译器计算并写入 `Proto`；VM / JIT / AOT 不再各自重新推断类型。JIT 未来若加入运行时反馈，反馈只作为额外 guard 信息，不覆盖静态事实。
+- **D2 共享语义契约**：`int` / `float` / `bool` 的运算、溢出、除零、取模、移位、比较、NaN / 负零、char / byte 边界、错误消息全部由一个共享契约和慢路径 helper 定义；各后端只生成快路径，慢路径必须回到同一语义入口。
+- **D3 保守特化**：仅特化已证明的精确闭合标量类型（初始 `int`、`float`、`bool`；`char` / `byte` 在 U4 后评估）；`any`、union / intersection、泛型参数、nullable、`ref` / `weak`、未标注且无法证明的表达式一律保持通用路径。
+- **D4 不急于新增字节码 opcode**：优先在 `Proto` 增加按函数 / 槽位 / 参数 / pc 的只读 side table（下称 `ScalarPlan`），由各后端读取；只有实测证明 VM 必须专用 superinstruction 且收益明显时，才讨论新 opcode，并同步 verifier、序列化与三后端。
+- **D5 先保边界，再做内部调用 ABI**：第一阶段函数对外仍保持现有 `value_t*` 调用边界；在函数入口 guard + 解箱，在函数内部未装箱执行，出口装箱。等 U7 再对已证明的 scalar→scalar 直接调用引入未装箱内部调用 ABI。
+- **D6 AOT 先行，JIT 次之，VM 选择性跟进**：LLVM 端没有解释器帧 / deopt / OSR 状态，最适合验证 `ScalarPlan` 和共享契约；JIT 只做受限标量快路径，不恢复完整 JIT 优化；VM 保持参考语义，只做低风险快路。
+- **D7 通用路径必须永远可用**：每个特化函数保留 generic entry / 通用 lowering；入口 guard 失败、类型不匹配、溢出、除零、不支持的 opcode、handler / defer / generator 等情况走 generic 路径或现有错误处理。native runtime 的 generic 路径仍是 native 代码，不回退 VM。
+- **D8 元数据版本化与失效**：`ScalarPlan` 带格式版本；`typecheck` 模式、编译器 re-record、源码 / 依赖 hash、runtime ABI、helper 表版本变化时，旧计划必须清除或重新生成；静态检查关闭时不生成计划。
+- **D9 开关与观测**：
+  - 总开关：`SKI_SCALAR_FASTPATH=off`；
+  - 分后端开关：`SKI_AOT_SCALAR_FASTPATH=0`、`SKI_JIT_SCALAR_FASTPATH=0`、`SKI_VM_SCALAR_FASTPATH=0`（实现时可按阶段引入）；
+  - 统计：`SKI_SCALAR_STATS=1` 输出 eligible / specialized / guard fallback / slow helper 计数；
+  - 默认值在 U0 为 off；每个后端各自通过语义与性能门限后才默认 on。
+- **D10 与既有 JIT 冻结边界的关系**：`aot-plan.md` 中“不重启 JIT 优化”仍指不恢复多级优化 / 推测优化 / OSR / deopt / per-pc liveness；本计划允许的唯一例外是 JIT 读取共享 `ScalarPlan` 做受限标量快路径。
+
+## 4. 共享元数据设计：`ScalarPlan`
+
+### 4.1 类型格
+
+初版只包含：
+
+```cpp
+enum class ScalarKind : uint8_t {
+    None = 0,
+    Int,    // 精确 int，对应运行时 int64_t 语义
+    Float,  // 精确 float，对应运行时 double 语义
+    Bool,   // 精确 bool
+};
+```
+
+- `None` 表示没有特化，走后端通用路径；
+- 后续可扩展 `Char` / `Byte`，但必须先验证其与 `int` 的混合运算、比较、存储转换和诊断语义；
+- 不把可空 `int | null`、union、容器、struct、ref 纳入首版标量计划。
+
+### 4.2 Proto 侧表
+
+计划在 `Proto` 增加版本化只读计划（字段名在 U1 落地时确定，以下为逻辑结构）：
+
+```cpp
+struct ScalarParamInfo {
+    uint32_t index = 0;
+    ScalarKind kind = ScalarKind::None;
+    bool entry_guard_required = false;
+};
+
+struct ScalarSlotInfo {
+    uint32_t index = 0;
+    ScalarKind kind = ScalarKind::None;
+    bool immutable = false;
+    bool castable = false;
+};
+
+struct ScalarOpInfo {
+    uint32_t pc = 0;
+    // 操作数 / 结果种类、是否为快路径候选、对应慢路径 helper id
+};
+
+struct ScalarPlan {
+    bool eligible = false;
+    uint32_t version = 0;
+    ScalarKind return_kind = ScalarKind::None;
+    std::vector<ScalarParamInfo> params;
+    std::vector<ScalarSlotInfo> slots;
+    std::vector<ScalarOpInfo> ops;  // 或按 pc 的紧凑数组
+};
+```
+
+`ScalarPlan` 只描述“可以安全尝试的快路径”；是否生成未装箱代码由各后端根据自身能力决定。
+
+### 4.3 资格条件（首版保守）
+
+- 函数没有 pattern 参数 / 默认参数 / variadic / generator / `&self`；
+- 参数或槽位具有精确闭合标量类型，且所有写入 / 赋值站点一致；
+- 槽位未被闭包 / upvalue / `defer` 捕获，未被按名字动态访问；
+- 首版排除 `handler` / `defer` / `yield` / 动态 `Call` / `CallSpread` / `Import` 等控制流；U4 再评估如何通过边界装箱或整体 fallback 扩大范围；
+- 生成计划后由 verifier / 分析 pass 复核：任何不符合条件的函数直接 `eligible = false`，不报错；
+- **deferred typecheck**：顶层语句 re-record 或函数体重新编译后必须重新生成或清除计划，禁止复用旧 Proto 的计划。
+
+### 4.4 指令级事实
+
+首版覆盖：
+
+- `LoadConst` 标量常量、`LoadSlot` / `StoreSlot` / `DefineSlot` / `ClearSlot`；
+- `LoadParam` / `StoreParam` / `CompoundParam` / `IncDecParam`；
+- `BinarySlots` / `BinarySlotConst` / `CompoundSlot` / `IncDecSlot`；
+- 标量栈运算 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Neg`、位运算、`Not` / 布尔逻辑；
+- `CmpEq` / `CmpNe` / `CmpLt` / `CmpLe` / `CmpGt` / `CmpGe` / `CmpJump`；
+- 标量条件跳转、循环回边、`Return`；
+- 与动态值的交界指令作为**装箱/解箱边界**，不在边界内继续传播未装箱值。
+
+栈临时值的种类也由编译器在 `ScalarOpInfo` 中给出，避免后端重复做栈类型推断；对某条指令类型不确定时该指令 `op = None`，该函数可以部分快路径或整体 fallback。
+
+## 5. 共享标量契约与运行时支持
+
+### 5.1 契约表
+
+在 U0 从现有 `apply_binary_value` / `do_compare` / `apply_compound_value` / `new_int_checked` 和测试中冻结以下行为表：
+
+| 类别 | 需要冻结的内容 |
+| --- | --- |
+| int 算术 | 溢出、`INT64_MIN / -1`、除零、取模符号、位移边界、一元负号 |
+| float 算术 | NaN、±Inf、-0.0、舍入、int/float 混合 |
+| 比较 | 数值比较、跨 int/float、bool/null 不可比较错误、NaN 比较 |
+| 逻辑 / truthy | bool 与 truthy 规则；短路由控制流保证 |
+| char / byte | 与 int 的兼容、截断与报错边界（首版不特化，但契约必须覆盖） |
+| 转换 / 存储 | 标量赋值、参数检查、返回检查、显式 `int()` / `float()` 与错误文本 |
+| 错误位置 | helper 慢路径必须保持当前源码行列和错误类别 |
+
+任何快路径都必须满足：**对相同输入，结果、所有权、错误消息和诊断位置与参考路径完全一致**。
+
+### 5.2 共享实现位置
+
+建议在现有 `value_runtime` 层增加/整理标量快路径原语，不新增独立 runtime target：
+
+- `try_binary_int(op, lhs, rhs, out, slow_reason)`、`try_binary_float(...)`、`try_compare_scalar(...)` 等纯运算快路函数；
+- 统一慢路径入口，复用现有 `apply_binary_value` / 错误报告；
+- AOT helper 表 append-only 增加需要的入口（如 `value_kind` / `try_unbox_int` / `unbox_float` / `unbox_bool` / `box_int` / `box_float` / `box_bool` / `check_scalar` / 慢路径包装），并递增 `kSkiAotHelpersVersion`；
+- JIT 直接调用这些 C++ helper；VM 在专用指令分支调用同一语义入口；
+- `int` / `float` 结果在当前值表示下通过 `newintval` / 浮点构造装箱；小整数表保持现有行为；只保证未装箱值在函数局部不触发引用计数操作。
+
+### 5.3 装箱 / 解箱所有权规则
+
+必须明确并测试：
+
+- **参数入口**：AOT/JIT wrapper 从 `value_t*` 参数检查类型并读取标量；不消费调用方所有权；失败进入 generic path 并保留原参数；
+- **返回值出口**：标量结果构造为 owned `value_t*` 返回；错误 / 控制流返回值保持原约定；
+- **局部槽位**：未装箱标量不参与 `dupval` / `freeval`；从动态 `value_t*` 写入未装箱槽位前先校验并读取；从标量槽位写入通用栈 / 容器 / 参数前先装箱；
+- **边界**：调用 builtin / FFI / C API / 未知脚本函数、容器 / 字段存储、闭包捕获、`ref` / `weak`、异常值、handler / defer 捕获全部视为装箱边界；
+- **慢路径**：guard 失败或运算溢出时，先恢复对应 owned / borrowed 状态再进入 generic path；不得出现重复释放或泄漏。
+
+## 6. 三后端执行方案
+
+### 6.1 Native AOT（先导）
+
+1. **U2/U3**：LLVM lowering 读取 `ScalarPlan`，对 eligible 函数生成：
+   - 入口 wrapper：检查参数 kind，解箱为 LLVM `i64` / `double` / `i1`；失败跳转 generic native entry；
+   - 函数体：eligible slot 使用 LLVM 标量 SSA / `alloca`，算术比较直接生成 IR；溢出 / 除零 / 类型错误 / 动态操作调用共享慢路径；
+   - 出口：标量返回值装箱为 `value_t*`；保留现有 `ret` / `handler` / `defer` / `error` 控制流语义；
+   - generic native entry 保留现有 helper lowering，确保 native runtime 无 VM 回退。
+2. **provider ABI**：如需新增 entry 形式（fast entry + generic fallback），扩展 provider 元数据并递增版本；`native_provider.cpp/.h` 与 `aot_provider.h` 同步更新，拒绝旧版本不匹配产物。
+3. **U4**：扩展控制流与指令覆盖（`CompoundSlot` / `IncDecSlot` / 融合比较跳转 / 短循环等），并逐个评估 handler / defer / closure / upvalue 捕获的边界；不能安全处理则保持 generic，不允许部分错误。
+4. **验收**：`native_strict_scan` 零回退；`aot_probe_test` 覆盖标量边界、溢出、除零、NaN、类型检查关闭路径；镜像 build/verify/run 与交叉平台产物一致。
+
+### 6.2 JIT（受限反哺）
+
+1. **U5**：读取同一 `ScalarPlan`，先在 x86-64 与 AArch64 同步实现：
+   - eligible 标量局部槽位 / 参数映射到原生寄存器或栈上未装箱槽位；
+   - 标量算术 / 比较 / 条件跳转直接生成指令；
+   - 入口 / 出口保持现有 boxed 调用边界（guard 失败走 generic JIT / VM 路径）；
+   - 不支持的控制流、handler / defer / generator / upvalue 捕获、方法 spread 等继续走现有 JIT/VM fallback。
+2. **U7**（可选扩展）：对静态可证明的 scalar→scalar 直接调用建立未装箱内部 ABI；调用点与 callee 计划一致才启用，否则装箱走通用调用。自递归 / 尾调用先做精确标量版本，跨模块 / 动态调用仍通过 wrapper。
+3. **约束**：不引入 per-pc liveness、OSR、deopt、多级 JIT；帧 GC root 表只登记 boxed 槽位；handler / fiber 切换时按现有状态交换规则处理；x86-64 / AArch64 必须同提交更新。
+4. **验收**：`jit_smoke`、`jit_differential`（默认与关闭标量快路）、`SKI_JIT=0`、阈值/顶层/递归用例、GC stress；AArch64 CI（macOS arm64）通过。
+
+### 6.3 VM（选择性快路）
+
+1. **U6**：VM 读取 `ScalarPlan` 处理现有 opcode 的专用快路径：
+   - `LoadParam` / `StoreParam` / `LoadSlot` / `StoreSlot` / `BinarySlots` / `BinarySlotConst` / `CompoundSlot` / `IncDecSlot` 等跳过通用类型分派和重复检查；
+   - 保持槽位 `value_t*` 表示，优先减少 helper 分派、类型检查和不必要的 `dupval` / `freeval`；
+   - 利用已有小整数表 / free-list 减少装箱成本。
+2. **可选帧侧表（U6.2）**：只有当 benchmark 证明有明显收益时才为少量 eligible 帧增加未装箱标量 side buffer，并在进入动态操作 / 容器 / upvalue / 调用 / 返回 / handler 时装箱；不改变 VM 作为参考语义实现的定位。
+3. **约束**：不新增用户可见语义；不改变 AST 路径；`SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 等对照开关必须保持兼容；GC stress 与安全点预算检查不得回退。
+4. **验收**：VM vs AST/JIT/AOT 差分、opcode 覆盖、VM fallback 为 0、单独关闭 VM 快路与全部关闭结果一致；若收益不足则只保留低风险专用快路，不强行做全局未装箱帧。
+
+## 7. 阶段计划
+
+| 阶段 | 内容 | 主要产出 | 验收 |
+| --- | --- | --- | --- |
+| **U0 基线与契约冻结** | 编译器类 / 数值 / 容器 / 调用基准；采集 VM/JIT/AOT 与 C/Rust 对照基线；冻结标量语义表和开关命名 | benchmark 脚本与基线记录；契约表；统计接口草案 | 同一机器可重复；基线纳入计划文档；现有测试不回退 |
+| **U1 `ScalarPlan` 元数据** | 编译器 / 类型检查产出保守计划；Proto 编码、cache key、镜像指纹版本递增；deferred recheck 失效；verifier 校验 | `Bytecode`/`Proto` 侧表、序列化与缓存更新、round-trip 测试 | 关闭开关行为完全不变；Proto/线程传输/镜像 round-trip 一致；损坏/旧版本安全回退 |
+| **U2 共享标量契约实现** | 在共享 runtime 层实现标量快路原语与慢路径入口；AOT helper 表 append-only + 版本递增；语义差分 / fuzz | 共享运算 / 转换 helper；AOT helper 表更新 | 快路径与 `apply_binary_value` 等参考路径在边界用例上完全一致 |
+| **U3 AOT 函数内标量特化 MVP** | LLVM 生成入口 guard/unbox、标量槽位与算术比较、循环和条件跳转、出口 box；保留 generic native entry | `aot_lower.cpp`、provider ABI、AOT 测试 | `native_strict_scan` 通过；AOT 数值 / 编译器类基准有稳定正收益；generic 回退正确 |
+| **U4 AOT 覆盖扩展** | `CompoundSlot` / `IncDecSlot` / 融合比较 / 更多指令；评估 handler/defer/closure/upvalue 边界；char/byte 评估 | AOT 扩展、边界规则文档化 | 四后端差分通过；溢出/错误/控制流用例通过；无 VM 回退 |
+| **U5 JIT 标量快路** | JIT 读取同一计划；x86-64 + AArch64 未装箱局部 / 参数 / 返回值与标量运算；guard fallback | `jit.cpp` / `jit_helpers.cpp`、双架构测试 | `jit_smoke` / `jit_differential` / GC stress 通过；JIT 基准正收益；关闭开关回退基线 |
+| **U6 VM 专用快路** | VM 对现有指令的标量快路径；按 benchmark 决定是否加未装箱 side buffer | VM 执行路径、对照测试 | AST/VM/JIT/AOT 差分、VM fallback 0、池关闭组合通过；低风险快路有收益 |
+| **U7 未装箱内部调用 ABI（可选）** | AOT / JIT 对已证明 scalar→scalar 直接调用引入内部未装箱 ABI 与 wrapper；跨边界仍装箱 | 调用 ABI、provider/direct-call 元数据 | 调用密集基准正收益；混合调用 / 异常 / GC stress 通过；动态调用保持正确 |
+| **U8 默认启用与自举前置验收** | 各后端逐项默认开启；CI 回归门禁；文档同步；把编译器类基准结果作为前端 / 中端自举前置条件 | roadmap/README/计划更新；CI 基线 | 总开关可回退；全套测试 / sanitizers / 双架构 / 基准门限通过；达到自举前端最低性能基线 |
+
+### 7.1 U0 基准最低集合
+
+至少覆盖并分别记录 VM / JIT / AOT：
+
+- 数值：整数循环、浮点循环、递归（`fib`）、复合赋值、条件跳转；
+- 调用：直接调用、方法调用、字段 / 下标读写；
+- 编译器类：字节扫描状态机、字符串 / identifier 比较与 interning、list/dict 符号表、递归下降小函数调用、临时对象分配；
+- 容器：list / dict 读写与 COW 分离；
+- 启动 / 构建：`SKI_STARTUP_STATS`、AOT 构建时间、provider 大小、峰值 RSS；
+- 可选 C / Rust 对照程序仅用于建立量级参考，不作为 CI 硬失败。
+
+### 7.2 自举前置条件（对前端 / 中端自举）
+
+U8 完成后，native AOT 至少应满足：
+
+- 编译器类 Ski 负载相对 U0 有明显加速，且无某类编译器热路径退化；
+- 标量参数 / 局部槽位 / 返回值 / 算术比较不依赖 per-op helper；
+- 脚本冷启动 / REPL 前端性能测试框架可用（待自举前端原型接入后可测量）；
+- U1 元数据和 U2 契约稳定，可作为自举编译器生成 Proto / IR 的共享规范。
+
+这不等于“自举已可开始”：前端 / 中端迁移仍按 roadmap 的独立条件推进；本计划只提供其性能与语义基础设施。
+
+## 8. 测试与回归矩阵
+
+| 层次 | 用例 |
+| --- | --- |
+| 语义差分 | AST / VM / JIT / AOT 对同一测试集输出、错误类型、错误位置一致；包含 `tests/ski/*` 与专门标量用例 |
+| 标量边界 | `INT64_MAX + 1`、`INT64_MIN / -1`、除零、模负号、位移溢出、NaN、±Inf、-0.0、int/float 混合、bool/truthy、char/byte 交互 |
+| 类型关闭 / 动态 | `--typecheck=off`、`any`、union、`as`、动态重定义、动态调用、typecheck 后 re-record |
+| 控制流 | handler / defer / recover / pass / `&self` / generator / fiber / tail call / 异常 unwinding |
+| 所有权 / 内存 | `SKI_GC_STRESS=1`、ASan + UBSan、LSan；泄漏 / 重复释放 / 悬垂检查 |
+| 序列化 / 缓存 | Proto codec round-trip、线程传输、`.skibc` 失效、镜像 build/verify/run、损坏元数据拒绝 |
+| 后端开关 | `SKI_SCALAR_FASTPATH=0`、各后端单独关闭、`SKI_STATIC_FASTPATH=0`、`SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0`、`SKI_JIT=0` |
+| 架构 / 平台 | Linux x86-64、macOS arm64（AArch64 JIT/AOT 编译至少 smoke/differential）、Windows x86-64 构建回归 |
+| 性能 | U0 基准相对回归、helper 调用计数、ID 统计、启动 / 构建时间、二进制 / provider 大小、RSS |
+
+CI 策略：
+
+- 语义 / 序列化 / 开关测试进常规 CI；
+- sanitizer / GC stress 走现有 sanitizer job；
+- 性能只对固定机器相对基线设回归门槛，不在共享 runner 上设绝对耗时断言；
+- `native_strict_scan_test` 在每次 AOT 变更后必须通过并保持 0 回退。
+
+## 9. 风险与缓解
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 静态事实错误 / 过期 | 生成错误代码或错误跳过检查 | 保守资格条件；verifier 复核；deferred recheck 清空重算；U1 差分与 fuzz |
+| 标量语义与参考实现不一致 | 溢出 / NaN / 错误消息回退 | U0/U2 冻结契约；快路径与 `apply_binary_value` 随机差分；慢路径复用现有 helper |
+| 装箱 / 解箱所有权错误 | GC 崩溃、泄漏、双重释放 | 明确边界规则；边界前后所有权审计；GC stress + ASan/UBSan |
+| helper / provider ABI 不匹配 | 旧镜像加载崩溃或静默错行为 | append-only helper 表 + 版本递增；镜像 / runtime profile 校验；拒绝不匹配 |
+| 元数据使序列化 / 缓存失效复杂 | 旧缓存错误命中 | 版本进入 codec / cache key / image fingerprint；round-trip 与旧版本失效测试 |
+| JIT 双架构分叉 | x86 过、AArch64 错或反之 | 两后端同阶段实现同规则；macOS arm64 CI 覆盖；共享 helper / 契约 |
+| 控制流复杂（handler / defer / fiber） | 状态或 GC 根错误 | U3/U5 首版排除；U4/U7 逐个建模；N 不对则 fallback generic |
+| 性能收益不足 / 代码膨胀 | 新增复杂度无回报 | U0 基准先行；按阶段启用；开关可回退；记录 provider / 二进制大小；先优化局部不扩大范围 |
+| VM 改造牺牲参考实现清晰度 | 难以调试语义 | VM 只做低风险专用快路；side buffer 仅在 benchmark 证明后评估；AST 保留为最终 oracle |
+| 自举受前端整体成本限制 | AOT 变快但脚本总耗时仍差 | U0 加入编译器类负载；U8 前置门槛；后续前端 / 中端自举阶段继续优化前端算法 / 缓存（不在本计划内） |
+
+## 10. 涉及文件与组件（预估）
+
+- **类型事实与 Proto**：
+  - `src/interpreter/bytecode.h` / `bytecode.cpp`（`ScalarPlan` 结构、版本、verifier 辅助）
+  - `src/interpreter/static_type.h`、`typecheck_facts.*`、`typecheck_assign.cpp`、`typecheck_stmt.cpp`、`typecheck_expr.cpp`、`typecheck_call.cpp`
+  - `src/interpreter/compiler.cpp`、`compiler_analysis.*`（生成 / 清理计划）
+- **序列化与缓存**：
+  - `src/interpreter/proto_codec.*`、`thread_transfer_serialize.cpp`、`proto_store.*`
+  - `src/interpreter/image_store.*`、`src/interpreter/vm_bridge.cpp`（缓存失效 / 重录）
+  - `src/app/tools/image_tool.cpp`、`src/interpreter/native_provider.*`
+- **运行时契约**：
+  - `src/interpreter/value_runtime.*`、必要时抽 `src/interpreter/scalar_*.{h,cpp}`
+- **AOT**：
+  - `src/interpreter/aot_lower.*`、`aot_provider.h`、`native_provider.*`
+  - `tests/test_aot_probe.cpp`、`tools/native_strict_scan.py`
+- **JIT**：
+  - `src/jit/jit.cpp`、`src/jit/jit_helpers.cpp`、`src/jit/jit_internal.h`
+- **VM**：
+  - `src/interpreter/vm_bridge.cpp`、`vm_exec_binary.cpp`、`vm_slots.cpp`、`vm_exec_frames.cpp`、`vm_exec_run.cpp`
+- **测试 / 基准**：
+  - `benchmarks/` 新基准、`tests/jit*`、`tests/ski/*`、`tests/test_proto_codec.cpp`、线程传输 / 镜像 / GC root 测试
+  - `docs/backend-optimization-plan.md`、`docs/aot-plan.md`、`docs/bytecode.md`、`docs/roadmap.md`
+
+## 11. 开关、指标与回退
+
+- 开关：
+  - `SKI_SCALAR_FASTPATH=0` 全局关闭；
+  - 后端粒度开关用于对照与问题定位；
+  - 默认关闭直到各阶段验收；关闭时所有后端行为与性能基线一致。
+- 指标：
+  - `SKI_SCALAR_STATS=1`：eligible 函数 / 槽位 / 指令数、guard 失败次数、slow helper 调用次数、box/unbox 次数；
+  - `SKI_STARTUP_STATS=1`：新增 AOT 构建 / 镜像加载相关阶段（如适用）；
+  - 现有 `SKI_VM_STATS` / `SKI_JIT_DEBUG` 保留；
+  - 基准脚本输出稳定可解析指标，便于 CI 比较。
+- 回退：
+  - 元数据不合法 / 版本不匹配：忽略计划并回 generic path；
+  - guard 失败：进入 generic native / 通用 JIT / VM path；
+  - 性能或语义回归：先关分后端开关，再关总开关，不删除已有通用路径。
+
+## 12. 完成定义（Definition of Done）
+
+- [ ] `ScalarPlan` 元数据在编译 / 类型检查 / 序列化 / 镜像 / 线程传输 / 缓存中完整 round-trip，verifier 可拒绝非法计划；
+- [ ] 共享标量契约覆盖 int/float/bool 全部受支持运算与边界，快路与参考路径差分通过；
+- [ ] AOT 的标量参数、返回值、局部槽位、算术比较默认快路径可用，严格零 VM 回退，generic fallback 可验证；
+- [ ] JIT 的受限标量快路径在 x86-64 / AArch64 同步通过 smoke / differential / GC stress，关闭开关可回退；
+- [ ] VM 低风险专用快路径通过 AST / VM / JIT / AOT 差分与 GC stress；未破坏池关闭开关；
+- [ ] `SKI_SCALAR_FASTPATH=0` 及分后端开关对照测试通过；
+- [ ] 编译器类、数值、调用、容器基准有前后对比并达到预登记收益门槛；启动 / 构建 / RSS / 二进制大小无不可接受回退；
+- [ ] roadmap、aot-plan、bytecode / building 文档与 CI 说明同步更新；
+- [ ] U8 自举前置条件满足，native AOT 作为前端 / 中端自举的性能基础可用。
