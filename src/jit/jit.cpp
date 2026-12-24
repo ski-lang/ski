@@ -2047,7 +2047,8 @@ bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
                     return false;
                 break;
             }
-            case ski::bc::Op::Call: {
+            case ski::bc::Op::Call:
+            case ski::bc::Op::TailCall: {
                 if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
                     (ins.flags & (1u | 2u | 4u | 8u)) != 0 ||
                     ins.b != proto.nparams)
@@ -9334,6 +9335,10 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 if (ins.b < labels.size() && ins.b <= pc)
                     poll_at[ins.b] = true;
                 break;
+            case ski::bc::Op::TailCall:
+                if (!proto.code.empty())
+                    poll_at[0] = true;
+                break;
             default:
                 break;
         }
@@ -10201,6 +10206,28 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 frame_store(stack_off(depth -
                                       static_cast<int>(argc) - 1),
                             rax);
+                break;
+            }
+            case ski::bc::Op::TailCall: {
+                if (!recursive ||
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return nullptr;
+                const uint32_t argc = ins.b;
+                if (argc != nparams ||
+                    depth < static_cast<int>(argc) + 1)
+                    return nullptr;
+                for (uint32_t i = 0; i < argc; ++i) {
+                    const int arg_depth =
+                        depth - static_cast<int>(argc) +
+                        static_cast<int>(i);
+                    frame_load(rax, stack_off(arg_depth));
+                    frame_store(param_off(i), rax);
+                }
+                a.xor_(eax, eax);
+                for (uint32_t i = 0; i < nslots; ++i)
+                    frame_store(slot_off(i), rax);
+                if (code_size > 0)
+                    a.jmp(labels[0]);
                 break;
             }
             case ski::bc::Op::LoadConst: {
@@ -15890,6 +15917,10 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 if (ins.b < labels.size() && ins.b <= pc)
                     poll_at[ins.b] = true;
                 break;
+            case ski::bc::Op::TailCall:
+                if (!proto.code.empty())
+                    poll_at[0] = true;
+                break;
             default:
                 break;
         }
@@ -16692,6 +16723,27 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 frame_store(stack_off(depth -
                                       static_cast<int>(argc) - 1),
                             x10);
+                break;
+            }
+            case ski::bc::Op::TailCall: {
+                if (!recursive ||
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    return nullptr;
+                const uint32_t argc = ins.b;
+                if (argc != nparams ||
+                    depth < static_cast<int>(argc) + 1)
+                    return nullptr;
+                for (uint32_t i = 0; i < argc; ++i) {
+                    const int arg_depth =
+                        depth - static_cast<int>(argc) +
+                        static_cast<int>(i);
+                    frame_load(x10, stack_off(arg_depth));
+                    frame_store(param_off(i), x10);
+                }
+                for (uint32_t i = 0; i < nslots; ++i)
+                    frame_store(slot_off(i), xzr);
+                if (code_size > 0)
+                    a.b(labels[0]);
                 break;
             }
             case ski::bc::Op::LoadConst: {

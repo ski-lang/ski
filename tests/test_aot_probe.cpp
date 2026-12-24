@@ -1228,6 +1228,88 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        struct value_t *tail_fn = nullptr;
+        std::string tail_error;
+        const bool made = script_eval(
+            "func sum(n: int, acc: int): int {\n"
+            "  if (n <= 0) { return acc; }\n"
+            "  return sum(n - 1, acc + 1);\n"
+            "}\n"
+            "sum\n",
+            options, tail_fn, tail_error);
+        bool tail_ok = made && tail_fn && tail_fn->type == T_func;
+        if (!tail_ok) {
+            std::fprintf(stderr, "tail scalar compile failed: %s\n",
+                         tail_error.c_str());
+        } else {
+            std::shared_ptr<function_def> tail_def =
+                ((struct func_value_t *)tail_fn)->def;
+            ski::bc::ProtoPtr tail_proto =
+                ski_vm_prepare_function_body(tail_def);
+            tail_ok = tail_proto && tail_proto->scalar_plan.eligible;
+            if (!tail_ok)
+                std::fprintf(stderr,
+                             "tail scalar probe missing scalar plan\n");
+            compiled_provider compiled;
+            if (tail_ok &&
+                !compile_provider({tail_proto.get()}, compiled,
+                                  tail_error)) {
+                std::fprintf(stderr,
+                             "tail scalar lowering failed: %s\n",
+                             tail_error.c_str());
+                tail_ok = false;
+            }
+            if (tail_ok) {
+                const long long inputs[] = {0, 5, 500};
+                for (std::size_t i = 0; i < 3 && tail_ok; ++i) {
+                    struct value_t *vm_result = call_value_args(
+                        tail_fn, {newintval(inputs[i]), newintval(0)});
+                    ski::aot::set_active_native_provider(
+                        compiled.provider.get());
+                    struct value_t *native_result = call_value_args(
+                        tail_fn, {newintval(inputs[i]), newintval(0)});
+                    ski::aot::set_active_native_provider(nullptr);
+                    const bool match =
+                        vm_result && vm_result->type == T_int &&
+                        ((struct int_value_t *)vm_result)->value ==
+                            inputs[i] &&
+                        native_result && native_result->type == T_int &&
+                        ((struct int_value_t *)native_result)->value ==
+                            inputs[i];
+                    freeval(vm_result);
+                    freeval(native_result);
+                    if (!match) {
+                        std::fprintf(stderr,
+                                     "tail scalar mismatch n=%lld\n",
+                                     inputs[i]);
+                        tail_ok = false;
+                    }
+                }
+                if (tail_ok) {
+                    ski::aot::set_active_native_provider(
+                        compiled.provider.get());
+                    struct value_t *deep = call_value_args(
+                        tail_fn, {newintval(100000), newintval(0)});
+                    ski::aot::set_active_native_provider(nullptr);
+                    if (!deep || deep->type != T_int ||
+                        ((struct int_value_t *)deep)->value != 100000) {
+                        std::fprintf(stderr,
+                                     "tail scalar deep mismatch\n");
+                        tail_ok = false;
+                    }
+                    freeval(deep);
+                }
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(tail_fn);
+        if (!tail_ok) {
+            std::fprintf(stderr, "tail scalar probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *guard_pair = nullptr;
         std::string guard_error;
         const bool made = script_eval(

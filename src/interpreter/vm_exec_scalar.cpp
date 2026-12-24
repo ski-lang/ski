@@ -760,6 +760,32 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 ++diag_frames_;
                 break;
             }
+            case Op::TailCall: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar tail-call mismatch");
+                    return abort_now();
+                }
+                const uint32_t argc = ins.b;
+                if (argc != p.nparams ||
+                    depth < static_cast<int>(argc) + 1) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar tail-call mismatch");
+                    return abort_now();
+                }
+                for (uint32_t i = 0; i < argc; ++i) {
+                    const int arg_depth =
+                        depth - static_cast<int>(argc) +
+                        static_cast<int>(i);
+                    scalar_call_args[i] = stack[arg_depth];
+                }
+                for (uint32_t i = 0; i < argc; ++i)
+                    params[i] = scalar_call_args[i];
+                std::fill(slots.begin(), slots.end(), uint64_t(0));
+                std::fill(stack.begin(), stack.end(), uint64_t(0));
+                pc_ = 0;
+                break;
+            }
             case Op::LoadConst: {
                 uint64_t bits = 0;
                 if (!scalar_constant_bits(p.consts[ins.b], info.result_kind,

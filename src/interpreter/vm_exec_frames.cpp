@@ -121,7 +121,6 @@ void Executor::setup_frame_scopes(){
 bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
     if (saved_states_.empty())
         return false;
-    const std::string *caller_source = diag_current_interned_source();
     for (const std::vector<defer_record> &scope : defer_scopes_)
         if (!scope.empty())
             return false;
@@ -141,10 +140,6 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
      * reset below, so reuse the regular call path instead. */
     if (has_pattern_params(code))
         return false;
-    const char *name = code->name.empty() ? "<anonymous>"
-                                          : code->name.c_str();
-    int line = g_error_line > 0 ? g_error_line : code->def_line;
-    int column = g_error_line > 0 ? g_error_column : code->def_column;
 
     close_upvalues();
     recycle_params();
@@ -201,10 +196,8 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
     if (!bind_fast_arguments(code, args, argc))
         return false;
     refresh_scalar_frame();
-    if (diag_frames_ < 64) {
-        diag_push_call(name, caller_source, line, column);
-        ++diag_frames_;
-    }
+    /* A tail call reuses this frame, so keep its existing diagnostic frame
+     * rather than accumulating one entry per tail iteration. */
     return true;
 }
 

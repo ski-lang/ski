@@ -5057,7 +5057,7 @@ struct Compiler {
 
         const bool maybe_scalar_self_call =
             call->scalar_self_call && call->callee &&
-            call->callee->nodetype == 'N' && !has_spread && !tail &&
+            call->callee->nodetype == 'N' && !has_spread &&
             call_flags == 0 && !call->inplace_method &&
             call_type_args == nullptr;
         scalar_self_callee_pending = maybe_scalar_self_call;

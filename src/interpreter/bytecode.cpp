@@ -543,7 +543,8 @@ bool compute_scalar_plan(const Proto &proto,
                 push(kPlanCallable);
                 break;
             }
-            case Op::Call: {
+            case Op::Call:
+            case Op::TailCall: {
                 if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
                     (ins.flags & (1u | 2u | 4u | 8u)) != 0)
                     return false;
@@ -560,6 +561,11 @@ bool compute_scalar_plan(const Proto &proto,
                 ScalarKind callee = ScalarKind::None;
                 if (!pop(callee) || callee != kPlanCallable)
                     return false;
+                if (op == Op::TailCall) {
+                    info.result_kind = return_kind;
+                    has_fallthrough = false;
+                    break;
+                }
                 info.result_kind = return_kind;
                 push(return_kind);
                 break;

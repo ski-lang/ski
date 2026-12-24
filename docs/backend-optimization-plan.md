@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路、U7 AOT / JIT / VM 标量自递归未装箱内部调用已落地；U7 tail / 更广直接调用与 U8 继续推进 |
+| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路、U7 AOT / JIT / VM 标量自递归与 tail self-call 未装箱内部调用已落地；U7 更广直接调用与 U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -447,15 +447,16 @@ CI 策略：
 
     VM 仍保持参考语义路径；当前收益来自 eligible 帧避免逐 op 装箱 / 引用计数 / 动态类型分派，通用 VM 路径未改变语义；
   - 测试：`vm_differential` 增加固定标量循环 / 浮点 / char / 错误诊断对照（160 例通过），`jit_differential`（48 例）、`vm_link_test`、`aot_probe`、`proto_codec`、`scalar_contract`、`docs_sync` 全部通过。
-- **U7 部分落地（AOT / JIT / VM 标量自递归未装箱内部调用）**
-  - 类型检查器在静态解析到 callee 函数代码等于当前正在检查函数时记录 `ufncall::scalar_self_call`；编译器仅为普通非 tail、无 spread / type-args / launch / raw-async 的简单命名调用在 callee load（`LoadGlobal` / `LoadName`）与 `Call` 上写入 `kInstrFlagScalarSelfCall = 0x20` 标记，bytecode / verifier / 通用后端不受影响；
-  - `compute_scalar_plan` 识别成对标记：`LoadGlobal/LoadName` 作为内部 callee token，`Call` 要求 argc 与当前函数参数个数一致、每个实参的静态 scalar kind 与参数类型匹配，并以函数 `return_kind` 继续栈类型推导；普通调用 / 混合参数 / 动态 callee 仍使函数保持 ineligible 并走通用路径；
+- **U7 部分落地（AOT / JIT / VM 标量自递归 / tail self-call 未装箱内部调用）**
+  - 类型检查器在静态解析到 callee 函数代码等于当前正在检查函数时记录 `ufncall::scalar_self_call`；编译器为普通非 tail 与 return 位置的 tail 调用（无 spread / type-args / launch / raw-async 的简单命名调用）在 callee load（`LoadGlobal` / `LoadName`）与 `Call` / `TailCall` 上写入 `kInstrFlagScalarSelfCall = 0x20` 标记，bytecode / verifier / 通用后端不受影响；
+  - `compute_scalar_plan` 识别成对标记：`LoadGlobal/LoadName` 作为内部 callee token，`Call` / `TailCall` 要求 argc 与当前函数参数个数一致、每个实参的静态 scalar kind 与参数类型匹配，`Call` 以函数 `return_kind` 继续栈类型推导，`TailCall` 作为终止控制流不 fallthrough；普通调用 / 混合参数 / 动态 callee 仍使函数保持 ineligible 并走通用路径；
   - AOT scalar lowering 对带自递归标记的 Proto 生成两个函数：
     - 对外 `@symbol` boxed wrapper：保留原 entry guard / unpack / box 边界，新增入口 self-binding guard（新 helper `scalar_self_guard`，`kSkiAotHelpersVersion = 64`）：检查标记的全局/名称绑定仍解析到当前激活 native 函数代码，失败回退 generic native entry（仍零 VM 回退）；随后以 raw i64 参数数组调用内部 ABI 并装箱结果；
     - 内部 `@symbol_scalar_abi(ptr table, ptr raw_args, ptr out)`：参数 / 槽位 / 操作数栈 / 返回值全部未装箱，`i32` 状态返回（1 成功，0 错误）；自递归调用直接传递 raw args 数组并接收 raw 结果，避免每次递归的参数装箱 / 解箱、函数值加载与通用 call helper；慢路径错误保持共享 `scalar_contract` 诊断位置，并通过新增 `scalar_call_enter` / `scalar_call_leave` helper 维护递归调用诊断栈；
+    - tail self-call 在内部 ABI 中直接复制新参数到参数槽、清空局部槽位并跳转 `L0`，复用当前未装箱帧，不增加递归深度；
   - 全局绑定在函数执行期间被重绑定时入口 guard 失败自动退回 generic AOT 路径，保持动态调用 / 重新赋值语义；`SKI_AOT_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 仍完整回退 generic lowering；
-  - JIT scalar lowering 对带自递归标记的 Proto 在同一 CodeHolder 内生成 boxed 公共 wrapper + 内部未装箱入口 `(thread_state*, function_def*, uint64_t* raw_args, uint64_t* out) -> i32 status`：wrapper 复用原 entry guard，新增 JIT helper `ski_jit_scalar_self_guard` 检查标记的全局 / 名称绑定仍指向当前函数，失败跳转 generic compiled entry（保持动态重绑定语义）；随后把 boxed 参数解箱到 raw i64 数组，调用内部入口并装箱 / 校验返回结果；内部入口直接由 raw 数组加载参数到未装箱帧，沿用 `ski_jit_enter_frame` / `ski_jit_finish_frame` 维护递归深度、诊断调用栈与 GC 状态；自递归调用点把错误位置设为调用点后直接相对调用内部入口，避免逐次递归的装箱、函数值加载与通用 call helper；x86-64 与 AArch64 实现保持同步，`SKI_JIT_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 仍完整回退 generic JIT；
-  - VM 标量 side buffer 现在也支持带自递归标记的 Proto：在入口一次性检查标记的 `LoadGlobal` / `LoadName` 绑定仍指向当前函数，不匹配时保持 frame 未改动并回退 generic VM；标量循环内用显式标量帧栈（参数 / 槽位 / 操作数栈复用池）直接执行同 Proto 自递归，子帧返回只回传 raw 标量位，不逐次装箱 / 解箱或经过通用调用 helper；递归深度、诊断调用栈、错误清理与中断 / GC stress 检查沿用 VM 语义，顶层返回仍只装箱一次并走 `fast_frame_return` / coerce 路径；同时修复无局部槽位标量函数被错误要求 `direct_slots_` 而无法进入 VM 标量帧的问题（使无槽位标量递归函数也能命中 VM 标量帧）；
+  - JIT scalar lowering 对带自递归标记的 Proto 在同一 CodeHolder 内生成 boxed 公共 wrapper + 内部未装箱入口 `(thread_state*, function_def*, uint64_t* raw_args, uint64_t* out) -> i32 status`：wrapper 复用原 entry guard，新增 JIT helper `ski_jit_scalar_self_guard` 检查标记的全局 / 名称绑定仍指向当前函数，失败跳转 generic compiled entry（保持动态重绑定语义）；随后把 boxed 参数解箱到 raw i64 数组，调用内部入口并装箱 / 校验返回结果；内部入口直接由 raw 数组加载参数到未装箱帧，沿用 `ski_jit_enter_frame` / `ski_jit_finish_frame` 维护递归深度、诊断调用栈与 GC 状态；自递归调用点把错误位置设为调用点后直接相对调用内部入口，避免逐次递归的装箱、函数值加载与通用 call helper；tail self-call 直接更新参数 / 清空槽位后跳回 `labels[0]` 并把循环头纳入 poll；x86-64 与 AArch64 实现保持同步，`SKI_JIT_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 仍完整回退 generic JIT；
+  - VM 标量 side buffer 现在也支持带自递归标记的 Proto：在入口一次性检查标记的 `LoadGlobal` / `LoadName` 绑定仍指向当前函数，不匹配时保持 frame 未改动并回退 generic VM；标量循环内用显式标量帧栈（参数 / 槽位 / 操作数栈复用池）直接执行同 Proto 自递归，子帧返回只回传 raw 标量位，不逐次装箱 / 解箱或经过通用调用 helper；递归深度、诊断调用栈、错误清理与中断 / GC stress 检查沿用 VM 语义，顶层返回仍只装箱一次并走 `fast_frame_return` / coerce 路径；tail self-call 直接更新当前标量帧参数、清空槽位 / 操作数栈并回到 `pc = 0`，不增加 `vm_call_depth`；同时修复无局部槽位标量函数被错误要求 `direct_slots_` 而无法进入 VM 标量帧的问题，并让通用 VM `try_tail_call` 不再为每次 tail 迭代累积诊断帧；
   - `SKI_VM_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 及 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 仍回退通用 VM；
   - 新增 `benchmarks/scalar_call_bench.ski`（typed 递归 `fib(30)`）及 C `-O3` 对照；本机 `--backends vm,jit,aot,c --benchmarks scalar_call_bench --repeats 2 --c-reference --check`，另以 `SKI_VM_SCALAR_FASTPATH=0` / `SKI_JIT_SCALAR_FASTPATH=0` / `SKI_AOT_SCALAR_FASTPATH=0` 测 generic 基线：
 
@@ -463,12 +464,12 @@ CI 策略：
     | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
     | `scalar_call_bench` | 209.5 | 1030.5 | 37 | 86 | 31.5 | 1799 | 6.6 |
 
-    VM / JIT / AOT 自递归未装箱内部调用相对各自 generic 基线均明显提速；`aot_probe_test` 补充 typed `fib` 自递归 VM / AOT 数值对照与全局重绑定 guard fallback 对照，`vm_differential` / `jit_differential` 补充自递归 AST/VM/JIT 对照及 float / bool / byte 递归、全局重绑定 guard fallback、递归异常诊断用例；`vm_differential` 固定程序覆盖 VM 标量自递归混合参数 / guard fallback / 递归异常，`jit_differential` 52 例，`vm_differential`、`ski_vm_tests`、`jit_smoke`、`aot_probe`、`vm_link`、`proto_codec`、`scalar_contract`、`docs_sync`、`gc_stress` 通过；GC stress 递归与 AArch64 分支语法检查手工验证通过；
+    VM / JIT / AOT 自递归未装箱内部调用相对各自 generic 基线均明显提速；`aot_probe_test` 补充 typed `fib` 自递归 VM / AOT 数值对照、全局重绑定 guard fallback 与 tail self-call 深度对照，`vm_differential` / `jit_differential` 补充自递归 / tail self-call AST/VM/JIT 对照及 float / bool / byte 递归、全局重绑定 guard fallback、递归异常诊断用例；`vm_differential` 固定程序覆盖 VM 标量自递归 / tail self-call 混合参数 / guard fallback / 递归异常，`jit_differential` 56 例，`vm_differential`、`ski_vm_tests`、`jit_smoke`、`aot_probe`、`vm_link`、`proto_codec`、`scalar_contract`、`docs_sync`、`gc_stress` 通过；GC stress 递归与 AArch64 分支语法检查手工验证通过；typed tail self-call 10M 迭代手工对比：VM scalar 352 ms / VM generic 2165 ms，JIT scalar 26 ms / JIT generic 283 ms，AOT scalar ~1 ms 且不受 generic AOT 深度策略限制；
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
   - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
   - U4.5 后续：评估剩余控制流融合与直接调用（依赖 U7 ABI 设计）；
   - U5 后续：对未装箱标量帧做轻量槽位寄存器化 / 窥孔合并，并在 AArch64 CI 上验证新标量 JIT 后端；
   - U6 后续：按需评估通用 VM（非 eligible 帧）的低风险 opcode 快路，并补充 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 组合回归门禁；
-  - U7 后续：tail self-call 与更多可控 scalar→scalar 直接调用形态（当前三后端先覆盖非 tail 自递归）并补齐 AArch64 CI 实际运行 / GC 细节；
+  - U7 后续：更多可控 scalar→scalar 直接调用形态（当前三后端覆盖非 tail / tail 自递归）并补齐 AArch64 CI 实际运行 / GC 细节；
   - U8：默认启用决策、CI 性能门禁与自举前置验收。

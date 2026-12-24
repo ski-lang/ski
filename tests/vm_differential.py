@@ -318,11 +318,33 @@ def scalar_self_recursion_error_program():
     )
 
 
+def scalar_self_tail_recursion_program():
+    return (
+        "import std;\n"
+        "func sum(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return acc; }\n"
+        "  return sum(n - 1, acc + 1);\n"
+        "}\n"
+        "func fl(n: int, x: float): float {\n"
+        "  if (n <= 0) { return x; }\n"
+        "  return fl(n - 1, x * 0.5 + 0.25);\n"
+        "}\n"
+        "func pick(n: int, b: bool, c: byte): int {\n"
+        "  if (n <= 0) { return (b ? 1 : 0) + c; }\n"
+        "  return pick(n - 1, !b, c + byte(1));\n"
+        "}\n"
+        "std.console.write(str(sum(500, 0)));\n"
+        "std.console.write(str(fl(100, 8.0)));\n"
+        "std.console.write(str(pick(500, true, byte(10))));\n"
+    )
+
+
 FIXED_PROGRAMS = [
     scalar_fastpath_program,
     scalar_error_program,
     scalar_self_recursion_program,
     scalar_self_recursion_error_program,
+    scalar_self_tail_recursion_program,
 ]
 
 

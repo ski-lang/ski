@@ -1127,6 +1127,35 @@ class scalar_lowerer {
                          std::to_string(depth - static_cast<int>(argc) - 1));
                     break;
                 }
+                case ski::bc::Op::TailCall: {
+                    if (!internal_ ||
+                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                        return false;
+                    const uint32_t argc = ins.b;
+                    if (argc != proto_.nparams ||
+                        depth < static_cast<int>(argc) + 1)
+                        return false;
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        const ScalarParamInfo *param = param_info(i);
+                        if (!param || param->kind == ScalarKind::None)
+                            return false;
+                        const uint32_t arg_depth =
+                            static_cast<uint32_t>(depth - static_cast<int>(argc) + i);
+                        const std::string value =
+                            load_stack(arg_depth, param->kind);
+                        store_param(i, param->kind, value);
+                    }
+                    for (const ScalarSlotInfo &slot : plan_.slots) {
+                        if (slot.kind == ScalarKind::None)
+                            continue;
+                        line("store " + std::string(scalar_type(slot.kind)) +
+                             " " + scalar_zero(slot.kind) + ", ptr %slot_" +
+                             std::to_string(slot.index));
+                    }
+                    line("br label %L0");
+                    falls_through = false;
+                    break;
+                }
                 case ski::bc::Op::LoadConst: {
                     if (ins.b >= proto_.consts.size())
                         return false;
