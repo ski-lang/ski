@@ -95,8 +95,10 @@ int main() {
         return 1;
 
     /* Every _in_place / _assign registry entry should have a value
-     * counterpart in the same module.  The two known gaps are tracked by the
-     * value API plan (F6/F7) and must disappear during the migration. */
+     * counterpart in the same module.  Known exceptions are tracked by
+     * the value API plan: `bytes.extend_in_place` (F6/F7) and fused
+     * tensor kernels that intentionally expose no value counterpart
+     * (`tensor.fill_assign`, `tensor.lerp_assign`). */
     std::size_t builtin_count = 0;
     const ski::builtins::builtin_spec *builtin_list =
         ski::builtins::builtin_specs(builtin_count);
@@ -128,7 +130,7 @@ int main() {
             name == "extend_in_place")
             continue;
         if (std::strcmp(builtin_list[i].module, "_tensor") == 0 &&
-            name == "fill_assign")
+            (name == "fill_assign" || name == "lerp_assign"))
             continue;
         std::fprintf(stderr, "no value counterpart for %s.%s\n",
                      builtin_list[i].module, builtin_list[i].name);

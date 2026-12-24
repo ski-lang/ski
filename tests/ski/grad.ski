@@ -76,14 +76,20 @@ check.test("grad attention matches finite differences", func() {
   let loss = grad.sum(attended);
   grad.backward(loss);
 
+  let qshape = std.tensor.shape(qv);
+  let kshape = std.tensor.shape(kv);
+  let vshape = std.tensor.shape(vv);
   let nq = numeric_grad(func(t) {
-    return std.tensor.sum(std.tensor.attention(t, kv, vv));
+    return std.tensor.sum(std.tensor.attention(
+      std.tensor.reshape(t, qshape), kv, vv));
   }, qv);
   let nk = numeric_grad(func(t) {
-    return std.tensor.sum(std.tensor.attention(qv, t, vv));
+    return std.tensor.sum(std.tensor.attention(
+      qv, std.tensor.reshape(t, kshape), vv));
   }, kv);
   let nv = numeric_grad(func(t) {
-    return std.tensor.sum(std.tensor.attention(qv, kv, t));
+    return std.tensor.sum(std.tensor.attention(
+      qv, kv, std.tensor.reshape(t, vshape)));
   }, vv);
   check.is_true(std.tensor.all_close(grad.grad(q), nq));
   check.is_true(std.tensor.all_close(grad.grad(k), nk));

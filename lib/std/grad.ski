@@ -252,7 +252,7 @@ package grad {
   }
 
   export func has_native_backward(name: string): bool {
-    return std.dict.has(_native_backwards, name);
+    return std.dict.has(_native_backwards, name) != 0;
   }
 
   /* Record a native op on the tape.  `forward` maps the input values to the

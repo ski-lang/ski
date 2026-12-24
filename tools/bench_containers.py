@@ -523,6 +523,14 @@ def main():
             if imports not in baselines:
                 baselines[imports] = measure(
                     args.bin, baseline_source(imports), 3, args.timeout)
+            elif attempt > 0:
+                # A slow startup sample can leave the cached baseline too
+                # high, which skews the adjusted growth ratio upward.  Refresh
+                # it on retry and keep the faster estimate.
+                refreshed = measure(
+                    args.bin, baseline_source(imports),
+                    3 * (attempt + 1), args.timeout)
+                baselines[imports] = min(baselines[imports], refreshed)
             baseline = baselines[imports]
 
             imports_source = "".join(f"import {name};\n" for name in imports)

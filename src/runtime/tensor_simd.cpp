@@ -4624,6 +4624,10 @@ SKI_AVX2_TARGET bool scale_u8_avx2(const std::uint8_t *a,
 
 #if SKI_TENSOR_NEON
 
+static inline uint64x2_t tensor_neon_not_u64(uint64x2_t value) {
+    return veorq_u64(value, vdupq_n_u64(~std::uint64_t{0}));
+}
+
 void add_f32(const float *a, const float *b, float *out, std::size_t count) {
     std::size_t i = 0;
     for (; i + 4 <= count; i += 4)
@@ -5121,7 +5125,7 @@ float64x2_t math_sign_f64x2(float64x2_t x) {
     float64x2_t result =
         vbslq_f64(vcgtq_f64(x, zero), vdupq_n_f64(1.0), vdupq_n_f64(0.0));
     result = vbslq_f64(vcltq_f64(x, zero), vdupq_n_f64(-1.0), result);
-    return vbslq_f64(vmvnq_u64(vceqq_f64(x, x)), x, result);
+    return vbslq_f64(tensor_neon_not_u64(vceqq_f64(x, x)), x, result);
 }
 
 float64x2_t math_log2_f64x2(float64x2_t x) {
@@ -5164,7 +5168,7 @@ float64x2_t math_log2_f64x2(float64x2_t x) {
     result = vbslq_f64(
         vceqq_f64(x, vdupq_n_f64(std::numeric_limits<double>::infinity())),
         vdupq_n_f64(std::numeric_limits<double>::infinity()), result);
-    return vbslq_f64(vmvnq_u64(vceqq_f64(x, x)), x, result);
+    return vbslq_f64(tensor_neon_not_u64(vceqq_f64(x, x)), x, result);
 }
 
 float64x2_t math_log10_f64x2(float64x2_t x) {
@@ -5173,7 +5177,7 @@ float64x2_t math_log10_f64x2(float64x2_t x) {
     result = vbslq_f64(
         vceqq_f64(x, vdupq_n_f64(std::numeric_limits<double>::infinity())),
         vdupq_n_f64(std::numeric_limits<double>::infinity()), result);
-    return vbslq_f64(vmvnq_u64(vceqq_f64(x, x)), x, result);
+    return vbslq_f64(tensor_neon_not_u64(vceqq_f64(x, x)), x, result);
 }
 
 float64x2_t math_exp2_f64x2(float64x2_t x) {
@@ -5191,7 +5195,11 @@ float64x2_t math_exp2_f64x2(float64x2_t x) {
                        result);
     result = vbslq_f64(vcleq_f64(x, vdupq_n_f64(-1075.0)),
                        vdupq_n_f64(0.0), result);
-    return vbslq_f64(vmvnq_u64(vceqq_f64(x, x)), x, result);
+    /* Rounded exponents below -1023 produce a negative biased exponent;
+     * treat the result as underflow instead of forming an invalid scale. */
+    result = vbslq_f64(vcleq_f64(x, vdupq_n_f64(-1023.5)),
+                       vdupq_n_f64(0.0), result);
+    return vbslq_f64(tensor_neon_not_u64(vceqq_f64(x, x)), x, result);
 }
 
 float32x4_t math_log2_f32x4(float32x4_t x) {
@@ -5233,8 +5241,8 @@ float32x4_t math_maximum_f32x4(float32x4_t a, float32x4_t b) {
 float64x2_t math_minimum_f64x2(float64x2_t a, float64x2_t b) {
     const uint64x2_t mask = vcltq_f64(b, a);
     const float64x2_t result = vbslq_f64(mask, b, a);
-    const uint64x2_t nan = vorrq_u64(vmvnq_u64(vceqq_f64(a, a)),
-                                     vmvnq_u64(vceqq_f64(b, b)));
+    const uint64x2_t nan = vorrq_u64(tensor_neon_not_u64(vceqq_f64(a, a)),
+                                     tensor_neon_not_u64(vceqq_f64(b, b)));
     return vbslq_f64(
         nan, vdupq_n_f64(std::numeric_limits<double>::quiet_NaN()), result);
 }
@@ -5242,8 +5250,8 @@ float64x2_t math_minimum_f64x2(float64x2_t a, float64x2_t b) {
 float64x2_t math_maximum_f64x2(float64x2_t a, float64x2_t b) {
     const uint64x2_t mask = vcgtq_f64(b, a);
     const float64x2_t result = vbslq_f64(mask, b, a);
-    const uint64x2_t nan = vorrq_u64(vmvnq_u64(vceqq_f64(a, a)),
-                                     vmvnq_u64(vceqq_f64(b, b)));
+    const uint64x2_t nan = vorrq_u64(tensor_neon_not_u64(vceqq_f64(a, a)),
+                                     tensor_neon_not_u64(vceqq_f64(b, b)));
     return vbslq_f64(
         nan, vdupq_n_f64(std::numeric_limits<double>::quiet_NaN()), result);
 }
@@ -5400,7 +5408,7 @@ uint32x4_t compare_mask_f32x4(float32x4_t left, float32x4_t right, int op) {
 uint64x2_t compare_mask_f64x2(float64x2_t left, float64x2_t right, int op) {
     switch (static_cast<tensor_compare_op>(op)) {
         case TENSOR_CMP_EQ: return vceqq_f64(left, right);
-        case TENSOR_CMP_NE: return vmvnq_u64(vceqq_f64(left, right));
+        case TENSOR_CMP_NE: return tensor_neon_not_u64(vceqq_f64(left, right));
         case TENSOR_CMP_LT: return vcltq_f64(left, right);
         case TENSOR_CMP_LE: return vcleq_f64(left, right);
         case TENSOR_CMP_GT: return vcgtq_f64(left, right);
@@ -5458,9 +5466,9 @@ void logical_binary_f64(const double *a, const double *b, unsigned char *out,
         const float64x2_t left = vld1q_f64(a + i);
         const float64x2_t right = vld1q_f64(b + i);
         const uint64x2_t left_nz =
-            vmvnq_u64(vceqq_f64(left, zero));
+            tensor_neon_not_u64(vceqq_f64(left, zero));
         const uint64x2_t right_nz =
-            vmvnq_u64(vceqq_f64(right, zero));
+            tensor_neon_not_u64(vceqq_f64(right, zero));
         const uint64x2_t mask =
             op == TENSOR_LOGICAL_AND ? vandq_u64(left_nz, right_nz)
                                      : vorrq_u64(left_nz, right_nz);
@@ -5560,7 +5568,7 @@ void fp_check_f64(const double *a, unsigned char *out, std::size_t count,
         uint64x2_t mask = vdupq_n_u64(0);
         switch (static_cast<tensor_fp_check_op>(op)) {
             case TENSOR_FP_ISNAN:
-                mask = vmvnq_u64(vceqq_f64(x, x));
+                mask = tensor_neon_not_u64(vceqq_f64(x, x));
                 break;
             case TENSOR_FP_ISINF: {
                 const float64x2_t abs_x = vabsq_f64(x);
@@ -5609,7 +5617,7 @@ std::uint64_t count_nonzero_f64(const double *a, std::size_t count) {
     std::size_t i = 0;
     for (; i + 2 <= count; i += 2) {
         const uint64x2_t mask =
-            vmvnq_u64(vceqq_f64(vld1q_f64(a + i), zero));
+            tensor_neon_not_u64(vceqq_f64(vld1q_f64(a + i), zero));
         accumulator =
             vaddq_u64(accumulator, vandq_u64(mask, ones));
     }
@@ -5687,7 +5695,7 @@ void count_nonzero_axis_f64(const double *a, std::uint64_t *counts,
         for (; j + 2 <= inner; j += 2) {
             uint64x2_t accumulator = vdupq_n_u64(0);
             for (std::size_t k = 0; k < axis; ++k) {
-                const uint64x2_t mask = vmvnq_u64(vceqq_f64(
+                const uint64x2_t mask = tensor_neon_not_u64(vceqq_f64(
                     vld1q_f64(slice + k * inner + j), zero));
                 accumulator = vaddq_u64(
                     accumulator, vandq_u64(mask, ones));
@@ -5766,90 +5774,6 @@ void cos_f64(const double *a, double *out, std::size_t count) {
     }
     for (; i < count; ++i)
         out[i] = std::cos(a[i]);
-}
-
-void unary_f32(const float *a, float *out, std::size_t count, int op) {
-    std::size_t i = 0;
-    if (static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS) {
-        for (; i + 4 <= count; i += 4)
-            vst1q_f32(out + i, vabsq_f32(vld1q_f32(a + i)));
-        for (; i < count; ++i)
-            out[i] = std::fabs(a[i]);
-        return;
-    }
-    for (; i + 4 <= count; i += 4)
-        vst1q_f32(out + i, vsqrtq_f32(vld1q_f32(a + i)));
-    for (; i < count; ++i)
-        out[i] = std::sqrt(a[i]);
-}
-
-void unary_f64(const double *a, double *out, std::size_t count, int op) {
-    std::size_t i = 0;
-    if (static_cast<tensor_unary_op>(op) == TENSOR_UNARY_ABS) {
-        for (; i + 2 <= count; i += 2)
-            vst1q_f64(out + i, vabsq_f64(vld1q_f64(a + i)));
-        for (; i < count; ++i)
-            out[i] = std::fabs(a[i]);
-        return;
-    }
-    for (; i + 2 <= count; i += 2)
-        vst1q_f64(out + i, vsqrtq_f64(vld1q_f64(a + i)));
-    for (; i < count; ++i)
-        out[i] = std::sqrt(a[i]);
-}
-
-void clamp_f32(const float *a, float *out, std::size_t count, bool has_min,
-               float min_value, bool has_max, float max_value) {
-    const float32x4_t low = vdupq_n_f32(min_value);
-    const float32x4_t high = vdupq_n_f32(max_value);
-    std::size_t i = 0;
-    for (; i + 4 <= count; i += 4) {
-        float32x4_t values = vld1q_f32(a + i);
-        if (has_min) {
-            const uint32x4_t mask = vcltq_f32(values, low);
-            values = vbslq_f32(mask, low, values);
-        }
-        if (has_max) {
-            const uint32x4_t mask = vcgtq_f32(values, high);
-            values = vbslq_f32(mask, high, values);
-        }
-        vst1q_f32(out + i, values);
-    }
-    for (; i < count; ++i) {
-        float value = a[i];
-        if (has_min && value < min_value)
-            value = min_value;
-        if (has_max && value > max_value)
-            value = max_value;
-        out[i] = value;
-    }
-}
-
-void clamp_f64(const double *a, double *out, std::size_t count, bool has_min,
-               double min_value, bool has_max, double max_value) {
-    const float64x2_t low = vdupq_n_f64(min_value);
-    const float64x2_t high = vdupq_n_f64(max_value);
-    std::size_t i = 0;
-    for (; i + 2 <= count; i += 2) {
-        float64x2_t values = vld1q_f64(a + i);
-        if (has_min) {
-            const uint64x2_t mask = vcltq_f64(values, low);
-            values = vbslq_f64(mask, low, values);
-        }
-        if (has_max) {
-            const uint64x2_t mask = vcgtq_f64(values, high);
-            values = vbslq_f64(mask, high, values);
-        }
-        vst1q_f64(out + i, values);
-    }
-    for (; i < count; ++i) {
-        double value = a[i];
-        if (has_min && value < min_value)
-            value = min_value;
-        if (has_max && value > max_value)
-            value = max_value;
-        out[i] = value;
-    }
 }
 
 void lerp_f32(float *dst, const float *other, float self_factor,
@@ -6647,19 +6571,19 @@ bool matmul_i32(const std::int32_t *a, const std::int32_t *b,
                 const int64x2_t even_sum = vaddq_s64(even, even_product);
                 overflow = vorrq_s64(
                     overflow,
-                    vcltq_s64(
+                    vreinterpretq_s64_u64(vcltq_s64(
                         vbicq_s64(veorq_s64(even_sum, even),
                                   veorq_s64(even, even_product)),
-                        vdupq_n_s64(0)));
+                        vdupq_n_s64(0))));
                 even = even_sum;
                 const int64x2_t odd_product = vmull_high_s32(av, bv);
                 const int64x2_t odd_sum = vaddq_s64(odd, odd_product);
                 overflow = vorrq_s64(
                     overflow,
-                    vcltq_s64(
+                    vreinterpretq_s64_u64(vcltq_s64(
                         vbicq_s64(veorq_s64(odd_sum, odd),
                                   veorq_s64(odd, odd_product)),
-                        vdupq_n_s64(0)));
+                        vdupq_n_s64(0))));
                 odd = odd_sum;
             }
             if (vgetq_lane_s64(overflow, 0) != 0 ||
@@ -6669,14 +6593,19 @@ bool matmul_i32(const std::int32_t *a, const std::int32_t *b,
                 std::numeric_limits<std::int32_t>::min();
             const std::int64_t maximum =
                 std::numeric_limits<std::int32_t>::max();
+            std::int64_t even_values[2];
+            std::int64_t odd_values[2];
+            vst1q_s64(even_values, even);
+            vst1q_s64(odd_values, odd);
             for (int t = 0; t < 2; ++t) {
-                const std::int64_t even_value = vgetq_lane_s64(even, t);
-                const std::int64_t odd_value = vgetq_lane_s64(odd, t);
+                const std::int64_t even_value = even_values[t];
+                const std::int64_t odd_value = odd_values[t];
                 if (even_value < minimum || even_value > maximum ||
                     odd_value < minimum || odd_value > maximum)
                     return false;
-                out[i * n + j + 2 * t] = static_cast<std::int32_t>(even_value);
-                out[i * n + j + 2 * t + 1] =
+                /* even_values hold lanes 0..1 and odd_values lanes 2..3. */
+                out[i * n + j + t] = static_cast<std::int32_t>(even_value);
+                out[i * n + j + 2 + t] =
                     static_cast<std::int32_t>(odd_value);
             }
         }
@@ -8178,11 +8107,11 @@ bool binary_i8_neon(const std::int8_t *a, const std::int8_t *b,
                 return false;
         }
         const uint32x4_t bad_low = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_low)),
-            vreinterpretq_u32_s32(vcgtq_s32(result_low, maximum)));
+            vcgtq_s32(minimum, result_low),
+            vcgtq_s32(result_low, maximum));
         const uint32x4_t bad_high = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_high)),
-            vreinterpretq_u32_s32(vcgtq_s32(result_high, maximum)));
+            vcgtq_s32(minimum, result_high),
+            vcgtq_s32(result_high, maximum));
         if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
             return false;
         const int16x8_t combined = vcombine_s16(
@@ -8230,11 +8159,11 @@ bool binary_u8_neon(const std::uint8_t *a, const std::uint8_t *b,
                 return false;
         }
         const uint32x4_t bad_low = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_low)),
-            vreinterpretq_u32_s32(vcgtq_s32(result_low, maximum)));
+            vcgtq_s32(minimum, result_low),
+            vcgtq_s32(result_low, maximum));
         const uint32x4_t bad_high = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, result_high)),
-            vreinterpretq_u32_s32(vcgtq_s32(result_high, maximum)));
+            vcgtq_s32(minimum, result_high),
+            vcgtq_s32(result_high, maximum));
         if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
             return false;
         const int16x8_t combined = vcombine_s16(
@@ -8260,11 +8189,11 @@ bool scale_i8_neon(const std::int8_t *a, std::int8_t *out,
         const int32x4_t high =
             vmulq_s32(vmovl_s16(vget_high_s16(values)), vfactor);
         const uint32x4_t bad_low = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, low)),
-            vreinterpretq_u32_s32(vcgtq_s32(low, maximum)));
+            vcgtq_s32(minimum, low),
+            vcgtq_s32(low, maximum));
         const uint32x4_t bad_high = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, high)),
-            vreinterpretq_u32_s32(vcgtq_s32(high, maximum)));
+            vcgtq_s32(minimum, high),
+            vcgtq_s32(high, maximum));
         if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
             return false;
         const int16x8_t combined =
@@ -8293,11 +8222,11 @@ bool scale_u8_neon(const std::uint8_t *a, std::uint8_t *out,
             vreinterpretq_s32_u32(vmovl_u16(vget_high_u16(values))),
             vfactor);
         const uint32x4_t bad_low = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, low)),
-            vreinterpretq_u32_s32(vcgtq_s32(low, maximum)));
+            vcgtq_s32(minimum, low),
+            vcgtq_s32(low, maximum));
         const uint32x4_t bad_high = vorrq_u32(
-            vreinterpretq_u32_s32(vcgtq_s32(minimum, high)),
-            vreinterpretq_u32_s32(vcgtq_s32(high, maximum)));
+            vcgtq_s32(minimum, high),
+            vcgtq_s32(high, maximum));
         if (vmaxvq_u32(vorrq_u32(bad_low, bad_high)) != 0)
             return false;
         const int16x8_t combined =

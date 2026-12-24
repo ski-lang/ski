@@ -374,7 +374,7 @@ out_token { value_t **slot; bool alive; int fills; }
 说明：
 
 - tensor 自由函数名保持 `*_assign`（包括 `copy_assign` / `set_slice_assign` /
-  `fill_assign`），方法层改名不影响自由函数调用。
+  `fill_assign` / `lerp_assign`），方法层改名不影响自由函数调用。
 
 剩余：
 
@@ -419,7 +419,8 @@ out_token { value_t **slot; bool alive; int fills; }
 - tensor 高价值 kernel：继续按需求迁移，每个新 API 必须有测试与基准；
 - mutator 分类表随 P0 表更新；
 - `builtin_registry_test` 现在检查每个 `_in_place` / `_assign` registry 条目都有
-  值对应，当前例外仅为 `bytes.extend_in_place` 与 `tensor.fill_assign`。
+  值对应，当前例外为 `bytes.extend_in_place`、`tensor.fill_assign` 与
+  `tensor.lerp_assign`（融合优化器更新 kernel）。
 
 ## 13. P5 文档、弃用与测试（已完成）
 
