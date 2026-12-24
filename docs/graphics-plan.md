@@ -50,7 +50,7 @@ device backend（未来 GPU）          被 std.graphics 调用的加速 kernel
 
 ### 3.1 模块层级
 
-- `std.graphics` 未来是 **compute / script 包**（类似 `std.nn` / `std.linalg`），
+- `std.graphics` 未来是 **compute / script 包**，与 `std.linalg` 同层（同类还有 `std.nn`），
   通过 `lib/std/graphics.ski` 提供；
 - 当前**未注册**，不加入 `lib/std/modules.ski`，不写入 `docs/stdlib.md` 的已实现 API；
 - 不在 L1 值域新增 `Vec3` / `Mat4` / `Mesh` 等内建值类型；先用 script struct/数组/矩阵

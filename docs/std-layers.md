@@ -84,7 +84,6 @@ std.http
 std.io
 std.ipc
 std.kv
-std.linalg
 std.log
 std.metrics
 std.net
@@ -102,8 +101,11 @@ std.websocket
 ### compute
 
 ```text
+std.linalg
 std.nn
 ```
+
+规划中（当前未注册）：`std.image`、`std.audio`、`std.graphics`、`std.mesh` 同属 `compute` 层。
 
 ## feature matrix
 
@@ -128,15 +130,21 @@ std.tensor -> data
 `tensor` 是内建 COW 值类型，默认编译；构造、索引、切片、reshape、元素运算和
 基础归约属于核心数据能力。
 
-### linalg / nn
+### linalg / media / graphics / mesh / nn
 
 ```text
-std.linalg -> service
-std.nn     -> compute
+std.linalg  -> compute
+std.image   -> compute（规划中，当前未注册）
+std.audio   -> compute（规划中，当前未注册）
+std.graphics -> compute（规划中，当前未注册）
+std.mesh     -> compute（规划中，当前未注册）
+std.nn       -> compute
 ```
 
-`std.linalg` 是脚本算法层；`std.nn` 是可选推理层。OpenBLAS / LAPACK、GPU
-或 ONNX 后端属于 `compute` 的实现后端，不是新的核心模块。
+`std.linalg` 是脚本算法层；`std.image` / `std.audio` / `std.graphics` / `std.mesh`
+规划为同层的媒体与图形基础算法包；`std.nn` 是可选推理层。媒体文件格式/编解码由第三方
+native plugin / 外部包提供，OpenGL / Vulkan / Metal 等设备与渲染接口不属于这些 std 包；
+OpenBLAS / LAPACK、GPU 或 ONNX 后端属于 `compute` 的实现后端，不是新的核心模块。
 
 ### cache / kv / rpc / db
 

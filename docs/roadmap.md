@@ -456,9 +456,9 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - 不做模型 zoo、tokenizer 或默认模型格式运行时；这些属于用户包或可选插件。
 - 不在默认构建引入 CUDA / GPU 后端；保持 CPU fallback + 可选插件。
 - `std.nn` 只做 forward-only 参考层，不内置参数初始化、反向传播或训练状态。
-- 图像/音频/视频处理不进入核心 tensor 值域或默认依赖：`std.image` / `std.audio` 只规划基础算法（布局/几何/插值/颜色/基础滤波/PCM/FFT/STFT/重采样等），模型预处理/后处理、数据增强、检测/识别/分割/特效/滤镜链等具体处理放 `extras` / 用户包 / 第三方包；裸像素/PCM buffer 由 tensor 通用能力提供；视频/图像/音频文件格式与编解码由第三方库的 native plugin / 外部包提供，不放入解释器或核心 plugin ABI；当前只保留 [`media-plan.md`](media-plan.md) 的架构边界与阶段设计。
+- 图像/音频/视频处理不进入核心 tensor 值域或默认依赖：`std.image` / `std.audio` 只规划基础算法（布局/几何/插值/颜色/基础滤波/PCM/FFT/STFT/重采样等），与 `std.linalg` / `std.graphics` / `std.mesh` 同属 compute 层；模型预处理/后处理、数据增强、检测/识别/分割/特效/滤镜链等具体处理放 `extras` / 用户包 / 第三方包；裸像素/PCM buffer 由 tensor 通用能力提供；视频/图像/音频文件格式与编解码由第三方库的 native plugin / 外部包提供，不放入解释器或核心 plugin ABI；当前只保留 [`media-plan.md`](media-plan.md) 的架构边界与阶段设计。
 - 图形学基础算法不进入核心 tensor：未来 `std.graphics` 只规划通用变换/几何/相交/曲线/空间结构/颜色等基础算法；渲染器、引擎、窗口/GPU 设备 API、shader 工具链、材质/灯光/阴影管线和模型/纹理格式放外层包或第三方 native plugin；当前只保留 [`graphics-plan.md`](graphics-plan.md) 的架构边界与阶段设计。
-- 3D 网格数据模型与基础处理未来由 `std.mesh` 规划承载（当前未注册）：只收解码后网格的属性/索引/校验/法线/拓扑/整理/查询/基础图元；OBJ/glTF/STL/FBX 等模型格式及材质、渲染、动画/蒙皮、物理、引擎在外层包或第三方 native plugin；见 [`mesh-plan.md`](mesh-plan.md)。
+- 3D 网格数据模型与基础处理未来由 `std.mesh` 规划承载（当前未注册，与 `std.graphics` / `std.linalg` 同属 compute 层）：只收解码后网格的属性/索引/校验/法线/拓扑/整理/查询/基础图元；OBJ/glTF/STL/FBX 等模型格式及材质、渲染、动画/蒙皮、物理、引擎在外层包或第三方 native plugin；见 [`mesh-plan.md`](mesh-plan.md)。
 
 ---
 

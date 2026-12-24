@@ -103,7 +103,7 @@ std._image / std._audio      可选 native 计算 kernel（按需 feature gate�
 
 ### 2.1.2 图形学基础算法预留（未实现）
 
-`std.graphics` 未来仅提供通用图形学基础算法，定位为 compute/script 层：
+`std.graphics` 未来仅提供通用图形学基础算法，与 `std.linalg` 同属 **compute / script** 层：
 
 ```text
 std.graphics                  变换/几何/相交/曲线/空间结构/颜色等基础算法
@@ -192,8 +192,9 @@ compute     可选算法与推理
 application examples / 独立 package
 ```
 
-`std.tensor` 属于 `data`：它是内建 COW 值类型并默认编译；`std.linalg`
-属于 `service`，`std.nn` 属于 `compute`，OpenBLAS/LAPACK 只是可选后端。
+`std.tensor` 属于 `data`：它是内建 COW 值类型并默认编译；`std.linalg` 与未来
+`std.image` / `std.audio` / `std.graphics` / `std.mesh`、`std.nn` 同属 `compute`
+层，OpenBLAS/LAPACK 只是可选后端。
 
 层元数据维护在 `src/interpreter/std_layers.h/.cpp`：
 

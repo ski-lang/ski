@@ -61,8 +61,9 @@ device backend（未来 GPU）       resize/color/FFT/conv 等设备 kernel
   `extras`、用户包、第三方包或 native plugin 提供；`std.image` / `std.audio` 不内置这些
   策略；
 - `std.tensor` 继续保持纯数值语义，不加入 `Image` / `Audio` 值类型、采样率或 codec 依赖；
-- `std.image` / `std.audio` 未来是 **compute / script 层**，类似 `std.nn` / `std.linalg`，
-  只处理已经解码好的像素/PCM/frame，不负责读取媒体文件；
+- `std.image` / `std.audio` 未来是 **compute / script 层**，与 `std.linalg` 及规划中的
+  `std.graphics` / `std.mesh` 同层（类似 `std.nn`），只处理已经解码好的像素/PCM/frame，
+  不负责读取媒体文件；
 - 标准库准入判断：如果算法依赖明确的模型/任务约定、具体文件格式、第三方库、设备 I/O、
   交互流程或应用策略，就不放入 `std.image` / `std.audio`，放到外层包/插件；基础算法内部
   可以有 CPU 参考实现和按需 native/device 加速，但公开语义保持最小和通用；
