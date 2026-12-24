@@ -661,6 +661,77 @@ CASES = [
         "std.console.write_line(str(hot(1000)));\n",
         expect_debug="[jit] enter hot",
     ),
+    case(
+        "scalar-plan-int-byte-loop",
+        "import std;\n"
+        "func work(n: int, one: byte, split: byte): int {\n"
+        "  let state: int = 0;\n"
+        "  let b: byte = split;\n"
+        "  let i: int = 0;\n"
+        "  while (i < n) {\n"
+        "    if (b < split) {\n"
+        "      state = (state + 3) & 0xFFFF;\n"
+        "    } else if (b == split) {\n"
+        "      state = (state ^ 0x5A) & 0xFFFF;\n"
+        "    } else {\n"
+        "      state = (state + b) & 0xFFFF;\n"
+        "    }\n"
+        "    b += one;\n"
+        "    i += 1;\n"
+        "  }\n"
+        "  return state;\n"
+        "}\n"
+        "std.console.write_line(str(work(100, byte(1), byte(128))));\n"
+        "std.console.write_line(str(work(250, byte(3), byte(64))));\n",
+        expect_debug="[jit] enter work",
+    ),
+    case(
+        "scalar-plan-float-char-bool",
+        "import std;\n"
+        "func fl(a: float, b: float): bool { return a < b; }\n"
+        "func fc(a: char, b: char): bool { return a <= b; }\n"
+        "func fb(a: bool, b: bool): bool { return a != b; }\n"
+        "func fn(a: float): bool { return !a; }\n"
+        "let inf: float = 1.0e308 * 1.0e308;\n"
+        "let nan: float = inf - inf;\n"
+        "std.console.write_line(str(fl(1.5, 2.5)));\n"
+        "std.console.write_line(str(fl(nan, 1.0)));\n"
+        "std.console.write_line(str(fc('a', 'b')));\n"
+        "std.console.write_line(str(fc('z', 'a')));\n"
+        "std.console.write_line(str(fb(true, false)));\n"
+        "std.console.write_line(str(fn(0.0)));\n"
+        "std.console.write_line(str(fn(nan)));\n",
+        expect_debug="[jit] enter fl",
+    ),
+    case(
+        "scalar-plan-overflow-diagnostic",
+        "import std;\n"
+        "func add(a: int, b: int): int { return a + b; }\n"
+        "let m: int = 9223372036854775807;\n"
+        "std.console.write_line(str(add(m, 1)));\n",
+    ),
+    case(
+        "scalar-plan-guard-fallback",
+        "import std;\n"
+        "func id(a: int): int { return a; }\n"
+        "std.console.write_line(str(id(5)));\n"
+        "std.console.write_line(str(id(\"oops\")));\n",
+        extra_env={"SKI_TYPECHECK": "off"},
+        expect_debug="[jit] enter id",
+    ),
+    case(
+        "scalar-plan-switch-off",
+        "import std;\n"
+        "func sum(n: int): int {\n"
+        "  let total: int = 0;\n"
+        "  let i: int = 0;\n"
+        "  while (i < n) { total += i; i += 1; }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(sum(100)));\n"
+        "std.console.write_line(str(sum(200)));\n",
+        extra_env={"SKI_JIT_SCALAR_FASTPATH": "0"},
+    ),
 ]
 
 

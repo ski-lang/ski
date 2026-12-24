@@ -25,6 +25,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -66,6 +67,14 @@ SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op, int 
                           int column);
 SKI_JIT_SYSV value_t *ski_jit_scalar_binary(value_t *left, value_t *right,
                                             int packed, int line, int column);
+SKI_JIT_SYSV int ski_jit_scalar_binary_bits(uint64_t lhs_bits,
+                                            uint64_t rhs_bits,
+                                            uint64_t *out_bits, int packed,
+                                            int line, int column);
+SKI_JIT_SYSV int ski_jit_scalar_negate_bits(uint64_t bits,
+                                            uint64_t *out_bits, int kind,
+                                            int line, int column);
+SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
                       int line, int column);
 SKI_JIT_SYSV int ski_jit_truthy(value_t *value);
@@ -605,6 +614,8 @@ struct JitCode {
     const ski::bc::Proto *proto = nullptr;
     asmjit::JitRuntime *runtime = nullptr;
     void (*entry)() = nullptr;
+    /* Generic compiled entry used by the scalar JIT entry guard fallback. */
+    void (*fallback_entry)() = nullptr;
     size_t size = 0;
     bool top_level = false;
 };
@@ -1899,10 +1910,187 @@ std::vector<JitSlotCopyElision> jit_detect_slot_copy_elisions(
     return result;
 }
 
+bool jit_scalar_fastpath_enabled() {
+    return read_bool_env("SKI_SCALAR_FASTPATH", true) &&
+           read_bool_env("SKI_JIT_SCALAR_FASTPATH", true);
+}
+
+int scalar_expected_value_type(ski::bc::ScalarKind kind) {
+    switch (kind) {
+        case ski::bc::ScalarKind::Int: return T_int;
+        case ski::bc::ScalarKind::Float: return T_float;
+        case ski::bc::ScalarKind::Bool: return T_bool;
+        case ski::bc::ScalarKind::Char: return T_char;
+        case ski::bc::ScalarKind::Byte: return T_byte;
+        default: return 0;
+    }
+}
+
+bool scalar_constant_bits(const ski::bc::Constant &constant,
+                          ski::bc::ScalarKind kind, uint64_t &bits) {
+    bits = 0;
+    if (kind == ski::bc::ScalarKind::None)
+        return true;
+    if (constant.kind != ski::bc::ConstantKind::Value || !constant.value)
+        return false;
+    const value_t *value = constant.value.get();
+    switch (kind) {
+        case ski::bc::ScalarKind::Int:
+            if (value->type != T_int)
+                return false;
+            bits = static_cast<uint64_t>(
+                reinterpret_cast<const int_value_t *>(value)->value);
+            return true;
+        case ski::bc::ScalarKind::Float: {
+            if (value->type != T_float)
+                return false;
+            const double number =
+                reinterpret_cast<const float_value_t *>(value)->value;
+            std::memcpy(&bits, &number, sizeof(number));
+            return true;
+        }
+        case ski::bc::ScalarKind::Bool:
+            if (value->type != T_bool)
+                return false;
+            bits = reinterpret_cast<const bool_value_t *>(value)->value ? 1 : 0;
+            return true;
+        case ski::bc::ScalarKind::Char:
+            if (value->type != T_char)
+                return false;
+            bits = reinterpret_cast<const char_value_t *>(value)->value;
+            return true;
+        case ski::bc::ScalarKind::Byte:
+            if (value->type != T_byte)
+                return false;
+            bits = reinterpret_cast<const byte_value_t *>(value)->value;
+            return true;
+        case ski::bc::ScalarKind::None:
+        default:
+            return false;
+    }
+}
+
+bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
+                        bool pattern_frame) {
+    if (top_level || pattern_frame || !proto.scalar_plan.eligible)
+        return false;
+    if (proto.variadic || proto.is_generator || proto.is_method ||
+        proto.inout_receiver || proto.has_closures || proto.uses_defers ||
+        proto.uses_handlers || proto.uses_names || proto.may_need_type_env ||
+        !proto.checks_return_type || proto.nparams != proto.required_params ||
+        !proto.upvalues.empty() || !proto.param_patterns.empty() ||
+        proto.fast_frame_blocked)
+        return false;
+    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    if (plan.version != 1 || plan.ops.size() != proto.code.size() ||
+        plan.params.size() != proto.nparams ||
+        plan.slots.size() != proto.slots.size() ||
+        proto.stack_depth.size() < proto.code.size())
+        return false;
+    if (plan.return_kind == ski::bc::ScalarKind::None)
+        return false;
+    for (const ski::bc::ScalarParamInfo &param : plan.params) {
+        if (param.kind == ski::bc::ScalarKind::None)
+            return false;
+    }
+    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::ScalarOpInfo &info = plan.ops[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        switch (op) {
+            case ski::bc::Op::Nop:
+            case ski::bc::Op::PushScope:
+            case ski::bc::Op::PopScope:
+            case ski::bc::Op::LoadNull:
+            case ski::bc::Op::Pop:
+            case ski::bc::Op::Dup:
+            case ski::bc::Op::Swap:
+            case ski::bc::Op::Neg:
+            case ski::bc::Op::BitNot:
+            case ski::bc::Op::Not:
+            case ski::bc::Op::Add:
+            case ski::bc::Op::Sub:
+            case ski::bc::Op::Mul:
+            case ski::bc::Op::Div:
+            case ski::bc::Op::Mod:
+            case ski::bc::Op::BitAnd:
+            case ski::bc::Op::BitOr:
+            case ski::bc::Op::BitXor:
+            case ski::bc::Op::Shl:
+            case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr:
+            case ski::bc::Op::CmpEq:
+            case ski::bc::Op::CmpNe:
+            case ski::bc::Op::CmpLt:
+            case ski::bc::Op::CmpLe:
+            case ski::bc::Op::CmpGt:
+            case ski::bc::Op::CmpGe:
+            case ski::bc::Op::CmpJump:
+            case ski::bc::Op::Jump:
+            case ski::bc::Op::JumpIfFalse:
+            case ski::bc::Op::JumpIfTrue:
+            case ski::bc::Op::ClearSlot:
+            case ski::bc::Op::Return:
+                break;
+            case ski::bc::Op::LoadConst: {
+                if (ins.b >= proto.consts.size())
+                    return false;
+                uint64_t bits = 0;
+                if (!scalar_constant_bits(proto.consts[ins.b],
+                                          info.result_kind, bits))
+                    return false;
+                break;
+            }
+            case ski::bc::Op::LoadParam:
+            case ski::bc::Op::StoreParam:
+            case ski::bc::Op::CompoundParam:
+            case ski::bc::Op::IncDecParam:
+                if (ins.b >= proto.nparams)
+                    return false;
+                break;
+            case ski::bc::Op::LoadSlot:
+            case ski::bc::Op::StoreSlot:
+            case ski::bc::Op::DefineSlot:
+            case ski::bc::Op::CompoundSlot:
+            case ski::bc::Op::IncDecSlot:
+                if (ins.b >= proto.slots.size())
+                    return false;
+                break;
+            case ski::bc::Op::BinarySlots: {
+                const uint32_t left = ins.a;
+                const uint32_t right = ins.b & 0xffffu;
+                const uint32_t dest = ins.b >> 16;
+                if (left >= proto.slots.size() ||
+                    right >= proto.slots.size() ||
+                    dest >= proto.slots.size())
+                    return false;
+                break;
+            }
+            case ski::bc::Op::BinarySlotConst: {
+                if (ins.a >= proto.slots.size() ||
+                    ins.b >= proto.consts.size())
+                    return false;
+                uint64_t bits = 0;
+                if (!scalar_constant_bits(proto.consts[ins.b],
+                                          info.rhs_kind, bits))
+                    return false;
+                break;
+            }
+            default:
+                return false;
+        }
+        if (proto.stack_depth[pc] < 0)
+            return false;
+    }
+    return true;
+}
+
+constexpr int kScalarScratchSlots = 1;
+
 #if defined(__x86_64__) || defined(_M_X64)
 
-JitCode *compile(const ski::bc::Proto &proto, bool top_level,
-                 bool pattern_frame) {
+JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
+                         bool pattern_frame) {
     if (!available() || !can_compile(proto, top_level, pattern_frame))
         return nullptr;
     for (const ski::bc::CallDesc &desc : proto.call_descs) {
@@ -9082,6 +9270,934 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     return result;
 }
 
+/* Dedicated unboxed scalar JIT entry for eligible ScalarPlan functions.
+ * The generic JIT entry is still compiled and used as the entry-guard
+ * fallback whenever an argument does not have the statically expected scalar
+ * kind. */
+JitCode *compile_scalar(const ski::bc::Proto &proto,
+                        void (*fallback_entry)()) {
+    using namespace asmjit::x86;
+    using SK = ski::bc::ScalarKind;
+    if (!can_compile_scalar(proto, false, false))
+        return nullptr;
+    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+
+    asmjit::JitRuntime &rt = runtime_state().runtime;
+    asmjit::CodeHolder code;
+    if (code.init(rt.environment(), rt.cpu_features()) != asmjit::kErrorOk)
+        return nullptr;
+    asmjit::StringLogger logger;
+    const bool dump = read_bool_env("SKI_JIT_DUMP", false);
+    if (dump)
+        code.set_logger(&logger);
+    Assembler a(&code);
+
+    const std::size_t code_size = proto.code.size();
+    std::vector<asmjit::Label> labels(code_size);
+    for (asmjit::Label &label : labels)
+        label = a.new_label();
+    const asmjit::Label end_label = a.new_label();
+    const asmjit::Label abort_label = a.new_label();
+    const asmjit::Label epilogue_label = a.new_label();
+    const asmjit::Label fallback_label = a.new_label();
+
+    std::vector<bool> poll_at(code_size, false);
+    for (std::size_t pc = 0; pc < code_size; ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        switch (static_cast<ski::bc::Op>(ins.op)) {
+            case ski::bc::Op::Jump:
+            case ski::bc::Op::CmpJump:
+            case ski::bc::Op::JumpIfFalse:
+            case ski::bc::Op::JumpIfTrue:
+                if (ins.b < labels.size() && ins.b <= pc)
+                    poll_at[ins.b] = true;
+                break;
+            default:
+                break;
+        }
+    }
+
+    const uint32_t nparams = proto.nparams;
+    const uint32_t nslots =
+        static_cast<uint32_t>(proto.slots.size());
+    const uint32_t max_stack = proto.max_stack;
+    const uint32_t value_count =
+        nparams + nslots + max_stack + kScalarScratchSlots;
+    if (value_count > 512)
+        return nullptr;
+    const int values_low = kHeaderSize + static_cast<int>(value_count) * 8;
+    const int frame_size = (values_low + 15) & ~15;
+#if defined(_WIN32)
+    if (frame_size > 3072)
+        return nullptr;
+#endif
+
+    auto value_off = [&](uint32_t index) -> int {
+        return -values_low + static_cast<int>(index) * 8;
+    };
+    auto param_off = [&](uint32_t index) -> int {
+        return value_off(index);
+    };
+    auto slot_off = [&](uint32_t index) -> int {
+        return value_off(nparams + index);
+    };
+    auto stack_off = [&](int depth) -> int {
+        return value_off(nparams + nslots + static_cast<uint32_t>(depth));
+    };
+    auto scratch_off = [&](uint32_t index) -> int {
+        return value_off(nparams + nslots + max_stack + index);
+    };
+    auto target_label = [&](uint32_t target) -> asmjit::Label {
+        return target < labels.size() ? labels[target] : end_label;
+    };
+    auto call_addr = [&](uint64_t address) {
+        a.mov(r11, asmjit::imm(address));
+        a.call(r11);
+    };
+    auto frame_load = [&](const Gp &reg, int off) {
+        a.mov(reg, qword_ptr(rbp, off));
+    };
+    auto frame_store = [&](int off, const Gp &reg) {
+        a.mov(qword_ptr(rbp, off), reg);
+    };
+    /* Entry guard: validate argument count and scalar kinds without
+     * disturbing the incoming ABI registers, then jump to the generic
+     * compiled entry if anything does not match. */
+#if defined(_WIN32)
+    a.cmp(r9d, asmjit::imm(nparams));
+#else
+    a.cmp(ecx, asmjit::imm(nparams));
+#endif
+    a.jne(fallback_label);
+    if (nparams > 0) {
+#if defined(_WIN32)
+        a.test(r8, r8);
+        a.jz(fallback_label);
+#else
+        a.test(rdx, rdx);
+        a.jz(fallback_label);
+#endif
+    }
+    for (uint32_t i = 0; i < nparams; ++i) {
+#if defined(_WIN32)
+        a.mov(r11, qword_ptr(r8, static_cast<int>(i) * 8));
+#else
+        a.mov(r11, qword_ptr(rdx, static_cast<int>(i) * 8));
+#endif
+        a.test(r11, r11);
+        a.jz(fallback_label);
+        a.cmp(dword_ptr(r11, 0),
+              asmjit::imm(scalar_expected_value_type(plan.params[i].kind)));
+        a.jne(fallback_label);
+    }
+
+    /* Prologue. */
+    a.push(rbp);
+    a.mov(rbp, rsp);
+    a.sub(rsp, frame_size);
+#if defined(_WIN32)
+    a.mov(qword_ptr(rbp, -kSavedRdiOff), rdi);
+    a.mov(qword_ptr(rbp, -kSavedRsiOff), rsi);
+    a.mov(qword_ptr(rbp, -kTsOff), rcx);
+    a.mov(qword_ptr(rbp, -kDefOff), rdx);
+#else
+    a.mov(qword_ptr(rbp, -kTsOff), rdi);
+    a.mov(qword_ptr(rbp, -kDefOff), rsi);
+#endif
+    a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
+    a.mov(qword_ptr(rbp, -kStatusOff), asmjit::imm(0));
+    a.mov(qword_ptr(rbp, -kRootMarkOff),
+          asmjit::imm(static_cast<int64_t>(-1)));
+    a.mov(qword_ptr(rbp, -kCellMarkOff),
+          asmjit::imm(static_cast<int64_t>(-1)));
+    a.mov(qword_ptr(rbp, -kHandlerMarkOff),
+          asmjit::imm(static_cast<int64_t>(-1)));
+
+    a.xor_(eax, eax);
+    for (uint32_t i = 0; i < value_count; ++i)
+        a.mov(qword_ptr(rbp, value_off(i)), rax);
+    for (uint32_t i = 0; i < nparams; ++i) {
+        const SK kind = plan.params[i].kind;
+#if defined(_WIN32)
+        a.mov(r11, qword_ptr(r8, static_cast<int>(i) * 8));
+#else
+        a.mov(r11, qword_ptr(rdx, static_cast<int>(i) * 8));
+#endif
+        switch (kind) {
+            case SK::Int:
+                a.mov(rax, qword_ptr(
+                                r11, static_cast<int>(
+                                         offsetof(int_value_t, value))));
+                break;
+            case SK::Float:
+                a.mov(rax, qword_ptr(
+                                r11, static_cast<int>(
+                                         offsetof(float_value_t, value))));
+                break;
+            case SK::Bool:
+                a.movzx(eax, byte_ptr(
+                                 r11, static_cast<int>(
+                                          offsetof(bool_value_t, value))));
+                break;
+            case SK::Char:
+                a.mov(eax, dword_ptr(
+                               r11, static_cast<int>(
+                                        offsetof(char_value_t, value))));
+                break;
+            case SK::Byte:
+                a.mov(eax, dword_ptr(
+                               r11, static_cast<int>(
+                                        offsetof(byte_value_t, value))));
+                break;
+            default:
+                return nullptr;
+        }
+        frame_store(param_off(i), rax);
+    }
+
+    a.mov(rdi, qword_ptr(rbp, -kTsOff));
+    a.mov(rsi, qword_ptr(rbp, -kDefOff));
+#if defined(_WIN32)
+    a.mov(rdx, r8);
+    a.mov(rcx, r9);
+#endif
+    a.lea(r8, ptr(rbp, -values_low));
+    a.xor_(r9d, r9d);
+    call_addr(fn_address(&ski_jit_enter_frame));
+    a.test(eax, eax);
+    a.jz(abort_label);
+
+    auto load_operand = [&](const Gp &reg, bool is_const, uint64_t bits,
+                            int off) {
+        if (is_const)
+            a.mov(reg, asmjit::imm(bits));
+        else
+            a.mov(reg, qword_ptr(rbp, off));
+    };
+
+    auto invert_cond = [](CondCode cond) -> CondCode {
+        switch (cond) {
+            case CondCode::kE: return CondCode::kNE;
+            case CondCode::kNE: return CondCode::kE;
+            case CondCode::kG: return CondCode::kLE;
+            case CondCode::kLE: return CondCode::kG;
+            case CondCode::kL: return CondCode::kGE;
+            case CondCode::kGE: return CondCode::kL;
+            case CondCode::kA: return CondCode::kBE;
+            case CondCode::kBE: return CondCode::kA;
+            case CondCode::kAE: return CondCode::kB;
+            case CondCode::kB: return CondCode::kAE;
+            default: return CondCode::kNE;
+        }
+    };
+
+    auto signed_cond_for_code = [](int code) -> CondCode {
+        switch (code) {
+            case 1: return CondCode::kG;
+            case 2: return CondCode::kL;
+            case 3: return CondCode::kNE;
+            case 4: return CondCode::kE;
+            case 5: return CondCode::kGE;
+            case 6: return CondCode::kLE;
+            default: return CondCode::kNE;
+        }
+    };
+
+    auto compare_code_for_op = [](ski::bc::Op op) -> int {
+        switch (op) {
+            case ski::bc::Op::CmpGt: return 1;
+            case ski::bc::Op::CmpLt: return 2;
+            case ski::bc::Op::CmpNe: return 3;
+            case ski::bc::Op::CmpEq: return 4;
+            case ski::bc::Op::CmpGe: return 5;
+            case ski::bc::Op::CmpLe: return 6;
+            default: return 0;
+        }
+    };
+
+    auto emit_compare_to_reg = [&](int code, SK lhs_kind, SK rhs_kind,
+                                   int lhs_off, int rhs_off) {
+        (void)lhs_kind;
+        (void)rhs_kind;
+        if (lhs_kind == SK::Float || rhs_kind == SK::Float) {
+            a.mov(rax, qword_ptr(rbp, lhs_off));
+            a.mov(r10, qword_ptr(rbp, rhs_off));
+            a.movq(xmm0, rax);
+            a.movq(xmm1, r10);
+            switch (code) {
+                case 1:
+                    a.ucomisd(xmm0, xmm1);
+                    a.set(CondCode::kA, al);
+                    a.movzx(eax, al);
+                    break;
+                case 2:
+                    a.ucomisd(xmm1, xmm0);
+                    a.set(CondCode::kA, al);
+                    a.movzx(eax, al);
+                    break;
+                case 3:
+                    a.ucomisd(xmm0, xmm1);
+                    a.set(CondCode::kNE, al);
+                    a.movzx(eax, al);
+                    a.set(CondCode::kP, cl);
+                    a.movzx(ecx, cl);
+                    a.or_(eax, ecx);
+                    break;
+                case 4:
+                    a.ucomisd(xmm0, xmm1);
+                    a.set(CondCode::kE, al);
+                    a.movzx(eax, al);
+                    a.set(CondCode::kNP, cl);
+                    a.movzx(ecx, cl);
+                    a.and_(eax, ecx);
+                    break;
+                case 5:
+                    a.ucomisd(xmm0, xmm1);
+                    a.set(CondCode::kAE, al);
+                    a.movzx(eax, al);
+                    break;
+                case 6:
+                    a.ucomisd(xmm1, xmm0);
+                    a.set(CondCode::kAE, al);
+                    a.movzx(eax, al);
+                    break;
+                default:
+                    a.xor_(eax, eax);
+                    break;
+            }
+            return;
+        }
+        a.mov(rax, qword_ptr(rbp, lhs_off));
+        a.mov(r10, qword_ptr(rbp, rhs_off));
+        a.cmp(rax, r10);
+        a.set(signed_cond_for_code(code), al);
+        a.movzx(eax, al);
+    };
+
+    auto emit_binary = [&](char op, SK lhs_kind, SK rhs_kind, SK result_kind,
+                           bool lhs_const, int lhs_off, uint64_t lhs_bits,
+                           bool rhs_const, int rhs_off, uint64_t rhs_bits,
+                           int dest1, int dest2,
+                           const ski::bc::SourceLoc &loc) {
+        const int packed =
+            (static_cast<int>(static_cast<unsigned char>(op))) |
+            (static_cast<int>(lhs_kind) << 8) |
+            (static_cast<int>(rhs_kind) << 16) |
+            (static_cast<int>(result_kind) << 24);
+        auto store_result = [&](const Gp &reg) {
+            if (dest1 != -1)
+                a.mov(qword_ptr(rbp, dest1), reg);
+            if (dest2 != -1)
+                a.mov(qword_ptr(rbp, dest2), reg);
+        };
+        auto emit_slow = [&]() {
+            load_operand(rdi, lhs_const, lhs_bits, lhs_off);
+            load_operand(rsi, rhs_const, rhs_bits, rhs_off);
+            a.lea(rdx, ptr(rbp, scratch_off(0)));
+            a.mov(ecx, asmjit::imm(packed));
+            a.mov(r8d, asmjit::imm(loc.line));
+            a.mov(r9d, asmjit::imm(loc.column));
+            call_addr(fn_address(&ski_jit_scalar_binary_bits));
+            a.test(eax, eax);
+            a.jz(abort_label);
+            a.mov(rax, qword_ptr(rbp, scratch_off(0)));
+            store_result(rax);
+        };
+        const bool same_kind = lhs_kind == rhs_kind;
+        const bool fast_int =
+            same_kind && lhs_kind == SK::Int && result_kind == SK::Int;
+        const bool fast_byte =
+            same_kind && lhs_kind == SK::Byte && result_kind == SK::Byte;
+        const bool fast_float = same_kind && lhs_kind == SK::Float &&
+                                result_kind == SK::Float &&
+                                op != '%';
+        if (!fast_int && !fast_byte && !fast_float) {
+            emit_slow();
+            return;
+        }
+        asmjit::Label slow;
+        asmjit::Label done;
+        bool may_fail = false;
+        if (fast_int) {
+            may_fail = op == '+' || op == '-' || op == '*' || op == '/' ||
+                       op == '%' || op == 's' || op == 'r' || op == 'z';
+        } else if (fast_byte) {
+            may_fail = op == '/' || op == '%' || op == 's' || op == 'r' ||
+                       op == 'z';
+        } else {
+            may_fail = op == '/';
+        }
+        if (may_fail) {
+            slow = a.new_label();
+            done = a.new_label();
+        }
+        load_operand(rax, lhs_const, lhs_bits, lhs_off);
+        load_operand(r10, rhs_const, rhs_bits, rhs_off);
+        if (fast_int) {
+            switch (op) {
+                case '+':
+                    a.add(rax, r10);
+                    a.jo(slow);
+                    break;
+                case '-':
+                    a.sub(rax, r10);
+                    a.jo(slow);
+                    break;
+                case '*':
+                    a.imul(rax, r10);
+                    a.jo(slow);
+                    break;
+                case '&':
+                    a.and_(rax, r10);
+                    break;
+                case '|':
+                    a.or_(rax, r10);
+                    break;
+                case '^':
+                    a.xor_(rax, r10);
+                    break;
+                case 's':
+                case 'r':
+                case 'z':
+                    a.mov(rcx, r10);
+                    a.cmp(rcx, asmjit::imm(64));
+                    a.jae(slow);
+                    if (op == 's')
+                        a.shl(rax, cl);
+                    else if (op == 'r')
+                        a.sar(rax, cl);
+                    else
+                        a.shr(rax, cl);
+                    break;
+                case '/': {
+                    a.test(r10, r10);
+                    a.jz(slow);
+                    const asmjit::Label div_ok = a.new_label();
+                    a.cmp(r10, asmjit::imm(-1));
+                    a.jne(div_ok);
+                    a.mov(r11, asmjit::imm(
+                                   static_cast<int64_t>(
+                                       std::numeric_limits<long long>::min())));
+                    a.cmp(rax, r11);
+                    a.je(slow);
+                    a.bind(div_ok);
+                    a.cqo(rdx, rax);
+                    a.idiv(rdx, rax, r10);
+                    break;
+                }
+                case '%': {
+                    a.test(r10, r10);
+                    a.jz(slow);
+                    a.cmp(r10, asmjit::imm(-1));
+                    a.je(slow);
+                    a.cqo(rdx, rax);
+                    a.idiv(rdx, rax, r10);
+                    a.mov(rax, rdx);
+                    break;
+                }
+                default:
+                    return;
+            }
+        } else if (fast_byte) {
+            switch (op) {
+                case '+':
+                    a.add(rax, r10);
+                    a.and_(rax, asmjit::imm(255));
+                    break;
+                case '-':
+                    a.sub(rax, r10);
+                    a.and_(rax, asmjit::imm(255));
+                    break;
+                case '*':
+                    a.imul(rax, r10);
+                    a.and_(rax, asmjit::imm(255));
+                    break;
+                case '&':
+                    a.and_(rax, r10);
+                    break;
+                case '|':
+                    a.or_(rax, r10);
+                    break;
+                case '^':
+                    a.xor_(rax, r10);
+                    break;
+                case 's':
+                case 'r':
+                case 'z':
+                    a.mov(rcx, r10);
+                    a.cmp(rcx, asmjit::imm(8));
+                    a.jae(slow);
+                    if (op == 's') {
+                        a.shl(rax, cl);
+                        a.and_(rax, asmjit::imm(255));
+                    } else {
+                        a.shr(rax, cl);
+                    }
+                    break;
+                case '/':
+                    a.test(r10, r10);
+                    a.jz(slow);
+                    a.xor_(edx, edx);
+                    a.div(rdx, rax, r10);
+                    a.and_(rax, asmjit::imm(255));
+                    break;
+                case '%':
+                    a.test(r10, r10);
+                    a.jz(slow);
+                    a.xor_(edx, edx);
+                    a.div(rdx, rax, r10);
+                    a.mov(rax, rdx);
+                    a.and_(rax, asmjit::imm(255));
+                    break;
+                default:
+                    return;
+            }
+        } else {
+            a.movq(xmm0, rax);
+            a.movq(xmm1, r10);
+            switch (op) {
+                case '+':
+                    a.addsd(xmm0, xmm1);
+                    break;
+                case '-':
+                    a.subsd(xmm0, xmm1);
+                    break;
+                case '*':
+                    a.mulsd(xmm0, xmm1);
+                    break;
+                case '/': {
+                    a.xorpd(xmm2, xmm2);
+                    a.ucomisd(xmm1, xmm2);
+                    a.je(slow);
+                    a.divsd(xmm0, xmm1);
+                    break;
+                }
+                default:
+                    return;
+            }
+            a.movq(rax, xmm0);
+        }
+        store_result(rax);
+        if (may_fail) {
+            a.jmp(done);
+            a.bind(slow);
+            emit_slow();
+            a.bind(done);
+        }
+    };
+
+    auto emit_neg = [&](SK kind, int off,
+                        const ski::bc::SourceLoc &loc) {
+        a.mov(rax, qword_ptr(rbp, off));
+        if (kind == SK::Float) {
+            a.mov(r10, asmjit::imm(uint64_t(1) << 63));
+            a.xor_(rax, r10);
+            frame_store(off, rax);
+            return;
+        }
+        if (kind == SK::Byte) {
+            a.neg(rax);
+            a.and_(rax, asmjit::imm(255));
+            frame_store(off, rax);
+            return;
+        }
+        const asmjit::Label slow = a.new_label();
+        const asmjit::Label done = a.new_label();
+        a.neg(rax);
+        a.jo(slow);
+        frame_store(off, rax);
+        a.jmp(done);
+        a.bind(slow);
+        a.mov(rdi, qword_ptr(rbp, off));
+        a.lea(rsi, ptr(rbp, scratch_off(0)));
+        a.mov(edx, asmjit::imm(static_cast<int>(kind)));
+        a.mov(ecx, asmjit::imm(loc.line));
+        a.mov(r8d, asmjit::imm(loc.column));
+        call_addr(fn_address(&ski_jit_scalar_negate_bits));
+        a.test(eax, eax);
+        a.jz(abort_label);
+        a.mov(rax, qword_ptr(rbp, scratch_off(0)));
+        frame_store(off, rax);
+        a.bind(done);
+    };
+
+    auto emit_jump_if_truthy = [&](SK kind, int off, bool jump_true,
+                                   const asmjit::Label &target) {
+        if (kind == SK::Char) {
+            if (jump_true)
+                a.jmp(target);
+            return;
+        }
+        if (kind == SK::Float) {
+            a.mov(rax, qword_ptr(rbp, off));
+            a.movq(xmm0, rax);
+            a.xorpd(xmm1, xmm1);
+            a.ucomisd(xmm0, xmm1);
+            if (jump_true) {
+                a.jne(target);
+                a.jp(target);
+            } else {
+                const asmjit::Label skip = a.new_label();
+                a.jp(skip);
+                a.je(target);
+                a.bind(skip);
+            }
+            return;
+        }
+        a.cmp(qword_ptr(rbp, off), asmjit::imm(0));
+        if (jump_true)
+            a.jne(target);
+        else
+            a.je(target);
+    };
+
+    for (std::size_t pc = 0; pc < code_size; ++pc) {
+        a.bind(labels[pc]);
+        if (poll_at[pc]) {
+            const asmjit::Label poll_ok = a.new_label();
+            a.mov(r10, qword_ptr(rbp, -kTsOff));
+            a.mov(rax, qword_ptr(
+                           r10, static_cast<int>(offsetof(
+                                    ski::jit::thread_state,
+                                    poll_countdown))));
+            a.sub(rax, asmjit::imm(1));
+            a.mov(qword_ptr(r10, static_cast<int>(offsetof(
+                                        ski::jit::thread_state,
+                                        poll_countdown))),
+                  rax);
+            a.jnz(poll_ok);
+            a.mov(qword_ptr(r10, static_cast<int>(offsetof(
+                                        ski::jit::thread_state,
+                                        poll_countdown))),
+                  asmjit::imm(32));
+            a.mov(rdi, r10);
+            call_addr(fn_address(&ski_jit_poll));
+            a.test(eax, eax);
+            a.jnz(abort_label);
+            a.bind(poll_ok);
+        }
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::ScalarOpInfo &info = plan.ops[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        const ski::bc::SourceLoc loc =
+            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc{};
+        const int depth = proto.stack_depth[pc];
+
+        switch (op) {
+            case ski::bc::Op::Nop:
+            case ski::bc::Op::PushScope:
+            case ski::bc::Op::PopScope:
+                break;
+            case ski::bc::Op::LoadNull:
+                a.xor_(eax, eax);
+                frame_store(stack_off(depth), rax);
+                break;
+            case ski::bc::Op::LoadConst: {
+                uint64_t bits = 0;
+                if (info.result_kind != SK::None &&
+                    !scalar_constant_bits(proto.consts[ins.b],
+                                          info.result_kind, bits))
+                    return nullptr;
+                a.mov(rax, asmjit::imm(bits));
+                frame_store(stack_off(depth), rax);
+                break;
+            }
+            case ski::bc::Op::LoadParam:
+                frame_load(rax, param_off(ins.b));
+                frame_store(stack_off(depth), rax);
+                break;
+            case ski::bc::Op::StoreParam:
+                frame_load(rax, stack_off(depth - 1));
+                frame_store(param_off(ins.b), rax);
+                break;
+            case ski::bc::Op::CompoundParam:
+                emit_binary(static_cast<char>(ins.flags & 0x7f),
+                            plan.params[ins.b].kind, info.rhs_kind,
+                            info.result_kind, false, param_off(ins.b), 0,
+                            false, stack_off(depth - 1), 0,
+                            stack_off(depth - 1), param_off(ins.b), loc);
+                break;
+            case ski::bc::Op::IncDecParam: {
+                const SK kind = plan.params[ins.b].kind;
+                const int value_off = stack_off(depth);
+                const bool prefix = (ins.flags & 1) != 0;
+                const uint64_t one =
+                    kind == SK::Float ? ([]() {
+                        const double d = 1.0;
+                        uint64_t bits = 0;
+                        std::memcpy(&bits, &d, sizeof(bits));
+                        return bits;
+                    })()
+                                      : uint64_t(1);
+                if (!prefix) {
+                    frame_load(rax, param_off(ins.b));
+                    frame_store(value_off, rax);
+                }
+                emit_binary(ins.a ? '+' : '-', kind, kind, kind, false,
+                            param_off(ins.b), 0, true, -1, one,
+                            param_off(ins.b), prefix ? value_off : -1, loc);
+                break;
+            }
+            case ski::bc::Op::LoadSlot:
+                frame_load(rax, slot_off(ins.b));
+                frame_store(stack_off(depth), rax);
+                break;
+            case ski::bc::Op::StoreSlot:
+                frame_load(rax, stack_off(depth - 1));
+                frame_store(slot_off(ins.b), rax);
+                break;
+            case ski::bc::Op::DefineSlot:
+                frame_load(rax, stack_off(depth - 1));
+                frame_store(slot_off(ins.b), rax);
+                a.xor_(eax, eax);
+                frame_store(stack_off(depth - 1), rax);
+                break;
+            case ski::bc::Op::ClearSlot:
+                a.xor_(eax, eax);
+                frame_store(slot_off(ins.b), rax);
+                break;
+            case ski::bc::Op::CompoundSlot:
+                emit_binary(static_cast<char>(ins.flags & 0x7f),
+                            plan.slots[ins.b].kind, info.rhs_kind,
+                            info.result_kind, false, slot_off(ins.b), 0,
+                            false, stack_off(depth - 1), 0,
+                            stack_off(depth - 1), slot_off(ins.b), loc);
+                break;
+            case ski::bc::Op::IncDecSlot: {
+                const SK kind = plan.slots[ins.b].kind;
+                const int value_off = stack_off(depth);
+                const bool prefix = (ins.flags & 1) != 0;
+                const uint64_t one =
+                    kind == SK::Float ? ([]() {
+                        const double d = 1.0;
+                        uint64_t bits = 0;
+                        std::memcpy(&bits, &d, sizeof(bits));
+                        return bits;
+                    })()
+                                      : uint64_t(1);
+                if (!prefix) {
+                    frame_load(rax, slot_off(ins.b));
+                    frame_store(value_off, rax);
+                }
+                emit_binary(ins.a ? '+' : '-', kind, kind, kind, false,
+                            slot_off(ins.b), 0, true, -1, one,
+                            slot_off(ins.b), prefix ? value_off : -1, loc);
+                break;
+            }
+            case ski::bc::Op::BinarySlots: {
+                const uint32_t left = ins.a;
+                const uint32_t right = ins.b & 0xffffu;
+                const uint32_t dest = ins.b >> 16;
+                const char binop = slot_op_char(
+                    static_cast<uint8_t>(ins.flags & 0x7f));
+                emit_binary(binop, info.lhs_kind, info.rhs_kind,
+                            info.result_kind, false, slot_off(left), 0,
+                            false, slot_off(right), 0, stack_off(depth),
+                            slot_off(dest), loc);
+                break;
+            }
+            case ski::bc::Op::BinarySlotConst: {
+                uint64_t bits = 0;
+                if (!scalar_constant_bits(proto.consts[ins.b],
+                                          info.rhs_kind, bits))
+                    return nullptr;
+                const char binop = slot_op_char(
+                    static_cast<uint8_t>(ins.flags & 0x7f));
+                emit_binary(binop, info.lhs_kind, info.rhs_kind,
+                            info.result_kind, false, slot_off(ins.a), 0,
+                            true, -1, bits, stack_off(depth),
+                            slot_off(ins.a), loc);
+                break;
+            }
+            case ski::bc::Op::Pop:
+                break;
+            case ski::bc::Op::Dup:
+                frame_load(rax, stack_off(depth - 1));
+                frame_store(stack_off(depth), rax);
+                break;
+            case ski::bc::Op::Swap:
+                frame_load(rax, stack_off(depth - 2));
+                frame_load(r10, stack_off(depth - 1));
+                frame_store(stack_off(depth - 2), r10);
+                frame_store(stack_off(depth - 1), rax);
+                break;
+            case ski::bc::Op::Neg:
+                emit_neg(info.lhs_kind, stack_off(depth - 1), loc);
+                break;
+            case ski::bc::Op::BitNot:
+                frame_load(rax, stack_off(depth - 1));
+                a.not_(rax);
+                if (info.result_kind == SK::Byte)
+                    a.and_(rax, asmjit::imm(255));
+                frame_store(stack_off(depth - 1), rax);
+                break;
+            case ski::bc::Op::Not: {
+                const SK kind = info.lhs_kind;
+                if (kind == SK::Char) {
+                    a.xor_(eax, eax);
+                } else if (kind == SK::Float) {
+                    frame_load(rax, stack_off(depth - 1));
+                    a.movq(xmm0, rax);
+                    a.xorpd(xmm1, xmm1);
+                    a.ucomisd(xmm0, xmm1);
+                    a.set(CondCode::kE, al);
+                    a.movzx(eax, al);
+                    a.set(CondCode::kNP, cl);
+                    a.movzx(ecx, cl);
+                    a.and_(eax, ecx);
+                } else {
+                    a.cmp(qword_ptr(rbp, stack_off(depth - 1)),
+                          asmjit::imm(0));
+                    a.set(CondCode::kE, al);
+                    a.movzx(eax, al);
+                }
+                frame_store(stack_off(depth - 1), rax);
+                break;
+            }
+            case ski::bc::Op::Add:
+            case ski::bc::Op::Sub:
+            case ski::bc::Op::Mul:
+            case ski::bc::Op::Div:
+            case ski::bc::Op::Mod:
+            case ski::bc::Op::BitAnd:
+            case ski::bc::Op::BitOr:
+            case ski::bc::Op::BitXor:
+            case ski::bc::Op::Shl:
+            case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr: {
+                const char binop =
+                    slot_op_char(static_cast<uint8_t>(op));
+                emit_binary(binop, info.lhs_kind, info.rhs_kind,
+                            info.result_kind, false, stack_off(depth - 2), 0,
+                            false, stack_off(depth - 1), 0,
+                            stack_off(depth - 2), -1, loc);
+                break;
+            }
+            case ski::bc::Op::CmpEq:
+            case ski::bc::Op::CmpNe:
+            case ski::bc::Op::CmpLt:
+            case ski::bc::Op::CmpLe:
+            case ski::bc::Op::CmpGt:
+            case ski::bc::Op::CmpGe: {
+                emit_compare_to_reg(compare_code_for_op(op),
+                                    info.lhs_kind, info.rhs_kind,
+                                    stack_off(depth - 2),
+                                    stack_off(depth - 1));
+                frame_store(stack_off(depth - 2), rax);
+                break;
+            }
+            case ski::bc::Op::CmpJump: {
+                const int code = ins.flags & 0x7f;
+                const bool jump_true = (ins.flags & 0x80) != 0;
+                const asmjit::Label target = target_label(ins.b);
+                if (info.lhs_kind == SK::Float ||
+                    info.rhs_kind == SK::Float) {
+                    emit_compare_to_reg(code, info.lhs_kind,
+                                        info.rhs_kind,
+                                        stack_off(depth - 2),
+                                        stack_off(depth - 1));
+                    a.test(eax, eax);
+                    if (jump_true)
+                        a.jnz(target);
+                    else
+                        a.jz(target);
+                } else {
+                    frame_load(rax, stack_off(depth - 2));
+                    frame_load(r10, stack_off(depth - 1));
+                    a.cmp(rax, r10);
+                    CondCode cond = signed_cond_for_code(code);
+                    if (!jump_true)
+                        cond = invert_cond(cond);
+                    a.j(cond, target);
+                }
+                break;
+            }
+            case ski::bc::Op::Jump:
+                a.jmp(target_label(ins.b));
+                break;
+            case ski::bc::Op::JumpIfFalse:
+            case ski::bc::Op::JumpIfTrue: {
+                const bool jump_true = op == ski::bc::Op::JumpIfTrue;
+                emit_jump_if_truthy(info.lhs_kind, stack_off(depth - 1),
+                                    jump_true, target_label(ins.b));
+                break;
+            }
+            case ski::bc::Op::Return: {
+                frame_load(rsi, stack_off(depth - 1));
+                a.mov(edi, asmjit::imm(static_cast<int>(info.lhs_kind)));
+                call_addr(fn_address(&ski_jit_scalar_box));
+                a.test(rax, rax);
+                a.jz(abort_label);
+                a.mov(qword_ptr(rbp, -kResultOff), rax);
+                a.jmp(epilogue_label);
+                break;
+            }
+            default:
+                return nullptr;
+        }
+    }
+
+    a.bind(end_label);
+    call_addr(fn_address(&ski_jit_null));
+    a.mov(qword_ptr(rbp, -kResultOff), rax);
+    a.jmp(epilogue_label);
+
+    a.bind(epilogue_label);
+    if (proto.checks_return_type && !proto.returns_exact) {
+        const asmjit::Label ret_done = a.new_label();
+        a.mov(rdi, qword_ptr(rbp, -kDefOff));
+        a.test(rdi, rdi);
+        a.jz(ret_done);
+        a.lea(rsi, ptr(rbp, -kResultOff));
+        call_addr(fn_address(&ski_jit_coerce_return));
+        a.bind(ret_done);
+    }
+    a.mov(rdi, qword_ptr(rbp, -kTsOff));
+    a.lea(rsi, ptr(rbp, -values_low));
+    a.xor_(edx, edx);
+    a.mov(rcx, asmjit::imm(static_cast<int64_t>(-1)));
+    call_addr(fn_address(&ski_jit_finish_frame));
+    a.mov(rax, qword_ptr(rbp, -kResultOff));
+#if defined(_WIN32)
+    a.mov(rdi, qword_ptr(rbp, -kSavedRdiOff));
+    a.mov(rsi, qword_ptr(rbp, -kSavedRsiOff));
+#endif
+    a.mov(rsp, rbp);
+    a.pop(rbp);
+    a.ret();
+
+    a.bind(abort_label);
+    a.mov(qword_ptr(rbp, -kResultOff), asmjit::imm(0));
+    a.jmp(epilogue_label);
+
+    a.bind(fallback_label);
+    a.mov(r11, asmjit::imm(
+                   static_cast<uint64_t>(
+                       reinterpret_cast<uintptr_t>(fallback_entry))));
+    a.jmp(r11);
+
+    if (dump) {
+        std::fprintf(stderr, "[jit] scalar compile %s\n%s\n",
+                     proto.name.empty() ? "<anonymous>" : proto.name.c_str(),
+                     logger.data());
+    }
+
+    void (*entry)() = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(runtime_state().mutex);
+        asmjit::Error err = rt.add(&entry, &code);
+        if (err != asmjit::kErrorOk)
+            return nullptr;
+    }
+    JitCode *result = new JitCode;
+    result->proto = &proto;
+    result->runtime = &rt;
+    result->entry = entry;
+    result->size = code.code_size();
+    result->top_level = false;
+    return result;
+}
+
 #else // AArch64
 
 namespace {
@@ -9214,8 +10330,8 @@ bool can_compile_a64(const ski::bc::Proto &proto) {
 
 } // namespace
 
-JitCode *compile(const ski::bc::Proto &proto, bool top_level,
-                 bool pattern_frame) {
+JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
+                         bool pattern_frame) {
     if (!available() || !can_compile(proto, top_level, pattern_frame))
         return nullptr;
     for (const ski::bc::CallDesc &desc : proto.call_descs) {
@@ -14393,7 +15509,880 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
     return result;
 }
 
+/* AArch64 counterpart of the dedicated unboxed scalar JIT entry. */
+JitCode *compile_scalar(const ski::bc::Proto &proto,
+                        void (*fallback_entry)()) {
+    using namespace asmjit::a64;
+    using SK = ski::bc::ScalarKind;
+    if (!can_compile_scalar(proto, false, false))
+        return nullptr;
+    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+
+    asmjit::JitRuntime &rt = runtime_state().runtime;
+    asmjit::CodeHolder code;
+    if (code.init(rt.environment(), rt.cpu_features()) != asmjit::kErrorOk)
+        return nullptr;
+    asmjit::StringLogger logger;
+    const bool dump = read_bool_env("SKI_JIT_DUMP", false);
+    if (dump)
+        code.set_logger(&logger);
+    Assembler a(&code);
+
+    const std::size_t code_size = proto.code.size();
+    std::vector<asmjit::Label> labels(code_size);
+    for (asmjit::Label &label : labels)
+        label = a.new_label();
+    const asmjit::Label end_label = a.new_label();
+    const asmjit::Label abort_label = a.new_label();
+    const asmjit::Label epilogue_label = a.new_label();
+    const asmjit::Label fallback_label = a.new_label();
+
+    std::vector<bool> poll_at(code_size, false);
+    for (std::size_t pc = 0; pc < code_size; ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        switch (static_cast<ski::bc::Op>(ins.op)) {
+            case ski::bc::Op::Jump:
+            case ski::bc::Op::CmpJump:
+            case ski::bc::Op::JumpIfFalse:
+            case ski::bc::Op::JumpIfTrue:
+                if (ins.b < labels.size() && ins.b <= pc)
+                    poll_at[ins.b] = true;
+                break;
+            default:
+                break;
+        }
+    }
+
+    const uint32_t nparams = proto.nparams;
+    const uint32_t nslots =
+        static_cast<uint32_t>(proto.slots.size());
+    const uint32_t max_stack = proto.max_stack;
+    const uint32_t value_count =
+        nparams + nslots + max_stack + kScalarScratchSlots;
+    if (value_count > 512)
+        return nullptr;
+    const int values_low = kHeaderSize + static_cast<int>(value_count) * 8;
+    const int frame_size = (values_low + 15) & ~15;
+
+    auto value_off = [&](uint32_t index) -> int {
+        return -values_low + static_cast<int>(index) * 8;
+    };
+    auto param_off = [&](uint32_t index) -> int {
+        return value_off(index);
+    };
+    auto slot_off = [&](uint32_t index) -> int {
+        return value_off(nparams + index);
+    };
+    auto stack_off = [&](int depth) -> int {
+        return value_off(nparams + nslots + static_cast<uint32_t>(depth));
+    };
+    auto scratch_off = [&](uint32_t index) -> int {
+        return value_off(nparams + nslots + max_stack + index);
+    };
+    auto target_label = [&](uint32_t target) -> asmjit::Label {
+        return target < labels.size() ? labels[target] : end_label;
+    };
+    auto call_addr = [&](uint64_t address) {
+        a.mov(x16, asmjit::imm(address));
+        a.blr(x16);
+    };
+    auto address_of = [&](const Gp &reg, int off) {
+        const uint64_t magnitude =
+            static_cast<uint64_t>(-static_cast<int64_t>(off));
+        if (magnitude <= 4095) {
+            a.sub(reg, x29, asmjit::imm(magnitude));
+        } else {
+            a.mov(x16, asmjit::imm(magnitude));
+            a.sub(reg, x29, x16);
+        }
+    };
+    auto frame_load = [&](const Gp &reg, int off) {
+        if (off >= -256) {
+            a.ldr(reg, ptr(x29, off));
+        } else {
+            address_of(x15, off);
+            a.ldr(reg, ptr(x15, 0));
+        }
+    };
+    auto frame_store = [&](int off, const Gp &reg) {
+        if (off >= -256) {
+            a.str(reg, ptr(x29, off));
+        } else {
+            address_of(x15, off);
+            a.str(reg, ptr(x15, 0));
+        }
+    };
+
+    /* Entry guard. */
+    a.cmp(x3, asmjit::imm(nparams));
+    a.b(CondCode::kNE, fallback_label);
+    if (nparams > 0)
+        a.cbz(x2, fallback_label);
+    for (uint32_t i = 0; i < nparams; ++i) {
+        a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
+        a.cbz(x9, fallback_label);
+        a.ldr(w10, ptr(x9, 0));
+        a.cmp(w10,
+              asmjit::imm(scalar_expected_value_type(plan.params[i].kind)));
+        a.b(CondCode::kNE, fallback_label);
+    }
+
+    /* Prologue. */
+    a.sub(sp, sp, 16);
+    a.stp(x29, x30, ptr(sp, 0));
+    a.mov(x29, sp);
+    for (int remaining = frame_size; remaining > 0;) {
+        const int chunk = std::min(remaining, 4080);
+        a.sub(sp, sp, asmjit::imm(chunk));
+        remaining -= chunk;
+    }
+    frame_store(-kTsOff, x0);
+    frame_store(-kDefOff, x1);
+    a.str(xzr, ptr(x29, -kResultOff));
+    a.str(xzr, ptr(x29, -kStatusOff));
+    a.mov(x9, asmjit::imm(static_cast<int64_t>(-1)));
+    frame_store(-kRootMarkOff, x9);
+    frame_store(-kCellMarkOff, x9);
+    frame_store(-kHandlerMarkOff, x9);
+    for (uint32_t i = 0; i < value_count; ++i)
+        frame_store(value_off(i), xzr);
+    for (uint32_t i = 0; i < nparams; ++i) {
+        const SK kind = plan.params[i].kind;
+        a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
+        switch (kind) {
+            case SK::Int:
+                a.ldr(x10, ptr(x9, static_cast<int>(
+                                       offsetof(int_value_t, value))));
+                break;
+            case SK::Float:
+                a.ldr(x10, ptr(x9, static_cast<int>(
+                                       offsetof(float_value_t, value))));
+                break;
+            case SK::Bool:
+                a.ldrb(w10, ptr(x9, static_cast<int>(
+                                      offsetof(bool_value_t, value))));
+                break;
+            case SK::Char:
+                a.ldr(w10, ptr(x9, static_cast<int>(
+                                      offsetof(char_value_t, value))));
+                break;
+            case SK::Byte:
+                a.ldr(w10, ptr(x9, static_cast<int>(
+                                      offsetof(byte_value_t, value))));
+                break;
+            default:
+                return nullptr;
+        }
+        frame_store(param_off(i), x10);
+    }
+    frame_load(x0, -kTsOff);
+    frame_load(x1, -kDefOff);
+    address_of(x4, -values_low);
+    a.mov(x5, xzr);
+    call_addr(fn_address(&ski_jit_enter_frame));
+    a.cbz(w0, abort_label);
+
+    auto load_operand = [&](const Gp &reg, bool is_const, uint64_t bits,
+                            int off) {
+        if (is_const)
+            a.mov(reg, asmjit::imm(bits));
+        else
+            frame_load(reg, off);
+    };
+
+    auto invert_cond = [](CondCode cond) -> CondCode {
+        switch (cond) {
+            case CondCode::kEQ: return CondCode::kNE;
+            case CondCode::kNE: return CondCode::kEQ;
+            case CondCode::kGT: return CondCode::kLE;
+            case CondCode::kLE: return CondCode::kGT;
+            case CondCode::kLT: return CondCode::kGE;
+            case CondCode::kGE: return CondCode::kLT;
+            case CondCode::kHI: return CondCode::kLS;
+            case CondCode::kLS: return CondCode::kHI;
+            case CondCode::kHS: return CondCode::kLO;
+            case CondCode::kLO: return CondCode::kHS;
+            default: return CondCode::kNE;
+        }
+    };
+
+    auto signed_cond_for_code = [](int code) -> CondCode {
+        switch (code) {
+            case 1: return CondCode::kGT;
+            case 2: return CondCode::kLT;
+            case 3: return CondCode::kNE;
+            case 4: return CondCode::kEQ;
+            case 5: return CondCode::kGE;
+            case 6: return CondCode::kLE;
+            default: return CondCode::kNE;
+        }
+    };
+
+    auto compare_code_for_op = [](ski::bc::Op op) -> int {
+        switch (op) {
+            case ski::bc::Op::CmpGt: return 1;
+            case ski::bc::Op::CmpLt: return 2;
+            case ski::bc::Op::CmpNe: return 3;
+            case ski::bc::Op::CmpEq: return 4;
+            case ski::bc::Op::CmpGe: return 5;
+            case ski::bc::Op::CmpLe: return 6;
+            default: return 0;
+        }
+    };
+
+    auto emit_compare_to_reg = [&](int code, SK lhs_kind, SK rhs_kind,
+                                   int lhs_off, int rhs_off) {
+        frame_load(x9, lhs_off);
+        frame_load(x10, rhs_off);
+        if (lhs_kind == SK::Float || rhs_kind == SK::Float) {
+            a.fmov(d0, x9);
+            a.fmov(d1, x10);
+            switch (code) {
+                case 1:
+                    a.fcmp(d0, d1);
+                    a.cset(w9, CondCode::kGT);
+                    break;
+                case 2:
+                    a.fcmp(d1, d0);
+                    a.cset(w9, CondCode::kGT);
+                    break;
+                case 3:
+                    a.fcmp(d0, d1);
+                    a.cset(w9, CondCode::kNE);
+                    break;
+                case 4:
+                    a.fcmp(d0, d1);
+                    a.cset(w9, CondCode::kEQ);
+                    break;
+                case 5:
+                    a.fcmp(d0, d1);
+                    a.cset(w9, CondCode::kGE);
+                    break;
+                case 6:
+                    a.fcmp(d1, d0);
+                    a.cset(w9, CondCode::kGE);
+                    break;
+                default:
+                    a.mov(x9, xzr);
+                    break;
+            }
+            return;
+        }
+        a.cmp(x9, x10);
+        a.cset(w9, signed_cond_for_code(code));
+    };
+
+    auto emit_binary = [&](char op, SK lhs_kind, SK rhs_kind, SK result_kind,
+                           bool lhs_const, int lhs_off, uint64_t lhs_bits,
+                           bool rhs_const, int rhs_off, uint64_t rhs_bits,
+                           int dest1, int dest2,
+                           const ski::bc::SourceLoc &loc) {
+        const int packed =
+            (static_cast<int>(static_cast<unsigned char>(op))) |
+            (static_cast<int>(lhs_kind) << 8) |
+            (static_cast<int>(rhs_kind) << 16) |
+            (static_cast<int>(result_kind) << 24);
+        auto store_result = [&](const Gp &reg) {
+            if (dest1 != -1)
+                frame_store(dest1, reg);
+            if (dest2 != -1)
+                frame_store(dest2, reg);
+        };
+        auto emit_slow = [&]() {
+            load_operand(x0, lhs_const, lhs_bits, lhs_off);
+            load_operand(x1, rhs_const, rhs_bits, rhs_off);
+            address_of(x2, scratch_off(0));
+            a.mov(x3, asmjit::imm(packed));
+            a.mov(x4, asmjit::imm(loc.line));
+            a.mov(x5, asmjit::imm(loc.column));
+            call_addr(fn_address(&ski_jit_scalar_binary_bits));
+            a.cbz(w0, abort_label);
+            frame_load(x9, scratch_off(0));
+            store_result(x9);
+        };
+        const bool same_kind = lhs_kind == rhs_kind;
+        const bool fast_int =
+            same_kind && lhs_kind == SK::Int && result_kind == SK::Int;
+        const bool fast_byte =
+            same_kind && lhs_kind == SK::Byte && result_kind == SK::Byte;
+        const bool fast_float = same_kind && lhs_kind == SK::Float &&
+                                result_kind == SK::Float &&
+                                op != '%';
+        if (!fast_int && !fast_byte && !fast_float) {
+            emit_slow();
+            return;
+        }
+        asmjit::Label slow;
+        asmjit::Label done;
+        bool may_fail = false;
+        if (fast_int) {
+            may_fail = op == '+' || op == '-' || op == '*' || op == '/' ||
+                       op == '%' || op == 's' || op == 'r' || op == 'z';
+        } else if (fast_byte) {
+            may_fail = op == '/' || op == '%' || op == 's' || op == 'r' ||
+                       op == 'z';
+        } else {
+            may_fail = op == '/';
+        }
+        if (may_fail) {
+            slow = a.new_label();
+            done = a.new_label();
+        }
+        load_operand(x9, lhs_const, lhs_bits, lhs_off);
+        load_operand(x10, rhs_const, rhs_bits, rhs_off);
+        if (fast_int) {
+            switch (op) {
+                case '+':
+                    a.adds(x11, x9, x10);
+                    a.b(CondCode::kVS, slow);
+                    a.mov(x9, x11);
+                    break;
+                case '-':
+                    a.subs(x11, x9, x10);
+                    a.b(CondCode::kVS, slow);
+                    a.mov(x9, x11);
+                    break;
+                case '*':
+                    a.mul(x11, x9, x10);
+                    a.smulh(x12, x9, x10);
+                    a.asr(x13, x11, asmjit::imm(63));
+                    a.cmp(x12, x13);
+                    a.b(CondCode::kNE, slow);
+                    a.mov(x9, x11);
+                    break;
+                case '&':
+                    a.and_(x9, x9, x10);
+                    break;
+                case '|':
+                    a.orr(x9, x9, x10);
+                    break;
+                case '^':
+                    a.eor(x9, x9, x10);
+                    break;
+                case 's':
+                case 'r':
+                case 'z':
+                    a.cmp(x10, asmjit::imm(64));
+                    a.b(CondCode::kHS, slow);
+                    if (op == 's')
+                        a.lsl(x9, x9, x10);
+                    else if (op == 'r')
+                        a.asr(x9, x9, x10);
+                    else
+                        a.lsr(x9, x9, x10);
+                    break;
+                case '/':
+                case '%':
+                    a.cbz(x10, slow);
+                    a.mov(x11, asmjit::imm(-1));
+                    a.cmp(x10, x11);
+                    a.b(CondCode::kEQ, slow);
+                    a.sdiv(x11, x9, x10);
+                    if (op == '/')
+                        a.mov(x9, x11);
+                    else
+                        a.msub(x9, x11, x10, x9);
+                    break;
+                default:
+                    return;
+            }
+        } else if (fast_byte) {
+            switch (op) {
+                case '+':
+                    a.add(x9, x9, x10);
+                    a.and_(x9, x9, asmjit::imm(255));
+                    break;
+                case '-':
+                    a.sub(x9, x9, x10);
+                    a.and_(x9, x9, asmjit::imm(255));
+                    break;
+                case '*':
+                    a.mul(x9, x9, x10);
+                    a.and_(x9, x9, asmjit::imm(255));
+                    break;
+                case '&':
+                    a.and_(x9, x9, x10);
+                    break;
+                case '|':
+                    a.orr(x9, x9, x10);
+                    break;
+                case '^':
+                    a.eor(x9, x9, x10);
+                    break;
+                case 's':
+                case 'r':
+                case 'z':
+                    a.cmp(x10, asmjit::imm(8));
+                    a.b(CondCode::kHS, slow);
+                    if (op == 's') {
+                        a.lsl(x9, x9, x10);
+                        a.and_(x9, x9, asmjit::imm(255));
+                    } else {
+                        a.lsr(x9, x9, x10);
+                    }
+                    break;
+                case '/':
+                case '%':
+                    a.cbz(x10, slow);
+                    a.sdiv(x11, x9, x10);
+                    if (op == '/')
+                        a.mov(x9, x11);
+                    else
+                        a.msub(x9, x11, x10, x9);
+                    a.and_(x9, x9, asmjit::imm(255));
+                    break;
+                default:
+                    return;
+            }
+        } else {
+            a.fmov(d0, x9);
+            a.fmov(d1, x10);
+            switch (op) {
+                case '+':
+                    a.fadd(d0, d0, d1);
+                    break;
+                case '-':
+                    a.fsub(d0, d0, d1);
+                    break;
+                case '*':
+                    a.fmul(d0, d0, d1);
+                    break;
+                case '/':
+                    a.mov(x11, xzr);
+                    a.fmov(d2, x11);
+                    a.fcmp(d1, d2);
+                    a.b(CondCode::kEQ, slow);
+                    a.fdiv(d0, d0, d1);
+                    break;
+                default:
+                    return;
+            }
+            a.fmov(x9, d0);
+        }
+        store_result(x9);
+        if (may_fail) {
+            a.b(done);
+            a.bind(slow);
+            emit_slow();
+            a.bind(done);
+        }
+    };
+
+    auto emit_neg = [&](SK kind, int off,
+                        const ski::bc::SourceLoc &loc) {
+        frame_load(x9, off);
+        if (kind == SK::Float) {
+            a.fmov(d0, x9);
+            a.fneg(d0, d0);
+            a.fmov(x9, d0);
+            frame_store(off, x9);
+            return;
+        }
+        if (kind == SK::Byte) {
+            a.neg(x9, x9);
+            a.and_(x9, x9, asmjit::imm(255));
+            frame_store(off, x9);
+            return;
+        }
+        const asmjit::Label slow = a.new_label();
+        const asmjit::Label done = a.new_label();
+        a.negs(x11, x9);
+        a.b(CondCode::kVS, slow);
+        a.mov(x9, x11);
+        frame_store(off, x9);
+        a.b(done);
+        a.bind(slow);
+        frame_load(x0, off);
+        address_of(x1, scratch_off(0));
+        a.mov(x2, asmjit::imm(static_cast<int>(kind)));
+        a.mov(x3, asmjit::imm(loc.line));
+        a.mov(x4, asmjit::imm(loc.column));
+        call_addr(fn_address(&ski_jit_scalar_negate_bits));
+        a.cbz(w0, abort_label);
+        frame_load(x9, scratch_off(0));
+        frame_store(off, x9);
+        a.bind(done);
+    };
+
+    auto emit_jump_if_truthy = [&](SK kind, int off, bool jump_true,
+                                   const asmjit::Label &target) {
+        if (kind == SK::Char) {
+            if (jump_true)
+                a.b(target);
+            return;
+        }
+        if (kind == SK::Float) {
+            frame_load(x9, off);
+            a.fmov(d0, x9);
+            a.mov(x11, xzr);
+            a.fmov(d2, x11);
+            a.fcmp(d0, d2);
+            if (jump_true)
+                a.b(CondCode::kNE, target);
+            else
+                a.b(CondCode::kEQ, target);
+            return;
+        }
+        frame_load(x9, off);
+        a.cmp(x9, asmjit::imm(0));
+        if (jump_true)
+            a.b(CondCode::kNE, target);
+        else
+            a.b(CondCode::kEQ, target);
+    };
+
+    for (std::size_t pc = 0; pc < code_size; ++pc) {
+        a.bind(labels[pc]);
+        if (poll_at[pc]) {
+            const asmjit::Label poll_ok = a.new_label();
+            frame_load(x9, -kTsOff);
+            a.ldr(x10, ptr(x9, static_cast<int>(offsetof(
+                                      ski::jit::thread_state,
+                                      poll_countdown))));
+            a.sub(x10, x10, asmjit::imm(1));
+            a.str(x10, ptr(x9, static_cast<int>(offsetof(
+                                      ski::jit::thread_state,
+                                      poll_countdown))));
+            a.cbnz(x10, poll_ok);
+            a.mov(x10, asmjit::imm(32));
+            a.str(x10, ptr(x9, static_cast<int>(offsetof(
+                                      ski::jit::thread_state,
+                                      poll_countdown))));
+            a.mov(x0, x9);
+            call_addr(fn_address(&ski_jit_poll));
+            a.cbnz(w0, abort_label);
+            a.bind(poll_ok);
+        }
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::ScalarOpInfo &info = plan.ops[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        const ski::bc::SourceLoc loc =
+            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc{};
+        const int depth = proto.stack_depth[pc];
+
+        switch (op) {
+            case ski::bc::Op::Nop:
+            case ski::bc::Op::PushScope:
+            case ski::bc::Op::PopScope:
+                break;
+            case ski::bc::Op::LoadNull:
+                frame_store(stack_off(depth), xzr);
+                break;
+            case ski::bc::Op::LoadConst: {
+                uint64_t bits = 0;
+                if (info.result_kind != SK::None &&
+                    !scalar_constant_bits(proto.consts[ins.b],
+                                          info.result_kind, bits))
+                    return nullptr;
+                a.mov(x9, asmjit::imm(bits));
+                frame_store(stack_off(depth), x9);
+                break;
+            }
+            case ski::bc::Op::LoadParam:
+                frame_load(x9, param_off(ins.b));
+                frame_store(stack_off(depth), x9);
+                break;
+            case ski::bc::Op::StoreParam:
+                frame_load(x9, stack_off(depth - 1));
+                frame_store(param_off(ins.b), x9);
+                break;
+            case ski::bc::Op::CompoundParam:
+                emit_binary(static_cast<char>(ins.flags & 0x7f),
+                            plan.params[ins.b].kind, info.rhs_kind,
+                            info.result_kind, false, param_off(ins.b), 0,
+                            false, stack_off(depth - 1), 0,
+                            stack_off(depth - 1), param_off(ins.b), loc);
+                break;
+            case ski::bc::Op::IncDecParam: {
+                const SK kind = plan.params[ins.b].kind;
+                const int value_off = stack_off(depth);
+                const bool prefix = (ins.flags & 1) != 0;
+                const uint64_t one =
+                    kind == SK::Float ? ([]() {
+                        const double d = 1.0;
+                        uint64_t bits = 0;
+                        std::memcpy(&bits, &d, sizeof(bits));
+                        return bits;
+                    })()
+                                      : uint64_t(1);
+                if (!prefix) {
+                    frame_load(x9, param_off(ins.b));
+                    frame_store(value_off, x9);
+                }
+                emit_binary(ins.a ? '+' : '-', kind, kind, kind, false,
+                            param_off(ins.b), 0, true, -1, one,
+                            param_off(ins.b), prefix ? value_off : -1, loc);
+                break;
+            }
+            case ski::bc::Op::LoadSlot:
+                frame_load(x9, slot_off(ins.b));
+                frame_store(stack_off(depth), x9);
+                break;
+            case ski::bc::Op::StoreSlot:
+                frame_load(x9, stack_off(depth - 1));
+                frame_store(slot_off(ins.b), x9);
+                break;
+            case ski::bc::Op::DefineSlot:
+                frame_load(x9, stack_off(depth - 1));
+                frame_store(slot_off(ins.b), x9);
+                frame_store(stack_off(depth - 1), xzr);
+                break;
+            case ski::bc::Op::ClearSlot:
+                frame_store(slot_off(ins.b), xzr);
+                break;
+            case ski::bc::Op::CompoundSlot:
+                emit_binary(static_cast<char>(ins.flags & 0x7f),
+                            plan.slots[ins.b].kind, info.rhs_kind,
+                            info.result_kind, false, slot_off(ins.b), 0,
+                            false, stack_off(depth - 1), 0,
+                            stack_off(depth - 1), slot_off(ins.b), loc);
+                break;
+            case ski::bc::Op::IncDecSlot: {
+                const SK kind = plan.slots[ins.b].kind;
+                const int value_off = stack_off(depth);
+                const bool prefix = (ins.flags & 1) != 0;
+                const uint64_t one =
+                    kind == SK::Float ? ([]() {
+                        const double d = 1.0;
+                        uint64_t bits = 0;
+                        std::memcpy(&bits, &d, sizeof(bits));
+                        return bits;
+                    })()
+                                      : uint64_t(1);
+                if (!prefix) {
+                    frame_load(x9, slot_off(ins.b));
+                    frame_store(value_off, x9);
+                }
+                emit_binary(ins.a ? '+' : '-', kind, kind, kind, false,
+                            slot_off(ins.b), 0, true, -1, one,
+                            slot_off(ins.b), prefix ? value_off : -1, loc);
+                break;
+            }
+            case ski::bc::Op::BinarySlots: {
+                const uint32_t left = ins.a;
+                const uint32_t right = ins.b & 0xffffu;
+                const uint32_t dest = ins.b >> 16;
+                const char binop = slot_op_char(
+                    static_cast<uint8_t>(ins.flags & 0x7f));
+                emit_binary(binop, info.lhs_kind, info.rhs_kind,
+                            info.result_kind, false, slot_off(left), 0,
+                            false, slot_off(right), 0, stack_off(depth),
+                            slot_off(dest), loc);
+                break;
+            }
+            case ski::bc::Op::BinarySlotConst: {
+                uint64_t bits = 0;
+                if (!scalar_constant_bits(proto.consts[ins.b],
+                                          info.rhs_kind, bits))
+                    return nullptr;
+                const char binop = slot_op_char(
+                    static_cast<uint8_t>(ins.flags & 0x7f));
+                emit_binary(binop, info.lhs_kind, info.rhs_kind,
+                            info.result_kind, false, slot_off(ins.a), 0,
+                            true, -1, bits, stack_off(depth),
+                            slot_off(ins.a), loc);
+                break;
+            }
+            case ski::bc::Op::Pop:
+                break;
+            case ski::bc::Op::Dup:
+                frame_load(x9, stack_off(depth - 1));
+                frame_store(stack_off(depth), x9);
+                break;
+            case ski::bc::Op::Swap:
+                frame_load(x9, stack_off(depth - 2));
+                frame_load(x10, stack_off(depth - 1));
+                frame_store(stack_off(depth - 2), x10);
+                frame_store(stack_off(depth - 1), x9);
+                break;
+            case ski::bc::Op::Neg:
+                emit_neg(info.lhs_kind, stack_off(depth - 1), loc);
+                break;
+            case ski::bc::Op::BitNot:
+                frame_load(x9, stack_off(depth - 1));
+                a.mvn_(x9, x9);
+                if (info.result_kind == SK::Byte)
+                    a.and_(x9, x9, asmjit::imm(255));
+                frame_store(stack_off(depth - 1), x9);
+                break;
+            case ski::bc::Op::Not: {
+                const SK kind = info.lhs_kind;
+                if (kind == SK::Char) {
+                    a.mov(x9, xzr);
+                } else if (kind == SK::Float) {
+                    frame_load(x9, stack_off(depth - 1));
+                    a.fmov(d0, x9);
+                    a.mov(x11, xzr);
+                    a.fmov(d2, x11);
+                    a.fcmp(d0, d2);
+                    a.cset(w9, CondCode::kEQ);
+                } else {
+                    frame_load(x9, stack_off(depth - 1));
+                    a.cmp(x9, asmjit::imm(0));
+                    a.cset(w9, CondCode::kEQ);
+                }
+                frame_store(stack_off(depth - 1), x9);
+                break;
+            }
+            case ski::bc::Op::Add:
+            case ski::bc::Op::Sub:
+            case ski::bc::Op::Mul:
+            case ski::bc::Op::Div:
+            case ski::bc::Op::Mod:
+            case ski::bc::Op::BitAnd:
+            case ski::bc::Op::BitOr:
+            case ski::bc::Op::BitXor:
+            case ski::bc::Op::Shl:
+            case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr: {
+                const char binop =
+                    slot_op_char(static_cast<uint8_t>(op));
+                emit_binary(binop, info.lhs_kind, info.rhs_kind,
+                            info.result_kind, false, stack_off(depth - 2), 0,
+                            false, stack_off(depth - 1), 0,
+                            stack_off(depth - 2), -1, loc);
+                break;
+            }
+            case ski::bc::Op::CmpEq:
+            case ski::bc::Op::CmpNe:
+            case ski::bc::Op::CmpLt:
+            case ski::bc::Op::CmpLe:
+            case ski::bc::Op::CmpGt:
+            case ski::bc::Op::CmpGe: {
+                emit_compare_to_reg(compare_code_for_op(op),
+                                    info.lhs_kind, info.rhs_kind,
+                                    stack_off(depth - 2),
+                                    stack_off(depth - 1));
+                frame_store(stack_off(depth - 2), x9);
+                break;
+            }
+            case ski::bc::Op::CmpJump: {
+                const int code = ins.flags & 0x7f;
+                const bool jump_true = (ins.flags & 0x80) != 0;
+                const asmjit::Label target = target_label(ins.b);
+                if (info.lhs_kind == SK::Float ||
+                    info.rhs_kind == SK::Float) {
+                    emit_compare_to_reg(code, info.lhs_kind,
+                                        info.rhs_kind,
+                                        stack_off(depth - 2),
+                                        stack_off(depth - 1));
+                    if (jump_true)
+                        a.cbnz(x9, target);
+                    else
+                        a.cbz(x9, target);
+                } else {
+                    frame_load(x9, stack_off(depth - 2));
+                    frame_load(x10, stack_off(depth - 1));
+                    a.cmp(x9, x10);
+                    CondCode cond = signed_cond_for_code(code);
+                    if (!jump_true)
+                        cond = invert_cond(cond);
+                    a.b(cond, target);
+                }
+                break;
+            }
+            case ski::bc::Op::Jump:
+                a.b(target_label(ins.b));
+                break;
+            case ski::bc::Op::JumpIfFalse:
+            case ski::bc::Op::JumpIfTrue: {
+                const bool jump_true = op == ski::bc::Op::JumpIfTrue;
+                emit_jump_if_truthy(info.lhs_kind, stack_off(depth - 1),
+                                    jump_true, target_label(ins.b));
+                break;
+            }
+            case ski::bc::Op::Return: {
+                frame_load(x1, stack_off(depth - 1));
+                a.mov(x0, asmjit::imm(static_cast<int>(info.lhs_kind)));
+                call_addr(fn_address(&ski_jit_scalar_box));
+                a.cbz(x0, abort_label);
+                frame_store(-kResultOff, x0);
+                a.b(epilogue_label);
+                break;
+            }
+            default:
+                return nullptr;
+        }
+    }
+
+    a.bind(end_label);
+    call_addr(fn_address(&ski_jit_null));
+    frame_store(-kResultOff, x0);
+    a.b(epilogue_label);
+
+    a.bind(epilogue_label);
+    if (proto.checks_return_type && !proto.returns_exact) {
+        const asmjit::Label ret_done = a.new_label();
+        frame_load(x0, -kDefOff);
+        a.cbz(x0, ret_done);
+        a.sub(x1, x29, kResultOff);
+        call_addr(fn_address(&ski_jit_coerce_return));
+        a.bind(ret_done);
+    }
+    frame_load(x0, -kTsOff);
+    address_of(x1, -values_low);
+    a.mov(x2, asmjit::imm(0));
+    a.mov(x3, asmjit::imm(static_cast<int64_t>(-1)));
+    call_addr(fn_address(&ski_jit_finish_frame));
+    frame_load(x0, -kResultOff);
+    a.mov(sp, x29);
+    a.ldp(x29, x30, ptr(sp, 0));
+    a.add(sp, sp, 16);
+    a.ret(x30);
+
+    a.bind(abort_label);
+    a.str(xzr, ptr(x29, -kResultOff));
+    a.b(epilogue_label);
+
+    a.bind(fallback_label);
+    a.mov(x16, asmjit::imm(
+                   static_cast<uint64_t>(
+                       reinterpret_cast<uintptr_t>(fallback_entry))));
+    a.br(x16);
+
+    if (dump) {
+        std::fprintf(stderr, "[jit] scalar compile %s\n%s\n",
+                     proto.name.empty() ? "<anonymous>" : proto.name.c_str(),
+                     logger.data());
+    }
+
+    void (*entry)() = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(runtime_state().mutex);
+        asmjit::Error err = rt.add(&entry, &code);
+        if (err != asmjit::kErrorOk)
+            return nullptr;
+    }
+    JitCode *result = new JitCode;
+    result->proto = &proto;
+    result->runtime = &rt;
+    result->entry = entry;
+    result->size = code.code_size();
+    result->top_level = false;
+    return result;
+}
+
 #endif // __aarch64__
+
+JitCode *compile(const ski::bc::Proto &proto, bool top_level,
+                 bool pattern_frame) {
+    if (jit_scalar_fastpath_enabled() &&
+        can_compile_scalar(proto, top_level, pattern_frame) &&
+        can_compile(proto, top_level, pattern_frame)) {
+        JitCode *generic = compile_generic(proto, top_level, pattern_frame);
+        if (!generic)
+            return nullptr;
+        JitCode *scalar = compile_scalar(proto, generic->entry);
+        if (scalar) {
+            scalar->fallback_entry = generic->entry;
+            scalar->size += generic->size;
+            delete generic;
+            return scalar;
+        }
+        return generic;
+    }
+    return compile_generic(proto, top_level, pattern_frame);
+}
 
 value_t *enter(JitCode *code, thread_state *ts, function_def *def,
                value_t **args, uint32_t argc) {
@@ -14416,6 +16405,8 @@ void release(JitCode *code) {
         std::lock_guard<std::mutex> lock(runtime_state().mutex);
         if (code->runtime && code->entry)
             code->runtime->release(code->entry);
+        if (code->runtime && code->fallback_entry)
+            code->runtime->release(code->fallback_entry);
     }
     delete code;
 }

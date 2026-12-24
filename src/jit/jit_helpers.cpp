@@ -466,6 +466,153 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_scalar_binary(
     return result;
 }
 
+/*
+ * Unboxed scalar helpers used by the dedicated scalar JIT frame.  Operands and
+ * results are raw 64-bit payloads (float payloads are IEEE-754 bit patterns),
+ * so hot paths never box temporary values.  The helpers reuse the shared
+ * scalar contract for computation and report diagnostics through the same
+ * owning slow paths as the generic JIT.
+ */
+extern "C" SKI_JIT_SYSV int ski_jit_scalar_binary_bits(
+    uint64_t lhs_bits, uint64_t rhs_bits, uint64_t *out_bits, int packed,
+    int line, int column) {
+    jit_set_location(line, column);
+    if (!out_bits)
+        return 0;
+    const char op = static_cast<char>(packed & 0xff);
+    const int lhs_kind = (packed >> 8) & 0xff;
+    const int rhs_kind = (packed >> 16) & 0xff;
+    const int result_kind = (packed >> 24) & 0xff;
+    const int kInt = static_cast<int>(ski::bc::ScalarKind::Int);
+    const int kFloat = static_cast<int>(ski::bc::ScalarKind::Float);
+    const int kByte = static_cast<int>(ski::bc::ScalarKind::Byte);
+    const long long lhs_int =
+        lhs_kind == kByte ? static_cast<long long>(lhs_bits & 0xFFu)
+                          : static_cast<long long>(lhs_bits);
+    const long long rhs_int =
+        rhs_kind == kByte ? static_cast<long long>(rhs_bits & 0xFFu)
+                          : static_cast<long long>(rhs_bits);
+    auto as_double = [](int kind, uint64_t bits) -> double {
+        if (kind == static_cast<int>(ski::bc::ScalarKind::Float)) {
+            double value = 0.0;
+            std::memcpy(&value, &bits, sizeof(value));
+            return value;
+        }
+        if (kind == static_cast<int>(ski::bc::ScalarKind::Byte))
+            return static_cast<double>(bits & 0xFFu);
+        return static_cast<double>(static_cast<long long>(bits));
+    };
+    if (result_kind == kByte) {
+        long long result = 0;
+        if (ski::scalar::byte_binary(op, lhs_int, rhs_int, result)) {
+            *out_bits = static_cast<uint64_t>(result & 0xFF);
+            return 1;
+        }
+        value_t *reported =
+            ski::scalar::apply_byte_binary(op, lhs_int, rhs_int);
+        if (reported)
+            jit_free_value(reported);
+        return 0;
+    }
+    if (result_kind == kInt) {
+        long long result = 0;
+        if (op == 's' || op == 'r' || op == 'z') {
+            if (lhs_kind == kByte || rhs_kind == kByte) {
+                if (ski::scalar::byte_mixed_shift(
+                        op, lhs_int, rhs_int, lhs_kind == kByte, result)) {
+                    *out_bits = static_cast<uint64_t>(result);
+                    return 1;
+                }
+                value_t *reported = ski::scalar::apply_byte_mixed_shift(
+                    op, lhs_int, rhs_int, lhs_kind == kByte);
+                if (reported)
+                    jit_free_value(reported);
+                return 0;
+            }
+        }
+        if (ski::scalar::int_binary(op, lhs_int, rhs_int, result)) {
+            *out_bits = static_cast<uint64_t>(result);
+            return 1;
+        }
+        value_t *reported =
+            ski::scalar::apply_int_binary(op, lhs_int, rhs_int);
+        if (reported)
+            jit_free_value(reported);
+        return 0;
+    }
+    if (result_kind == kFloat) {
+        double result = 0.0;
+        const double lhs = as_double(lhs_kind, lhs_bits);
+        const double rhs = as_double(rhs_kind, rhs_bits);
+        if (ski::scalar::float_binary(op, lhs, rhs, result)) {
+            std::memcpy(out_bits, &result, sizeof(result));
+            return 1;
+        }
+        value_t *reported = ski::scalar::apply_float_binary(op, lhs, rhs);
+        if (reported)
+            jit_free_value(reported);
+        return 0;
+    }
+    yyerror("internal scalar fast path kind mismatch");
+    return 0;
+}
+
+extern "C" SKI_JIT_SYSV int ski_jit_scalar_negate_bits(
+    uint64_t bits, uint64_t *out_bits, int kind, int line, int column) {
+    jit_set_location(line, column);
+    if (!out_bits)
+        return 0;
+    if (kind == static_cast<int>(ski::bc::ScalarKind::Int)) {
+        const long long value = static_cast<long long>(bits);
+        long long result = 0;
+        if (ski::scalar::int_negate(value, result)) {
+            *out_bits = static_cast<uint64_t>(result);
+            return 1;
+        }
+        value_t *reported = ski::scalar::apply_int_negate(value);
+        if (reported)
+            jit_free_value(reported);
+        return 0;
+    }
+    if (kind == static_cast<int>(ski::bc::ScalarKind::Float)) {
+        double value = 0.0;
+        std::memcpy(&value, &bits, sizeof(value));
+        double result = 0.0;
+        ski::scalar::float_negate(value, result);
+        std::memcpy(out_bits, &result, sizeof(result));
+        return 1;
+    }
+    if (kind == static_cast<int>(ski::bc::ScalarKind::Byte)) {
+        *out_bits =
+            static_cast<uint64_t>((0u - (static_cast<unsigned>(bits) & 0xFFu)) &
+                                  0xFFu);
+        return 1;
+    }
+    yyerror("internal scalar fast path kind mismatch");
+    return 0;
+}
+
+extern "C" SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind,
+                                                    uint64_t bits) {
+    switch (kind) {
+        case static_cast<int>(ski::bc::ScalarKind::Int):
+            return newintval_fast(static_cast<long long>(bits));
+        case static_cast<int>(ski::bc::ScalarKind::Float): {
+            double value = 0.0;
+            std::memcpy(&value, &bits, sizeof(value));
+            return newfloatval(value);
+        }
+        case static_cast<int>(ski::bc::ScalarKind::Bool):
+            return newboolval(bits != 0);
+        case static_cast<int>(ski::bc::ScalarKind::Char):
+            return newcharval(static_cast<unsigned int>(bits));
+        case static_cast<int>(ski::bc::ScalarKind::Byte):
+            return newbyteval(static_cast<unsigned int>(bits & 0xFFu));
+        default:
+            return nullptr;
+    }
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     jit_set_location(line, column);

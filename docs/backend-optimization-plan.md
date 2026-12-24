@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.4 与 U4.5 溢出快路优化已落地；U5 JIT 共享契约/标量二元快路径已接入部分，完整未装箱帧与 U6–U8 继续推进 |
+| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧/参数/返回/算术比较快路径已落地；U6–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -409,26 +409,32 @@ CI 策略：
     注：单机中位数波动仍存在；`lexer_byte_bench` 在本轮优化后达到 C 同量级。`scalar_loop_bench` / `compiler_state_bench` 的剩余差距主要来自必须保留的整数溢出/错误语义与装箱边界；
   - scalar→scalar 直接调用快路径暂缓：当前 callee 是运行时栈上的函数值（例如 `LoadGlobal` / `LoadName` 后的 `Call`），AOT provider 入口表仅暴露 boxed `value_t*` ABI，需先在 U7 设计跨 Proto 的未装箱调用 ABI / guard 回退，暂不把函数内调用纳入 `ScalarPlan`；
   - 测试：`aot_probe_test` / `scalar_contract_test` / `proto_codec_test` 全部通过。
-- **U5 部分落地（JIT 共享标量契约/二元快路径）**
+- **U5 主要落地（JIT 未装箱标量帧与标量快路径）**
   - JIT 新增 `ski_jit_scalar_binary` helper，x86-64 / AArch64 的标量二元 opcode 在 `ScalarPlan` eligible 时把 `lhs_kind / rhs_kind / result_kind` 打包传入 helper，避免通用 `apply_binary_value` 动态分派，失败时仍回退 generic；
   - `ski_jit_binary`、`ski_jit_compare`（CmpJump）、`ski_jit_compare_value`（Cmp*）、`ski_jit_neg` 接入 `scalar_contract` 的 int/float/byte/char/bool 快路；`ski_jit_neg` 的整数溢出仍走既有错误路径；
   - 进一步把 JIT x86-64 / AArch64 的整数 `Mul` / 位运算 / 移位纳入 inline int fast path（保留溢出与移位范围检查），避免通过 helper 分配/回退；
   - JIT slot helper 对精确标量槽位（int/float/char/byte）增加快速存储 / compound / incdec 路径，复用共享标量契约并跳过不必要的类型约束/re-match；`DefineSlot` / `StoreSlot` 的精确标量值直接走无 coercion 快路；
-  - 当前 JIT 仍是 boxed frame + 逐 opcode helper 结构，基准（本机 `--backends jit,aot,c --repeats 2 --c-reference`）：
+  - 对 `ScalarPlan` eligible 且无 call / handler / defer / closure / name / type-env 的函数新增专用未装箱标量 JIT entry（x86-64 / AArch64）：
+    - 参数与局部槽位、操作数栈、返回值在帧内使用 8 字节未装箱表示（`int` / `byte` / `char` / `bool` 为 64 位原始值，`float` 为 IEEE-754 位模式）；标量帧不登记 GC 指针根，返回时装箱为 owned `value_t*`；
+    - 入口在新建帧前完成 `argc` 与参数 runtime kind guard，guard 失败直接尾跳转已编译的 generic JIT entry，保持原参数与调用方栈不变；
+    - 标量 `LoadParam/StoreParam/CompoundParam/IncDecParam`、`LoadSlot/StoreSlot/DefineSlot/ClearSlot/CompoundSlot/IncDecSlot`、`BinarySlots/BinarySlotConst`、栈算术/位运算/移位/比较/分支、`Neg`/`BitNot`/`Not`/`Return` 直接生成指令；
+    - 同 kind int 的 `+ - *` 溢出、`/ %` 除零与 `INT64_MIN / -1`、移位范围、byte/char/float 边界及混合 kind 慢路统一调用无装箱标量 helper `ski_jit_scalar_binary_bits` / `ski_jit_scalar_negate_bits`，最终仍落到共享 `scalar_contract` 语义与诊断；
+    - `SKI_SCALAR_FASTPATH=0` 或 `SKI_JIT_SCALAR_FASTPATH=0` 可关闭专用标量帧并回退 generic JIT；
+  - 当前 generic JIT 帧仍保持 boxed；eligible 函数使用未装箱标量帧后基准（本机 `--backends jit,aot,c --repeats 2 --c-reference`）：
 
     | 负载 | JIT (ms) | AOT (ms) | C -O3 (ms) |
     | --- | ---: | ---: | ---: |
-    | `scalar_loop_bench` | 325 | 43.0 | 38.97 |
-    | `compiler_state_bench` | 605 | 17.0 | 15.47 |
-    | `lexer_byte_bench` | 1407.5 | 8.5 | 10.22 |
+    | `scalar_loop_bench` | 54.5 | 42.5 | 41.92 |
+    | `compiler_state_bench` | 106.5 | 14.5 | 14.04 |
+    | `lexer_byte_bench` | 63.0 | 8.5 | 8.95 |
 
-    相对上一轮 JIT 在 `compiler_state_bench` 约快 1.9×、`scalar_loop_bench` 约快 1.4×、`lexer_byte_bench` 约快 1.2×；下一步 JIT 的主要收益仍需要未装箱帧/寄存器化（而不是仅优化 helper 内部），当前保留了 `ScalarPlan` 作为后续特化输入；
-  - `jit_smoke`、`jit_differential`（43 例）、`aot_probe`、`scalar_contract` 全部通过。
+    相对上一轮 JIT 在 `scalar_loop_bench` 约快 6.0×、`compiler_state_bench` 约快 5.7×、`lexer_byte_bench` 约快 22×；剩余差距主要来自帧槽位/栈临时值仍为内存读写（尚未寄存器化 / 窥孔合并）、循环头 poll 以及 AOT 可做的更激进优化；
+  - 测试补充 JIT 标量帧的 int/byte 循环、float/char/bool/NaN 比较与 truthy、溢出诊断、`SKI_TYPECHECK=off` 入口 guard 回退、关闭开关用例；`jit_smoke`、`jit_differential`（48 例）、`aot_probe`、`scalar_contract` 全部通过。
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
   - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
   - U4.5 后续：评估剩余控制流融合与直接调用（依赖 U7 ABI 设计）；
-  - U5 后续：JIT 未装箱标量槽位/参数/返回值与寄存器化，接入 `ScalarPlan` 的 `Load.../Store.../Compound...` 快路；
+  - U5 后续：对未装箱标量帧做轻量槽位寄存器化 / 窥孔合并，并在 AArch64 CI 上验证新标量 JIT 后端；
   - U6：VM 专用快路径；
   - U7：未装箱内部调用 ABI；
   - U8：默认启用决策、CI 性能门禁与自举前置验收。
