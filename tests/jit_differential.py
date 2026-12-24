@@ -829,6 +829,62 @@ CASES = [
         expect_debug="[jit] enter f",
     ),
     case(
+        "scalar-direct-calls",
+        "import std;\n"
+        "func add(a: int, b: int): int { return a + b; }\n"
+        "func mul(a: int, b: int): int { return a * b; }\n"
+        "func calc(n: int): int {\n"
+        "  if (n <= 0) { return 0; }\n"
+        "  return add(n, mul(n, 2));\n"
+        "}\n"
+        "func fl(a: float, b: float): float { return a * 0.5 + b; }\n"
+        "func use_fl(x: float): float { return fl(x, 1.5); }\n"
+        "func slot_add(x: int): int {\n"
+        "  let y: int = x * 2;\n"
+        "  return y + 1;\n"
+        "}\n"
+        "func use_slot(n: int): int { return slot_add(n); }\n"
+        "std.console.write_line(str(calc(10)));\n"
+        "std.console.write_line(str(use_fl(8.0)));\n"
+        "std.console.write_line(str(use_slot(7)));\n",
+        expect_debug="[jit] enter calc",
+    ),
+    case(
+        "scalar-direct-tail-call",
+        "import std;\n"
+        "func finish(n: int, acc: int): int { return acc + n; }\n"
+        "func countdown(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return finish(n, acc); }\n"
+        "  return countdown(n - 1, acc + 1);\n"
+        "}\n"
+        "std.console.write_line(str(countdown(100000, 0)));\n",
+        extra_env={"SKI_VM_MAX_DEPTH": "8"},
+        expect_debug="[jit] enter countdown",
+    ),
+    case(
+        "scalar-direct-guard-fallback",
+        "import std;\n"
+        "func add(a: int, b: int): int { return a + b; }\n"
+        "func other(a: int, b: int): int {\n"
+        "  let xs = [1, 2, 3];\n"
+        "  return 500 + a + b + xs[0] - 1;\n"
+        "}\n"
+        "func calc(n: int): int { return add(n, 2); }\n"
+        "std.console.write_line(str(calc(1)));\n"
+        "let g = calc;\n"
+        "add = other;\n"
+        "std.console.write_line(str(g(10)));\n",
+        expect_debug="[jit] enter calc",
+    ),
+    case(
+        "scalar-direct-error",
+        "import std;\n"
+        "func div(a: int, b: int): int { return a / b; }\n"
+        "func calc(n: int): int { return div(10, n) + 1; }\n"
+        "std.console.write_line(str(calc(0)));\n",
+        expect_debug="[jit] enter calc",
+    ),
+    case(
         "scalar-plan-switch-off",
         "import std;\n"
         "func sum(n: int): int {\n"

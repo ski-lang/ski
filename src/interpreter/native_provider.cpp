@@ -117,6 +117,12 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
         mix_text(name);
     for (const std::string &name : proto.generic_params)
         mix_text(name);
+    for (const ski::bc::CallDesc &call : proto.call_descs) {
+        mix(call.scalar_direct ? 1ull : 0ull);
+        mix(call.scalar_return_kind);
+        for (uint8_t kind : call.scalar_param_kinds)
+            mix(kind);
+    }
     mix(proto.scalar_plan.version);
     mix(proto.scalar_plan.eligible ? 1ull : 0ull);
     mix((std::uint64_t)proto.scalar_plan.return_kind);

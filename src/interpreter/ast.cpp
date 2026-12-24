@@ -239,6 +239,7 @@ struct ast *newunary(int nodetype, struct ast *l) {
     a->static_args = 0;
     a->static_enforced_args = 0;
     a->scalar_self_call = 0;
+    a->scalar_direct_code = NULL;
     return (struct ast *)a;
 }
 
@@ -359,6 +360,8 @@ struct ast *newarith(int nodetype, struct ast *l, struct ast *r) {
     a->type_args = NULL;
     a->static_args = 0;
     a->static_enforced_args = 0;
+    a->scalar_self_call = 0;
+    a->scalar_direct_code = NULL;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -386,6 +389,8 @@ struct ast *newcmp(int cmptype, struct ast *l, struct ast *r) {
     a->type_args = NULL;
     a->static_args = 0;
     a->static_enforced_args = 0;
+    a->scalar_self_call = 0;
+    a->scalar_direct_code = NULL;
     ((struct ast *)a)->l = l;
     ((struct ast *)a)->r = r;
     return (struct ast *)a;
@@ -412,6 +417,7 @@ struct ast *newcall(struct ast *callee, struct ast *l) {
     a->static_args = 0;
     a->static_enforced_args = 0;
     a->scalar_self_call = 0;
+    a->scalar_direct_code = NULL;
     return (struct ast *)a;
 }
 

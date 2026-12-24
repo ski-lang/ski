@@ -398,6 +398,11 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         out.str(call.method_name);
         out.u8(call.method_write_back ? 1 : 0);
         out.u64(call.static_args);
+        out.u8(call.scalar_direct ? 1 : 0);
+        out.u8(call.scalar_return_kind);
+        out.u32((uint32_t)call.scalar_param_kinds.size());
+        for (uint8_t kind : call.scalar_param_kinds)
+            out.u8(kind);
     }
 
     out.u32((uint32_t)proto.patterns.size());
@@ -1043,13 +1048,30 @@ bool read_proto_symbols(reader &in,
                     std::move(arg)));
         }
         uint8_t method_write_back = 0;
+        uint8_t scalar_direct = 0;
+        uint8_t scalar_return_kind = 0;
+        uint32_t scalar_param_count = 0;
         if (!in.str(call.method_name) ||
             !in.u8(method_write_back) ||
-            !in.u64(call.static_args)) {
+            !in.u64(call.static_args) ||
+            !in.u8(scalar_direct) ||
+            !in.u8(scalar_return_kind) ||
+            !in.count(scalar_param_count)) {
             error = in.error;
             return false;
         }
         call.method_write_back = method_write_back != 0;
+        call.scalar_direct = scalar_direct != 0;
+        call.scalar_return_kind = scalar_return_kind;
+        call.scalar_param_kinds.reserve(scalar_param_count);
+        for (uint32_t j = 0; j < scalar_param_count; ++j) {
+            uint8_t kind = 0;
+            if (!in.u8(kind)) {
+                error = in.error;
+                return false;
+            }
+            call.scalar_param_kinds.push_back(kind);
+        }
         proto->call_descs.push_back(std::move(call));
     }
 

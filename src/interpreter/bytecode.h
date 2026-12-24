@@ -36,6 +36,11 @@ constexpr uint8_t kInstrFlagStoreExact = 0x80;
  * unboxed internal self-call ABI after an entry self-binding guard. */
 constexpr uint8_t kInstrFlagScalarSelfCall = 0x20;
 
+/* Marks a compiler/typechecker-proven scalar direct call to another statically
+ * resolved function.  The Call/TailCall uses `a` as an index into call_descs
+ * carrying the scalar parameter / return kinds; generic backends ignore it. */
+constexpr uint8_t kInstrFlagScalarDirectCall = 0x40;
+
 /* Return instruction flag: the returned value is a direct reference to a
  * variable whose explicit closed exact type matches the function's declared
  * return type, so the return coercion/check can be skipped. */
@@ -297,6 +302,11 @@ struct CallDesc {
     /* Bit i: argument i is a direct referenced variable whose closed exact
      * declared type matches the callee parameter type exactly. */
     std::uint64_t static_args = 0;
+    /* Static scalar direct-call signature used by scalar backends that can
+     * prove the callee binding at frame entry. */
+    bool scalar_direct = false;
+    std::uint8_t scalar_return_kind = 0;
+    std::vector<std::uint8_t> scalar_param_kinds;
 };
 
 struct PatternFieldDesc {

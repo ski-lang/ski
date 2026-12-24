@@ -318,6 +318,49 @@ def scalar_self_recursion_error_program():
     )
 
 
+def scalar_direct_call_program():
+    return (
+        "import std;\n"
+        "func add(a: int, b: int): int { return a + b; }\n"
+        "func mul(a: int, b: int): int { return a * b; }\n"
+        "func calc(n: int): int {\n"
+        "  if (n <= 0) { return 0; }\n"
+        "  return add(n, mul(n, 2));\n"
+        "}\n"
+        "func fl(a: float, b: float): float { return a * 0.5 + b; }\n"
+        "func use_fl(x: float): float { return fl(x, 1.5); }\n"
+        "func slot_add(x: int): int {\n"
+        "  let y: int = x * 2;\n"
+        "  return y + 1;\n"
+        "}\n"
+        "func use_slot(n: int): int { return slot_add(n); }\n"
+        "func finish(n: int, acc: int): int { return acc + n; }\n"
+        "func countdown(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return finish(n, acc); }\n"
+        "  return countdown(n - 1, acc + 1);\n"
+        "}\n"
+        "func plain(a: int, b: int): int { return 500 + a + b; }\n"
+        "func guarded(n: int): int { return add(n, 2); }\n"
+        "std.console.write(str(calc(10)));\n"
+        "std.console.write(str(use_fl(8.0)));\n"
+        "std.console.write(str(use_slot(7)));\n"
+        "std.console.write(str(countdown(500, 0)));\n"
+        "std.console.write(str(guarded(1)));\n"
+        "let saved = guarded;\n"
+        "add = plain;\n"
+        "std.console.write(str(saved(10)));\n"
+    )
+
+
+def scalar_direct_error_program():
+    return (
+        "import std;\n"
+        "func div(a: int, b: int): int { return a / b; }\n"
+        "func calc(n: int): int { return div(10, n) + 1; }\n"
+        "std.console.write(str(calc(0)));\n"
+    )
+
+
 def scalar_self_tail_recursion_program():
     return (
         "import std;\n"
@@ -345,6 +388,8 @@ FIXED_PROGRAMS = [
     scalar_self_recursion_program,
     scalar_self_recursion_error_program,
     scalar_self_tail_recursion_program,
+    scalar_direct_call_program,
+    scalar_direct_error_program,
 ]
 
 

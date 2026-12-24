@@ -1167,7 +1167,8 @@ private:
         scalar_has_self_calls_ = false;
         if (scalar_frame_) {
             for (const Instr &ins : p.code) {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
+                if ((ins.flags & (ski::bc::kInstrFlagScalarSelfCall |
+                                  ski::bc::kInstrFlagScalarDirectCall)) != 0) {
                     scalar_has_self_calls_ = true;
                     break;
                 }

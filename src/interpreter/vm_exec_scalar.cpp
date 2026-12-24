@@ -4,7 +4,10 @@
 
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -22,6 +25,9 @@ namespace {
 #endif
 
 using SK = ski::bc::ScalarKind;
+using ski::bc::CallDesc;
+using ski::bc::ScalarOpInfo;
+using ski::bc::ScalarPlan;
 
 inline double scalar_bits_to_double(uint64_t bits) {
     double value = 0.0;
@@ -528,77 +534,266 @@ inline char scalar_binary_op_char(uint8_t opcode) {
 } // namespace
 
 Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
-    const Proto &p = proto();
-    const ski::bc::ScalarPlan &plan = p.scalar_plan;
-    if (!plan.eligible || plan.version != 1 ||
-        plan.ops.size() != p.code.size() ||
-        p.stack_depth.size() < p.code.size() ||
-        plan.params.size() != p.nparams ||
-        plan.slots.size() != p.slots.size() ||
-        plan.return_kind == SK::None ||
+    const Proto &root_proto = proto();
+    const ski::bc::ScalarPlan &root_plan = root_proto.scalar_plan;
+    if (!root_plan.eligible || root_plan.version != 1 ||
+        root_plan.ops.size() != root_proto.code.size() ||
+        root_proto.stack_depth.size() < root_proto.code.size() ||
+        root_plan.params.size() != root_proto.nparams ||
+        root_plan.slots.size() != root_proto.slots.size() ||
+        root_plan.return_kind == SK::None ||
         !vm_param_pool_enabled() || !vm_slot_pool_enabled() ||
-        (p.nparams != 0 && !direct_params_) ||
-        (!p.slots.empty() && !direct_slots_)) {
+        (root_proto.nparams != 0 && !direct_params_) ||
+        (!root_proto.slots.empty() && !direct_slots_)) {
         scalar_frame_ = false;
         return ScalarRunResult::ContinueGeneric;
     }
+
+    struct ScalarDirectTarget {
+        uint32_t load_pc = 0;
+        std::shared_ptr<function_def> def;
+        ProtoPtr proto_hold;
+        const Proto *proto = nullptr;
+        const ScalarPlan *plan = nullptr;
+    };
+    using ScalarTargetList = std::vector<ScalarDirectTarget>;
+    std::unordered_map<const Proto *, std::shared_ptr<ScalarTargetList>>
+        target_lists;
+    std::unordered_map<const Proto *, bool> proto_tail_switches;
+    std::shared_ptr<const ScalarTargetList> current_targets;
+    bool current_can_tail_switch = false;
+
     if (scalar_has_self_calls_) {
-        /* A scalar self-recursive frame resolves the marked name/global
-         * bindings once at entry. Scalar ops cannot rebind globals, and
-         * recursive calls stay inside this scalar loop, so checking here is
-         * enough to preserve dynamic reassignment semantics; any mismatch
-         * falls back to the generic VM frame untouched. */
-        bool guard_ok = current_def_ && current_def_->code;
-        if (guard_ok) {
-            for (const Instr &ins : p.code) {
-                const Op op = static_cast<Op>(ins.op);
-                if (op != Op::LoadGlobal && op != Op::LoadName)
-                    continue;
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
-                    continue;
-                struct symbol *sym =
-                    op == Op::LoadGlobal ? global_symbol(ins.a, ins.b)
-                                         : cached_symbol(ins.b);
-                if (!sym || sym->is_uninitialized || !sym->val ||
-                    sym->val->type != T_func) {
-                    guard_ok = false;
-                    break;
-                }
-                struct func_value_t *fn =
-                    reinterpret_cast<struct func_value_t *>(sym->val);
-                if (!fn->def || !fn->def->code ||
-                    fn->def->code.get() != current_def_->code.get()) {
-                    guard_ok = false;
-                    break;
-                }
-            }
-        }
-        if (!guard_ok) {
+        /* Resolve and validate every statically marked self / direct call
+         * binding reachable from this scalar frame once at entry. Scalar ops
+         * cannot rebind globals, so a failed guard can fall back to the
+         * untouched generic VM frame without partial execution. */
+        if (!current_def_ || !current_def_->code) {
             scalar_frame_ = false;
             scalar_has_self_calls_ = false;
             return ScalarRunResult::ContinueGeneric;
         }
+        const std::shared_ptr<scope_t> root_closure = current_def_->closure;
+        const function_code *root_code = current_def_->code.get();
+        std::unordered_set<const Proto *> validated;
+        auto resolve_scalar_load = [&](const Proto &fp, const Instr &ins,
+                                       Op op, struct symbol **out) -> bool {
+            *out = nullptr;
+            if (ins.b >= fp.consts.size())
+                return false;
+            const char *name = fp.consts[ins.b].name.c_str();
+            if (!name || !*name)
+                return false;
+            scope_context &scope = active_scope_context();
+            struct symbol *sym = nullptr;
+            if (op == Op::LoadGlobal) {
+                if (ins.a < scope.global_slots.size()) {
+                    struct symbol *candidate = scope.global_slots[ins.a];
+                    if (candidate && candidate->name &&
+                        std::strcmp(candidate->name, name) == 0)
+                        sym = candidate;
+                }
+                if (!sym)
+                    sym = lookup_lexical_global(name);
+            }
+            if (!sym)
+                sym = lookupsym(name);
+            if (!sym)
+                sym = lookup_lexical_global(name);
+            if (!sym && scope.global_scope)
+                sym = scope.global_scope->syms.find(name);
+            if (!sym)
+                return false;
+            *out = sym;
+            return true;
+        };
+        std::function<bool(const function_def *, const Proto &)>
+            validate_frame = [&](const function_def *def,
+                                 const Proto &fp) -> bool {
+            if (validated.find(&fp) != validated.end())
+                return true;
+            const ScalarPlan &fp_plan = fp.scalar_plan;
+            if (!def || !def->code || !fp_plan.eligible ||
+                fp_plan.version != 1 ||
+                fp_plan.ops.size() != fp.code.size() ||
+                fp.stack_depth.size() < fp.code.size() ||
+                fp_plan.params.size() != fp.nparams ||
+                fp_plan.slots.size() != fp.slots.size() ||
+                fp_plan.return_kind == SK::None)
+                return false;
+            validated.insert(&fp);
+            auto list = std::make_shared<ScalarTargetList>();
+            target_lists.emplace(&fp, list);
+            std::vector<uint32_t> direct_load_stack;
+            std::vector<std::pair<uint32_t, const CallDesc *>> direct_calls;
+            bool tail_switch = false;
+            for (std::size_t pc = 0; pc < fp.code.size(); ++pc) {
+                const Instr &ins = fp.code[pc];
+                const Op op = static_cast<Op>(ins.op);
+                if (op == Op::LoadGlobal || op == Op::LoadName) {
+                    const bool self_load =
+                        (ins.flags &
+                         ski::bc::kInstrFlagScalarSelfCall) != 0;
+                    const bool direct_load =
+                        (ins.flags &
+                         ski::bc::kInstrFlagScalarDirectCall) != 0;
+                    if (!self_load && !direct_load)
+                        continue;
+                    if (self_load == direct_load)
+                        return false;
+                    if (direct_load) {
+                        direct_load_stack.push_back(
+                            static_cast<uint32_t>(pc));
+                        continue;
+                    }
+                    struct symbol *sym = nullptr;
+                    if (!resolve_scalar_load(fp, ins, op, &sym) || !sym ||
+                        sym->is_uninitialized || !sym->val ||
+                        sym->val->type != T_func)
+                        return false;
+                    struct func_value_t *fn =
+                        reinterpret_cast<struct func_value_t *>(sym->val);
+                    if (!fn->def || !fn->def->code ||
+                        fn->def->code.get() != def->code.get())
+                        return false;
+                    continue;
+                }
+                if (op != Op::Call && op != Op::TailCall)
+                    continue;
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (!self_call && !direct_call)
+                    continue;
+                if (self_call == direct_call)
+                    return false;
+                if (!direct_call)
+                    continue;
+                if (ins.a >= fp.call_descs.size())
+                    return false;
+                const CallDesc *desc = &fp.call_descs[ins.a];
+                if (!desc->scalar_direct || direct_load_stack.empty())
+                    return false;
+                const uint32_t load_pc = direct_load_stack.back();
+                direct_load_stack.pop_back();
+                direct_calls.emplace_back(load_pc, desc);
+                if (op == Op::TailCall)
+                    tail_switch = true;
+            }
+            if (!direct_load_stack.empty())
+                return false;
+            proto_tail_switches[&fp] = tail_switch;
+            for (const auto &entry : direct_calls) {
+                const uint32_t load_pc = entry.first;
+                const CallDesc *desc = entry.second;
+                if (load_pc >= fp.code.size())
+                    return false;
+                const Instr &load_ins = fp.code[load_pc];
+                const Op load_op = static_cast<Op>(load_ins.op);
+                if ((load_op != Op::LoadGlobal &&
+                     load_op != Op::LoadName) ||
+                    (load_ins.flags &
+                     ski::bc::kInstrFlagScalarSelfCall) != 0 ||
+                    (load_ins.flags &
+                     ski::bc::kInstrFlagScalarDirectCall) == 0)
+                    return false;
+                const SK return_kind = static_cast<SK>(
+                    desc->scalar_return_kind);
+                if (return_kind != SK::Int && return_kind != SK::Float &&
+                    return_kind != SK::Bool && return_kind != SK::Char &&
+                    return_kind != SK::Byte)
+                    return false;
+                for (uint8_t kind : desc->scalar_param_kinds) {
+                    const SK param_kind = static_cast<SK>(kind);
+                    if (param_kind != SK::Int &&
+                        param_kind != SK::Float &&
+                        param_kind != SK::Bool &&
+                        param_kind != SK::Char &&
+                        param_kind != SK::Byte)
+                        return false;
+                }
+                struct symbol *sym = nullptr;
+                if (!resolve_scalar_load(fp, load_ins, load_op, &sym) ||
+                    !sym || sym->is_uninitialized || !sym->val ||
+                    sym->val->type != T_func)
+                    return false;
+                struct func_value_t *fn =
+                    reinterpret_cast<struct func_value_t *>(sym->val);
+                if (!fn->def || !fn->def->code)
+                    return false;
+                const std::shared_ptr<function_def> &target_def = fn->def;
+                function_code *target_code = target_def->code.get();
+                if (!target_code ||
+                    target_def->closure != root_closure ||
+                    target_code->package != root_code->package ||
+                    target_code->source != root_code->source ||
+                    target_code->variadic || target_code->is_generator ||
+                    target_code->is_method ||
+                    !target_code->generic_params.empty())
+                    return false;
+                ProtoPtr target_proto =
+                    ski_vm_prepare_function_body(target_def);
+                if (!target_proto)
+                    return false;
+                const ScalarPlan &target_plan = target_proto->scalar_plan;
+                if (!target_plan.eligible || target_plan.version != 1 ||
+                    target_plan.ops.size() != target_proto->code.size() ||
+                    target_proto->stack_depth.size() <
+                        target_proto->code.size() ||
+                    target_plan.params.size() != target_proto->nparams ||
+                    target_plan.slots.size() != target_proto->slots.size() ||
+                    target_plan.return_kind == SK::None ||
+                    static_cast<uint8_t>(target_plan.return_kind) !=
+                        desc->scalar_return_kind ||
+                    target_plan.params.size() !=
+                        desc->scalar_param_kinds.size())
+                    return false;
+                for (std::size_t i = 0;
+                     i < target_plan.params.size(); ++i) {
+                    if (static_cast<uint8_t>(
+                            target_plan.params[i].kind) !=
+                        desc->scalar_param_kinds[i])
+                        return false;
+                }
+                ScalarDirectTarget target;
+                target.load_pc = load_pc;
+                target.def = target_def;
+                target.proto_hold = target_proto;
+                target.proto = target_proto.get();
+                target.plan = &target_proto->scalar_plan;
+                list->push_back(std::move(target));
+                if (!validate_frame(target_def.get(), *target_proto))
+                    return false;
+            }
+            return true;
+        };
+        if (!validate_frame(current_def_.get(), root_proto)) {
+            scalar_frame_ = false;
+            scalar_has_self_calls_ = false;
+            return ScalarRunResult::ContinueGeneric;
+        }
+        auto found = target_lists.find(&root_proto);
+        current_targets = found != target_lists.end()
+                              ? found->second
+                              : std::make_shared<ScalarTargetList>();
+        auto tail_found = proto_tail_switches.find(&root_proto);
+        current_can_tail_switch =
+            tail_found != proto_tail_switches.end() && tail_found->second;
     }
-    scalar_params_.resize(p.nparams);
-    scalar_slots_.assign(p.slots.size(), 0);
-    scalar_stack_.assign(p.max_stack > 0 ? p.max_stack : 1, 0);
-    std::vector<uint64_t> &params = scalar_params_;
-    std::vector<uint64_t> &slots = scalar_slots_;
-    std::vector<uint64_t> &stack = scalar_stack_;
-    for (uint32_t i = 0; i < p.nparams; ++i) {
-        const SK kind = plan.params[i].kind;
+
+    scalar_params_.resize(root_proto.nparams);
+    scalar_slots_.assign(root_proto.slots.size(), 0);
+    scalar_stack_.assign(root_proto.max_stack > 0 ? root_proto.max_stack : 1, 0);
+    for (uint32_t i = 0; i < root_proto.nparams; ++i) {
+        const SK kind = root_plan.params[i].kind;
         value_t *value = i < param_values_.size() ? param_values_[i] : nullptr;
-        if (kind == SK::None || !scalar_value_bits(value, kind, params[i])) {
+        if (kind == SK::None ||
+            !scalar_value_bits(value, kind, scalar_params_[i])) {
             scalar_frame_ = false;
             return ScalarRunResult::ContinueGeneric;
         }
     }
-    const size_t code_size = p.code.size();
-    const Instr *code = p.code.data();
-    const ski::bc::ScalarOpInfo *ops = plan.ops.data();
-    const int *stack_depths = p.stack_depth.data();
-    const SourceLoc *locs = p.locs.data();
-    const size_t locs_size = p.locs.size();
     const bool gc_stress = gc_stress_enabled();
 
     struct ScalarFrameData {
@@ -610,12 +805,17 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         size_t return_pc = 0;
         size_t return_stack_index = 0;
         ScalarFrameData data;
+        const Proto *saved_proto = nullptr;
+        std::shared_ptr<function_def> saved_def;
+        std::shared_ptr<const ScalarTargetList> saved_targets;
+        bool context_saved = false;
+        bool saved_can_tail_switch = false;
     };
     std::vector<ScalarFrameSave> scalar_call_stack;
     scalar_call_stack.reserve(16);
     std::vector<ScalarFrameData> scalar_free_frames;
     scalar_free_frames.reserve(16);
-    std::vector<uint64_t> scalar_call_args(p.nparams);
+    std::vector<uint64_t> scalar_call_args(root_proto.nparams);
 
     auto unwind_nested_scalar_frames = [&]() {
         while (!scalar_call_stack.empty()) {
@@ -634,6 +834,27 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         return ScalarRunResult::Finished;
     };
 
+    const Proto *p = &root_proto;
+    const ScalarPlan *plan = &root_plan;
+    size_t code_size = p->code.size();
+    const Instr *code = p->code.data();
+    const ScalarOpInfo *ops = plan->ops.data();
+    const int *stack_depths = p->stack_depth.data();
+    const SourceLoc *locs = p->locs.data();
+    size_t locs_size = p->locs.size();
+    std::vector<uint64_t> &params = scalar_params_;
+    std::vector<uint64_t> &slots = scalar_slots_;
+    std::vector<uint64_t> &stack = scalar_stack_;
+    auto refresh_frame_views = [&]() {
+        p = proto_ptr_;
+        plan = &p->scalar_plan;
+        code_size = p->code.size();
+        code = p->code.data();
+        ops = plan->ops.data();
+        stack_depths = p->stack_depth.data();
+        locs = p->locs.data();
+        locs_size = p->locs.size();
+    };
     while (true) {
         if (pc_ >= code_size) {
             if (!scalar_call_stack.empty()) {
@@ -682,27 +903,127 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 break;
             case Op::LoadGlobal:
             case Op::LoadName: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0) {
+                const bool self_load =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_load =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_load == direct_load) {
                     scalar_set_location(loc);
-                    yyerror("internal scalar self-call load mismatch");
+                    yyerror("internal scalar call load mismatch");
                     return abort_now();
                 }
-                stack[depth] = 0;
+                if (self_load) {
+                    stack[depth] = 0;
+                    break;
+                }
+                if (!current_targets) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct-call target missing");
+                    return abort_now();
+                }
+                int target_index = -1;
+                for (std::size_t i = 0; i < current_targets->size(); ++i) {
+                    if ((*current_targets)[i].load_pc ==
+                        static_cast<uint32_t>(pc)) {
+                        target_index = static_cast<int>(i);
+                        break;
+                    }
+                }
+                if (target_index < 0) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct-call target missing");
+                    return abort_now();
+                }
+                stack[depth] = static_cast<uint64_t>(target_index + 1);
                 break;
             }
             case Op::Call: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0) {
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_call == direct_call) {
                     scalar_set_location(loc);
                     yyerror("internal scalar call mismatch");
                     return abort_now();
                 }
                 const uint32_t argc = ins.b;
-                if (argc != p.nparams ||
-                    depth < static_cast<int>(argc) + 1) {
+                if (depth < static_cast<int>(argc) + 1) {
                     scalar_set_location(loc);
-                    yyerror("internal scalar self-call mismatch");
+                    yyerror("internal scalar call mismatch");
                     return abort_now();
                 }
+                ScalarDirectTarget direct_target;
+                std::shared_ptr<function_def> child_def;
+                const Proto *child_proto = nullptr;
+                std::shared_ptr<const ScalarTargetList> child_targets;
+                const function_code *code_def = nullptr;
+                if (self_call) {
+                    if (argc != p->nparams) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar self-call mismatch");
+                        return abort_now();
+                    }
+                    code_def = current_def_ ? current_def_->code.get()
+                                            : nullptr;
+                    child_proto = p;
+                    child_targets = current_targets;
+                } else {
+                    if (ins.a >= p->call_descs.size()) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar direct-call descriptor");
+                        return abort_now();
+                    }
+                    const CallDesc &desc = p->call_descs[ins.a];
+                    if (!desc.scalar_direct ||
+                        argc != desc.scalar_param_kinds.size() ||
+                        !current_targets) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar direct-call descriptor");
+                        return abort_now();
+                    }
+                    const uint64_t token = stack[depth - static_cast<int>(argc) - 1];
+                    if (token == 0 ||
+                        token - 1 >= current_targets->size()) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar direct-call target");
+                        return abort_now();
+                    }
+                    direct_target =
+                        (*current_targets)[static_cast<std::size_t>(token - 1)];
+                    if (!direct_target.def || !direct_target.proto ||
+                        !direct_target.plan ||
+                        direct_target.plan->params.size() != argc ||
+                        static_cast<uint8_t>(
+                            direct_target.plan->return_kind) !=
+                            desc.scalar_return_kind) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar direct-call mismatch");
+                        return abort_now();
+                    }
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        if (static_cast<uint8_t>(
+                                direct_target.plan->params[i].kind) !=
+                            desc.scalar_param_kinds[i]) {
+                            scalar_set_location(loc);
+                            yyerror("internal scalar direct-call mismatch");
+                            return abort_now();
+                        }
+                    }
+                    auto list_it = target_lists.find(direct_target.proto);
+                    if (list_it == target_lists.end()) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar direct-call target");
+                        return abort_now();
+                    }
+                    code_def = direct_target.def->code
+                                   ? direct_target.def->code.get()
+                                   : nullptr;
+                    child_def = direct_target.def;
+                    child_proto = direct_target.proto;
+                    child_targets = list_it->second;
+                }
+                scalar_call_args.resize(argc);
                 for (uint32_t i = 0; i < argc; ++i) {
                     const int arg_depth =
                         depth - static_cast<int>(argc) +
@@ -715,8 +1036,6 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     yyerror("maximum recursion depth (%d) exceeded", limit);
                     return abort_now();
                 }
-                const function_code *code_def =
-                    current_def_ ? current_def_->code.get() : nullptr;
                 const char *frame_name =
                     (code_def && !code_def->name.empty())
                         ? code_def->name.c_str()
@@ -736,6 +1055,15 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 save.return_pc = pc_;
                 save.return_stack_index = static_cast<size_t>(
                     depth - static_cast<int>(argc) - 1);
+                save.context_saved =
+                    direct_call || current_can_tail_switch;
+                if (save.context_saved) {
+                    save.saved_proto = proto_ptr_;
+                    save.saved_def = current_def_;
+                    save.saved_targets = current_targets;
+                    save.saved_can_tail_switch =
+                        current_can_tail_switch;
+                }
                 save.data.params = std::move(scalar_params_);
                 save.data.slots = std::move(scalar_slots_);
                 save.data.stack = std::move(scalar_stack_);
@@ -750,9 +1078,21 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     scalar_stack_ = std::move(child.stack);
                 }
                 scalar_params_.assign(scalar_call_args.begin(),
-                                      scalar_call_args.end());
-                scalar_slots_.assign(p.slots.size(), 0);
-                scalar_stack_.assign(p.max_stack > 0 ? p.max_stack : 1, 0);
+                                      scalar_call_args.begin() + argc);
+                scalar_slots_.assign(child_proto->slots.size(), 0);
+                scalar_stack_.assign(
+                    child_proto->max_stack > 0 ? child_proto->max_stack : 1,
+                    0);
+                if (direct_call) {
+                    proto_ptr_ = child_proto;
+                    current_def_ = std::move(child_def);
+                    current_targets = std::move(child_targets);
+                    auto tail_it = proto_tail_switches.find(child_proto);
+                    current_can_tail_switch =
+                        tail_it != proto_tail_switches.end() &&
+                        tail_it->second;
+                    refresh_frame_views();
+                }
                 pc_ = 0;
                 ++context_.vm_call_depth;
                 diag_push_call(frame_name, caller_source, frame_line,
@@ -761,34 +1101,114 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 break;
             }
             case Op::TailCall: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0) {
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_call == direct_call) {
                     scalar_set_location(loc);
                     yyerror("internal scalar tail-call mismatch");
                     return abort_now();
                 }
                 const uint32_t argc = ins.b;
-                if (argc != p.nparams ||
-                    depth < static_cast<int>(argc) + 1) {
+                if (depth < static_cast<int>(argc) + 1) {
                     scalar_set_location(loc);
                     yyerror("internal scalar tail-call mismatch");
                     return abort_now();
                 }
+                if (self_call) {
+                    if (argc != p->nparams) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar tail-call mismatch");
+                        return abort_now();
+                    }
+                    scalar_call_args.resize(argc);
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        const int arg_depth =
+                            depth - static_cast<int>(argc) +
+                            static_cast<int>(i);
+                        scalar_call_args[i] = stack[arg_depth];
+                    }
+                    for (uint32_t i = 0; i < argc; ++i)
+                        params[i] = scalar_call_args[i];
+                    std::fill(slots.begin(), slots.end(), uint64_t(0));
+                    std::fill(stack.begin(), stack.end(), uint64_t(0));
+                    pc_ = 0;
+                    break;
+                }
+                if (ins.a >= p->call_descs.size() || !current_targets) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct tail-call descriptor");
+                    return abort_now();
+                }
+                const CallDesc &desc = p->call_descs[ins.a];
+                if (!desc.scalar_direct ||
+                    argc != desc.scalar_param_kinds.size()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct tail-call descriptor");
+                    return abort_now();
+                }
+                const uint64_t token =
+                    stack[depth - static_cast<int>(argc) - 1];
+                if (token == 0 || token - 1 >= current_targets->size()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct tail-call target");
+                    return abort_now();
+                }
+                ScalarDirectTarget target =
+                    (*current_targets)[static_cast<std::size_t>(token - 1)];
+                if (!target.def || !target.proto || !target.plan ||
+                    target.plan->params.size() != argc ||
+                    static_cast<uint8_t>(target.plan->return_kind) !=
+                        desc.scalar_return_kind) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct tail-call mismatch");
+                    return abort_now();
+                }
+                for (uint32_t i = 0; i < argc; ++i) {
+                    if (static_cast<uint8_t>(
+                            target.plan->params[i].kind) !=
+                        desc.scalar_param_kinds[i]) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar direct tail-call mismatch");
+                        return abort_now();
+                    }
+                }
+                auto list_it = target_lists.find(target.proto);
+                if (list_it == target_lists.end()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar direct tail-call target");
+                    return abort_now();
+                }
+                scalar_call_args.resize(argc);
                 for (uint32_t i = 0; i < argc; ++i) {
                     const int arg_depth =
                         depth - static_cast<int>(argc) +
                         static_cast<int>(i);
                     scalar_call_args[i] = stack[arg_depth];
                 }
-                for (uint32_t i = 0; i < argc; ++i)
-                    params[i] = scalar_call_args[i];
-                std::fill(slots.begin(), slots.end(), uint64_t(0));
-                std::fill(stack.begin(), stack.end(), uint64_t(0));
+                scalar_params_.assign(scalar_call_args.begin(),
+                                      scalar_call_args.begin() + argc);
+                scalar_slots_.assign(target.proto->slots.size(), 0);
+                scalar_stack_.assign(
+                    target.proto->max_stack > 0 ? target.proto->max_stack : 1,
+                    0);
+                proto_ptr_ = target.proto;
+                current_def_ = std::move(target.def);
+                current_targets = list_it->second;
+                {
+                    auto tail_it = proto_tail_switches.find(target.proto);
+                    current_can_tail_switch =
+                        tail_it != proto_tail_switches.end() &&
+                        tail_it->second;
+                }
+                refresh_frame_views();
                 pc_ = 0;
                 break;
             }
             case Op::LoadConst: {
                 uint64_t bits = 0;
-                if (!scalar_constant_bits(p.consts[ins.b], info.result_kind,
+                if (!scalar_constant_bits(p->consts[ins.b], info.result_kind,
                                           bits)) {
                     scalar_set_location(loc);
                     yyerror("internal scalar constant mismatch");
@@ -804,7 +1224,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 params[ins.b] = stack[depth - 1];
                 break;
             case Op::CompoundParam: {
-                const SK kind = plan.params[ins.b].kind;
+                const SK kind = plan->params[ins.b].kind;
                 uint64_t result = 0;
                 if (!scalar_binary_fast(static_cast<char>(ins.flags & 0x7f),
                                         kind, params[ins.b], info.rhs_kind,
@@ -816,7 +1236,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 break;
             }
             case Op::IncDecParam: {
-                const SK kind = plan.params[ins.b].kind;
+                const SK kind = plan->params[ins.b].kind;
                 const uint64_t old = params[ins.b];
                 uint64_t updated = 0;
                 if (!scalar_binary_fast(ins.a ? '+' : '-', kind, old, kind,
@@ -841,7 +1261,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 slots[ins.b] = 0;
                 break;
             case Op::CompoundSlot: {
-                const SK kind = plan.slots[ins.b].kind;
+                const SK kind = plan->slots[ins.b].kind;
                 uint64_t result = 0;
                 if (!scalar_binary_fast(static_cast<char>(ins.flags & 0x7f),
                                         kind, slots[ins.b], info.rhs_kind,
@@ -853,7 +1273,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 break;
             }
             case Op::IncDecSlot: {
-                const SK kind = plan.slots[ins.b].kind;
+                const SK kind = plan->slots[ins.b].kind;
                 const uint64_t old = slots[ins.b];
                 uint64_t updated = 0;
                 if (!scalar_binary_fast(ins.a ? '+' : '-', kind, old, kind,
@@ -885,7 +1305,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             }
             case Op::BinarySlotConst: {
                 uint64_t rhs_bits = 0;
-                if (!scalar_constant_bits(p.consts[ins.b], info.rhs_kind,
+                if (!scalar_constant_bits(p->consts[ins.b], info.rhs_kind,
                                           rhs_bits)) {
                     scalar_set_location(loc);
                     yyerror("internal scalar constant mismatch");
@@ -1014,6 +1434,15 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                         ScalarFrameData{std::move(scalar_params_),
                                         std::move(scalar_slots_),
                                         std::move(scalar_stack_)});
+                    if (save.context_saved) {
+                        proto_ptr_ = save.saved_proto;
+                        current_def_ = std::move(save.saved_def);
+                        current_targets =
+                            std::move(save.saved_targets);
+                        current_can_tail_switch =
+                            save.saved_can_tail_switch;
+                        refresh_frame_views();
+                    }
                     scalar_params_ = std::move(save.data.params);
                     scalar_slots_ = std::move(save.data.slots);
                     scalar_stack_ = std::move(save.data.stack);

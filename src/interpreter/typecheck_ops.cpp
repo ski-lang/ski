@@ -335,6 +335,7 @@ const TypeNode *Checker::rewrite_operator_call_in_place(struct ast *expr, Env &e
     call->wait_sugar = 0;
     call->raw_async = 0;
     call->scalar_self_call = 0;
+    call->scalar_direct_code = nullptr;
     call->nodetype = 'C';
     const TypeNode *result = type_any();
     if (!check_call(expr, type_any(), env, result))
@@ -355,6 +356,7 @@ const TypeNode *Checker::rewrite_unary_operator_call_in_place(struct ast *expr, 
     call->wait_sugar = 0;
     call->raw_async = 0;
     call->scalar_self_call = 0;
+    call->scalar_direct_code = nullptr;
     call->nodetype = 'C';
     const TypeNode *result = type_any();
     if (!check_call(expr, type_any(), env, result))

@@ -537,7 +537,12 @@ bool compute_scalar_plan(const Proto &proto,
                 break;
             case Op::LoadGlobal:
             case Op::LoadName: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                const uint8_t scalar_flags = static_cast<uint8_t>(
+                    ins.flags & (ski::bc::kInstrFlagScalarSelfCall |
+                                 ski::bc::kInstrFlagScalarDirectCall));
+                if (scalar_flags == 0 ||
+                    scalar_flags == (ski::bc::kInstrFlagScalarSelfCall |
+                                     ski::bc::kInstrFlagScalarDirectCall))
                     return false;
                 info.result_kind = ScalarKind::None;
                 push(kPlanCallable);
@@ -545,29 +550,56 @@ bool compute_scalar_plan(const Proto &proto,
             }
             case Op::Call:
             case Op::TailCall: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
-                    (ins.flags & (1u | 2u | 4u | 8u)) != 0)
+                if ((ins.flags & (1u | 2u | 4u | 8u)) != 0)
+                    return false;
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_call == direct_call)
                     return false;
                 const uint32_t argc = ins.b;
-                if (argc != params.size())
-                    return false;
                 std::vector<ScalarKind> arg_kinds(argc);
                 for (uint32_t i = argc; i > 0; --i)
                     if (!pop(arg_kinds[i - 1]))
                         return false;
-                for (uint32_t i = 0; i < argc; ++i)
-                    if (arg_kinds[i] != params[i].kind)
+                ScalarKind result_kind = ScalarKind::None;
+                if (self_call) {
+                    if (argc != params.size())
                         return false;
+                    for (uint32_t i = 0; i < argc; ++i)
+                        if (arg_kinds[i] != params[i].kind)
+                            return false;
+                    result_kind = return_kind;
+                } else {
+                    if (ins.a >= proto.call_descs.size())
+                        return false;
+                    const CallDesc &desc = proto.call_descs[ins.a];
+                    if (!desc.scalar_direct ||
+                        argc != desc.scalar_param_kinds.size())
+                        return false;
+                    for (uint32_t i = 0; i < argc; ++i) {
+                        const ScalarKind expected =
+                            static_cast<ScalarKind>(
+                                desc.scalar_param_kinds[i]);
+                        if (!is_scalar(expected) ||
+                            arg_kinds[i] != expected)
+                            return false;
+                    }
+                    result_kind = static_cast<ScalarKind>(
+                        desc.scalar_return_kind);
+                    if (!is_scalar(result_kind))
+                        return false;
+                }
                 ScalarKind callee = ScalarKind::None;
                 if (!pop(callee) || callee != kPlanCallable)
                     return false;
+                info.result_kind = result_kind;
                 if (op == Op::TailCall) {
-                    info.result_kind = return_kind;
                     has_fallthrough = false;
                     break;
                 }
-                info.result_kind = return_kind;
-                push(return_kind);
+                push(result_kind);
                 break;
             }
             case Op::LoadConst: {

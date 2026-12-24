@@ -202,8 +202,8 @@ struct Compiler {
     bool inside_function = false;
     bool inout_receiver = false;
     bool param_fast_path = false;
-    bool scalar_self_callee_pending = false;
-    bool scalar_self_callee_emitted = false;
+    uint8_t scalar_callee_flag = 0;
+    bool scalar_callee_emitted = false;
     bool ok = true;
 
     explicit Compiler(const std::string &package) {
@@ -1750,21 +1750,18 @@ struct Compiler {
                             int global = global_index(ref->name);
                             uint32_t index =
                                 add_name(ref->name ? ref->name : "");
-                            const uint8_t self_flag =
-                                scalar_self_callee_pending
-                                    ? ski::bc::kInstrFlagScalarSelfCall
-                                    : 0;
+                            const uint8_t callee_flag = scalar_callee_flag;
                             if (global >= 0) {
-                                emit(Op::LoadGlobal, self_flag,
+                                emit(Op::LoadGlobal, callee_flag,
                                      static_cast<uint16_t>(global),
                                      index, here);
-                                if (self_flag)
-                                    scalar_self_callee_emitted = true;
+                                if (callee_flag)
+                                    scalar_callee_emitted = true;
                             } else {
-                                emit(Op::LoadName, self_flag, 0, index,
+                                emit(Op::LoadName, callee_flag, 0, index,
                                      here);
-                                if (self_flag)
-                                    scalar_self_callee_emitted = true;
+                                if (callee_flag)
+                                    scalar_callee_emitted = true;
                             }
                         }
                     }
@@ -5055,18 +5052,68 @@ struct Compiler {
             return;
         }
 
-        const bool maybe_scalar_self_call =
-            call->scalar_self_call && call->callee &&
-            call->callee->nodetype == 'N' && !has_spread &&
-            call_flags == 0 && !call->inplace_method &&
+        const bool simple_scalar_callee =
+            call->callee && call->callee->nodetype == 'N' &&
+            !has_spread && call_flags == 0 && !call->inplace_method &&
             call_type_args == nullptr;
-        scalar_self_callee_pending = maybe_scalar_self_call;
-        scalar_self_callee_emitted = false;
+        const bool maybe_scalar_self_call =
+            call->scalar_self_call && simple_scalar_callee;
+        bool maybe_scalar_direct_call = false;
+        uint8_t direct_return_kind = 0;
+        std::vector<uint8_t> direct_param_kinds;
+        if (!maybe_scalar_self_call && simple_scalar_callee &&
+            call->scalar_direct_code) {
+            const function_code *target = call->scalar_direct_code;
+            const ski::bc::ScalarKind ret =
+                ski::bc::scalar_kind_from_constraint(target->ret_type.get());
+            if (ret != ski::bc::ScalarKind::None &&
+                !target->variadic && !target->is_generator &&
+                !target->is_method && target->generic_params.empty() &&
+                target->nparams == target->required_params &&
+                static_cast<uint32_t>(target->nparams) == args.size()) {
+                bool kinds_ok = true;
+                struct symlist *target_param = target->sl;
+                for (std::size_t i = 0; i < args.size(); ++i) {
+                    if (!target_param) {
+                        kinds_ok = false;
+                        break;
+                    }
+                    const ski::bc::ScalarKind param_kind =
+                        ski::bc::scalar_kind_from_constraint(
+                            target_param->type);
+                    if (param_kind == ski::bc::ScalarKind::None) {
+                        kinds_ok = false;
+                        break;
+                    }
+                    direct_param_kinds.push_back(
+                        static_cast<uint8_t>(param_kind));
+                    target_param = target_param->next;
+                }
+                if (target_param)
+                    kinds_ok = false;
+                if (kinds_ok) {
+                    direct_return_kind = static_cast<uint8_t>(ret);
+                    maybe_scalar_direct_call = true;
+                }
+            }
+        }
+        if (maybe_scalar_self_call) {
+            direct_param_kinds.clear();
+        }
+        scalar_callee_flag =
+            maybe_scalar_self_call
+                ? ski::bc::kInstrFlagScalarSelfCall
+                : (maybe_scalar_direct_call
+                       ? ski::bc::kInstrFlagScalarDirectCall
+                       : 0);
+        scalar_callee_emitted = false;
         compile(call->callee);
         const bool scalar_self_call_ok =
-            maybe_scalar_self_call && scalar_self_callee_emitted;
-        scalar_self_callee_pending = false;
-        scalar_self_callee_emitted = false;
+            maybe_scalar_self_call && scalar_callee_emitted;
+        const bool scalar_direct_call_ok =
+            maybe_scalar_direct_call && scalar_callee_emitted;
+        scalar_callee_flag = 0;
+        scalar_callee_emitted = false;
         if (!ok) return;
         ++call_cleanup.back();
 
@@ -5093,7 +5140,8 @@ struct Compiler {
             const bool has_call_desc =
                 call_type_args != nullptr ||
                 (exact_args != 0 && !tail);
-            if (has_call_desc) {
+            const bool need_call_desc = has_call_desc || scalar_direct_call_ok;
+            if (need_call_desc) {
                 /* Keep the descriptor reachable: no tail call when the callee
                  * frame needs the type arguments or the exact-argument mask.
                  * ins.a carries the descriptor index. */
@@ -5103,19 +5151,27 @@ struct Compiler {
                 }
                 if (exact_args != 0 && !tail)
                     flags |= 16;
-                call_desc = static_cast<uint16_t>(add_call_desc(
+                const uint32_t desc_index = add_call_desc(
                     {},
                     call_type_args ? collect_type_args(call_type_args)
                                    : std::vector<std::shared_ptr<
                                          const struct type_constraint>>(),
                     {}, false,
-                    (flags & 16) ? exact_args : 0));
+                    (flags & 16) ? exact_args : 0);
+                call_desc = static_cast<uint16_t>(desc_index);
+                if (scalar_direct_call_ok) {
+                    ski::bc::CallDesc &desc = proto.call_descs[desc_index];
+                    desc.scalar_direct = true;
+                    desc.scalar_return_kind = direct_return_kind;
+                    desc.scalar_param_kinds = direct_param_kinds;
+                    flags |= ski::bc::kInstrFlagScalarDirectCall;
+                }
             }
             if (scalar_self_call_ok)
                 flags |= ski::bc::kInstrFlagScalarSelfCall;
             emit(tail ? Op::TailCall : Op::Call, flags,
-                 has_call_desc ? call_desc
-                               : static_cast<uint16_t>(args.size()),
+                 need_call_desc ? call_desc
+                                : static_cast<uint16_t>(args.size()),
                  call_operand, loc_of(node));
             if (call->inplace_method) {
                 if (args.empty() || !args[0] || args[0]->nodetype != 'N') {

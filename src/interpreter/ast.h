@@ -313,6 +313,10 @@ struct ufncall {
     /* Typechecker proof that a plain-name callee resolves to the currently
      * checked function itself.  Used for guarded unboxed self-recursion. */
     unsigned char scalar_self_call = 0;
+    /* Typechecker proof that a plain-name callee resolves to another known
+     * function.  The compiler embeds its scalar signature for guarded direct
+     * scalar calls. */
+    const struct function_code *scalar_direct_code = nullptr;
 };
 
 struct flow {

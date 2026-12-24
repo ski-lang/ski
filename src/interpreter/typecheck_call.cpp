@@ -864,6 +864,18 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     call->static_args = 0;
     call->static_enforced_args = 0;
     call->scalar_self_call = 0;
+    call->scalar_direct_code = nullptr;
+    auto mark_scalar_callee = [&](const struct function_code *resolved) {
+        if (!resolved)
+            return;
+        if (resolved == active_function_code) {
+            call->scalar_self_call = 1;
+            call->scalar_direct_code = nullptr;
+        } else if (active_function_code && !call->scalar_self_call &&
+                   !call->scalar_direct_code) {
+            call->scalar_direct_code = resolved;
+        }
+    };
     struct ufncall *exact_call =
         call->callee && call->callee->nodetype == 'N' ? call : nullptr;
     if (call->callee) {
@@ -925,8 +937,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 }
             }
         }
-        if (resolved && resolved == active_function_code)
-            call->scalar_self_call = 1;
+        mark_scalar_callee(resolved);
         return resolved;
     };
     std::string canonical =
@@ -1713,8 +1724,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             }
         }
         if (found) {
-            if (callee_code && callee_code == active_function_code)
-                call->scalar_self_call = 1;
+            mark_scalar_callee(callee_code);
             if (!check_call_args(sig, args, env, true, exact_call))
                 return false;
             result = signature_result_type(sig);

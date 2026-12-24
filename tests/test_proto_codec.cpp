@@ -101,6 +101,14 @@ std::shared_ptr<Proto> make_root() {
     root->scalar_plan.ops.push_back(
         {0, ski::bc::ScalarKind::Char, ski::bc::ScalarKind::Byte,
          ski::bc::ScalarKind::Bool});
+    ski::bc::CallDesc direct;
+    direct.scalar_direct = true;
+    direct.scalar_return_kind =
+        (std::uint8_t)ski::bc::ScalarKind::Bool;
+    direct.scalar_param_kinds = {
+        (std::uint8_t)ski::bc::ScalarKind::Int,
+        (std::uint8_t)ski::bc::ScalarKind::Byte};
+    root->call_descs.push_back(std::move(direct));
     return root;
 }
 
@@ -157,6 +165,16 @@ bool run() {
         decoded->scalar_plan.ops[0].result_kind !=
             ski::bc::ScalarKind::Bool)
         return fail("scalar plan was not restored");
+    if (decoded->call_descs.size() != 1 ||
+        !decoded->call_descs[0].scalar_direct ||
+        decoded->call_descs[0].scalar_return_kind !=
+            (std::uint8_t)ski::bc::ScalarKind::Bool ||
+        decoded->call_descs[0].scalar_param_kinds.size() != 2 ||
+        decoded->call_descs[0].scalar_param_kinds[0] !=
+            (std::uint8_t)ski::bc::ScalarKind::Int ||
+        decoded->call_descs[0].scalar_param_kinds[1] !=
+            (std::uint8_t)ski::bc::ScalarKind::Byte)
+        return fail("scalar direct-call descriptor was not restored");
     if (ski::bc::disassemble(*decoded) != ski::bc::disassemble(*root))
         return fail("disassembly differs after round-trip");
 
