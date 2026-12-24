@@ -14,8 +14,6 @@ option(SKI_BUILD_FUZZERS "Build libFuzzer targets (Clang only)" OFF)
 option(SKI_SIMD "Enable runtime AVX2 tensor kernels" ON)
 option(SKI_ENABLE_NIGHTLY "Register long-running nightly soak tests" OFF)
 option(SKI_VM_ONLY "Build without the AST reference backend" OFF)
-option(SKI_STANDALONE_RUNTIME
-  "Compatibility flag: standalone runtimes are always built" ON)
 option(SKI_STANDALONE_MIN_SIZE
   "Optimize standalone runtime builds for binary size (-Os)" OFF)
 option(SKI_LINK_GC
@@ -1257,9 +1255,9 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     if(UNIX)
       if(APPLE)
-        set(_ski_sa_rpath "@executable_path/../lib/ski")
+        set(_ski_sa_rpath "@executable_path;@executable_path/../lib/ski")
       else()
-        set(_ski_sa_rpath "$ORIGIN/../lib/ski")
+        set(_ski_sa_rpath "$ORIGIN;$ORIGIN/../lib/ski")
         target_link_options(${runtime_target} PRIVATE
           -Wl,--disable-new-dtags)
       endif()
@@ -2737,12 +2735,12 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 set(SKI_RUNTIME_LIBDIR "${CMAKE_INSTALL_LIBDIR}/ski")
 if(APPLE)
   set_target_properties(${PROJECT_NAME} PROPERTIES
-    BUILD_RPATH "@executable_path/../${SKI_RUNTIME_LIBDIR}"
-    INSTALL_RPATH "@executable_path/../${SKI_RUNTIME_LIBDIR}")
+    BUILD_RPATH "@executable_path;@executable_path/../${SKI_RUNTIME_LIBDIR}"
+    INSTALL_RPATH "@executable_path;@executable_path/../${SKI_RUNTIME_LIBDIR}")
 elseif(UNIX)
   set_target_properties(${PROJECT_NAME} PROPERTIES
-    BUILD_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}"
-    INSTALL_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
+    BUILD_RPATH "$ORIGIN;$ORIGIN/../${SKI_RUNTIME_LIBDIR}"
+    INSTALL_RPATH "$ORIGIN;$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
   # Use the legacy transitive DT_RPATH so dependencies of bundled libraries
   # (for example libbrotlidec -> libbrotlicommon) also resolve inside lib/ski.
   if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.13)

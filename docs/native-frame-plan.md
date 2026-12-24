@@ -3,12 +3,12 @@
 | 项 | 内容 |
 | --- | --- |
 | 状态 | 草案：完整原生帧的第一阶段设计 |
-| 目标 | `native-aot` 级别零 VM 回退 |
+| 目标 | `native` 级别零 VM 回退 |
 | 关联 | [`aot-plan.md`](aot-plan.md)、[`architecture.md`](architecture.md) |
 
 ## 1. 目标
 
-在 hermetic 的 `native-aot` standalone 产物中，镜像函数全部由原生代码执行。
+在 hermetic 的 `native` standalone 产物中，镜像函数全部由原生代码执行。
 VM 仍是参考实现，但不是镜像函数的执行路径。
 
 **非目标**

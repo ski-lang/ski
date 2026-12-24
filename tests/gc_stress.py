@@ -1,12 +1,40 @@
 #!/usr/bin/env python3
 """Run a small GC-stress workload against the VM and optional JIT path."""
 import os
+import platform
 import shutil
 import subprocess
 import sys
 import tempfile
 
 BIN = sys.argv[1]
+
+
+def platform_tag():
+    if os.name == "nt":
+        os_name = "windows"
+    elif sys.platform == "darwin":
+        os_name = "macos"
+    elif sys.platform.startswith("linux"):
+        os_name = "linux"
+    elif sys.platform.startswith("freebsd"):
+        os_name = "freebsd"
+    elif sys.platform.startswith("openbsd"):
+        os_name = "openbsd"
+    elif sys.platform.startswith("netbsd"):
+        os_name = "netbsd"
+    else:
+        os_name = "other"
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64"):
+        arch = "x86_64"
+    elif machine in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif machine in ("i386", "i486", "i586", "i686", "x86"):
+        arch = "x86"
+    else:
+        arch = "unknown"
+    return os_name + "-" + arch
 
 SOURCE = """
 import std;
@@ -466,13 +494,14 @@ def check_native_stress():
         return True
     with tempfile.TemporaryDirectory() as tmp:
         source = os.path.join(tmp, "native_gc_stress.ski")
-        image = os.path.join(tmp, "native_gc_stress.skim")
+        image = os.path.join(
+            tmp, "native_gc_stress-" + platform_tag() + ".skim")
         with open(source, "w", encoding="utf-8") as handle:
             handle.write(SOURCE)
         build_env = os.environ.copy()
         build_env["SKI_VM"] = "1"
         build = subprocess.run(
-            [BIN, "image", "build", source, "-o", image, "--native"],
+            [BIN, "image", "build", source, "-o", image, "--level=native"],
             text=True,
             encoding="utf-8",
             capture_output=True,

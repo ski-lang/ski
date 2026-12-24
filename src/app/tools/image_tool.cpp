@@ -43,17 +43,59 @@ std::string unique_suffix() {
                               .count());
 }
 
+std::string target_platform_tag() {
+#if defined(_WIN32)
+    const char *os = "windows";
+#elif defined(__APPLE__)
+    const char *os = "macos";
+#elif defined(__linux__)
+    const char *os = "linux";
+#elif defined(__FreeBSD__)
+    const char *os = "freebsd";
+#elif defined(__OpenBSD__)
+    const char *os = "openbsd";
+#elif defined(__NetBSD__)
+    const char *os = "netbsd";
+#else
+    const char *os = "other";
+#endif
+#if defined(__x86_64__) || defined(_M_X64)
+    const char *arch = "x86_64";
+#elif defined(__aarch64__) || defined(_M_ARM64)
+    const char *arch = "arm64";
+#elif defined(__i386__) || defined(_M_IX86)
+    const char *arch = "x86";
+#else
+    const char *arch = "unknown";
+#endif
+    return std::string(os) + "-" + arch;
+}
+
+std::string native_image_path(const std::string &requested) {
+    fs::path path(requested);
+    if (path.extension().empty())
+        path += ski::bc::store::kImageExtension;
+    const std::string suffix = "-" + target_platform_tag();
+    const std::string stem = path.stem().string();
+    if (stem.size() >= suffix.size() &&
+        stem.compare(stem.size() - suffix.size(), suffix.size(), suffix) == 0)
+        return path.string();
+    return (path.parent_path() /
+            (stem + suffix + path.extension().string()))
+        .string();
+}
+
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
                  "usage: %s image build [--compress] [--strip-source] [--allow-source] "
-                 "[--level=proto|native-aot] "
+                 "[--level=bytecode|native] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skim>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
                  "       %s image verify [--typecheck=...] <image>\n"
                  "       %s image run <image> [args...]\n"
-                 "       %s image pack <entry|image> -o <executable> "
-                 "[--runtime <executable>] [--bundle-libs]\n",
+                 "       %s image pack <entry|image> -o <output-directory> "
+                 "[--level=bytecode|native] [--runtime <executable>]\n",
                  program.c_str(), program.c_str(), program.c_str(),
                  program.c_str(), program.c_str());
 }
@@ -172,200 +214,7 @@ std::uint64_t read_u64_le(const char *data) {
     return value;
 }
 
-int build_image(const std::vector<std::string> &args,
-                const std::string &program);
-bool bundle_runtime_libraries(const std::string &runtime,
-                              const std::string &output,
-                              std::string &error);
-
-/* Build a standalone executable by appending the image to a copy of this
- * binary.  The runtime detects the trailer at startup. */
-int pack_image(const std::vector<std::string> &args,
-               const std::string &program) {
-    std::string input;
-    std::string output;
-    std::string runtime;
-    bool bundle_libs = false;
-    for (std::size_t i = 3; i < args.size(); ++i) {
-        const std::string &arg = args[i];
-        if (arg == "-o" || arg == "--output") {
-            if (i + 1 >= args.size()) {
-                print_usage(program);
-                return 2;
-            }
-            output = args[++i];
-        } else if (arg == "--runtime") {
-            if (i + 1 >= args.size()) {
-                print_usage(program);
-                return 2;
-            }
-            runtime = args[++i];
-        } else if (arg == "--bundle-libs") {
-            bundle_libs = true;
-        } else if (!arg.empty() && arg[0] == '-') {
-            print_usage(program);
-            return 2;
-        } else if (input.empty()) {
-            input = arg;
-        } else {
-            print_usage(program);
-            return 2;
-        }
-    }
-    if (input.empty() || output.empty()) {
-        print_usage(program);
-        return 2;
-    }
-
-    std::string image_bytes;
-    std::string error;
-    if (!platform_read_file(input, image_bytes, error)) {
-        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
-        return 1;
-    }
-    if (image_bytes.size() < 6 ||
-        std::memcmp(image_bytes.data(), "SKIIMG", 6) != 0) {
-        /* A source entry: build the image first. */
-        const fs::path temporary =
-            fs::temp_directory_path() /
-            ("ski-pack-" + unique_suffix() + ".skim");
-        std::vector<std::string> build_args{
-            program, "image", "build", input, "-o", temporary.string()};
-        const int status = build_image(build_args, program);
-        if (status != 0)
-            return status;
-        if (!platform_read_file(temporary.string(), image_bytes, error)) {
-            std::fprintf(stderr, "%s: %s\n", program.c_str(),
-                         error.c_str());
-            return 1;
-        }
-        std::error_code ec;
-        fs::remove(temporary, ec);
-    }
-
-    /* Prefer the matching CLI-free runtime next to this executable: proto /
-     * .skim images use ski_standalone, while images carrying a native
-     * provider use ski_native_aot_runtime.  Installed releases that only ship
-     * `ski` keep packing onto the current executable. */
-    std::string executable = runtime;
-    if (executable.empty()) {
-        executable = platform_executable_path();
-        const bool native_image =
-            ski::bc::store::image_has_native_provider(image_bytes);
-        const std::string suffix =
-#if defined(_WIN32)
-            ".exe";
-#else
-            "";
-#endif
-        std::error_code probe_ec;
-        fs::path sibling = fs::path(executable).parent_path() /
-                           ((native_image ? "ski_native_aot_runtime"
-                                          : "ski_standalone") +
-                            suffix);
-        if (!fs::is_regular_file(sibling, probe_ec)) {
-            sibling = fs::path(executable).parent_path() /
-                      (std::string("ski_standalone") + suffix);
-        }
-        if (fs::is_regular_file(sibling, probe_ec))
-            executable = sibling.string();
-    }
-    {
-        /* Writing the output would truncate the runtime while it is still
-         * being copied. */
-        std::error_code alias_ec;
-        if (fs::exists(output, alias_ec) && !alias_ec &&
-            fs::equivalent(output, executable, alias_ec) && !alias_ec) {
-            std::fprintf(
-                stderr,
-                "%s: output must differ from the runtime executable\n",
-                program.c_str());
-            return 1;
-        }
-    }
-    std::ifstream source(executable, std::ios::binary);
-    if (!source) {
-        std::fprintf(stderr, "%s: cannot read the running executable\n",
-                     program.c_str());
-        return 1;
-    }
-    source.seekg(0, std::ios::end);
-    const std::streamoff total = source.tellg();
-    if (total < 0) {
-        std::fprintf(stderr, "%s: cannot size the running executable\n",
-                     program.c_str());
-        return 1;
-    }
-    std::size_t payload_size = (std::size_t)total;
-    if (total >= (std::streamoff)ski::bc::store::kPackedTrailerSize) {
-        char trailer[ski::bc::store::kPackedTrailerSize] = {};
-        source.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize);
-        if (source.read(trailer, sizeof(trailer)) &&
-            std::memcmp(trailer + 8, ski::bc::store::kPackedMagic, 8) == 0) {
-            const std::uint64_t embedded = read_u64_le(trailer);
-            if (embedded <=
-                (std::uint64_t)(total -
-                                (std::streamoff)ski::bc::store::kPackedTrailerSize))
-                payload_size = (std::size_t)(
-                    total - (std::streamoff)ski::bc::store::kPackedTrailerSize -
-                    (std::streamoff)embedded);
-        }
-    }
-    source.clear();
-    source.seekg(0);
-
-    std::ofstream out(output, std::ios::binary | std::ios::trunc);
-    if (!out) {
-        std::fprintf(stderr, "%s: cannot write %s\n", program.c_str(),
-                     output.c_str());
-        return 1;
-    }
-    std::vector<char> buffer(1 << 20);
-    std::size_t remaining = payload_size;
-    while (remaining > 0 && source) {
-        const std::size_t chunk = std::min(remaining, buffer.size());
-        source.read(buffer.data(), (std::streamsize)chunk);
-        if ((std::size_t)source.gcount() != chunk)
-            break;
-        out.write(buffer.data(), (std::streamsize)chunk);
-        remaining -= chunk;
-    }
-    if (remaining != 0) {
-        std::fprintf(stderr, "%s: failed to copy the runtime\n",
-                     program.c_str());
-        return 1;
-    }
-    out.write(image_bytes.data(), (std::streamsize)image_bytes.size());
-    std::string trailer;
-    append_u64_le(trailer, image_bytes.size());
-    trailer.append(ski::bc::store::kPackedMagic, 8);
-    out.write(trailer.data(), (std::streamsize)trailer.size());
-    out.flush();
-    if (!out) {
-        std::fprintf(stderr, "%s: failed to write %s\n", program.c_str(),
-                     output.c_str());
-        return 1;
-    }
-    out.close();
-#ifndef _WIN32
-    std::error_code ec;
-    fs::permissions(output,
-                    fs::perms::owner_exec | fs::perms::group_exec |
-                        fs::perms::others_exec,
-                    fs::perm_options::add, ec);
-#endif
-    if (bundle_libs &&
-        !bundle_runtime_libraries(executable, output, error)) {
-        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
-        return 1;
-    }
-    std::printf("packed %s into %s (%zu bytes)\n", input.c_str(),
-                output.c_str(),
-                payload_size + image_bytes.size() + trailer.size());
-    return 0;
-}
-
-[[maybe_unused]] std::string shell_quote(const std::string &value) {
+std::string shell_quote(const std::string &value) {
     std::string quoted = "\"";
     for (char c : value) {
         if (c == '\\')
@@ -413,23 +262,18 @@ bool is_system_library_path(const std::string &path) {
 #endif
 }
 
-/* Copy the runtime's non-system shared libraries next to the packed
- * executable.  An installed runtime already carries them in lib/ski; only a
- * development build falls back to inspecting the dynamic dependencies. */
+int build_image(const std::vector<std::string> &args,
+                const std::string &program);
+/* Copy the runtime's non-system shared libraries into the same directory as
+ * the packed executable.  An installed runtime already carries them in
+ * lib/ski; a development build falls back to inspecting dynamic deps. */
 bool bundle_runtime_libraries(const std::string &runtime,
-                              const std::string &output,
+                              const std::string &output_dir,
                               std::string &error) {
-    fs::path directory = fs::path(output).parent_path();
-    if (directory.empty())
-        directory = ".";
+    const fs::path libdir(output_dir);
 #if defined(_WIN32)
-    const fs::path libdir = directory;
     const bool dll_only = true;
 #else
-    /* Same layout as the installed runtime: <prefix>/bin/ski finds
-     * <prefix>/lib/ski through $ORIGIN/../lib/ski. */
-    const fs::path libdir =
-        (directory / ".." / "lib" / "ski").lexically_normal();
     const bool dll_only = false;
 #endif
     std::error_code ec;
@@ -543,6 +387,8 @@ bool bundle_runtime_libraries(const std::string &runtime,
         if (!fs::is_regular_file(path, exists_ec))
             continue;
         const fs::path destination = libdir / fs::path(name).filename();
+        if (fs::absolute(fs::path(path)) == fs::absolute(destination))
+            continue;
         fs::copy_file(path, destination,
                       fs::copy_options::overwrite_existing, ec);
         if (ec) {
@@ -556,6 +402,257 @@ bool bundle_runtime_libraries(const std::string &runtime,
     return true;
 }
 
+/* Build a standalone directory: copy the selected runtime, append the image,
+ * and place required non-system shared libraries next to the executable. */
+int pack_image(const std::vector<std::string> &args,
+               const std::string &program) {
+    std::string input;
+    std::string output;
+    std::string runtime;
+    bool level_set = false;
+    bool native_level = false;
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg == "-o" || arg == "--output") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            output = args[++i];
+        } else if (arg == "--runtime") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            runtime = args[++i];
+        } else if (arg.rfind("--level=", 0) == 0) {
+            const std::string level = arg.substr(8);
+            if (level == "bytecode") {
+                native_level = false;
+                level_set = true;
+            } else if (level == "native") {
+                native_level = true;
+                level_set = true;
+            } else {
+                std::fprintf(stderr, "%s: unknown level '%s'\n",
+                             program.c_str(), level.c_str());
+                return 2;
+            }
+        } else if (!arg.empty() && arg[0] == '-') {
+            print_usage(program);
+            return 2;
+        } else if (input.empty()) {
+            input = arg;
+        } else {
+            print_usage(program);
+            return 2;
+        }
+    }
+    if (input.empty() || output.empty()) {
+        print_usage(program);
+        return 2;
+    }
+
+    std::string image_bytes;
+    std::string error;
+    if (!platform_read_file(input, image_bytes, error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    if (image_bytes.size() < 6 ||
+        std::memcmp(image_bytes.data(), "SKIIMG", 6) != 0) {
+        /* A source entry: build the image first.  Keep the platform tag in
+         * the temporary name so native builds do not rename it again. */
+        const fs::path temporary =
+            fs::temp_directory_path() /
+            ("ski-pack-" + unique_suffix() + "-" + target_platform_tag() +
+             ski::bc::store::kImageExtension);
+        std::vector<std::string> build_args{
+            program, "image", "build", input, "-o", temporary.string()};
+        if (level_set)
+            build_args.push_back(native_level ? "--level=native"
+                                              : "--level=bytecode");
+        const int status = build_image(build_args, program);
+        if (status != 0)
+            return status;
+        if (!platform_read_file(temporary.string(), image_bytes, error)) {
+            std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                         error.c_str());
+            return 1;
+        }
+        std::error_code ec;
+        fs::remove(temporary, ec);
+    }
+
+    const bool image_native =
+        ski::bc::store::image_has_native_provider(image_bytes);
+    if (level_set && native_level && !image_native) {
+        std::fprintf(stderr,
+                     "%s: --level=native requires a native image; build it "
+                     "from source with --level=native or build the image "
+                     "with 'ski image build --level=native'\n",
+                     program.c_str());
+        return 1;
+    }
+    const bool target_native = level_set ? native_level : image_native;
+    const std::string executable_suffix =
+#if defined(_WIN32)
+        ".exe";
+#else
+        "";
+#endif
+
+    /* Prefer the matching CLI-free runtime next to this executable.
+     * Unspecified --level keeps the image-derived host; explicit --level
+     * requires the matching runtime sibling. */
+    std::string executable = runtime;
+    if (executable.empty()) {
+        const std::string current = platform_executable_path();
+        const fs::path directory = fs::path(current).parent_path();
+        auto sibling = [&](const char *name) -> std::string {
+            std::error_code probe_ec;
+            const fs::path candidate =
+                directory / (std::string(name) + executable_suffix);
+            if (fs::is_regular_file(candidate, probe_ec))
+                return candidate.string();
+            return std::string();
+        };
+        const char *preferred =
+            target_native ? "ski_native_aot_runtime" : "ski_standalone";
+        executable = sibling(preferred);
+        if (executable.empty() && !level_set && image_native)
+            executable = sibling("ski_standalone");
+        if (executable.empty()) {
+            if (level_set) {
+                std::fprintf(stderr,
+                             "%s: cannot find runtime %s next to %s\n",
+                             program.c_str(), preferred, current.c_str());
+                return 1;
+            }
+            executable = current;
+        }
+    }
+
+    std::error_code path_ec;
+    fs::path output_dir(output);
+    while (output_dir.filename().empty() && output_dir.has_parent_path())
+        output_dir = output_dir.parent_path();
+    if (output_dir.filename().empty() || output_dir.filename() == "." ||
+        output_dir.filename() == "..") {
+        std::fprintf(stderr,
+                     "%s: invalid output directory: %s\n",
+                     program.c_str(), output.c_str());
+        return 1;
+    }
+    if (fs::exists(output_dir, path_ec) && !path_ec &&
+        !fs::is_directory(output_dir, path_ec)) {
+        std::fprintf(stderr,
+                     "%s: output path is not a directory: %s\n",
+                     program.c_str(), output_dir.string().c_str());
+        return 1;
+    }
+    fs::create_directories(output_dir, path_ec);
+    if (path_ec) {
+        std::fprintf(stderr, "%s: cannot create %s: %s\n",
+                     program.c_str(), output_dir.string().c_str(),
+                     path_ec.message().c_str());
+        return 1;
+    }
+    const fs::path destination =
+        output_dir / (output_dir.filename().string() + executable_suffix);
+    {
+        /* Writing the output would truncate the runtime while it is still
+         * being copied. */
+        std::error_code alias_ec;
+        if (fs::exists(destination, alias_ec) && !alias_ec &&
+            fs::equivalent(destination, executable, alias_ec) && !alias_ec) {
+            std::fprintf(
+                stderr,
+                "%s: output must differ from the runtime executable\n",
+                program.c_str());
+            return 1;
+        }
+    }
+    std::ifstream source(executable, std::ios::binary);
+    if (!source) {
+        std::fprintf(stderr, "%s: cannot read the running executable\n",
+                     program.c_str());
+        return 1;
+    }
+    source.seekg(0, std::ios::end);
+    const std::streamoff total = source.tellg();
+    if (total < 0) {
+        std::fprintf(stderr, "%s: cannot size the running executable\n",
+                     program.c_str());
+        return 1;
+    }
+    std::size_t payload_size = (std::size_t)total;
+    if (total >= (std::streamoff)ski::bc::store::kPackedTrailerSize) {
+        char trailer[ski::bc::store::kPackedTrailerSize] = {};
+        source.seekg(total - (std::streamoff)ski::bc::store::kPackedTrailerSize);
+        if (source.read(trailer, sizeof(trailer)) &&
+            std::memcmp(trailer + 8, ski::bc::store::kPackedMagic, 8) == 0) {
+            const std::uint64_t embedded = read_u64_le(trailer);
+            if (embedded <=
+                (std::uint64_t)(total -
+                                (std::streamoff)ski::bc::store::kPackedTrailerSize))
+                payload_size = (std::size_t)(
+                    total - (std::streamoff)ski::bc::store::kPackedTrailerSize -
+                    (std::streamoff)embedded);
+        }
+    }
+    source.clear();
+    source.seekg(0);
+
+    std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        std::fprintf(stderr, "%s: cannot write %s\n", program.c_str(),
+                     destination.string().c_str());
+        return 1;
+    }
+    std::vector<char> buffer(1 << 20);
+    std::size_t remaining = payload_size;
+    while (remaining > 0 && source) {
+        const std::size_t chunk = std::min(remaining, buffer.size());
+        source.read(buffer.data(), (std::streamsize)chunk);
+        if ((std::size_t)source.gcount() != chunk)
+            break;
+        out.write(buffer.data(), (std::streamsize)chunk);
+        remaining -= chunk;
+    }
+    if (remaining != 0) {
+        std::fprintf(stderr, "%s: failed to copy the runtime\n",
+                     program.c_str());
+        return 1;
+    }
+    out.write(image_bytes.data(), (std::streamsize)image_bytes.size());
+    std::string trailer;
+    append_u64_le(trailer, image_bytes.size());
+    trailer.append(ski::bc::store::kPackedMagic, 8);
+    out.write(trailer.data(), (std::streamsize)trailer.size());
+    out.flush();
+    if (!out) {
+        std::fprintf(stderr, "%s: failed to write %s\n", program.c_str(),
+                     destination.string().c_str());
+        return 1;
+    }
+    out.close();
+#ifndef _WIN32
+    std::error_code ec;
+    fs::permissions(destination,
+                    fs::perms::owner_exec | fs::perms::group_exec |
+                        fs::perms::others_exec,
+                    fs::perm_options::add, ec);
+#endif
+    if (!bundle_runtime_libraries(executable, output_dir.string(), error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    std::printf("packed %s into %s (%zu bytes)\n", input.c_str(),
+                destination.string().c_str(),
+                payload_size + image_bytes.size() + trailer.size());
+    return 0;
+}
 
 bool visit_native_proto(const ski::bc::Proto &proto,
                         ski::aot::native_module_builder &builder,
@@ -705,7 +802,7 @@ bool collect_native_provider(
         int status = -1;
         if (!platform_run_command_status(command, {}, status) ||
             status != 0) {
-            error = "native-aot requires the LLVM tools on PATH "
+            error = "native level requires the LLVM tools on PATH "
                     "(opt, llc): " + command;
             return false;
         }
@@ -740,13 +837,11 @@ int build_image(const std::vector<std::string> &args,
             strip_source = true;
         } else if (arg == "--allow-source") {
             hermetic = false;
-        } else if (arg == "--native") {
-            native = true;
         } else if (arg.rfind("--level=", 0) == 0) {
             const std::string level = arg.substr(8);
-            if (level == "proto") {
+            if (level == "bytecode") {
                 native = false;
-            } else if (level == "native-aot") {
+            } else if (level == "native") {
                 native = true;
             } else {
                 std::fprintf(stderr, "%s: unknown level '%s'\n",
@@ -790,7 +885,9 @@ int build_image(const std::vector<std::string> &args,
         print_usage(program);
         return 2;
     }
-    if (fs::path(output).extension().empty())
+    if (native)
+        output = native_image_path(output);
+    else if (fs::path(output).extension().empty())
         output += ski::bc::store::kImageExtension;
 
     const fs::path cache =

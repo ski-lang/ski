@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Module: module manifests and explicit subdirectory package exports."""
 import os
+import platform
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,42 @@ from harness import *  # noqa: F401,F403
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECK_MODULES = os.path.join(ROOT, "tools", "check_modules.py")
+
+
+def platform_tag():
+    if os.name == "nt":
+        os_name = "windows"
+    elif sys.platform == "darwin":
+        os_name = "macos"
+    elif sys.platform.startswith("linux"):
+        os_name = "linux"
+    elif sys.platform.startswith("freebsd"):
+        os_name = "freebsd"
+    elif sys.platform.startswith("openbsd"):
+        os_name = "openbsd"
+    elif sys.platform.startswith("netbsd"):
+        os_name = "netbsd"
+    else:
+        os_name = "other"
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64"):
+        arch = "x86_64"
+    elif machine in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif machine in ("i386", "i486", "i586", "i686", "x86"):
+        arch = "x86"
+    else:
+        arch = "unknown"
+    return os_name + "-" + arch
+
+
+def native_image_path(path):
+    suffix = ".skim"
+    base = path[:-len(suffix)] if path.endswith(suffix) else path
+    tag = platform_tag()
+    if base.endswith("-" + tag):
+        return base + suffix
+    return base + "-" + tag + suffix
 
 
 def write(tmp, rel, text):
@@ -944,10 +981,11 @@ def run_cases():
                 "func read_shared(ignored: int): int { return shared[0]; }\n"
                 "std.console.write_line(str(read_shared(0)));\n",
             )
-            native_image = os.path.join(tmp, "native.skim")
+            native_image = native_image_path(
+                os.path.join(tmp, "native.skim"))
             proc = subprocess.run(
                 [BIN, "image", "build", native_main, "-o", native_image,
-                 "--native"],
+                 "--level=native"],
                 text=True, capture_output=True, env=native_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
@@ -966,10 +1004,11 @@ def run_cases():
                 "outer gen defer", "next {done: false, value: 1}",
                 "caught wrap boom", "2", "42", "[[3, 5]]", "1", "1", "3",
                 "7", "1", "5", "9", "5"], proc.stdout
-            module_native = os.path.join(tmp, "module_native.skim")
+            module_native = native_image_path(
+                os.path.join(tmp, "module_native.skim"))
             proc = subprocess.run(
                 [BIN, "image", "build", main, "-o", module_native,
-                 "--native"],
+                 "--level=native"],
                 text=True, capture_output=True, env=native_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
@@ -1000,10 +1039,11 @@ def run_cases():
                 "std.console.write_line(str(tiny()));\n"
                 "std.console.write_line(str(1e3 + 0.5));\n",
             )
-            simple_image = os.path.join(tmp, "simple_native.skim")
+            simple_image = native_image_path(
+                os.path.join(tmp, "simple_native.skim"))
             proc = subprocess.run(
                 [BIN, "image", "build", simple_main, "-o", simple_image,
-                 "--native"],
+                 "--level=native"],
                 text=True, capture_output=True, env=native_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
@@ -1029,10 +1069,11 @@ def run_cases():
             # through the native entry loop without VM fallback.
             for name, source, error_text, exit_code in top_level_cases:
                 entry = write(tmp, "native_" + name + ".ski", source)
-                entry_image = os.path.join(tmp, "native_" + name + ".skim")
+                entry_image = native_image_path(
+                    os.path.join(tmp, "native_" + name + ".skim"))
                 proc = subprocess.run(
                     [BIN, "image", "build", entry, "-o", entry_image,
-                     "--native"],
+                     "--level=native"],
                     text=True, capture_output=True, env=native_env,
                     timeout=120)
                 assert proc.returncode == 0, proc.stderr
@@ -1067,11 +1108,11 @@ def run_cases():
                 "}\n"
                 "std.console.write_line(str(outer()));\n",
             )
-            native_location_image = os.path.join(
-                tmp, "native_location.skim")
+            native_location_image = native_image_path(
+                os.path.join(tmp, "native_location.skim"))
             proc = subprocess.run(
                 [BIN, "image", "build", native_location, "-o",
-                 native_location_image, "--native"],
+                 native_location_image, "--level=native"],
                 text=True, capture_output=True, env=native_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
@@ -1275,29 +1316,33 @@ def run_cases():
 
         isolated_bin = os.path.join(isolated, "bin")
         os.makedirs(isolated_bin, exist_ok=True)
+        exe_suffix = ".exe" if os.name == "nt" else ""
+
+        def packed_executable(directory):
+            return os.path.join(directory, os.path.basename(directory) + exe_suffix)
+
         packed_app = os.path.join(isolated_bin, "app_packed")
         proc = subprocess.run(
             [BIN, "pack", stripped_path, "-o", packed_app,
-             "--bundle-libs", "--runtime", os.path.abspath(BIN)],
+             "--runtime", os.path.abspath(BIN)],
             text=True, capture_output=True, env=image_env, timeout=120)
         assert proc.returncode == 0, proc.stderr
+        assert os.path.isdir(packed_app), proc.stderr
         if os.name == "nt":
-            bundled = os.path.join(isolated, "bin")
-            assert os.path.isdir(bundled) and any(
-                name.endswith(".dll") for name in os.listdir(bundled)), proc.stderr
+            assert any(name.endswith(".dll")
+                       for name in os.listdir(packed_app)), proc.stderr
         else:
-            bundled = os.path.join(isolated, "lib", "ski")
-            assert os.path.isdir(bundled) and os.listdir(bundled), proc.stderr
+            assert any(".so" in name or name.endswith(".dylib")
+                       for name in os.listdir(packed_app)), proc.stderr
         proc = subprocess.run(
-            [packed_app], text=True, capture_output=True, env=image_env,
-            cwd=isolated, timeout=60)
+            [packed_executable(packed_app)], text=True, capture_output=True,
+            env=image_env, cwd=isolated, timeout=60)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
                                             "other"], proc.stdout
 
         # A standalone runtime next to the CLI is the CLI-free host for
         # packed images; exercise it explicitly when the build provides it.
-        exe_suffix = ".exe" if os.name == "nt" else ""
         standalone = os.path.join(
             os.path.dirname(os.path.abspath(BIN)),
             "ski_standalone" + exe_suffix)
@@ -1309,7 +1354,7 @@ def run_cases():
                 text=True, capture_output=True, env=image_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
-                [packed_standalone], text=True, capture_output=True,
+                [packed_executable(packed_standalone)], text=True, capture_output=True,
                 env=image_env, cwd=isolated, timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.splitlines() == ["4", "5", "box5", "one",
@@ -1322,10 +1367,22 @@ def run_cases():
                 text=True, capture_output=True, env=image_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
-                [packed_args, "alpha", "b c"], text=True,
+                [packed_executable(packed_args), "alpha", "b c"], text=True,
                 capture_output=True, env=image_env, cwd=isolated, timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "[alpha, b c]", proc.stdout
+            # Source entries can be packed directly with an explicit level.
+            packed_direct = os.path.join(isolated_bin, "direct_bytecode")
+            proc = subprocess.run(
+                [BIN, "image", "pack", args_entry, "-o", packed_direct,
+                 "--level=bytecode"],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [packed_executable(packed_direct)], text=True, capture_output=True,
+                env=image_env, cwd=isolated, timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "[]", proc.stdout
 
         native_runtime = os.path.join(
             os.path.dirname(os.path.abspath(BIN)),
@@ -1339,11 +1396,11 @@ def run_cases():
                 "func answer(n: int): int { return n + 1; }\n"
                 "std.console.write_line(str(answer(41)));\n",
             )
-            native_runtime_image = os.path.join(
-                tmp, "native_runtime_entry.skim")
+            native_runtime_image = native_image_path(
+                os.path.join(tmp, "native_runtime_entry.skim"))
             proc = subprocess.run(
                 [BIN, "image", "build", native_entry, "-o",
-                 native_runtime_image, "--native"],
+                 native_runtime_image, "--level=native"],
                 text=True, capture_output=True, env=image_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             packed_native = os.path.join(isolated_bin, "app_native_aot")
@@ -1355,20 +1412,44 @@ def run_cases():
                 text=True, capture_output=True, env=image_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
-                [packed_native], text=True, capture_output=True,
+                [packed_executable(packed_native)], text=True, capture_output=True,
                 env=image_env, cwd=isolated, timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "42", proc.stdout
-            # The native-AOT runtime refuses a proto-only image.
+            # `image pack <entry.ski> --level=native` builds the native
+            # image internally and packs the native runtime in one step.
+            packed_native_direct = os.path.join(isolated_bin,
+                                                "direct_native")
+            proc = subprocess.run(
+                [BIN, "image", "pack", native_entry, "-o",
+                 packed_native_direct, "--level=native"],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [packed_executable(packed_native_direct)], text=True, capture_output=True,
+                env=image_env, cwd=isolated, timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == "42", proc.stdout
+            # Explicit native level rejects a bytecode-only image at pack
+            # time instead of producing an executable that fails at runtime.
+            packed_level_rejected = os.path.join(isolated_bin,
+                                                 "level_mismatch")
+            proc = subprocess.run(
+                [BIN, "image", "pack", image_path, "-o",
+                 packed_level_rejected, "--level=native"],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode != 0, proc.stdout
+            assert "requires a native image" in proc.stderr, proc.stderr
+            # The native runtime refuses a bytecode-only image.
             packed_rejected = os.path.join(isolated_bin,
-                                           "proto_on_native_aot")
+                                           "bytecode_on_native")
             proc = subprocess.run(
                 [BIN, "image", "pack", image_path, "-o", packed_rejected,
                  "--runtime", native_runtime],
                 text=True, capture_output=True, env=image_env, timeout=120)
             assert proc.returncode == 0, proc.stderr
             proc = subprocess.run(
-                [packed_rejected], text=True, capture_output=True,
+                [packed_executable(packed_rejected)], text=True, capture_output=True,
                 env=image_env, cwd=isolated, timeout=60)
             assert proc.returncode != 0, proc.stdout
             assert "no native provider" in proc.stderr, proc.stderr

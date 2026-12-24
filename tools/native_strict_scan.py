@@ -11,6 +11,7 @@ import argparse
 import glob
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -24,6 +25,33 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_RE = re.compile(r"^\[aot\] skip (.*?): (.*)$")
 STRICT_RE = re.compile(r"^\[aot-strict\] (.+?) executed by the VM$")
 RUNTIME_ERROR_RE = re.compile(r"runtime error: (.*)$")
+
+
+def platform_tag():
+    if os.name == "nt":
+        os_name = "windows"
+    elif sys.platform == "darwin":
+        os_name = "macos"
+    elif sys.platform.startswith("linux"):
+        os_name = "linux"
+    elif sys.platform.startswith("freebsd"):
+        os_name = "freebsd"
+    elif sys.platform.startswith("openbsd"):
+        os_name = "openbsd"
+    elif sys.platform.startswith("netbsd"):
+        os_name = "netbsd"
+    else:
+        os_name = "other"
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64"):
+        arch = "x86_64"
+    elif machine in ("aarch64", "arm64"):
+        arch = "arm64"
+    elif machine in ("i386", "i486", "i586", "i686", "x86"):
+        arch = "x86"
+    else:
+        arch = "unknown"
+    return os_name + "-" + arch
 ENV_SKIP_RE = re.compile(r"^skip:\s*(.*)$", re.MULTILINE)
 
 
@@ -101,7 +129,10 @@ def scan_one(
         "stdout": "",
         "stderr_tail": "",
     }
-    image_path = os.path.join(image_dir, rel.replace(os.sep, "__") + ".skim")
+    image_path = os.path.join(
+        image_dir,
+        rel.replace(os.sep, "__") + "-" + platform_tag() + ".skim",
+    )
     task_env = dict(work_env)
     task_env["TMPDIR"] = task_tmp
     build_env = dict(task_env)
@@ -110,7 +141,7 @@ def scan_one(
         try:
             build = subprocess.run(
                 [binary, "image", "build", source, "-o", image_path,
-                 "--native"],
+                 "--level=native"],
                 cwd=ROOT,
                 env=build_env,
                 text=True,

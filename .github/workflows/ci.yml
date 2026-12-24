@@ -500,19 +500,20 @@ jobs:
           printf 'import std;\nstd.console.write_line("standalone-ok");\n' > /tmp/hello.ski
           build/ski /tmp/hello.ski
           build/ski image build /tmp/hello.ski -o /tmp/hello.skim
-          build/ski image build /tmp/hello.ski -o /tmp/hello_native.skim --native
+          build/ski image build /tmp/hello.ski -o /tmp/hello_native.skim --level=native
+          test -f /tmp/hello_native-linux-x86_64.skim
           build/ski image pack /tmp/hello.skim -o /tmp/hello_app \
             --runtime build/ski_standalone
-          build/ski image pack /tmp/hello_native.skim -o /tmp/hello_native_app \
-            --runtime build/ski_native_aot_runtime
+          build/ski image pack /tmp/hello_native-linux-x86_64.skim \
+            -o /tmp/hello_native_app --runtime build/ski_native_aot_runtime
           cd /tmp
-          test "$(./hello_app)" = "standalone-ok"
-          test "$(./hello_native_app)" = "standalone-ok"
+          test "$(./hello_app/hello_app)" = "standalone-ok"
+          test "$(./hello_native_app/hello_native_app)" = "standalone-ok"
 
       - name: Size and startup baseline
         run: |
           ls -l build/ski build/ski_standalone build/ski_native_aot_runtime \
-            /tmp/hello_app /tmp/hello_native_app
+            /tmp/hello_app/hello_app /tmp/hello_native_app/hello_native_app
           if ! nm -C build/ski_standalone | grep -q 'ski::jit::'; then
             echo "proto runtime unexpectedly has no JIT symbols" >&2
             exit 1
@@ -535,8 +536,8 @@ jobs:
             fi
           done
           SKI_STARTUP_STATS=1 build/ski image run /tmp/hello.skim
-          SKI_STARTUP_STATS=1 /tmp/hello_app
-          SKI_STARTUP_STATS=1 /tmp/hello_native_app
+          SKI_STARTUP_STATS=1 /tmp/hello_app/hello_app
+          SKI_STARTUP_STATS=1 /tmp/hello_native_app/hello_native_app
 
       - name: Module and image tests
         run: SKI_TEST_ONLY_MODULES=modules python3 tests/test_ski.py build/ski

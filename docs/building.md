@@ -28,29 +28,26 @@ JIT 使用仓库内置的 `third_party/asmjit`（固定 1.25.0，版本与来源
 可用 `-DSKI_ENABLE_JIT=ON` 显式开启。每次构建都会与 `ski` 一同构建并安装两个
 CLI-free runtime target（无需额外开关）：
 
-- `ski_standalone`：proto 版 standalone 的 CLI-free runtime 宿主，运行
-  `.skim` / Proto 镜像；随全局 `SKI_ENABLE_JIT` 决定是否带 JIT；如果镜像带
+- `ski_standalone`：字节码版 standalone 的 CLI-free runtime 宿主，运行
+  `.skim` / 字节码镜像；随全局 `SKI_ENABLE_JIT` 决定是否带 JIT；如果镜像带
   native provider，可优先执行原生 entry，其余回退 VM；
 - `ski_native_aot_runtime`：native 版 standalone 的 CLI-free runtime 宿主，
-  运行 native-AOT 镜像；始终不链接 JIT（即使全局 `SKI_ENABLE_JIT=ON`），也不
+  运行 native 镜像；始终不链接 JIT（即使全局 `SKI_ENABLE_JIT=ON`），也不
   链接 VM interpreter（`ski_vm`）；要求镜像带 native provider 与 native
-  entry，缺少原生实现时直接报错而不是回退 Proto VM。
+  entry，缺少原生实现时直接报错而不是回退 VM。
 
 两者都以 `SKI_NO_SOURCE_FALLBACK=1` 编译，不包含 parser、AST 求值器、字节码
 编译器、宏与 formatter 等前端，也不再把 `lib/std` 源码字符串编进二进制；
-std 脚本模块从镜像中的预编译 Proto 加载。共享的 host/config/stats/pattern
+std 脚本模块从镜像中的预编译字节码加载。共享的 host/config/stats/pattern
 等支撑代码放在 `ski_vm_support`，native runtime 只链接支撑层与 builtins，
 不链接 `ski_vm`。`ski`、`ski_standalone`、`ski_native_aot_runtime` 位于同一
-`bin/` 目录并一起进入安装包；镜像需要预编译好模块与 Proto：
+`bin/` 目录并一起进入安装包；镜像需要预编译好模块与字节码：
 
 ```bash
 cmake -S . -B build-standalone -G Ninja \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build-standalone --parallel
 ```
-
-旧脚本中的 `-DSKI_STANDALONE_RUNTIME=ON` 仍作为兼容标志被接受，但不再改变
-构建内容，两个 runtime 总是随 `ski` 一起构建。
 
 体积优先的 standalone 构建可加 `-DSKI_STANDALONE_MIN_SIZE=ON`（使用 `-Os`，
 MSVC 为 `/O1`；未显式指定构建类型时默认 `MinSizeRel`），并可叠加
@@ -69,54 +66,71 @@ strip build-standalone-size/ski_standalone build-standalone-size/ski_native_aot_
 构建会启用 `SKI_LINK_GC`（`-ffunction-sections` / `-fdata-sections` +
 `--gc-sections`）；exec host 残留的前端引用依赖它剥离，否则链接会失败。
 
-### AOT 三种产物：`.skim` 镜像包、proto standalone、native standalone
+### AOT 三种产物：`.skim` 镜像包、字节码版 standalone、native 版 standalone
 
 AOT 交付物分为三种；`ski_standalone` / `ski_native_aot_runtime` 是**运行时
-宿主**，只有把 `.skim` 镜像追加到宿主后得到的 `image pack` 产物才是可直接
-执行的 standalone：
+宿主**，只有把 `.skim` 镜像追加到宿主并打包成目录后得到的 `image pack` 产物
+才是可直接分发的 standalone。级别名称统一为 `--level=bytecode|native`：
 
 ```text
 app.ski
-  │ ski image build [--level=proto|native-aot]
+  │ ski image build [--level=bytecode|native]
   ▼
 app.skim  （.skim 应用镜像包，不含 runtime）
   ├─ ski image run app.skim                         # 由现有 ski 运行时加载执行
-  ├─ ski image pack ... --runtime ski_standalone    → proto 版 standalone
-  └─ ski image pack ... --runtime ski_native_aot_runtime
-                                                    → native 版 standalone
+  ├─ ski image pack app.ski -o app_bytecode --level=bytecode
+  │                                                 → app_bytecode/ 目录
+  └─ ski image pack app.ski -o app_native --level=native
+                                                    → app_native/ 目录
 ```
 
-| | **`.skim` 镜像包** | **proto 版 standalone** | **native 版 standalone** |
+| | **`.skim` 镜像包** | **字节码版 standalone** | **native 版 standalone** |
 | --- | --- | --- | --- |
-| 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个可执行文件：`ski_standalone` + 追加的 `.skim` | 单个可执行文件：`ski_native_aot_runtime` + 追加的 native-AOT `.skim` |
-| 生成方式 | `ski image build app.ski -o app.skim`（默认 `--level=proto`）；`--native` / `--level=native-aot` 生成带 native provider 的镜像 | `ski image pack app.skim -o app_proto --runtime <prefix>/bin/ski_standalone` | `ski image build app.ski -o app_native.skim --native`，再 `ski image pack app_native.skim -o app_native --runtime <prefix>/bin/ski_native_aot_runtime` |
-| 运行方式 | `ski image run app.skim [args...]`（或由嵌入它的运行时加载）；不能独自执行 | 直接运行 `./app_proto [args...]` | 直接运行 `./app_native [args...]` |
-| 内容 / 执行后端 | 入口与模块 Proto、行表/可选源文本，以及可选的 native provider；**不含 runtime** | VM + 可选的 JIT（由构建时 `SKI_ENABLE_JIT` 决定）；可执行 Proto 镜像；native provider 存在时先用它，其余回退 VM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错，不回退 VM |
-| 平台性 | 默认 Proto 镜像只校验可移植字段，跨平台可运行；带 `--native` 时内嵌目标平台 / ABI 的 native provider，不再跨平台 | 可执行文件与目标平台 / ABI 绑定（运行库仍需按构建方式提供，可用 `--bundle-libs` 复制非系统共享库） | 同左；native provider 也绑定目标平台 / ABI |
-| 典型用途 | 分发单个可移植程序包，交给已安装 `ski`、嵌入宿主或后续 `image pack`；也可作为再打包输入 | 需要单文件可执行，同时保留 VM / JIT 兜底；也可承载带 native provider 的镜像并回退 VM | 需要无 VM / JIT 的最小原生单文件部署；需要严格验证无 VM 回退时配合 `SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` |
+| 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个目录：`<dir>/<dir>`（`ski_standalone` + 追加镜像）与同目录非系统共享库 | 单个目录：`<dir>/<dir>`（`ski_native_aot_runtime` + 追加镜像）与同目录非系统共享库 |
+| 生成方式 | `ski image build app.ski -o app.skim`（默认 `--level=bytecode`）；`--level=native` 生成带 native provider 的镜像，文件名自动插入 `-<os>-<arch>` 平台标记 | `ski image pack app.ski -o app_bytecode --level=bytecode`；或对已有镜像 `ski image pack app.skim -o app_bytecode` | `ski image pack app.ski -o app_native --level=native`；或对已有 native 镜像 `ski image pack app_native-<os>-<arch>.skim -o app_native` |
+| 运行方式 | `ski image run app.skim [args...]`（或由嵌入它的运行时加载）；不能独自执行 | 直接运行 `./app_bytecode/app_bytecode [args...]` | 直接运行 `./app_native/app_native [args...]` |
+| 内容 / 执行后端 | 入口与模块字节码、行表/可选源文本，以及可选的 native provider；**不含 runtime** | VM + 可选的 JIT（由构建时 `SKI_ENABLE_JIT` 决定）；执行字节码镜像；native provider 存在时先用它，其余回退 VM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错，不回退 VM |
+| 平台性 | 默认字节码镜像只校验可移植字段，跨平台可运行；带 `--level=native` 时内嵌目标平台 / ABI 的 native provider，不再跨平台 | 可执行文件与目标平台 / ABI 绑定；所需非系统共享库已复制到同目录 | 同左；native provider 也绑定目标平台 / ABI |
+| 典型用途 | 分发单个可移植程序包，交给已安装 `ski`、嵌入宿主或后续 `image pack`；也可作为再打包输入 | 需要可复制目录部署，同时保留 VM / JIT 兜底；也可承载带 native provider 的镜像并回退 VM | 需要无 VM / JIT 的最小原生目录部署；需要严格验证无 VM 回退时配合 `SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` |
 
 补充说明：
 
-- **默认 vs native 镜像**：`--level=proto` 是默认值，镜像不含 native
-  provider，不依赖 LLVM；`--native` 等价于 `--level=native-aot`，需要构建环境
-  的 `opt`、`llc` 可用，生成的原生 provider 随镜像保存。`ski` 自己加载并
-  重定位可重定位对象文件，不调用 `ld.lld` 或其他系统链接器。
+- **级别取值**：只接受 `--level=bytecode|native`，默认 `bytecode`；
+  `--level=proto`、`--level=native-aot`、`--native` 等旧参数不再兼容调用。
+- **默认 vs native 镜像**：`--level=bytecode` 是默认值，镜像不含 native
+  provider，不依赖 LLVM；`--level=native` 需要构建环境的 `opt`、`llc` 可用，
+  生成的原生 provider 随镜像保存。`ski` 自己加载并重定位可重定位对象文件，
+  不调用 `ld.lld` 或其他系统链接器。
+- **native 镜像平台标记**：平台字符串统一为小写 `<os>-<arch>`，与
+  `ski --version` / release 包命名保持同源：
+  `linux-x86_64`、`linux-arm64`、`windows-x86_64`、`windows-arm64`、
+  `macos-x86_64`、`macos-arm64`、`freebsd-x86_64` 等。不使用 `win`/`mac`
+  缩写、`m1` 等营销型号（M1/M2/M3 统一是 `arm64`）或编译器后缀。
+  `image build --level=native` 会自动把当前平台的 `-<os>-<arch>` 插入文件名
+  扩展名前；若命名已以该后缀结尾则保持不重复。
+- **`image pack` 直接接收源码或镜像**：
+  - 输入 `.ski` 时，默认按 `bytecode` 构建并打包；传 `--level=native` 会在
+    内部完成 native 镜像构建并选择 `ski_native_aot_runtime`，不需要先手动
+    `image build`；
+  - 输入 `.skim` 时，省略 `--level` 按镜像头自动选择宿主；显式
+    `--level=native` 要求镜像已携带 native provider，否则在打包阶段报错；
+    `--level=bytecode` 使用 `ski_standalone`；
+  - 显式指定 `--level` 而当前可执行文件旁找不到对应 runtime 时报错；
+    未指定 `--level` 且找不到 sibling（同目录）runtime 时回退当前 `ski`。
+  - `-o <目录>` 总是创建同名目录，把 packed 可执行文件命名为 `<目录名>`
+    （Windows 加 `.exe`），并把 runtime 依赖的非系统共享库复制到同一目录；
+    目录内通过 `$ORIGIN` / `@executable_path` / Windows 同目录 DLL 搜索加载。
+    若目标路径是已有普通文件则报错。
+  - `--runtime <path>` 仍可用于手动指定 runtime 宿主。
 - **release 发布**：`cmake --build --target ski` 会连带构建两个 CLI-free
   runtime，CPack/安装规则将它们与 `ski` 一起安装到同一 `bin/`，因此用户
   通过安装包里的 `ski` 执行 `ski image pack` 时可直接复用匹配的 standalone
   宿主。
-- **`ski pack` 是 `ski image pack` 的别名**，也可直接接收 `.ski` 源文件
-  （先生成默认 Proto 镜像再打包）。未指定 `--runtime` 时，打包器优先复用与
-  当前 `ski` 同目录的 runtime：
-  - 镜像头带 native provider：优先 `ski_native_aot_runtime`，不存在时用
-    `ski_standalone`；
-  - 普通 Proto 镜像：优先 `ski_standalone`；
-  - 以上都不存在时退回当前 `ski` 自身作为宿主（此时仍是可执行文件，但会带上
-    完整 CLI/前端，体积与能力不同于上面的两种 CLI-free standalone）。
+- **`ski pack` 是 `ski image pack` 的别名**，命令语义和参数与
+  `ski image pack` 完全一致。
 - `ski_standalone` / `ski_native_aot_runtime` 这两个 CLI-free runtime 与
   `ski` 一同构建、一同安装；体积优先构建可加
   `-DSKI_STANDALONE_MIN_SIZE=ON` 和 `-DSKI_LTO=ON`。
-
 普通完整构建仍可单独指定 `-DSKI_ENABLE_JIT=ON/OFF`：
 
 ```bash

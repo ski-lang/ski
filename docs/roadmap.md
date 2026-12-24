@@ -20,7 +20,7 @@
 | 领域 | 状态 | 说明 |
 | --- | --- | --- |
 | 语言与类型系统 | 已完成 | 宏 v1、泛型、`proto` / `ref` / `weak`、运算符重载、枚举与静态类型检查已落地；见 [`architecture.md`](architecture.md) 与语言计划 |
-| 运行时 / VM / JIT / GC | 已完成（维护模式） | 静态快路径、JIT、GC safepoint / 线程 GC 可靠性已收尾；AOT / 字节码缓存已启用：A0 / A1 已完成，standalone 只有 `proto` 与 `native-aot` 两级；后续优化冻结，除非出现明确性能需求 |
+| 运行时 / VM / JIT / GC | 已完成（维护模式） | 静态快路径、JIT、GC safepoint / 线程 GC 可靠性已收尾；AOT / 字节码缓存已启用：A0 / A1 已完成，standalone 有 `bytecode` 与 `native` 两级；后续优化冻结，除非出现明确性能需求 |
 | `std` 基础库 | 已完成（维护模式） | 文件、流、console、config、cache、kv、db、编码、线程、测试框架等主线已落地；旧 API 名已清理并统一到 `std.*` |
 | 网络与服务端 | 已完成 | `std.net` / `std.http` / `std.server` 分层、HTTP/1、HTTP/2、TLS、IPC / RPC、通用 server host N0–N6 已落地 |
 | Tensor / 线性代数 | 已完成（维护模式） | Tensor P1、`std.linalg`、QR / SVD / Eigh / eig / Cholesky / lstsq、复数 tensor 与复数矩阵封装已落地；T0–T5 通用接口及 T1/T2/T3 SIMD 已完成 |
@@ -78,7 +78,7 @@
 | --- | --- | --- | --- |
 | E2 `std.eval` / `std.eval_file` | 出现“在当前 VM / 作用域内动态执行 Ski 源码”的真实需求 | 基于已完成 E0 `script_eval` helper 的薄封装；默认 isolated scope、允许 import、错误返回 `fail!` / `result`；不因此公开内部 helper；无需求可长期不实现 | [`embedding.md`](embedding.md) |
 | K0–K3 极简嵌入内核 | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 限额 | K0 shared library + install → K1 最小 profile → K2 宿主函数/结构化错误/中断限额 → K3 能力边界与资源限制；不等同于不可信代码沙箱，当前仅规划 | [`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
-| AOT / 磁盘字节码缓存 A2–A3 | A0/A1 使用数据明确，且需要更高启动/加载性能 | A0 字节码缓存与 A1 应用镜像已落地；standalone 只有 `proto` 与 `native-aot` 两级（需要原生能力时直接编译本地代码，否则用 Proto），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；前端裁剪已达 0 符号；不冻结字节码 ABI，不预编译 stdlib | [`aot-plan.md`](aot-plan.md) |
+| AOT / 磁盘字节码缓存 A2–A3 | A0/A1 使用数据明确，且需要更高启动/加载性能 | A0 字节码缓存与 A1 应用镜像已落地；standalone 有 `bytecode` 与 `native` 两级（需要原生能力时直接编译本地代码，否则用字节码），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；前端裁剪已达 0 符号；不冻结字节码 ABI，不预编译 stdlib | [`aot-plan.md`](aot-plan.md) |
 | JSON API 部署增强 | 多进程部署需要账户锁定；需要本地 DAP debugger；需要 OTLP exporter | 在现有 JSON API 边界内追加，不改变 API 范围；不引入 SSR / 模板等 | [`architecture.md`](architecture.md) |
 | 挂起分析缓存（第三方库） | 跨运行复用三方库 mutex / 挂起分析结果，且版本会变化 | 按“包路径 + 版本 + 依赖闭包 hash”缓存，hash 变化自动失效；内置函数继续走 `builtin_suspend.h` 元数据 | [`architecture.md`](architecture.md) |
 | FFI fuzz 扩展 | 需要对 manifest / bindgen / 类型布局输入做持续健壮性验证 | 扩展 fuzz target 与 seed corpus，配合 sanitizers；按需不阻塞主线 | [`ffi.md`](ffi.md) |

@@ -17,7 +17,7 @@ Ski 是一门渐进类型、值语义的脚本语言，源文件使用 `.ski` �
 | 向量化 Tensor / 线代 | `std.tensor`、`std.linalg`、`std.matrix` | dtype 枚举、视图与 COW、mask、SIMD、可选后端 |
 | Fiber / 并发 | `launch` / `await`、`std.task`、`std.thread`、`std.server` | `*_async` 必须在 fiber 中调用，Channel 端点对 |
 | 模块 / 包 / 扩展 | `package`、`module.ski`、`ski.mod` | `std` 默认可见，第三方包用 `import "path" as name` |
-| AOT / `.skim` | `ski image build / inspect / verify / run`、`ski pack` | 默认 Proto 镜像可移植；`--native` / `--level=native-aot` 已支持 LLVM 原生 provider，其余回退 VM |
+| AOT / `.skim` | `ski image build / inspect / verify / run`、`ski image pack` | 默认字节码镜像可移植；`--level=bytecode\|native` 选择镜像/standalone 级别；`native` 使用 LLVM 生成原生 provider |
 
 ## 先跑再交付
 
@@ -354,23 +354,22 @@ println(str(total));          // 6
   major 并存；`std` 是语言级默认根，其他包用 `import "package/path" as name;`；
 - 原生扩展：`std.ffi` 提供 libffi 绑定；tensor 插件通过 `ski_tensor_plugin`；
   CUDA/Metal 等 device backend 通过 `ski_device_backend`；
-- AOT / 应用包（默认 `.skim` 是 Proto/字节码应用镜像；可选 native-AOT）：
+- AOT / 应用包（默认 `.skim` 是字节码应用镜像；可选 `--level=native`）：
 
   ```bash
-  ski image build app.ski -o app.skim              # 平台无关 Proto 镜像
-  ski image build app.ski --native -o app.skim     # LLVM native-AOT 镜像
+  ski image build app.ski -o app.skim                       # 平台无关字节码镜像
+  ski image build app.ski -o app_native.skim --level=native # LLVM native 镜像（自动加平台标记）
   ski image inspect app.skim
   ski image verify app.skim
   ski image run app.skim
-  ski pack app.skim -o app
-  ski pack app.ski -o app
+  ski image pack app.ski -o app_bytecode --level=bytecode   # 输出 app_bytecode/ 目录
+  ski image pack app.ski -o app_native --level=native       # 输出 app_native/ 目录
+  ski image pack app.skim -o app                            # 省略 level 时按镜像推断
   ```
 
-  - 默认 Proto 镜像可跨平台生成/运行，不依赖 LLVM；`.skibc` 字节码缓存按平台隔离；
-  - `--native`（等价 `--level=native-aot`）构建时调用 `opt`、`llc`，
-    将可 lowering 的 Proto 编成可重定位原生对象并作为 provider 嵌入 `.skim`；
-    `ski` 运行时内置对象加载与重定位，不依赖 `ld.lld` 等第三方链接器；运行时支持函数直接原生执行，
-    未覆盖或校验失败的函数回退 VM；需要本机 LLVM 工具链，产物绑定目标平台 / ABI；
+  - 默认字节码镜像可跨平台生成/运行，不依赖 LLVM；`.skibc` 字节码缓存按平台隔离；
+  - `--level=native` 构建时调用 `opt`、`llc`，将可 lowering 的字节码编成可重定位原生对象并作为 provider 嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）；`ski` 运行时内置对象加载与重定位，不依赖 `ld.lld` 等第三方链接器；运行时支持函数直接原生执行，未覆盖或校验失败的函数在字节码宿主中回退 VM；需要本机 LLVM 工具链，产物绑定目标平台 / ABI；
+  - `image pack` 可直接接收 `.ski` 源文件并一步生成字节码版或 native 版 standalone；`-o` 是输出目录，目录内包含同名可执行文件和所需共享库；`--level=bytecode|native`，旧参数不再兼容；
   - `SKI_AOT_STRICT=report` 可报告 VM 回退，`tools/native_strict_scan.py` 做全语料扫描；
   - `SKI_PROFILE=embed|app|full` 用于运行时裁剪；`ski_standalone` 与 `ski_native_aot_runtime` 与 `ski` 一同构建、一同安装，供 `ski image pack` 自动选择。
 
@@ -439,4 +438,4 @@ grep -n 'std\.iter' docs/stdlib.md SYNTAX.md
 - [ ] 异步/并发代码在 fiber 内用 `launch` / `await`，没有把 `*_async` 当同步函数在顶层裸调；
 - [ ] 包/模块路径、入口包名和 `ski.mod` 依赖关系明确；
 - [ ] 用到的 `std.*` 函数在 `docs/stdlib.md` 中存在；`std` 默认可见，其他包已显式导入。
-- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run`；需要原生代码时确认本机有 `opt` / `llc` 并使用 `--native`（或 `--level=native-aot`），默认 Proto 镜像保持跨平台可移植。
+- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run` / `ski image pack`；级别统一用 `--level=bytecode|native`，需要原生代码时确认本机有 `opt` / `llc`，默认字节码镜像保持跨平台可移植。
