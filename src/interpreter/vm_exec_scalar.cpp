@@ -1031,6 +1031,9 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     scalar_call_args[i] = stack[arg_depth];
                 }
                 scalar_set_location(loc);
+                /* Only non-tail calls add a logical frame. Optimized tail
+                 * self / direct calls above never increment vm_call_depth,
+                 * so max_depth bounds stack depth rather than tail iterations. */
                 const int limit = vm_max_depth();
                 if (context_.vm_call_depth >= limit) {
                     yyerror("maximum recursion depth (%d) exceeded", limit);

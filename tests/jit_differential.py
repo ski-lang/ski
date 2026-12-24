@@ -801,7 +801,7 @@ CASES = [
         "std.console.write_line(str(sum(100000, 0)));\n"
         "std.console.write_line(str(fl(100, 8.0)));\n"
         "std.console.write_line(str(pick(100000, true, byte(10))));\n",
-        extra_env={"SKI_VM_MAX_DEPTH": "8"},
+        extra_env={"SKI_VM_MAX_DEPTH": "2"},
         expect_debug="[jit] enter sum",
     ),
     case(
@@ -825,7 +825,7 @@ CASES = [
         "  return f(n - 1);\n"
         "}\n"
         "std.console.write_line(str(f(3)));\n",
-        extra_env={"SKI_VM_MAX_DEPTH": "8"},
+        extra_env={"SKI_VM_MAX_DEPTH": "2"},
         expect_debug="[jit] enter f",
     ),
     case(
@@ -858,7 +858,7 @@ CASES = [
         "  return countdown(n - 1, acc + 1);\n"
         "}\n"
         "std.console.write_line(str(countdown(100000, 0)));\n",
-        extra_env={"SKI_VM_MAX_DEPTH": "8"},
+        extra_env={"SKI_VM_MAX_DEPTH": "2"},
         expect_debug="[jit] enter countdown",
     ),
     case(
