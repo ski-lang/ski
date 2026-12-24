@@ -247,11 +247,13 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 
 ## 未来计划
 
-当前核心主线已完成并进入**维护 + 按需演进**模式；没有预先排期的产品里程碑。详细触发条件与边界见 [`docs/roadmap.md`](docs/roadmap.md)。
+当前核心主线已完成并进入**维护 + 按需演进**模式；没有固定发布排期。已确认下一阶段方向为 native AOT 性能优化，以及在此基础上推进的前端 / 中端自举（详细触发条件与边界见 [`docs/roadmap.md`](docs/roadmap.md)）。
 
 - **GPU / device backend**：G0/G0.5 设备查询与选择接口已完成；G1 设备分配 / 显式传输 / 同步 → G2 逐元素 kernel → G3 cuBLAS matmul → G4 归约 / NN → G5 attention → G6 fiber / 流协同 → G7 内存池按需推进；
 - **Tensor 后续**：T0–T5 通用接口与 T1/T2/T3 SIMD 已完成；T6 异步 / stream 公开接口等待 G1 与 G6 前置，SIMD / 线程扩展以 benchmark / profile 为依据；
-- **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，要求镜像内 Proto 全部可 lowering（编译器生成的字节码路径已全部覆盖），不回退 VM）；后续按需扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
+- **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，要求镜像内 Proto 全部可 lowering（编译器生成的字节码路径已全部覆盖），不回退 VM）；后续在现有 A0–A3 边界上继续扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
+- **Native AOT 性能**：作为下一阶段优先方向，先建立编译器类负载与 C / Rust 对照基准，再按数据优化未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；运行时继续由 C++ 实现，不改默认的 `bytecode` / `native` 两级产物；
+- **前端 / 中端自举**：在 `ski_native_runtime`、值运行时、GC / fiber、builtins 与镜像 / 对象加载器保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造等前端和中端逐步改用 Ski 实现；先打通「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」闭环，并以 native AOT 性能达标和前端冷启动 / REPL 性能不回退为前置门槛，未达标前直接脚本与 REPL 继续保留 C++ 前端；不重写 runtime；
 - **嵌入与宿主**：E0/E1 已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
 - **长尾能力**：配置新格式（TOML 写入 / YAML / INI）、旧编码后端、HTTP/2 extended CONNECT、QUIC / HTTP3、server runtime 抽取、私有包生态等按需求触发；
 - **明确不做**：autograd / 训练框架进入核心、公共包生态全面开放、SSR / 模板 / 完整 ORM、移动式 GC、预编译 stdlib、桌面 vendor API 暴露等，见路线图。

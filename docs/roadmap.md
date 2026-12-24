@@ -20,7 +20,8 @@
 | 领域 | 状态 | 说明 |
 | --- | --- | --- |
 | 语言与类型系统 | 已完成 | 宏 v1、泛型、`proto` / `ref` / `weak`、运算符重载、枚举与静态类型检查已落地；见 [`architecture.md`](architecture.md) 与语言计划 |
-| 运行时 / VM / JIT / GC | 已完成（维护模式） | 静态快路径、JIT、GC safepoint / 线程 GC 可靠性已收尾；AOT / 字节码缓存已启用：A0 / A1 已完成，standalone 有 `bytecode` 与 `native` 两级；后续优化冻结，除非出现明确性能需求 |
+| 运行时 / VM / JIT / GC | 已完成（维护模式） | 静态快路径、JIT、GC safepoint / 线程 GC 可靠性已收尾；AOT / 字节码缓存已启用：A0 / A1 已完成，standalone 有 `bytecode` 与 `native` 两级；JIT / GC 后续优化冻结；AOT 性能优化列为下一阶段方向 |
+| AOT / 自举 | 规划中（下一阶段方向） | native AOT 已落地并覆盖全部编译器生成 opcode；下一步先做 native AOT 运行效率优化，再推进运行时保持 C++ 的前端 / 中端自举 |
 | `std` 基础库 | 已完成（维护模式） | 文件、流、console、config、cache、kv、db、编码、线程、测试框架等主线已落地；旧 API 名已清理并统一到 `std.*` |
 | 网络与服务端 | 已完成 | `std.net` / `std.http` / `std.server` 分层、HTTP/1、HTTP/2、TLS、IPC / RPC、通用 server host N0–N6 已落地 |
 | Tensor / 线性代数 | 已完成（维护模式） | Tensor P1、`std.linalg`、QR / SVD / Eigh / eig / Cholesky / lstsq、复数 tensor 与复数矩阵封装已落地；T0–T5 通用接口及 T1/T2/T3 SIMD 已完成 |
@@ -32,9 +33,12 @@
 
 ### 1.2 当前活跃任务与下一步
 
-当前**没有已排期的产品主线任务**，进入维护与按需演进模式。
+当前进入维护与按需演进模式；已确认下一阶段方向为 **native AOT 运行效率优化**，以及在此基础上推进的 **前端 / 中端自举**，均未设固定发布日期：
 
-出现新需求时按以下优先级选择：
+1. **Native AOT 性能**：先建立编译器类负载与 C / Rust 对照基准，再按数据优化未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；不重写 C++ 运行时。
+2. **前端 / 中端自举**：在 `ski_native_runtime`、运行时与 builtins 保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造逐步迁到 Ski；先打通 stage0 → stage1 → stage2 与镜像闭环；直接脚本 / REPL 需在前端性能达标后再替换 C++ 前端。
+
+出现其他新需求时按以下优先级选择：
 
 1. **有明确 GPU / device 工作负载**：从 [`gpu-backend-plan.md`](gpu-backend-plan.md) 的 G1 开始（设备分配、H2D/D2H、同步、stream）；G1 之前不启动 T6。
 2. **有明确 Tensor 性能或功能需求**：以 benchmark / profile 为依据，优先扩展高频 dtype / shape 的 SIMD 或线程分块；不预先堆叠通用算法。
@@ -79,6 +83,8 @@
 | E2 `std.eval` / `std.eval_file` | 出现“在当前 VM / 作用域内动态执行 Ski 源码”的真实需求 | 基于已完成 E0 `script_eval` helper 的薄封装；默认 isolated scope、允许 import、错误返回 `fail!` / `result`；不因此公开内部 helper；无需求可长期不实现 | [`embedding.md`](embedding.md) |
 | K0–K3 极简嵌入内核 | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 限额 | K0 shared library + install → K1 最小 profile → K2 宿主函数/结构化错误/中断限额 → K3 能力边界与资源限制；不等同于不可信代码沙箱，当前仅规划 | [`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 | AOT / 磁盘字节码缓存 A2–A3 | A0/A1 使用数据明确，且需要更高启动/加载性能 | A0 字节码缓存与 A1 应用镜像已落地；standalone 有 `bytecode` 与 `native` 两级（需要原生能力时直接编译本地代码，否则用字节码），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；前端裁剪已达 0 符号；不冻结字节码 ABI，不预编译 stdlib | [`aot-plan.md`](aot-plan.md) |
+| Native AOT 性能优化 | 推进前端 / 中端自举前，先建立编译器工作负载的性能基线并达到最低可用效率；或生产 AOT 性能出现明确需求 | 在现有 helper 式 lowering 上优先优化静态类型可证明的未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；保持 C++ runtime、默认构建与字节码镜像不引入 LLVM 依赖、不改变语义和 `bytecode` / `native` 级别；以编译器类负载与 C / Rust 对照基准验收 | [`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md) |
+| 前端 / 中端自举 | Native AOT 关键性能达到基线，且最小闭环能在 `ski_native_runtime` 中生成可运行的 native 镜像 | 编译器前端（lexer / parser / AST / typechecker）与中端（字节码 / Proto 构造）逐步用 Ski 实现；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与对象加载器保持 C++；现有 C++ AOT lowering 可在过渡期作为 runtime / 后端库复用；先实现「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」固定点，并以脚本冷启动 / REPL 前端性能不回退为门槛；未达标前直接脚本与 REPL 保留 C++ 前端；不重写 runtime | [`architecture.md`](architecture.md)、[`aot-plan.md`](aot-plan.md) |
 | JSON API 部署增强 | 多进程部署需要账户锁定；需要本地 DAP debugger；需要 OTLP exporter | 在现有 JSON API 边界内追加，不改变 API 范围；不引入 SSR / 模板等 | [`architecture.md`](architecture.md) |
 | 挂起分析缓存（第三方库） | 跨运行复用三方库 mutex / 挂起分析结果，且版本会变化 | 按“包路径 + 版本 + 依赖闭包 hash”缓存，hash 变化自动失效；内置函数继续走 `builtin_suspend.h` 元数据 | [`architecture.md`](architecture.md) |
 | FFI fuzz 扩展 | 需要对 manifest / bindgen / 类型布局输入做持续健壮性验证 | 扩展 fuzz target 与 seed corpus，配合 sanitizers；按需不阻塞主线 | [`ffi.md`](ffi.md) |
@@ -122,7 +128,8 @@
 ### 3.3 运行时与性能
 
 - JIT 后续优化冻结：per-pc liveness / OSR / deopt 不因 GC 重启；GC 不引入 moving / compacting。
-- 不冻结字节码 ABI，不预编译 stdlib；AOT 只按现有 A0–A3 边界推进。
+- 不冻结字节码 ABI，不预编译 stdlib；AOT 在现有 A0–A3 边界内继续优化运行性能与 lowering 覆盖，不因自举重写 C++ 运行时。
+- 自举边界：只把编译器前端与中端逐步迁移到 Ski；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与 native provider 加载器保持 C++；前端性能未达标前不替换直接脚本 / REPL 的 C++ 前端。
 - rope / 分块字符串表示不做；批量构建使用 `std.string.builder`。
 - 冷启动优化以现有 profiling、AST arena、内存输入 fast path 等为界；不做延迟解析函数体、std 动态插件或跨进程 AST 缓存。
 - 不在 kernel 元素循环中 yield；CPU 密集并行优先使用现有 worker / thread pool，避免 OpenBLAS / CUDA 过度订阅。
@@ -173,6 +180,7 @@
 - `std.server` 作为协议无关 service host，内置 HTTP/1、HTTP/2、TLS 走 native fast path，用户协议通过 Ski adapter 接入；`std.http.server` 保留为兼容入口，不设固定移除日期；不改名 `std.server`，不引入用户 C++ protocol ABI。
 - C++ / Ski 分层：native 模块只承载基础运行时、协议解析、存储 / kernel 与驱动；应用和组合层保持脚本；`std.server` runtime 是基础运行时例外，公开门面仍为脚本。
 - 发布与工具链：`SKI_JIT` 在 JIT 构建默认开启并保留 `SKI_JIT=0` kill switch；`ski --version`、CPack 命名、安装脚本与 `.github/workflows/release.yml` 是发布基准。
+- 自举与 AOT 性能：下一代方向是 native AOT 性能优化与前端 / 中端自举，而非重写运行时；自举编译器仍需通过现有 C++ runtime / AOT 后端提供的低层服务工作，直接脚本与 REPL 的切换以性能门槛为准。
 
 ---
 
