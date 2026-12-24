@@ -3,7 +3,8 @@ import std.test as check;
 
 let dsn = std.env.get("SKI_TEST_MYSQL_DSN", "");
 if (dsn == "") {
-  std.error.fail!("SKI_TEST_MYSQL_DSN is required");
+  std.console.write_line("skip: SKI_TEST_MYSQL_DSN is required");
+  std.sys.exit(0);
 }
 
 check.test("mysql exec and query", func() {

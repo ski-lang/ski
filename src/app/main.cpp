@@ -691,16 +691,24 @@ int main(int argc, char **argv) {
                         ((entry_type)entry->entry)(
                             native_holder->helpers(), nullptr);
                     freeval(native_value);
+                    if (eval_control_pending())
+                        eval_finish_statement_control();
                     maybe_collect_cycles();
-                    if (diag_error_count() > 0)
+                    if (diag_error_count() > 0 ||
+                        context.runtime_error_count > 0 ||
+                        sys_exit_requested())
                         break;
                     continue;
                 }
             }
             value_t *value = ski_vm_execute_proto(*proto);
             freeval(value);
+            if (eval_control_pending())
+                eval_finish_statement_control();
             maybe_collect_cycles();
-            if (diag_error_count() > 0)
+            if (diag_error_count() > 0 ||
+                context.runtime_error_count > 0 ||
+                sys_exit_requested())
                 break;
         }
     } else {

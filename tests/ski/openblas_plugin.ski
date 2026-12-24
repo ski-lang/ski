@@ -5,7 +5,8 @@ import std.test as check;
 
 let plugin_path = std.env.get("SKI_TEST_OPENBLAS_PLUGIN", "");
 if (plugin_path == "") {
-  std.error.fail!("SKI_TEST_OPENBLAS_PLUGIN is required");
+  std.console.write_line("skip: SKI_TEST_OPENBLAS_PLUGIN is required");
+  std.sys.exit(0);
 }
 
 check.test("OpenBLAS tensor plugin", func() {

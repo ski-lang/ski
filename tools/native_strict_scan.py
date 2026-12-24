@@ -24,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_RE = re.compile(r"^\[aot\] skip (.*?): (.*)$")
 STRICT_RE = re.compile(r"^\[aot-strict\] (.+?) executed by the VM$")
 RUNTIME_ERROR_RE = re.compile(r"runtime error: (.*)$")
+ENV_SKIP_RE = re.compile(r"^skip:\s*(.*)$", re.MULTILINE)
 
 
 def base_env():
@@ -72,6 +73,7 @@ def scan_one(
         "skips": [],
         "fallbacks": [],
         "runtime_error": None,
+        "skip_reason": None,
         "build_error": None,
         "stdout": "",
         "stderr_tail": "",
@@ -141,7 +143,15 @@ def scan_one(
             if match:
                 result["runtime_error"] = match.group(1)
                 break
-        if run.returncode != 0 or result["runtime_error"] is not None:
+        skip_match = (
+            ENV_SKIP_RE.search(run.stdout)
+            if run.returncode == 0 and result["runtime_error"] is None
+            else None
+        )
+        if skip_match:
+            result["status"] = "skipped_env"
+            result["skip_reason"] = skip_match.group(1).strip()
+        elif run.returncode != 0 or result["runtime_error"] is not None:
             result["status"] = "runtime_failed"
             result["stderr_tail"] = "\n".join(lines[-12:])
         elif "ok: " not in run.stdout and os.path.basename(source) not in {
@@ -251,6 +261,7 @@ def main():
     status_counts = Counter()
     runtime_failures = []
     build_failures = []
+    skipped_runs = []
     for result in results:
         status_counts[result["status"]] += 1
         skipped_keys = set()
@@ -270,6 +281,10 @@ def main():
                 fallback_not_skipped_files[proto].add(result["file"])
         if result["status"] in ("build_failed", "build_timeout"):
             build_failures.append(result)
+        elif result["status"] == "skipped_env":
+            skipped_runs.append(
+                {"file": result["file"], "reason": result["skip_reason"]}
+            )
         elif result["status"] not in ("ok",):
             runtime_failures.append(result)
 
@@ -322,6 +337,7 @@ def main():
         },
         "build_failures": build_failures,
         "runtime_failures": runtime_failures,
+        "skipped_runs": skipped_runs,
         "results": results,
     }
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -360,6 +376,10 @@ def main():
             lines = (result["build_error"] or "").splitlines()
             message = lines[-1] if lines else result["status"]
             print(f"  {result['file']}: {message}")
+    if skipped_runs:
+        print(f"skipped env runs: {len(skipped_runs)}")
+        for item in skipped_runs:
+            print(f"  {item['file']}: {item['reason']}")
     if runtime_failures:
         print(f"runtime/non-ok runs: {len(runtime_failures)}")
         for result in runtime_failures:
