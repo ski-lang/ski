@@ -99,7 +99,7 @@ def run_native(binary, image, repeats):
     return statistics.median(times), result
 
 
-def run_c_reference(n=2000000):
+def run_c_reference(n=2000000, rounds=8):
     compiler = shutil.which(os.environ.get("CC", "cc"))
     if not compiler:
         return None
@@ -107,7 +107,7 @@ def run_c_reference(n=2000000):
     with tempfile.TemporaryDirectory(prefix="ski-scalar-ref-") as raw:
         binary = Path(raw) / "scalar_ref"
         run_process([compiler, "-O3", "-std=c11", source, "-o", binary])
-        proc = run_process([binary, n])
+        proc = run_process([binary, n, rounds])
         results = {}
         for line in proc.stdout.splitlines():
             parts = line.split()
@@ -128,6 +128,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--benchmarks", nargs="+",
                         default=DEFAULT_BENCHMARKS)
+    parser.add_argument("--backends", default="vm,jit,aot",
+                        help="comma-separated subset of vm,jit,aot")
     parser.add_argument("--c-reference", action="store_true")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--check", action="store_true")
@@ -140,6 +142,13 @@ def main():
     if args.repeats < 1:
         print("--repeats must be positive", file=sys.stderr)
         return 2
+    backends = [name.strip() for name in args.backends.split(",")
+                if name.strip()]
+    if any(name not in {"vm", "jit", "aot", "c"} for name in backends):
+        print("--backends must be a subset of vm,jit,aot,c", file=sys.stderr)
+        return 2
+    if "c" in backends:
+        args.c_reference = True
 
     c_results = run_c_reference() if args.c_reference else None
     rows = []
@@ -150,29 +159,37 @@ def main():
             failures.append(f"{name}: missing benchmark script")
             continue
         try:
-            vm_ms, vm_result = run_source(binary, script, False, args.repeats)
-            jit_ms, jit_result = run_source(binary, script, True, args.repeats)
-            with tempfile.TemporaryDirectory(prefix=f"ski-bench-{name}-") as tmp:
-                image = build_native_image(binary, script, Path(tmp))
-                aot_ms, aot_result = run_native(binary, image, args.repeats)
-            if not (vm_result == jit_result == aot_result):
-                failures.append(
-                    f"{name}: result mismatch vm={vm_result!r} "
-                    f"jit={jit_result!r} aot={aot_result!r}"
-                )
-            row = {
-                "benchmark": name,
-                "result": vm_result,
-                "vm_ms": vm_ms,
-                "jit_ms": jit_ms,
-                "aot_ms": aot_ms,
-            }
+            row = {"benchmark": name}
+            results = {}
+            if "vm" in backends:
+                vm_ms, vm_result = run_source(binary, script, False,
+                                              args.repeats)
+                row["vm_ms"] = vm_ms
+                results["vm"] = vm_result
+            if "jit" in backends:
+                jit_ms, jit_result = run_source(binary, script, True,
+                                                args.repeats)
+                row["jit_ms"] = jit_ms
+                results["jit"] = jit_result
+            if "aot" in backends:
+                with tempfile.TemporaryDirectory(
+                        prefix=f"ski-bench-{name}-") as tmp:
+                    image = build_native_image(binary, script, Path(tmp))
+                    aot_ms, aot_result = run_native(binary, image,
+                                                    args.repeats)
+                row["aot_ms"] = aot_ms
+                results["aot"] = aot_result
+            if len(set(results.values())) > 1:
+                failures.append(f"{name}: result mismatch {results!r}")
+            row["result"] = next(iter(results.values()), "")
             if c_results and name in c_results:
                 row["c_ms"] = c_results[name]["ms"]
-                if str(c_results[name]["result"]) != vm_result.strip():
+                if (results and
+                        str(c_results[name]["result"]) != row["result"].strip()):
                     failures.append(
                         f"{name}: C reference result mismatch "
-                        f"c={c_results[name]['result']!r} ski={vm_result!r}"
+                        f"c={c_results[name]['result']!r} "
+                        f"ski={row['result']!r}"
                     )
             rows.append(row)
         except Exception as exc:
@@ -181,13 +198,24 @@ def main():
     if args.json:
         print(json.dumps(rows, indent=2))
     else:
-        header = f"{'benchmark':<22}{'VM(ms)':>10}{'JIT(ms)':>10}{'AOT(ms)':>10}"
+        header = f"{'benchmark':<22}"
+        if "vm" in backends:
+            header += f"{'VM(ms)':>10}"
+        if "jit" in backends:
+            header += f"{'JIT(ms)':>10}"
+        if "aot" in backends:
+            header += f"{'AOT(ms)':>10}"
         if c_results:
             header += f"{'C(ms)':>10}"
         print(header)
         for row in rows:
-            line = (f"{row['benchmark']:<22}{row['vm_ms']:10.3f}"
-                    f"{row['jit_ms']:10.3f}{row['aot_ms']:10.3f}")
+            line = f"{row['benchmark']:<22}"
+            if "vm" in backends:
+                line += f"{row.get('vm_ms', 0.0):10.3f}"
+            if "jit" in backends:
+                line += f"{row.get('jit_ms', 0.0):10.3f}"
+            if "aot" in backends:
+                line += f"{row.get('aot_ms', 0.0):10.3f}"
             if "c_ms" in row:
                 line += f"{row['c_ms']:10.3f}"
             print(line)

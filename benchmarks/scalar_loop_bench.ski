@@ -14,8 +14,13 @@ func scalar_work(n: int): int {
 
 scalar_work(1000);
 scalar_work(1000);
+let result: int = 0;
+let round: int = 0;
 let started = std.time.monotonic_ms();
-let result = scalar_work(2000000);
+while round < 8 {
+  result = scalar_work(2000000);
+  round += 1;
+}
 let elapsed = std.time.monotonic_ms() - started;
 std.console.write_line(str(result));
 std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

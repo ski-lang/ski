@@ -44,19 +44,26 @@ static long long elapsed_ns(struct timespec start, struct timespec end) {
 
 int main(int argc, char **argv) {
     long long n = argc > 1 ? strtoll(argv[1], NULL, 10) : 2000000;
+    int rounds = argc > 2 ? atoi(argv[2]) : 8;
     if (n <= 0)
         n = 1;
+    if (rounds <= 0)
+        rounds = 1;
     struct timespec start;
     struct timespec end;
 
+    long long work = 0;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    long long work = scalar_work(n);
+    for (int r = 0; r < rounds; ++r)
+        work = scalar_work(n);
     clock_gettime(CLOCK_MONOTONIC, &end);
     printf("scalar_loop_bench result=%lld ns=%lld\n", work,
            elapsed_ns(start, end));
 
+    long long scan = 0;
     clock_gettime(CLOCK_MONOTONIC, &start);
-    long long scan = scan_tokens(n);
+    for (int r = 0; r < rounds; ++r)
+        scan = scan_tokens(n);
     clock_gettime(CLOCK_MONOTONIC, &end);
     printf("compiler_state_bench result=%lld ns=%lld\n", scan,
            elapsed_ns(start, end));

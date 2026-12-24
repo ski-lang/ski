@@ -350,14 +350,22 @@ CI 策略：
   - 新增 `benchmarks/compiler_state_bench.ski`（编译器类状态机、分支、移位、位掩码 / hash）；
   - 新增 `benchmarks/reference/scalar_ref.c` 作为同等负载的 C `-O3` 对照；
   - 新增 `tools/bench_backends.py`：采集 VM / JIT / Native AOT 稳态耗时、校验三后端结果一致、可选 C 对照，支持 `--json` / `--check`；
-  - 首轮基线（Linux x86-64 Release / 本机，`--repeats 2 --c-reference`，脚本内整数 ms 计时）：
+  - 首轮长跑基线（Linux x86-64 Release / 本机；脚本每轮执行 8 次 2M 负载以避开毫秒计时粒度；`--c-reference`）：
+    - AOT / C 三次重复中位数（`python3 tools/bench_backends.py --backends aot,c --repeats 3 --c-reference`）：
 
-    | 负载 | VM (ms) | JIT (ms) | AOT (ms) | C -O3 (ms) |
-    | --- | ---: | ---: | ---: | ---: |
-    | `scalar_loop_bench` | 594 | 57 | 5 | 5.21 |
-    | `compiler_state_bench` | 1190.5 | 133.5 | 1 | 1.68 |
+      | 负载 | AOT (ms) | C -O3 (ms) | AOT / C |
+      | --- | ---: | ---: | ---: |
+      | `scalar_loop_bench` | 40.0 | 38.66 | 1.03× |
+      | `compiler_state_bench` | 13.0 | 11.92 | 1.09× |
 
-    注：AOT 数值接近脚本整数毫秒计时粒度，仅用于量级参考；启动时间 / RSS / 完整调用与容器矩阵待后续补齐。
+    - 全后端单次采样（`python3 tools/bench_backends.py --repeats 1 --c-reference`；VM/JIT 数值随机器波动较大）：
+
+      | 负载 | VM (ms) | JIT (ms) | AOT (ms) | C -O3 (ms) |
+      | --- | ---: | ---: | ---: | ---: |
+      | `scalar_loop_bench` | 4832 | 453 | 40 | 39.12 |
+      | `compiler_state_bench` | 9577 | 1100 | 25 | 18.11 |
+
+    注：长跑后 AOT 与 C 处于同一量级，仍略慢（约 3%–9%，随负载与重复次数的波动）；启动时间 / RSS / 完整调用与容器矩阵待后续补齐。
 - **U1 部分完成**
   - `bytecode.h` 增加 `ScalarKind` / `ScalarParamInfo` / `ScalarSlotInfo` / `ScalarOpInfo` / `ScalarPlan`；
   - `bytecode.cpp` 增加保守 `build_scalar_plan()`，覆盖标量参数 / 槽位 / 运算 / 比较 / 分支 / 循环资格分析；
