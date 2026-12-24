@@ -95,7 +95,8 @@ Release 包包含 `ski` 与两个 CLI-free runtime（`ski_bytecode_runtime`、
   - `sh` / `ksh` → `~/.profile`；
   - 其他 shell 只打印手动 PATH 指令；
 - 支持 `--version`、`--prefix`、`--bin-dir`、`--archive`、`--shell-rc`、
-  `--no-modify-path`、`--force`、`--uninstall`。
+  `--no-modify-path`、`--force`、`--uninstall`；
+- 安装成功后生成 `PREFIX/uninstall.sh`（默认 `$HOME/.ski/uninstall.sh`），负责清理版本目录、`bin/ski` 链接和受管理的 PATH 块；`install.sh --uninstall` 会查找并调用该脚本。
 
 本地测试示例：
 
@@ -103,11 +104,11 @@ Release 包包含 `ski` 与两个 CLI-free runtime（`ski_bytecode_runtime`、
 tmp=$(mktemp -d)
 cp tools/install.sh "$tmp/install.sh"
 HOME="$tmp/home" SHELL=/bin/bash sh "$tmp/install.sh" \
-  --version 0.1.0 --archive build/ski-0.1.0-linux-x86_64.tar.gz \
+  --version 0.2.1 --archive build/ski-0.2.1-linux-x86_64.tar.gz \
   --prefix "$tmp/home/.ski" --shell-rc "$tmp/home/.bashrc"
 "$tmp/home/.ski/bin/ski" --version
 HOME="$tmp/home" SHELL=/bin/bash sh "$tmp/install.sh" \
-  --prefix "$tmp/home/.ski" --shell-rc "$tmp/home/.bashrc" --uninstall
+  --prefix "$tmp/home/.ski" --uninstall
 ```
 
 ## 本地打包

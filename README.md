@@ -32,6 +32,9 @@ curl -fsSL https://github.com/ski-lang/ski/releases/latest/download/install.sh |
 # 可选：指定版本 / 安装前缀 / 不修改 shell 配置
 curl -fsSL https://github.com/ski-lang/ski/releases/latest/download/install.sh \
   | sh -s -- --version 0.2.1 --prefix "$HOME/.ski" --no-modify-path
+
+# 卸载（也可以重新运行安装脚本并传 --uninstall，它会调用 $HOME/.ski/uninstall.sh）
+"$HOME/.ski/uninstall.sh"
 ```
 
 预编译发布矩阵：Linux x86_64、macOS arm64、Windows x86_64；其他 64 位平台请从源码构建。

@@ -1,8 +1,9 @@
 #!/bin/sh
 # User-local installer for Ski on Linux and macOS.
 #
-# Installs a release archive under ~/.ski/versions/<version> and exposes
-# ~/.ski/bin/ski on PATH.  No root privileges are required.
+# Installs a release archive under ~/.ski/versions/<version>, exposes
+# ~/.ski/bin/ski on PATH, and writes ~/.ski/uninstall.sh for removal.
+# No root privileges are required.
 
 set -eu
 
@@ -34,7 +35,7 @@ Options:
   --shell-rc FILE      Shell startup file to update
   --no-modify-path     Do not edit any shell startup file
   --force              Replace a non-symlink at BIN_DIR/ski
-  --uninstall          Remove the installed ski versions and PATH block
+  --uninstall          Run PREFIX/uninstall.sh to uninstall Ski
   -h, --help           Show this help
 
 Environment:
@@ -143,6 +144,14 @@ abs_path() {
 PREFIX=$(abs_path "$PREFIX")
 BIN_DIR=$(abs_path "$BIN_DIR")
 
+if [ "$UNINSTALL" = "1" ]; then
+    uninstall_script="$PREFIX/uninstall.sh"
+    if [ ! -f "$uninstall_script" ]; then
+        die "uninstall script not found: $uninstall_script"
+    fi
+    exec sh "$uninstall_script"
+fi
+
 validate_version() {
     case "$1" in
         ''|'.'|'..'|*/*|*' '*) die "invalid version: $1" ;;
@@ -216,12 +225,16 @@ strip_path_block() {
     rm -f "$tmp_file"
 }
 
+escape_double() {
+    printf '%s' "$1" | sed 's/[\\"`$]/\\&/g'
+}
+
 add_path_block() {
     rc_file="$1"
     mkdir -p "$(dirname "$rc_file")"
     [ -f "$rc_file" ] || : > "$rc_file"
     strip_path_block "$rc_file"
-    escaped=$(printf '%s' "$BIN_DIR" | sed 's/[\\"`$]/\\&/g')
+    escaped=$(escape_double "$BIN_DIR")
     tmp_file="${rc_file}.ski.tmp.$$"
     cat "$rc_file" > "$tmp_file"
     {
@@ -236,32 +249,54 @@ add_path_block() {
     rm -f "$tmp_file"
 }
 
-remove_path_blocks() {
-    if [ -n "$SHELL_RC" ]; then
-        strip_path_block "$SHELL_RC"
-        return 0
-    fi
-    for candidate in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.bash_profile" \
-                     "$HOME/.profile"; do
-        if [ -f "$candidate" ]; then
-            strip_path_block "$candidate"
-        fi
-    done
+write_uninstall_script() {
+    rc_file="$1"
+    script_path="$PREFIX/uninstall.sh"
+    tmp="${script_path}.tmp.$$"
+    bin_escaped=$(escape_double "$BIN_DIR")
+    prefix_escaped=$(escape_double "$PREFIX")
+    rc_escaped=$(escape_double "$rc_file")
+    {
+        printf '%s\n' '#!/bin/sh' 'set -eu' ''
+        printf 'PREFIX="%s"\n' "$prefix_escaped"
+        printf 'BIN_DIR="%s"\n' "$bin_escaped"
+        printf 'RC_FILE="%s"\n' "$rc_escaped"
+        cat <<'EOF'
+START_MARKER="# >>> ski >>>"
+END_MARKER="# <<< ski <<<"
+
+strip_path_block() {
+    rc_file="$1"
+    [ -f "$rc_file" ] || return 0
+    tmp_file="${rc_file}.ski.tmp.$$"
+    awk -v start="$START_MARKER" -v end="$END_MARKER" '
+        $0 == start { skip = 1; next }
+        skip && $0 == end { skip = 0; next }
+        !skip { print }
+    ' "$rc_file" > "$tmp_file"
+    cat "$tmp_file" > "$rc_file"
+    rm -f "$tmp_file"
 }
 
-if [ "$UNINSTALL" = "1" ]; then
-    remove_path_blocks
-    if [ -L "$BIN_DIR/ski" ] || [ -f "$BIN_DIR/ski" ]; then
-        rm -f "$BIN_DIR/ski"
-    fi
-    if [ -d "$PREFIX/versions" ]; then
-        rm -rf "$PREFIX/versions"
-    fi
-    rmdir "$BIN_DIR" 2>/dev/null || true
-    rmdir "$PREFIX" 2>/dev/null || true
-    log "uninstalled ski from $PREFIX"
-    exit 0
+if [ -n "$RC_FILE" ]; then
+    strip_path_block "$RC_FILE"
 fi
+
+if [ -L "$BIN_DIR/ski" ] || [ -f "$BIN_DIR/ski" ]; then
+    rm -f "$BIN_DIR/ski"
+fi
+if [ -d "$PREFIX/versions" ]; then
+    rm -rf "$PREFIX/versions"
+fi
+rm -f "$PREFIX/uninstall.sh"
+rmdir "$BIN_DIR" 2>/dev/null || true
+rmdir "$PREFIX" 2>/dev/null || true
+printf 'uninstall.sh: uninstalled ski from %s\n' "$PREFIX"
+EOF
+    } > "$tmp"
+    chmod 755 "$tmp"
+    mv -f "$tmp" "$script_path"
+}
 
 detect_os_arch
 
@@ -405,12 +440,14 @@ TMP_LINK=""
 log "installed ski $VERSION to $VERSION_DIR"
 log "linked $BIN_DIR/ski"
 
+updated_rc=""
 if [ "$NO_MODIFY_PATH" = "1" ]; then
     log "PATH not modified; add this to your shell profile:"
     printf '  export PATH="%s:$PATH"\n' "$BIN_DIR"
 else
     if rc_file=$(detect_rc); then
         add_path_block "$rc_file"
+        updated_rc="$rc_file"
         log "updated PATH block in $rc_file"
         log "restart your shell or run: . \"$rc_file\""
     else
@@ -418,3 +455,6 @@ else
         printf '  export PATH="%s:$PATH"\n' "$BIN_DIR"
     fi
 fi
+
+write_uninstall_script "$updated_rc"
+log "created $PREFIX/uninstall.sh"
