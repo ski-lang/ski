@@ -82,6 +82,44 @@ bool nonnegative_int_list_arg(struct value_t *value, const char *what,
     return true;
 }
 
+bool parse_pad_spec(struct value_t *value, std::size_t rank,
+                    std::vector<std::pair<std::size_t, std::size_t>> &pads,
+                    tensor_error &error) {
+    if (!value || value->type != T_list) {
+        error.set("tensor.shape",
+                  "pad pads must be a list of [before, after] pairs");
+        return false;
+    }
+    const auto &items = ((struct list_value_t *)value)->payload->items;
+    if (items.size() != rank) {
+        error.set("tensor.rank",
+                  "pad pads length must equal tensor rank");
+        return false;
+    }
+    pads.clear();
+    pads.reserve(rank);
+    for (struct value_t *item : items) {
+        if (!item || item->type != T_list) {
+            error.set("tensor.shape",
+                      "pad pads entries must be [before, after] pairs");
+            return false;
+        }
+        const auto &pair = ((struct list_value_t *)item)->payload->items;
+        if (pair.size() != 2 || !pair[0] || !pair[1] ||
+            pair[0]->type != T_int || pair[1]->type != T_int ||
+            ((struct int_value_t *)pair[0])->value < 0 ||
+            ((struct int_value_t *)pair[1])->value < 0) {
+            error.set("tensor.shape",
+                      "pad pads entries must be non-negative integer pairs");
+            return false;
+        }
+        pads.emplace_back(
+            static_cast<std::size_t>(((struct int_value_t *)pair[0])->value),
+            static_cast<std::size_t>(((struct int_value_t *)pair[1])->value));
+    }
+    return true;
+}
+
 bool dtype_arg(struct value_t *value, tensor_dtype &dtype,
                tensor_error &error) {
     return tensor_dtype_enum_arg(value, dtype, error);
@@ -1051,6 +1089,219 @@ struct value_t *call_tensor_core_builtin(
                                  &error))
                 return raise_tensor_error(error);
             return newtensorval(std::move(result));
+        }
+        case B_tensor_floor:
+        case B_tensor_ceil:
+        case B_tensor_round:
+        case B_tensor_trunc:
+        case B_tensor_sign:
+        case B_tensor_reciprocal:
+        case B_tensor_rsqrt:
+        case B_tensor_exp2:
+        case B_tensor_log2:
+        case B_tensor_log10: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_math_unary_op op = TENSOR_MATH_FLOOR;
+            if (functype == B_tensor_ceil)
+                op = TENSOR_MATH_CEIL;
+            else if (functype == B_tensor_round)
+                op = TENSOR_MATH_ROUND;
+            else if (functype == B_tensor_trunc)
+                op = TENSOR_MATH_TRUNC;
+            else if (functype == B_tensor_sign)
+                op = TENSOR_MATH_SIGN;
+            else if (functype == B_tensor_reciprocal)
+                op = TENSOR_MATH_RECIPROCAL;
+            else if (functype == B_tensor_rsqrt)
+                op = TENSOR_MATH_RSQRT;
+            else if (functype == B_tensor_exp2)
+                op = TENSOR_MATH_EXP2;
+            else if (functype == B_tensor_log2)
+                op = TENSOR_MATH_LOG2;
+            else if (functype == B_tensor_log10)
+                op = TENSOR_MATH_LOG10;
+            tensor_storage_ptr result;
+            if (!tensor_math_unary(tensor_storage_of(value), op, &result,
+                                   &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_minimum:
+        case B_tensor_maximum:
+        case B_tensor_fmod:
+        case B_tensor_remainder: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *left =
+                require_tensor(functype, args[0]);
+            struct tensor_value_t *right =
+                require_tensor(functype, args[1]);
+            if (!left || !right)
+                return NULL;
+            tensor_math_binary_op op = TENSOR_MATH_MINIMUM;
+            if (functype == B_tensor_maximum)
+                op = TENSOR_MATH_MAXIMUM;
+            else if (functype == B_tensor_fmod)
+                op = TENSOR_MATH_FMOD;
+            else if (functype == B_tensor_remainder)
+                op = TENSOR_MATH_REMAINDER;
+            tensor_storage_ptr result;
+            if (!tensor_math_binary(tensor_storage_of(left),
+                                    tensor_storage_of(right), op, &result,
+                                    &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_pad: {
+            if (!check_arity_range(functype, args.size(), 2, 4))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            const tensor_storage_ptr &storage = tensor_storage_of(value);
+            if (!storage) {
+                error.set("tensor.shape", "pad requires a tensor");
+                return raise_tensor_error(error);
+            }
+            std::vector<std::pair<std::size_t, std::size_t>> pads;
+            if (!parse_pad_spec(args[1], storage->rank(), pads, error))
+                return raise_tensor_error(error);
+            tensor_pad_mode mode = TENSOR_PAD_CONSTANT;
+            double fill = 0.0;
+            if (args.size() >= 3) {
+                if (!args[2] || args[2]->type != T_string) {
+                    yyerror("%s expects mode to be a string",
+                            tensor_builtin_name(functype));
+                    return NULL;
+                }
+                const char *mode_text =
+                    ((struct string_value_t *)args[2])->value;
+                if (std::strcmp(mode_text, "constant") == 0) {
+                    mode = TENSOR_PAD_CONSTANT;
+                } else if (std::strcmp(mode_text, "reflect") == 0) {
+                    mode = TENSOR_PAD_REFLECT;
+                } else if (std::strcmp(mode_text, "replicate") == 0) {
+                    mode = TENSOR_PAD_REPLICATE;
+                } else {
+                    error.set("tensor.invalid_value",
+                              std::string("unknown pad mode: ") + mode_text);
+                    return raise_tensor_error(error);
+                }
+            }
+            if (args.size() == 4) {
+                if (!is_numeric(args[3])) {
+                    yyerror("%s expects a numeric pad value",
+                            tensor_builtin_name(functype));
+                    return NULL;
+                }
+                fill = as_double(args[3]);
+            }
+            tensor_storage_ptr result;
+            if (!tensor_pad(storage, pads, mode, fill, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_flip: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            std::vector<std::size_t> dims;
+            if (!nonnegative_int_list_arg(args[1], "flip dims", dims, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_flip(tensor_storage_of(value), dims, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_roll: {
+            if (!check_arity(functype, args.size(), 3))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            std::int64_t shift = 0;
+            std::size_t dim = 0;
+            if (!int64_arg(args[1], "roll shift", shift, error) ||
+                !nonnegative_int_arg(args[2], "roll dimension", dim, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_roll(tensor_storage_of(value), shift, dim, &result,
+                             &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_tile: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            std::vector<std::size_t> reps;
+            if (!nonnegative_int_list_arg(args[1], "tile reps", reps, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_tile(tensor_storage_of(value), reps, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_stack: {
+            if (!check_arity_range(functype, args.size(), 1, 2))
+                return NULL;
+            if (!args[0] || args[0]->type != T_list) {
+                yyerror("%s expects a list of tensors",
+                        tensor_builtin_name(functype));
+                return NULL;
+            }
+            const auto &items = ((struct list_value_t *)args[0])->payload->items;
+            if (items.empty()) {
+                error.set("tensor.shape",
+                          "stack requires at least one tensor");
+                return raise_tensor_error(error);
+            }
+            std::vector<tensor_storage_ptr> inputs;
+            inputs.reserve(items.size());
+            for (struct value_t *item : items) {
+                if (!item || item->type != T_tensor) {
+                    yyerror("%s inputs must be tensors",
+                            tensor_builtin_name(functype));
+                    return NULL;
+                }
+                inputs.push_back(tensor_storage_of(
+                    (struct tensor_value_t *)item));
+            }
+            std::size_t dim = 0;
+            if (args.size() == 2 &&
+                !nonnegative_int_arg(args[1], "stack dimension", dim, error))
+                return raise_tensor_error(error);
+            tensor_storage_ptr result;
+            if (!tensor_stack(inputs, dim, &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_unbind: {
+            if (!check_arity_range(functype, args.size(), 1, 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            std::size_t dim = 0;
+            if (args.size() == 2 &&
+                !nonnegative_int_arg(args[1], "unbind dimension", dim, error))
+                return raise_tensor_error(error);
+            std::vector<tensor_storage_ptr> views;
+            if (!tensor_unbind(tensor_storage_of(value), dim, &views, &error))
+                return raise_tensor_error(error);
+            struct list_value_t *list = newlistval();
+            for (tensor_storage_ptr &view : views)
+                list->payload->items.push_back(
+                    newtensorval(std::move(view)));
+            return (struct value_t *)list;
         }
         default:
             yyerror("unknown built-in function %d", functype);

@@ -488,6 +488,63 @@ enum tensor_fp_check_op {
 bool tensor_fp_check(const tensor_storage_ptr &src, tensor_fp_check_op op,
                      tensor_storage_ptr *out, tensor_error *error);
 
+/* T2 elementwise math extensions. */
+enum tensor_math_unary_op {
+    TENSOR_MATH_FLOOR = 0,
+    TENSOR_MATH_CEIL,
+    TENSOR_MATH_ROUND,
+    TENSOR_MATH_TRUNC,
+    TENSOR_MATH_SIGN,
+    TENSOR_MATH_RECIPROCAL,
+    TENSOR_MATH_RSQRT,
+    TENSOR_MATH_EXP2,
+    TENSOR_MATH_LOG2,
+    TENSOR_MATH_LOG10
+};
+
+bool tensor_math_unary(const tensor_storage_ptr &src,
+                       tensor_math_unary_op op, tensor_storage_ptr *out,
+                       tensor_error *error);
+
+enum tensor_math_binary_op {
+    TENSOR_MATH_MINIMUM = 0,
+    TENSOR_MATH_MAXIMUM,
+    TENSOR_MATH_FMOD,
+    TENSOR_MATH_REMAINDER
+};
+
+bool tensor_math_binary(const tensor_storage_ptr &a,
+                        const tensor_storage_ptr &b,
+                        tensor_math_binary_op op, tensor_storage_ptr *out,
+                        tensor_error *error);
+
+/* T4 generic layout operations.  pad/flip/roll/tile return dense new tensors;
+ * stack returns a dense new tensor; unbind returns shared views. */
+enum tensor_pad_mode {
+    TENSOR_PAD_CONSTANT = 0,
+    TENSOR_PAD_REFLECT,
+    TENSOR_PAD_REPLICATE
+};
+
+bool tensor_pad(const tensor_storage_ptr &src,
+                const std::vector<std::pair<std::size_t, std::size_t>> &pads,
+                tensor_pad_mode mode, double value, tensor_storage_ptr *out,
+                tensor_error *error);
+bool tensor_flip(const tensor_storage_ptr &src,
+                 const std::vector<std::size_t> &dims,
+                 tensor_storage_ptr *out, tensor_error *error);
+bool tensor_roll(const tensor_storage_ptr &src, std::int64_t shift,
+                 std::size_t dim, tensor_storage_ptr *out,
+                 tensor_error *error);
+bool tensor_tile(const tensor_storage_ptr &src,
+                 const std::vector<std::size_t> &reps,
+                 tensor_storage_ptr *out, tensor_error *error);
+bool tensor_stack(const std::vector<tensor_storage_ptr> &inputs,
+                  std::size_t dim, tensor_storage_ptr *out,
+                  tensor_error *error);
+bool tensor_unbind(const tensor_storage_ptr &src, std::size_t dim,
+                   std::vector<tensor_storage_ptr> *out, tensor_error *error);
+
 /* Deterministic seeding for the per-thread tensor RNG. */
 void tensor_rng_seed(std::uint64_t seed);
 bool tensor_random(const std::vector<std::size_t> &shape, tensor_dtype dtype,

@@ -1784,6 +1784,509 @@ bool tensor_fp_check(const tensor_storage_ptr &src, tensor_fp_check_op op,
     return true;
 }
 
+bool tensor_math_unary(const tensor_storage_ptr &src,
+                       tensor_math_unary_op op, tensor_storage_ptr *out,
+                       tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot apply math op to an empty tensor");
+        return false;
+    }
+    if (tensor_dtype_is_complex(src->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor math ops do not support complex dtypes");
+        return false;
+    }
+    const bool floating = is_float_dtype(src->dtype);
+    const bool integer = is_integer_dtype(src->dtype);
+    const bool float_only = op == TENSOR_MATH_RECIPROCAL ||
+                            op == TENSOR_MATH_RSQRT ||
+                            op == TENSOR_MATH_EXP2 ||
+                            op == TENSOR_MATH_LOG2 ||
+                            op == TENSOR_MATH_LOG10;
+    if (float_only && !floating) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor math op requires a floating dtype");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = src->count();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (integer) {
+            std::int64_t value = 0;
+            if (!read_int64(*src, i, &value)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            std::int64_t result = value;
+            if (op == TENSOR_MATH_SIGN) {
+                result = value > 0 ? 1 : (value < 0 ? -1 : 0);
+            }
+            if (!tensor_write_int64(*dst, i, result, error))
+                return false;
+            continue;
+        }
+        double value = tensor_read_double(*src, i);
+        double result = value;
+        switch (op) {
+            case TENSOR_MATH_FLOOR: result = std::floor(value); break;
+            case TENSOR_MATH_CEIL: result = std::ceil(value); break;
+            case TENSOR_MATH_ROUND: result = std::round(value); break;
+            case TENSOR_MATH_TRUNC: result = std::trunc(value); break;
+            case TENSOR_MATH_SIGN:
+                result = std::isnan(value) ? value
+                                           : (value > 0.0 ? 1.0
+                                                          : (value < 0.0 ? -1.0
+                                                                         : 0.0));
+                break;
+            case TENSOR_MATH_RECIPROCAL: result = 1.0 / value; break;
+            case TENSOR_MATH_RSQRT: result = 1.0 / std::sqrt(value); break;
+            case TENSOR_MATH_EXP2: result = std::exp2(value); break;
+            case TENSOR_MATH_LOG2: result = std::log2(value); break;
+            case TENSOR_MATH_LOG10: result = std::log10(value); break;
+        }
+        if (!tensor_write_double(*dst, i, result, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_math_binary(const tensor_storage_ptr &a,
+                        const tensor_storage_ptr &b,
+                        tensor_math_binary_op op, tensor_storage_ptr *out,
+                        tensor_error *error) {
+    if (!a || !b) {
+        fail(error, "tensor.shape", "cannot apply math op to an empty tensor");
+        return false;
+    }
+    if (a->dtype != b->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "tensor math operands must have the same dtype");
+        return false;
+    }
+    if (a->shape != b->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "tensor math operands must have the same shape");
+        return false;
+    }
+    if (tensor_dtype_is_complex(a->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor math ops do not support complex dtypes");
+        return false;
+    }
+    const bool floating = is_float_dtype(a->dtype);
+    const bool integer = is_integer_dtype(a->dtype);
+    if (!floating && !integer) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor math op has unsupported dtype");
+        return false;
+    }
+    if ((op == TENSOR_MATH_FMOD || op == TENSOR_MATH_REMAINDER) && !floating) {
+        fail(error, "tensor.unsupported_dtype",
+             "tensor fmod/remainder require a floating dtype");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(a->dtype, a->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = a->count();
+    for (std::size_t i = 0; i < count; ++i) {
+        if (integer) {
+            std::int64_t left = 0;
+            std::int64_t right = 0;
+            if (!read_int64(*a, i, &left) || !read_int64(*b, i, &right)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            const std::int64_t result = op == TENSOR_MATH_MINIMUM
+                                            ? std::min(left, right)
+                                            : std::max(left, right);
+            if (!tensor_write_int64(*dst, i, result, error))
+                return false;
+            continue;
+        }
+        const double left = tensor_read_double(*a, i);
+        const double right = tensor_read_double(*b, i);
+        double result = 0.0;
+        switch (op) {
+            case TENSOR_MATH_MINIMUM:
+                result = (std::isnan(left) || std::isnan(right))
+                             ? std::numeric_limits<double>::quiet_NaN()
+                             : std::min(left, right);
+                break;
+            case TENSOR_MATH_MAXIMUM:
+                result = (std::isnan(left) || std::isnan(right))
+                             ? std::numeric_limits<double>::quiet_NaN()
+                             : std::max(left, right);
+                break;
+            case TENSOR_MATH_FMOD: result = std::fmod(left, right); break;
+            case TENSOR_MATH_REMAINDER:
+                result = std::remainder(left, right);
+                break;
+        }
+        if (!tensor_write_double(*dst, i, result, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+namespace {
+
+bool copy_raw_element(const tensor_storage &src, std::size_t src_flat,
+                      tensor_storage &dst, std::size_t dst_flat,
+                      tensor_error *error) {
+    std::size_t src_offset = 0;
+    if (!src.flat_byte_offset(src_flat, &src_offset)) {
+        fail(error, "tensor.index", "invalid tensor element index");
+        return false;
+    }
+    const std::size_t itemsize = src.itemsize();
+    std::memcpy(dst.bytes() + dst_flat * itemsize,
+                src.bytes() + src_offset, itemsize);
+    return true;
+}
+
+bool checked_padded_extent(std::size_t extent, std::size_t before,
+                           std::size_t after, std::size_t *out,
+                           tensor_error *error) {
+    if (before > std::numeric_limits<std::size_t>::max() - extent ||
+        after > std::numeric_limits<std::size_t>::max() - extent - before) {
+        fail(error, "tensor.shape", "padded shape overflows address space");
+        return false;
+    }
+    *out = extent + before + after;
+    return true;
+}
+
+} // namespace
+
+bool tensor_pad(const tensor_storage_ptr &src,
+                const std::vector<std::pair<std::size_t, std::size_t>> &pads,
+                tensor_pad_mode mode, double value, tensor_storage_ptr *out,
+                tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot pad an empty tensor");
+        return false;
+    }
+    if (pads.size() != src->rank()) {
+        fail(error, "tensor.rank",
+             "pad requires one [before, after] pair per dimension");
+        return false;
+    }
+    std::vector<std::size_t> out_shape(src->rank());
+    for (std::size_t d = 0; d < src->rank(); ++d) {
+        const std::size_t before = pads[d].first;
+        const std::size_t after = pads[d].second;
+        const std::size_t extent = src->shape[d];
+        if (mode != TENSOR_PAD_CONSTANT && extent == 0 &&
+            (before != 0 || after != 0)) {
+            fail(error, "tensor.invalid_value",
+                 "reflect/replicate padding requires non-empty dimensions");
+            return false;
+        }
+        if (mode == TENSOR_PAD_REFLECT &&
+            (before >= extent || after >= extent) &&
+            (before != 0 || after != 0)) {
+            fail(error, "tensor.invalid_value",
+                 "reflect padding must be smaller than the dimension size");
+            return false;
+        }
+        if (!checked_padded_extent(extent, before, after, &out_shape[d],
+                                   error))
+            return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, out_shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = dst->count();
+    if (count == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    std::vector<std::size_t> out_coords(src->rank(), 0);
+    std::vector<std::size_t> src_coords(src->rank(), 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        decode_flat(out_shape, i, &out_coords);
+        bool inside = true;
+        for (std::size_t d = 0; d < src->rank(); ++d) {
+            const std::ptrdiff_t shifted =
+                static_cast<std::ptrdiff_t>(out_coords[d]) -
+                static_cast<std::ptrdiff_t>(pads[d].first);
+            const std::ptrdiff_t extent =
+                static_cast<std::ptrdiff_t>(src->shape[d]);
+            std::ptrdiff_t mapped = shifted;
+            if (shifted < 0 || shifted >= extent) {
+                inside = false;
+                if (mode == TENSOR_PAD_CONSTANT) {
+                    src_coords[d] = 0;
+                    continue;
+                }
+                if (mode == TENSOR_PAD_REPLICATE) {
+                    mapped = shifted < 0 ? 0 : extent - 1;
+                } else if (mode == TENSOR_PAD_REFLECT) {
+                    mapped = shifted < 0 ? -shifted
+                                         : 2 * extent - 2 - shifted;
+                }
+            }
+            if (mapped < 0 || mapped >= extent) {
+                fail(error, "tensor.index",
+                     "invalid padding source coordinate");
+                return false;
+            }
+            src_coords[d] = static_cast<std::size_t>(mapped);
+        }
+        if (!inside && mode == TENSOR_PAD_CONSTANT) {
+            if (!tensor_write_double(*dst, i, value, error))
+                return false;
+            continue;
+        }
+        const std::size_t src_flat = encode_flat(src->shape, src_coords);
+        if (!copy_raw_element(*src, src_flat, *dst, i, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_flip(const tensor_storage_ptr &src,
+                 const std::vector<std::size_t> &dims,
+                 tensor_storage_ptr *out, tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot flip an empty tensor");
+        return false;
+    }
+    std::vector<bool> flipped(src->rank(), false);
+    for (std::size_t dim : dims) {
+        if (dim >= src->rank()) {
+            fail(error, "tensor.index", "flip dimension out of range");
+            return false;
+        }
+        if (flipped[dim]) {
+            fail(error, "tensor.invalid_value",
+                 "flip dimensions must be unique");
+            return false;
+        }
+        flipped[dim] = true;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = src->count();
+    std::vector<std::size_t> coords(src->rank(), 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        decode_flat(src->shape, i, &coords);
+        for (std::size_t d = 0; d < coords.size(); ++d) {
+            if (flipped[d])
+                coords[d] = src->shape[d] - 1 - coords[d];
+        }
+        const std::size_t src_flat = encode_flat(src->shape, coords);
+        if (!copy_raw_element(*src, src_flat, *dst, i, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_roll(const tensor_storage_ptr &src, std::int64_t shift,
+                 std::size_t dim, tensor_storage_ptr *out,
+                 tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot roll an empty tensor");
+        return false;
+    }
+    if (dim >= src->rank()) {
+        fail(error, "tensor.index", "roll dimension out of range");
+        return false;
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = src->count();
+    if (count == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    const std::size_t extent = src->shape[dim];
+    if (extent == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    std::int64_t normalized = shift % static_cast<std::int64_t>(extent);
+    if (normalized < 0)
+        normalized += static_cast<std::int64_t>(extent);
+    const std::size_t shift_mod = static_cast<std::size_t>(normalized);
+    std::vector<std::size_t> coords(src->rank(), 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        decode_flat(src->shape, i, &coords);
+        const std::size_t c = coords[dim];
+        coords[dim] = (c + extent - shift_mod) % extent;
+        const std::size_t src_flat = encode_flat(src->shape, coords);
+        if (!copy_raw_element(*src, src_flat, *dst, i, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_tile(const tensor_storage_ptr &src,
+                 const std::vector<std::size_t> &reps,
+                 tensor_storage_ptr *out, tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot tile an empty tensor");
+        return false;
+    }
+    if (reps.size() != src->rank()) {
+        fail(error, "tensor.rank",
+             "tile repeats must have the same length as tensor rank");
+        return false;
+    }
+    std::vector<std::size_t> out_shape(src->rank(), 0);
+    for (std::size_t d = 0; d < src->rank(); ++d) {
+        if (mul_overflow(src->shape[d], reps[d], &out_shape[d])) {
+            fail(error, "tensor.shape", "tiled shape overflows address space");
+            return false;
+        }
+    }
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, out_shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = dst->count();
+    if (count == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    std::vector<std::size_t> out_coords(src->rank(), 0);
+    std::vector<std::size_t> src_coords(src->rank(), 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        decode_flat(out_shape, i, &out_coords);
+        for (std::size_t d = 0; d < src->rank(); ++d)
+            src_coords[d] = out_coords[d] % src->shape[d];
+        const std::size_t src_flat = encode_flat(src->shape, src_coords);
+        if (!copy_raw_element(*src, src_flat, *dst, i, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_stack(const std::vector<tensor_storage_ptr> &inputs,
+                  std::size_t dim, tensor_storage_ptr *out,
+                  tensor_error *error) {
+    if (inputs.empty()) {
+        fail(error, "tensor.shape", "stack requires at least one tensor");
+        return false;
+    }
+    if (!inputs[0]) {
+        fail(error, "tensor.shape", "stack input is empty");
+        return false;
+    }
+    const tensor_storage_ptr &first = inputs[0];
+    if (first->rank() >= kMaxTensorRank) {
+        fail(error, "tensor.rank", "stack result exceeds maximum rank");
+        return false;
+    }
+    if (dim > first->rank()) {
+        fail(error, "tensor.index", "stack dimension out of range");
+        return false;
+    }
+    for (std::size_t i = 1; i < inputs.size(); ++i) {
+        if (!inputs[i]) {
+            fail(error, "tensor.shape", "stack input is empty");
+            return false;
+        }
+        if (inputs[i]->dtype != first->dtype) {
+            fail(error, "tensor.dtype_mismatch",
+                 "stack inputs must have the same dtype");
+            return false;
+        }
+        if (inputs[i]->shape != first->shape) {
+            fail(error, "tensor.shape_mismatch",
+                 "stack inputs must have the same shape");
+            return false;
+        }
+    }
+    std::vector<std::size_t> out_shape;
+    out_shape.reserve(first->rank() + 1);
+    for (std::size_t d = 0; d < first->rank(); ++d) {
+        if (d == dim)
+            out_shape.push_back(inputs.size());
+        out_shape.push_back(first->shape[d]);
+    }
+    if (dim == first->rank())
+        out_shape.push_back(inputs.size());
+    tensor_storage_ptr dst = tensor_new_storage(first->dtype, out_shape, error);
+    if (!dst)
+        return false;
+    const std::size_t count = dst->count();
+    if (count == 0) {
+        *out = std::move(dst);
+        return true;
+    }
+    std::vector<std::size_t> out_coords(out_shape.size(), 0);
+    std::vector<std::size_t> src_coords(first->rank(), 0);
+    for (std::size_t i = 0; i < count; ++i) {
+        decode_flat(out_shape, i, &out_coords);
+        const std::size_t input_index = out_coords[dim];
+        for (std::size_t d = 0; d < first->rank(); ++d) {
+            const std::size_t out_d = d < dim ? d : d + 1;
+            src_coords[d] = out_coords[out_d];
+        }
+        const std::size_t src_flat = encode_flat(first->shape, src_coords);
+        if (!copy_raw_element(*inputs[input_index], src_flat, *dst, i, error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_unbind(const tensor_storage_ptr &src, std::size_t dim,
+                   std::vector<tensor_storage_ptr> *out,
+                   tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot unbind an empty tensor");
+        return false;
+    }
+    if (src->rank() == 0) {
+        fail(error, "tensor.rank", "unbind requires rank >= 1");
+        return false;
+    }
+    if (dim >= src->rank()) {
+        fail(error, "tensor.index", "unbind dimension out of range");
+        return false;
+    }
+    std::vector<std::size_t> shape;
+    std::vector<std::size_t> strides;
+    shape.reserve(src->rank() - 1);
+    strides.reserve(src->rank() - 1);
+    for (std::size_t d = 0; d < src->rank(); ++d) {
+        if (d == dim)
+            continue;
+        shape.push_back(src->shape[d]);
+        strides.push_back(src->strides[d]);
+    }
+    out->clear();
+    out->reserve(src->shape[dim]);
+    const std::size_t itemsize = src->itemsize();
+    for (std::size_t i = 0; i < src->shape[dim]; ++i) {
+        std::size_t delta = 0;
+        if (mul_overflow(i, src->strides[dim], &delta) ||
+            mul_overflow(delta, itemsize, &delta) ||
+            delta > std::numeric_limits<std::size_t>::max() - src->offset) {
+            fail(error, "tensor.shape", "unbind view offset overflow");
+            return false;
+        }
+        tensor_storage_ptr view = tensor_make_view(
+            src, shape, strides, src->offset + delta, error);
+        if (!view)
+            return false;
+        out->push_back(std::move(view));
+    }
+    return true;
+}
+
 void tensor_rng_seed(std::uint64_t seed) { tensor_rng().seed(seed); }
 
 bool tensor_random(const std::vector<std::size_t> &shape, tensor_dtype dtype,

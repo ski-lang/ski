@@ -1038,6 +1038,42 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_isinf:
         case B_tensor_isfinite:
             return builtin_sig({tensor_type()}, tensor_type());
+        case B_tensor_floor:
+        case B_tensor_ceil:
+        case B_tensor_round:
+        case B_tensor_trunc:
+        case B_tensor_sign:
+        case B_tensor_reciprocal:
+        case B_tensor_rsqrt:
+        case B_tensor_exp2:
+        case B_tensor_log2:
+        case B_tensor_log10:
+            return builtin_sig({tensor_type()}, tensor_type());
+        case B_tensor_minimum:
+        case B_tensor_maximum:
+        case B_tensor_fmod:
+        case B_tensor_remainder:
+            return builtin_sig({tensor_type(), tensor_type()}, tensor_type());
+        case B_tensor_pad:
+            return poly_builtin(
+                {tensor_type(), poly_list(poly_list(integer())), text(),
+                 num()},
+                tensor_type(), 2);
+        case B_tensor_flip:
+            return builtin_sig({tensor_type(), poly_list(integer())},
+                               tensor_type());
+        case B_tensor_roll:
+            return builtin_sig({tensor_type(), integer(), integer()},
+                               tensor_type());
+        case B_tensor_tile:
+            return builtin_sig({tensor_type(), poly_list(integer())},
+                               tensor_type());
+        case B_tensor_stack:
+            return poly_builtin({poly_list(tensor_type()), integer()},
+                                tensor_type(), 1);
+        case B_tensor_unbind:
+            return poly_builtin({tensor_type(), integer()},
+                                poly_list(tensor_type()), 1);
         case B_linalg_det:
             return builtin_sig({tensor_type()}, num());
         case B_linalg_solve:

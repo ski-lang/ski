@@ -885,7 +885,28 @@ enum bifs {
     B_tensor_logical_not,
     B_tensor_isnan,
     B_tensor_isinf,
-    B_tensor_isfinite
+    B_tensor_isfinite,
+    /* Appended T2 math and T4 layout interfaces. */
+    B_tensor_floor,
+    B_tensor_ceil,
+    B_tensor_round,
+    B_tensor_trunc,
+    B_tensor_sign,
+    B_tensor_minimum,
+    B_tensor_maximum,
+    B_tensor_reciprocal,
+    B_tensor_rsqrt,
+    B_tensor_exp2,
+    B_tensor_log2,
+    B_tensor_log10,
+    B_tensor_fmod,
+    B_tensor_remainder,
+    B_tensor_pad,
+    B_tensor_flip,
+    B_tensor_roll,
+    B_tensor_tile,
+    B_tensor_stack,
+    B_tensor_unbind
 };
 
 #endif

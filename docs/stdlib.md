@@ -1072,6 +1072,16 @@ tensor.from_raw_bytes(bytes, shape[, dtype]) -> tensor
 tensor.eq(a, b) / ne / lt / le / gt / ge   -> tensor
 tensor.logical_and(a, b) / logical_or / logical_not(t) -> tensor
 tensor.isnan(t) / isinf(t) / isfinite(t)   -> tensor
+tensor.floor / ceil / round / trunc / sign(t) -> tensor
+tensor.minimum(a, b) / maximum(a, b)       -> tensor
+tensor.reciprocal / rsqrt / exp2 / log2 / log10(t) -> tensor
+tensor.fmod(a, b) / remainder(a, b)        -> tensor
+tensor.pad(t, pads[, mode[, value]])       -> tensor
+tensor.flip(t, dims)                       -> tensor
+tensor.roll(t, shift, dim)                 -> tensor
+tensor.tile(t, reps)                       -> tensor
+tensor.stack(tensors[, dim])               -> tensor
+tensor.unbind(t[, dim])                    -> list[tensor]
 tensor.rand(shape[, dtype])                -> tensor
 tensor.randn(shape[, dtype])               -> tensor
 tensor.randint(shape, low, high[, dtype])  -> tensor
@@ -1395,6 +1405,23 @@ Backend override：
   非零为 true，返回 `u8` mask；`isnan/isinf/isfinite(t)` 对浮点逐元素判断，对整数恒为
   `0/0/1`，同样返回 `u8` mask；
 - `where(cond, a, b)` 接受上述 `u8` mask（任何非零值均为 true）。
+- `floor/ceil/round/trunc(t)` 支持非 complex 数值 tensor 并保持输入 dtype；浮点结果
+  保持浮点 dtype（`round` 为 half-away-from-zero），整数为恒等；`sign(t)` 对浮点返回
+  `-1/0/1`（NaN 保持 NaN），对整数返回同 dtype 的 `-1/0/1`；
+- `minimum/maximum(a, b)` 要求同 shape、同 dtype 且非 complex；浮点任一输入为 NaN
+  时结果传播 NaN；`fmod` 使用 C/C++ `fmod` 符号语义，`remainder` 使用 IEEE remainder，
+  两者只接受浮点 dtype；除零按 IEEE/平台浮点结果（NaN/Inf）返回；
+- `reciprocal/rsqrt/exp2/log2/log10(t)` 只接受浮点 dtype，输出同 dtype；
+- `pad(t, pads[, mode[, value]])`：`pads` 为每维一个非负 `[before, after]` pair，
+  默认 `mode="constant"`、`value=0`；支持 `constant` / `reflect` / `replicate`；
+  `reflect` 要求对应维 padding 小于维大小，`reflect/replicate` 对空维非零 padding
+  报 `tensor.invalid_value`；返回新 dense tensor；
+- `flip(t, dims)` 返回新 dense tensor，`dims` 必须为非负、唯一且小于 rank 的轴；
+  `roll(t, shift, dim)` 沿单轴循环移位（shift 可负）；`tile(t, reps)` 的 `reps`
+  长度必须等于 rank 且非负，返回新 dense tensor；
+- `stack(tensors[, dim = 0])` 要求非空 tensor 列表、同 shape、同 dtype，`dim` 在
+  `0..rank`，返回插入新轴的新 dense tensor；`unbind(t[, dim = 0])` 返回沿该轴
+  去掉一维后的共享视图列表，要求 rank >= 1 且 dim 在范围内。
 
 错误 kind：
 
@@ -7734,6 +7761,26 @@ std.tensor.logical_not
 std.tensor.isnan
 std.tensor.isinf
 std.tensor.isfinite
+std.tensor.floor
+std.tensor.ceil
+std.tensor.round
+std.tensor.trunc
+std.tensor.sign
+std.tensor.minimum
+std.tensor.maximum
+std.tensor.reciprocal
+std.tensor.rsqrt
+std.tensor.exp2
+std.tensor.log2
+std.tensor.log10
+std.tensor.fmod
+std.tensor.remainder
+std.tensor.pad
+std.tensor.flip
+std.tensor.roll
+std.tensor.tile
+std.tensor.stack
+std.tensor.unbind
 std.tensor.rand
 std.tensor.randn
 std.tensor.randint

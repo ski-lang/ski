@@ -161,6 +161,26 @@ const char *tensor_builtin_name(int functype) {
         case B_tensor_isnan: return "std.tensor.isnan";
         case B_tensor_isinf: return "std.tensor.isinf";
         case B_tensor_isfinite: return "std.tensor.isfinite";
+        case B_tensor_floor: return "std.tensor.floor";
+        case B_tensor_ceil: return "std.tensor.ceil";
+        case B_tensor_round: return "std.tensor.round";
+        case B_tensor_trunc: return "std.tensor.trunc";
+        case B_tensor_sign: return "std.tensor.sign";
+        case B_tensor_minimum: return "std.tensor.minimum";
+        case B_tensor_maximum: return "std.tensor.maximum";
+        case B_tensor_reciprocal: return "std.tensor.reciprocal";
+        case B_tensor_rsqrt: return "std.tensor.rsqrt";
+        case B_tensor_exp2: return "std.tensor.exp2";
+        case B_tensor_log2: return "std.tensor.log2";
+        case B_tensor_log10: return "std.tensor.log10";
+        case B_tensor_fmod: return "std.tensor.fmod";
+        case B_tensor_remainder: return "std.tensor.remainder";
+        case B_tensor_pad: return "std.tensor.pad";
+        case B_tensor_flip: return "std.tensor.flip";
+        case B_tensor_roll: return "std.tensor.roll";
+        case B_tensor_tile: return "std.tensor.tile";
+        case B_tensor_stack: return "std.tensor.stack";
+        case B_tensor_unbind: return "std.tensor.unbind";
         default: return "tensor function";
     }
 }
@@ -210,7 +230,7 @@ struct value_t *call_tensor_builtin(
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
         return call_tensor_core_builtin(functype, args);
     if (functype >= B_tensor_from_raw_bytes &&
-        functype <= B_tensor_isfinite)
+        functype <= B_tensor_unbind)
         return call_tensor_core_builtin(functype, args);
     if (functype == B_tensor_set_threads || functype == B_tensor_threads)
         return call_tensor_core_builtin(functype, args);

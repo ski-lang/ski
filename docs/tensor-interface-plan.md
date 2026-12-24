@@ -1,6 +1,6 @@
 # Tensor 通用接口补全计划（规划中，暂不执行）
 
-状态：**T0/T1 已实现（2026-12-24）；T2–T6 暂不执行**。
+状态：**T0/T1/T2/T4 已实现（2026-12-24）；T3/T5/T6 暂不执行**。
 本计划补齐后续媒体、图形学、`std.mesh` 与 GPU/device backend 都能复用的 **tensor 通用低层接口**。
 `resize`、FFT/STFT、颜色转换、mesh 拓扑、BVH 等具体算法继续留在对应 std 包或第三方插件中，
 不向 tensor 核心堆积业务算法。
@@ -11,7 +11,12 @@
   首版为拷贝式 dense row-major raw bytes（不带 options/零拷贝）；
 - T1：`eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite` 已实现，
   统一返回 `u8` mask（0/1）；比较要求同 shape/dtype 且不支持 complex；
-- T2–T6 仍未实现，保持规划状态。
+- T2：`floor/ceil/round/trunc/sign`、`minimum/maximum`、`reciprocal/rsqrt/exp2/log2/log10`、
+  `fmod/remainder` 已实现；round 为 half-away-from-zero，minimum/maximum 传播 NaN，
+  fmod/remainder/倒数类函数只接受浮点 dtype；
+- T4：`pad`（constant/reflect/replicate）、`flip`、`roll`、`tile`、`stack`、`unbind`
+  已实现；前五者返回新 dense tensor，`unbind` 返回共享视图列表；
+- T3 / T5 / T6 仍未实现，保持规划状态。
 
 相关文档：
 
