@@ -22,9 +22,11 @@ configuration matching the generator).
 
 ## Boundary
 
-- `include/ski_cuda_backend.h` is the only header shared with the host;
-  it must stay pure C and must not include CUDA runtime/driver headers.
+- `../common/include/ski_device_backend.h` is the only header shared with the
+  host; it must stay pure C and must not include CUDA runtime/driver headers.
+- Every device backend exposes the same pure C entry point
+  `ski_device_backend_descriptor`; this DLL declares provider name `"cuda"`.
 - CUDA contexts, streams, allocations, kernels and cuBLAS stay inside this
   subproject.  Exceptions must not cross the DLL boundary.
-- G0 only establishes the subproject skeleton and ABI descriptor.  Device
-  memory, transfers, kernels and async events are implemented in G1+.
+- G0/G0.5 only establish the subproject skeleton and generic ABI descriptor.
+  Device memory, transfers, kernels and async events are implemented in G1+.

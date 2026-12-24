@@ -17,7 +17,7 @@ add_library(ski_cuda_backend SHARED
   src/backend.cpp
 )
 target_include_directories(ski_cuda_backend PUBLIC
-  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common/include
 )
 target_compile_definitions(ski_cuda_backend PRIVATE
   SKI_CUDA_BACKEND_BUILD=1

@@ -945,7 +945,7 @@ struct value_t *call_tensor_ops_builtin(
                                        args.size() == 2 ? args[1] : NULL,
                                        options, option_error))
                 return backend_option_result(false, option_error);
-            if (options.device_id.kind != TENSOR_DEVICE_CPU)
+            if (!tensor_device_is_cpu(options.device_id))
                 return newnull();
             tensor_bound_op_ptr bound = tensor_op_backend_get(
                 op_name, options.dtype, options.device);

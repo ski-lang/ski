@@ -65,18 +65,18 @@ bool tensor_numel(const std::vector<std::size_t> &shape, std::size_t *out,
 bool tensor_strides(const std::vector<std::size_t> &shape, tensor_dtype dtype,
                     std::vector<std::size_t> *out, tensor_error *error);
 
-enum tensor_device_kind {
-    TENSOR_DEVICE_CPU = 0,
-    TENSOR_DEVICE_CUDA
-};
-
-/* Device placement is part of a tensor value.  `index == -1` is only used
- * while parsing the backend-selector family name "cuda"; concrete devices
- * always carry a non-negative index. */
+/* Device placement is part of a tensor value.  `provider` names a backend
+ * device family ("cpu", "cuda", ...); `index` is a concrete device number.
+ * `index == -1` only appears while parsing the family selector "cuda";
+ * concrete devices always carry a non-negative index. */
 struct tensor_device_id {
-    tensor_device_kind kind = TENSOR_DEVICE_CPU;
+    std::string provider = "cpu";
     int index = 0;
 };
+
+inline bool tensor_device_is_cpu(const tensor_device_id &device) {
+    return device.provider == "cpu";
+}
 
 std::string tensor_device_name(const tensor_device_id &device);
 bool tensor_device_parse(const std::string &text, bool allow_family,

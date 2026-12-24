@@ -52,6 +52,9 @@ check.test("tensor device interface on cpu-only build", func() {
     std.tensor.to_device(t, "gpu");
   }), "tensor.invalid_device");
   check.equal(tensor_error_kind(func() {
+    std.tensor.to_device(t, "metal:0");
+  }), "tensor.invalid_device");
+  check.equal(tensor_error_kind(func() {
     std.tensor.to_device(t, "cuda:-1");
   }), "tensor.invalid_device");
   check.equal(tensor_error_kind(func() {

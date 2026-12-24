@@ -4,12 +4,14 @@
 本计划与 [`tensor-plan.md`](tensor-plan.md)、[`tensor-plugin-plan.md`](tensor-plugin-plan.md)、
 [`backends.md`](backends.md) 配套；落地后需同步修正后两者中“CUDA 走 op 插件 ABI”的旧描述。
 
-实施状态（2026-12-24）：G0 的公开查询/选择接口已落地：`device` / `devices` /
+实施状态（2026-12-24）：G0/G0.5 的公开查询/选择接口已落地：`device` / `devices` /
 `to_device` / `cpu` / `synchronize`、`backend_providers` / `resolve_backend`、
 device 作用域的 backend override、构造函数可选 `device` 参数；无 CUDA 构建下
 `devices()` 返回 `["cpu"]`，CUDA provider 报告不可用，跨设备操作返回
 `tensor.device_unavailable` / `tensor.device_mismatch` / `tensor.invalid_device`。
-CUDA 设备数据面与 kernel 从 G1 开始实现。
+设备表示已泛化为 provider + index（不再在 storage/解析层硬编码 CUDA）；
+`backends/common/include/ski_device_backend.h` 定义所有 device backend 共用的
+纯 C ABI 骨架。CUDA 设备数据面与 kernel 从 G1 开始实现。
 
 ## 1. 目标与原则
 
@@ -283,9 +285,11 @@ struct tensor_kernel_call {
 拟触达文件：
 
 - 新增独立子项目目录 `backends/cuda/`（MSVC + nvcc CMake 项目，产物
-  `ski_cuda_backend.dll`，纯 C ABI 头见 `backends/cuda/include/ski_cuda_backend.h`）；
-- 主程序侧新增动态加载与适配：`src/runtime/tensor_cuda_backend.h/.cpp`、
-  `src/runtime/tensor_cuda.cpp`；主程序不 include CUDA 头文件、不静态链接 CUDA；
+  `ski_cuda_backend.dll`，所有 device backend 共用纯 C ABI 头
+  `backends/common/include/ski_device_backend.h`，导出统一入口
+  `ski_device_backend_descriptor`）；主程序侧新增动态加载与适配：
+  `src/runtime/tensor_cuda_backend.h/.cpp`、`src/runtime/tensor_cuda.cpp`；
+  主程序不 include CUDA 头文件、不静态链接 CUDA；
 - 修改：`tensor.h/.cpp` 及所有 `bytes()` 访问点、`value_ops.cpp`、
   `valuetype.cpp`、`thread_transfer_codec.cpp`、`builtins_tensor_storage.cpp`；
 - CMake：`SKI_ENABLE_CUDA`、`find_package(CUDAToolkit)`、条件 target；

@@ -100,11 +100,13 @@ CUDA / cuBLAS 是显式设备后端，不是可替换 CPU op 的插件：
 - 当前默认构建不包含 CUDA，GPU 能力按 `docs/gpu-backend-plan.md` 分阶段接入。
 
 CUDA 后端位于独立子项目 `backends/cuda/`，使用 MSVC + CUDA Toolkit 单独构建，
-主程序仍用 MSYS2/MinGW 构建并动态加载纯 C ABI DLL：
+主程序仍用 MSYS2/MinGW 构建并动态加载纯 C ABI DLL。所有 device backend 共用
+`backends/common/include/ski_device_backend.h` 并导出统一入口
+`ski_device_backend_descriptor`，通过 descriptor 的 `name` 区分 provider：
 
 ```text
 cmake -S backends/cuda -B build-cuda-backend -G "Visual Studio 18 2026" -A x64
 cmake --build build-cuda-backend --config Release
 ```
 
-当前子项目只包含 ABI 骨架，设备内存、传输与 kernel 在 G1 起实现。
+当前子项目只包含通用 ABI 骨架，设备内存、传输与 kernel 在 G1 起实现。

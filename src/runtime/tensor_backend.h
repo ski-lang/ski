@@ -8,11 +8,10 @@
 
 /* Unified tensor device/backend query surface.
  *
- * Devices describe where tensor data lives ("cpu", "cuda:N").  Backend
- * providers describe implementations ("native", "cuda", or a loaded tensor
- * plugin).  This layer is deliberately independent of CUDA: when CUDA is not
- * built, the CUDA provider is reported as unavailable and devices() only
- * contains "cpu". */
+ * Devices describe where tensor data lives ("cpu", "<provider>:<index>", for
+ * example "cuda:0").  Backend providers describe implementations ("native",
+ * "cuda", or a loaded tensor plugin).  Device provider metadata is kept in a
+ * generic catalog; later stages register loaded device backends there. */
 
 struct tensor_backend_info {
     std::string name;

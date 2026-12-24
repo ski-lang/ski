@@ -203,68 +203,11 @@ bool tensor_strides(const std::vector<std::size_t> &shape, tensor_dtype dtype,
 }
 
 std::string tensor_device_name(const tensor_device_id &device) {
-    if (device.kind == TENSOR_DEVICE_CPU)
+    if (tensor_device_is_cpu(device))
         return "cpu";
     if (device.index < 0)
-        return "cuda";
-    return "cuda:" + std::to_string(device.index);
-}
-
-bool tensor_device_parse(const std::string &text, bool allow_family,
-                         tensor_device_id *out, tensor_error *error) {
-    if (text == "cpu") {
-        if (out)
-            *out = tensor_device_id{};
-        return true;
-    }
-    if (text == "cuda") {
-        if (!allow_family) {
-            fail(error, "tensor.invalid_device",
-                 "device must name a concrete device: cuda:N");
-            return false;
-        }
-        if (out) {
-            out->kind = TENSOR_DEVICE_CUDA;
-            out->index = -1;
-        }
-        return true;
-    }
-    const std::string prefix = "cuda:";
-    if (text.compare(0, prefix.size(), prefix) == 0) {
-        const std::string suffix = text.substr(prefix.size());
-        if (suffix.empty()) {
-            fail(error, "tensor.invalid_device",
-                 "invalid tensor device: " + text);
-            return false;
-        }
-        long long value = 0;
-        for (char ch : suffix) {
-            if (ch < '0' || ch > '9') {
-                fail(error, "tensor.invalid_device",
-                     "invalid tensor device: " + text);
-                return false;
-            }
-            const int digit = ch - '0';
-            if (value > (std::numeric_limits<int>::max() - digit) / 10) {
-                fail(error, "tensor.invalid_device",
-                     "tensor device index is out of range: " + text);
-                return false;
-            }
-            value = value * 10 + digit;
-        }
-        if (suffix.size() > 1 && suffix[0] == '0') {
-            fail(error, "tensor.invalid_device",
-                 "invalid tensor device: " + text);
-            return false;
-        }
-        if (out) {
-            out->kind = TENSOR_DEVICE_CUDA;
-            out->index = static_cast<int>(value);
-        }
-        return true;
-    }
-    fail(error, "tensor.invalid_device", "invalid tensor device: " + text);
-    return false;
+        return device.provider;
+    return device.provider + ":" + std::to_string(device.index);
 }
 
 tensor_storage::tensor_storage(tensor_dtype dtype_,

@@ -475,7 +475,7 @@ bool resolve_available_device(const char *text, tensor_device_id &device,
     tensor_device_id parsed;
     if (!tensor_device_parse(text, true, &parsed, &error))
         return false;
-    if (parsed.kind == TENSOR_DEVICE_CUDA && parsed.index < 0) {
+    if (!tensor_device_is_cpu(parsed) && parsed.index < 0) {
         const std::vector<std::string> available = tensor_available_devices();
         bool found = false;
         for (const std::string &name : available) {
@@ -483,16 +483,22 @@ bool resolve_available_device(const char *text, tensor_device_id &device,
             tensor_error ignored;
             if (!tensor_device_parse(name, false, &candidate, &ignored))
                 continue;
-            if (candidate.kind == TENSOR_DEVICE_CUDA) {
+            if (!tensor_device_is_cpu(candidate) &&
+                candidate.provider == parsed.provider) {
                 parsed = candidate;
                 found = true;
                 break;
             }
         }
         if (!found) {
+            tensor_device_id probe = parsed;
+            probe.index = 0;
+            bool provider_available = false;
+            std::string reason;
+            tensor_device_is_available(probe, &provider_available, &reason);
             error.set("tensor.device_unavailable",
-                      "no available CUDA device (built without "
-                      "SKI_ENABLE_CUDA)");
+                      "no available " + parsed.provider + " device" +
+                          (reason.empty() ? std::string() : " (" + reason + ")"));
             return false;
         }
     }
@@ -763,7 +769,7 @@ struct value_t *call_tensor_storage_builtin(
                 error.set("tensor.shape", "cannot transfer an empty tensor");
                 return raise_tensor_error(error);
             }
-            if (storage->device.kind != TENSOR_DEVICE_CPU) {
+            if (!tensor_device_is_cpu(storage->device)) {
                 error.set("tensor.device_unavailable",
                           "transfer to cpu is not implemented");
                 return raise_tensor_error(error);
