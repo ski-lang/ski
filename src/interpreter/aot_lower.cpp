@@ -120,10 +120,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         proto.slots.size() > (std::size_t)proto.nlocals
             ? proto.slots.size()
             : (std::size_t)proto.nlocals;
+    const std::size_t root_capacity =
+        (std::size_t)proto.max_stack * 2 + 64;
     std::string prologue;
     prologue += "  %ret_slot = alloca ptr\n";
     prologue += "  store ptr null, ptr %ret_slot\n";
     prologue += "  %error_slot = alloca ptr\n";
+    prologue += "  %root_buffer = alloca [" +
+                std::to_string(root_capacity) + " x ptr]\n";
     prologue += "  %frame = call ptr %frame_new(ptr %args, i64 " +
                 std::to_string(nparams) + ", i64 " +
                 std::to_string(slot_count) + ")\n";
@@ -168,6 +172,46 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     std::string body;
     std::vector<stack_item> stack;
     int next = 0;
+    auto emit_root_push_regs =
+        [&](const std::vector<std::string> &regs) -> bool {
+        std::vector<std::string> live;
+        live.reserve(regs.size());
+        for (const std::string &reg : regs) {
+            if (!reg.empty() && reg != "null")
+                live.push_back(reg);
+        }
+        if (live.empty())
+            return false;
+        if (live.size() > root_capacity) {
+            /* The operand-stack estimate should cover all live values; keep
+             * a defensive cap so malformed Protos still produce valid IR. */
+            live.resize(root_capacity);
+        }
+        const std::string id = std::to_string(next++);
+        for (std::size_t i = 0; i < live.size(); ++i) {
+            const std::string slot =
+                "%root_slot" + id + "_" + std::to_string(i);
+            body += "  " + slot + " = getelementptr [" +
+                    std::to_string(root_capacity) + " x ptr], ptr "
+                    "%root_buffer, i64 0, i64 " + std::to_string(i) + "\n";
+            body += "  store ptr " + live[i] + ", ptr " + slot + "\n";
+        }
+        body += "  call void %frame_roots_push(ptr %frame, ptr "
+                "%root_buffer, i64 " + std::to_string(live.size()) + ")\n";
+        return true;
+    };
+    auto emit_root_push = [&](const std::vector<std::string> &extra) -> bool {
+        std::vector<std::string> regs;
+        regs.reserve(stack.size() + extra.size());
+        for (const stack_item &item : stack)
+            regs.push_back(item.reg);
+        regs.insert(regs.end(), extra.begin(), extra.end());
+        return emit_root_push_regs(regs);
+    };
+    auto emit_root_pop = [&](bool pushed) {
+        if (pushed)
+            body += "  call void %frame_roots_pop(ptr %frame)\n";
+    };
     auto materialize_constant = [&](std::uint32_t index,
                                     std::string &reg) -> bool {
         if (index >= proto.consts.size())
@@ -371,6 +415,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         while (index > 0 && handler_states[index - 1].kind != kind)
             --index;
         if (index == 0) {
+            (void)emit_root_push({error_value.reg});
             body += "  call void %rethrow_unwind(ptr %frame, ptr " +
                     error_value.reg + ", i64 " + std::to_string(kind) +
                     ")\n";
@@ -393,8 +438,13 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         edge.push_back(error_value);
         if (!record_state(handler.target, edge))
             return false;
+        std::vector<std::string> roots{error_value.reg};
+        for (const stack_item &item : handler.stack)
+            roots.push_back(item.reg);
+        const bool rooted = emit_root_push(roots);
         body += "  call void %handler_fail(ptr %frame, i64 " +
                 std::to_string(kind) + ")\n";
+        emit_root_pop(rooted);
         body += "  br label %L" + std::to_string(handler.target) + "\n";
         reachable = false;
         return true;
@@ -429,8 +479,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             if (!branch_to_handler_value(0, {err, true}))
                 return false;
         } else {
+            (void)emit_root_push({err});
             body += "  call void %rethrow_unwind(ptr %frame, ptr " + err +
-                    ", i64 0)\n  ret ptr null\n";
+                    ", i64 0)\n";
+            body += "  ret ptr null\n";
             reachable = false;
         }
         handler_states = saved_handlers;
@@ -782,9 +834,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::PushScope:
                 body += "  call void %push_scope(ptr %frame)\n";
                 break;
-            case ski::bc::Op::PopScope:
+            case ski::bc::Op::PopScope: {
+                const bool rooted = emit_root_push({});
                 body += "  call void %pop_scope(ptr %frame)\n";
+                emit_root_pop(rooted);
                 break;
+            }
             case ski::bc::Op::DeferPush:
                 body += "  call void %defer_push(ptr %frame, i64 " +
                         std::to_string(instruction.b) + ")\n";
@@ -977,13 +1032,20 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                 ", ptr " + slot + "\n";
                     }
                 }
+                std::vector<std::string> call_roots;
+                call_roots.reserve(argc + 1);
+                call_roots.push_back(callee.reg);
+                for (const stack_item &item : call_args)
+                    call_roots.push_back(item.reg);
                 if ((instruction.flags & (1 | 4)) != 0) {
                     const std::string reg = "%v" + std::to_string(next++);
+                    const bool rooted = emit_root_push(call_roots);
                     body += "  " + reg +
                             " = call ptr %call_value_launch(ptr " +
                             callee.reg + ", ptr " + array + ", i64 " +
                             std::to_string(argc) + ", i64 " +
                             std::to_string(instruction.flags) + ")\n";
+                    emit_root_pop(rooted);
                     if (callee.owned)
                         body += "  call void %release_value(ptr " +
                                 callee.reg + ")\n";
@@ -996,10 +1058,12 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     break;
                 }
                 const std::string reg = "%v" + std::to_string(next++);
+                const bool rooted = emit_root_push(call_roots);
                 body += "  " + reg +
                         " = call ptr %call_value_checked(ptr " + callee.reg +
                         ", ptr " + array + ", i64 " + std::to_string(argc) +
                         ", ptr %error_slot)\n";
+                emit_root_pop(rooted);
                 if (callee.owned)
                     body += "  call void %release_value(ptr " + callee.reg +
                             ")\n";
@@ -1032,6 +1096,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                     "inconsistent state at a handler "
                                     "merge");
                 } else {
+                    (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
                             err + ", i64 0)\n";
                     /* rethrow_unwind tears the frame down and returns; leave
@@ -1555,9 +1620,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             }
             case ski::bc::Op::Import: {
                 const std::string reg = "%v" + std::to_string(next++);
+                const bool rooted = emit_root_push({});
                 body += "  " + reg + " = call ptr %import_module(i64 " +
                         std::to_string(instruction.a) + ", i64 " +
                         std::to_string(instruction.b) + ")\n";
+                emit_root_pop(rooted);
                 stack.push_back({reg, true});
                 break;
             }
@@ -1607,6 +1674,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     stack.pop_back();
                 }
                 std::string array = "null";
+                std::vector<std::string> roots;
                 if (count > 0) {
                     const std::string id = std::to_string(next++);
                     array = "%construct_items" + id;
@@ -1621,6 +1689,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                     " = call ptr %dup_value(ptr " +
                                     items[i].reg + ")\n";
                         }
+                        roots.push_back(value);
                         const std::string slot =
                             "%construct_slot" + id + "_" + std::to_string(i);
                         body += "  " + slot + " = getelementptr [" +
@@ -1630,12 +1699,17 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         body += "  store ptr " + value + ", ptr " + slot +
                                 "\n";
                     }
+                } else {
+                    for (const stack_item &item : items)
+                        roots.push_back(item.reg);
                 }
                 const std::string reg = "%v" + std::to_string(next++);
+                const bool rooted = emit_root_push(roots);
                 body += "  " + reg + " = call ptr %new_construct(i64 " +
                         std::to_string(instruction.b) + ", ptr " + array +
                         ", i64 " + std::to_string(count) + ", i64 " +
                         (op == ski::bc::Op::NewEnum ? "1" : "0") + ")\n";
+                emit_root_pop(rooted);
                 stack.push_back({reg, true});
                 break;
             }
@@ -1683,11 +1757,18 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                      (ski::bc::Op)proto.code[pc + 1].op ==
                          ski::bc::Op::StoreBackPlace);
                 const std::string reg = "%v" + std::to_string(next++);
+                std::vector<std::string> method_roots;
+                method_roots.push_back(receiver.reg);
+                method_roots.push_back(name_reg);
+                for (const stack_item &item : call_args)
+                    method_roots.push_back(item.reg);
+                const bool rooted = emit_root_push(method_roots);
                 body += "  " + reg +
                         " = call ptr %call_method_value_checked(ptr " +
                         receiver.reg + ", ptr " + name_reg + ", ptr " +
                         array + ", i64 " + std::to_string(argc) + ", i64 " +
                         (write_back ? "1" : "0") + ", ptr %error_slot)\n";
+                emit_root_pop(rooted);
                 if (receiver.owned)
                     body += "  call void %release_value(ptr " +
                             receiver.reg + ")\n";
@@ -1722,6 +1803,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                     "inconsistent state at a handler "
                                     "merge");
                 } else {
+                    (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
                             err + ", i64 0)\n";
                     body += "  ret ptr null\n";
@@ -1887,9 +1969,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 body += "  store ptr " + iterable.reg +
                         ", ptr %iter_value_slot" + index + "\n";
                 const std::string handle = "%v" + std::to_string(next++);
+                const bool rooted = emit_root_push({iterable.reg});
                 body += "  " + handle + " = call ptr %iter_begin(ptr " +
                         iterable.reg + ", i64 " +
                         (desc.two_vars ? "1" : "0") + ")\n";
+                emit_root_pop(rooted);
                 body += "  store ptr " + handle + ", ptr %iter_handle_slot" +
                         index + "\n";
                 const std::string id = std::to_string(next++);
@@ -1918,9 +2002,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  call void %gc_safepoint()\n";
                 const std::string id = std::to_string(next++);
                 const std::string status = "%iter_status" + id;
+                const bool rooted = emit_root_push({});
                 body += "  " + status + " = call i64 %iter_next(ptr " +
                         handle + ", ptr %iter_key_slot" + index +
                         ", ptr %iter_item_slot" + index + ")\n";
+                emit_root_pop(rooted);
                 const std::string more = "%v" + std::to_string(next++);
                 body += "  " + more + " = icmp eq i64 " + status + ", 0\n";
                 body += "  br i1 " + more + ", label %L" +
@@ -1966,7 +2052,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::string handle = "%v" + std::to_string(next++);
                 body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
                         index + "\n";
+                const bool rooted = emit_root_push({});
                 body += "  call void %iter_end(ptr " + handle + ")\n";
+                emit_root_pop(rooted);
                 body += "  store ptr null, ptr %iter_handle_slot" + index +
                         "\n";
                 const std::string iterable = "%v" + std::to_string(next++);
@@ -2029,14 +2117,24 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     body += "  " + name_reg +
                             " = call ptr %make_string(ptr " + global +
                             ", i64 " + std::to_string(method.size()) + ")\n";
+                    std::vector<std::string> spread_roots{callee.reg,
+                                                          name_reg};
+                    for (const stack_item &item : items)
+                        spread_roots.push_back(item.reg);
+                    const bool rooted = emit_root_push(spread_roots);
                     body += "  " + reg +
                             " = call ptr %call_spread_method(ptr " +
                             callee.reg + ", ptr " + name_reg + ", ptr " +
                             array + ", i64 " + std::to_string(count) +
                             ", i64 " + std::to_string(mask) + ")\n";
+                    emit_root_pop(rooted);
                     body += "  call void %release_value(ptr " + name_reg +
                             ")\n";
                 } else {
+                    std::vector<std::string> spread_roots{callee.reg};
+                    for (const stack_item &item : items)
+                        spread_roots.push_back(item.reg);
+                    const bool rooted = emit_root_push(spread_roots);
                     body += "  " + reg +
                             " = call ptr %call_spread_ex(ptr " +
                             callee.reg + ", ptr " + array + ", i64 " +
@@ -2045,6 +2143,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                             std::to_string(instruction.flags) + ", i64 " +
                             std::to_string(instruction.b) +
                             ", ptr %error_slot)\n";
+                    emit_root_pop(rooted);
                 }
                 if (callee.owned)
                     body += "  call void %release_value(ptr " + callee.reg +
@@ -2082,6 +2181,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                                         "inconsistent state at a handler "
                                         "merge");
                     } else {
+                        (void)emit_root_push({err});
                         body += "  call void %rethrow_unwind(ptr %frame, "
                                 "ptr " + err + ", i64 0)\n";
                         body += "  ret ptr null\n";
@@ -2672,8 +2772,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                         return fail(error,
                                     "inconsistent state at a handler merge");
                 } else {
+                    (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
-                            err + ", i64 0)\n  ret ptr null\n";
+                            err + ", i64 0)\n";
+                    body += "  ret ptr null\n";
                     reachable = false;
                 }
                 handler_states = saved_handlers;
@@ -2801,11 +2903,17 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     }
                 }
                 const std::string reg = "%v" + std::to_string(next++);
+                std::vector<std::string> append_roots{owned_callee.reg,
+                                                      owned_list.reg};
+                for (const stack_item &item : call_args)
+                    append_roots.push_back(item.reg);
+                const bool rooted = emit_root_push(append_roots);
                 body += "  " + reg +
                         " = call ptr %list_append_self(ptr " +
                         owned_callee.reg + ", ptr " + owned_list.reg +
                         ", ptr " + array + ", i64 " +
                         std::to_string(argc) + ")\n";
+                emit_root_pop(rooted);
                 if (!emit_value_failure_check(reg))
                     return fail(error,
                                 "inconsistent state at a handler merge");
@@ -2889,8 +2997,10 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     value.reg = copy;
                 }
                 const std::string reg = "%v" + std::to_string(next++);
+                const bool rooted = emit_root_push({value.reg});
                 body += "  " + reg + " = call ptr %fiber_yield(ptr " +
                         value.reg + ")\n";
+                emit_root_pop(rooted);
                 const std::string control =
                     "%v" + std::to_string(next++);
                 body += "  " + control +
@@ -3055,6 +3165,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  br label %cleanup\n";
     }
     body += "cleanup:\n";
+    body += "  %return_value = load ptr, ptr %ret_slot\n";
+    const bool cleanup_rooted =
+        emit_root_push_regs({"%return_value"});
     for (std::size_t i = 0; i < iter_count; ++i) {
         const std::string index = std::to_string(i);
         body += "  %iter_handle_clean" + index + " = load ptr, ptr "
@@ -3072,9 +3185,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         body += "  %inout_copy = call ptr %dup_value(ptr %inout_self)\n";
         body += "  call void %inout_publish(ptr %inout_copy)\n";
     }
-    body += "  %return_value = load ptr, ptr %ret_slot\n";
     body += "  call void %pop_all_scopes(ptr %frame)\n";
     body += "  call void %defer_run_all(ptr %frame)\n";
+    emit_root_pop(cleanup_rooted);
     body += "  call void %frame_free(ptr %frame)\n";
     body += "  ret ptr %return_value\n";
 
@@ -3137,6 +3250,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"param_store", 102}, {"compound_op", 103},
         {"increment_op", 104}, {"check_result", 105},
         {"set_location", 106}, {"gc_safepoint", 107},
+        {"frame_roots_push", 108}, {"frame_roots_pop", 109},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

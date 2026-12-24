@@ -371,6 +371,7 @@ struct native_frame {
     ski::upvalue_registry upvalues;
     std::vector<std::vector<defer_record>> defer_scopes;
     std::vector<void *> iter_handles;
+    std::vector<std::vector<struct value_t *>> operand_roots;
     struct native_handler {
         long long kind;
         long long scope_depth;
@@ -415,6 +416,13 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
     }
     for (void *handle : frame->iter_handles)
         native_iter_mark_roots(handle, mark, mark_ctx);
+    for (const std::vector<struct value_t *> &roots :
+         frame->operand_roots) {
+        for (struct value_t *value : roots) {
+            if (value)
+                mark(mark_ctx, value);
+        }
+    }
 }
 
 void *frame_new(void **args, long long nparams, long long nslots) {
@@ -456,6 +464,25 @@ void frame_free(void *pointer) {
         for (auto it = g_frame_stack.begin(); it != g_frame_stack.end(); ++it)
             if (*it == frame) { g_frame_stack.erase(it); break; }
     delete frame;
+}
+
+void frame_roots_push(void *pointer, void **values, long long count) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame)
+        return;
+    std::vector<struct value_t *> snapshot;
+    if (values && count > 0) {
+        snapshot.reserve((std::size_t)count);
+        for (long long i = 0; i < count; ++i)
+            snapshot.push_back((struct value_t *)values[i]);
+    }
+    frame->operand_roots.push_back(std::move(snapshot));
+}
+
+void frame_roots_pop(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    if (frame && !frame->operand_roots.empty())
+        frame->operand_roots.pop_back();
 }
 
 void *frame_param(void *pointer, long long index) {
@@ -2682,6 +2709,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.check_result = &check_result;
     helpers_.set_location = &set_location_helper;
     helpers_.gc_safepoint = &native_gc_safepoint;
+    helpers_.frame_roots_push = &frame_roots_push;
+    helpers_.frame_roots_pop = &frame_roots_pop;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 

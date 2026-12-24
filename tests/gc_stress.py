@@ -199,6 +199,7 @@ let gen = gen_echo(slow_make(5));
 let gen_first = std.generator.next(gen);
 std.console.write_line(\"generator \" + str(gen_first[\"value\"]()));
 std.generator.next(gen);
+std.generator.next(gen);
 // Direct AST calls collect arguments into C++ locals. A nested VM/JIT call
 // must not clear the scope of an earlier closure argument.
 let pair_total = apply_pair(make_one(1), slow_make_one(2), 0);
@@ -460,83 +461,6 @@ def check_ref_lifetime():
     return ok
 
 
-NATIVE_STRESS_SOURCE = """
-import std;
-func spin(n) {
-  let total = 0;
-  let i = 0;
-  while (i < n) {
-    total = total + i;
-    i = i + 1;
-  }
-  return total;
-}
-func defer_pending(n) {
-  let out = ref(7);
-  {
-    defer out.* = out.* + 1;
-    let i = 0;
-    while (i < n) {
-      i = i + 1;
-    }
-  }
-  return out.*;
-}
-func iter_list_times(xs, loops) {
-  let total = 0;
-  let j = 0;
-  while (j < loops) {
-    for (let x in xs) {
-      total = total + x;
-    }
-    j = j + 1;
-  }
-  return total;
-}
-func iter_dict_times(d, loops) {
-  let total = 0;
-  let j = 0;
-  while (j < loops) {
-    for (let k, v in d) {
-      total = total + v;
-    }
-    j = j + 1;
-  }
-  return total;
-}
-func slow_make(n) {
-  let x = n + 100;
-  let f = func(v) { return v + x; };
-  let i = 0;
-  while (i < 10000) {
-    i = i + 1;
-  }
-  return f;
-}
-let spin_total = spin(10000);
-std.console.write_line("spin " + str(spin_total));
-let deferred = defer_pending(10000);
-std.console.write_line("defer " + str(deferred));
-let xs = [1, 2, 3, 4, 5];
-let xs_total = iter_list_times(xs, 1000);
-std.console.write_line("list " + str(xs_total));
-let d = {"a": 1, "b": 2};
-let d_total = iter_dict_times(d, 1000);
-std.console.write_line("dict " + str(d_total));
-let adder = slow_make(41);
-let added = adder(1);
-std.console.write_line("closure " + str(added));
-"""
-
-NATIVE_EXPECTED = [
-    "spin 49995000",
-    "defer 8",
-    "list 15000",
-    "dict 3000",
-    "closure 142",
-]
-
-
 def check_native_stress():
     if not all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
         return True
@@ -544,7 +468,7 @@ def check_native_stress():
         source = os.path.join(tmp, "native_gc_stress.ski")
         image = os.path.join(tmp, "native_gc_stress.skim")
         with open(source, "w", encoding="utf-8") as handle:
-            handle.write(NATIVE_STRESS_SOURCE)
+            handle.write(SOURCE)
         build_env = os.environ.copy()
         build_env["SKI_VM"] = "1"
         build = subprocess.run(
@@ -578,16 +502,7 @@ def check_native_stress():
             env=run_env,
             timeout=180,
         )
-        if proc.returncode != 0:
-            sys.stderr.write(
-                f"native-stress: exit {proc.returncode}\n{proc.stderr}")
-            return False
-        missing = [line for line in NATIVE_EXPECTED
-                   if line not in proc.stdout]
-        if missing:
-            sys.stderr.write(
-                f"native-stress: missing {missing}\nstdout:\n{proc.stdout}\n"
-                f"stderr:\n{proc.stderr}\n")
+        if not check(proc, "native-stress"):
             return False
         if "[gc] n=" not in proc.stderr:
             sys.stderr.write("native-stress: GC stress did not collect\n")

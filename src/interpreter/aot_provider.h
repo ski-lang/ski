@@ -136,9 +136,13 @@ struct ski_aot_helpers {
     void *(*check_result)(void *, void **);
     void (*set_location)(long long, long long);
     void (*gc_safepoint)(void);
+    /* Register borrowed operand-stack values for the duration of a helper
+     * call that can re-enter script code and trigger collection. */
+    void (*frame_roots_push)(void *, void **, long long);
+    void (*frame_roots_pop)(void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 58;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 59;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)
