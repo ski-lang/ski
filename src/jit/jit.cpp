@@ -211,9 +211,9 @@ SKI_JIT_SYSV void ski_jit_leave_handler_body(
     ski::jit::thread_state *ts);
 SKI_JIT_SYSV int ski_jit_check_result(ski::jit::thread_state *ts,
                                           value_t **slot, uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_bind_name(ski::jit::thread_state *ts,
-                                            value_t **slot, const char *name,
-                                            int is_const, uint64_t loc);
+SKI_JIT_SYSV int ski_jit_bind_name(
+    ski::jit::thread_state *ts, value_t *value, value_t **slot,
+    const char *name, int is_const, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_bind_func(ski::jit::thread_state *ts,
                                             value_t *value,
                                             const ski::bc::Proto *proto,
@@ -226,7 +226,8 @@ SKI_JIT_SYSV value_t *ski_jit_import(const ski::bc::Proto *proto,
                                          uint32_t index, value_t **slots,
                                          uint32_t slot_index, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_recover(ski::jit::thread_state *ts,
-                                      value_t *value, uint64_t loc);
+                                      value_t *value, size_t mark,
+                                      uint64_t loc);
 SKI_JIT_SYSV void ski_jit_pass(ski::jit::thread_state *ts,
                                    value_t *value, uint64_t loc);
 SKI_JIT_SYSV int64_t ski_jit_unwind(ski::jit::thread_state *ts,

@@ -489,6 +489,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
             -DSKI_STANDALONE_RUNTIME=ON \
+            -DSKI_STANDALONE_MIN_SIZE=ON \
             -DSKI_ENABLE_JIT=ON \
             -DSKI_ENABLE_SQLITE=ON
 
@@ -528,6 +529,11 @@ jobs:
             if nm -C "$runtime" |
                 grep -qE ' yyparse$| yylex$|user_macros|ski::formatter|ski_compile_statement'; then
               echo "$runtime unexpectedly contains compiler frontend symbols" >&2
+              exit 1
+            fi
+            if nm -C "$runtime" |
+                grep -qE 'kStd(Nn|Grad|Matrix|Server)Source'; then
+              echo "$runtime unexpectedly embeds std script sources" >&2
               exit 1
             fi
           done

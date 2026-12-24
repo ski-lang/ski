@@ -220,7 +220,7 @@ platform_key             // os-arch-compiler
 
 ### 7.6 运行时裁剪：frontend vs exec host（后续目标，v1 不裁剪）
 
-**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** `SKI_STANDALONE_RUNTIME=ON` 构建 `ski_standalone` 与 `ski_native_aot_runtime`，两者都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。`ski_native_aot_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern Proto 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/Proto，源码 include、宏导入和动态 source fallback 会明确失败。
+**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** `SKI_STANDALONE_RUNTIME=ON` 构建 `ski_standalone` 与 `ski_native_aot_runtime`，两者都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译 Proto 加载。`ski_native_aot_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern Proto 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/Proto，源码 include、宏导入和动态 source fallback 会明确失败。
 
 裁剪现状（2026-12-24）：两个 runtime target 的链接中均无 `libski_frontend.a`，`yyparse`、`yylex`、`eval(ast*)`、compiler/optimizer、`user_macros`、formatter、`ski_compile_statement` 均为 0；剩余 `ski::typecheck::` 符号来自运行期类型关系/类型文本解析/类型匹配（已随 `typecheck_types.cpp` 等并入 `ski_exec_host`），属于运行时类型内核，不再视为编译器前端。
 
@@ -417,12 +417,15 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 
   两者都包含 std namespace 初始化（约 0.3 ms）与 adapter 解析（约 0.3 ms），是当前启动的主要成本；具体数值随机器变化，比较时以同一机器上的相对结果为准。
 
-- 双 runtime / VM / JIT 裁剪实测（2026-12-24，Linux x64，Release，fresh `SKI_STANDALONE_RUNTIME=ON` + `SKI_ENABLE_JIT=ON`）：
-  - stripped `ski_standalone`（proto/.skim）8,899,816 字节，包含 `ski::jit::` / `asmjit::` 符号（109 / 343 条）以及 VM interpreter；
-  - stripped `ski_native_aot_runtime`（native-aot）8,088,808 字节，JIT/asmjit 符号 0，`ski_vm_execute_proto` / `ski_vm_match_pattern_proto` / `ski::vm_exec::Executor` 均为 0，较 proto runtime 减少 811,008 字节（约 9.1%）；
+- 双 runtime / VM / JIT 裁剪实测（2026-12-24，Linux x64，fresh `SKI_STANDALONE_RUNTIME=ON` + `SKI_ENABLE_JIT=ON`，strip 后）：
+  - 默认 Release：`ski_standalone` 8,834,280 字节，`ski_native_aot_runtime` 8,023,272 字节；相比裁剪前 fresh Release native runtime 的 8,551,656 字节，仅移除嵌入式 std 源码即减少 528,384 字节（约 6.2%）；
+  - `-DSKI_STANDALONE_MIN_SIZE=ON`（`-Os` / `MinSizeRel`）：`ski_standalone` 4,423,560 字节，`ski_native_aot_runtime` 3,854,216 字节；native runtime 较裁剪前 Release 减少 54.9%；
+  - `-DSKI_STANDALONE_MIN_SIZE=ON -DSKI_LTO=ON`：`ski_standalone` 3,952,608 字节，`ski_native_aot_runtime` 3,432,400 字节；native runtime 较裁剪前 Release 减少 59.9%；
+  - `ski_native_aot_runtime` 剩余 `kStd*Source` 仅 2,578 字节（`std_modules_source` 清单 + 空 `std.adapter` 占位），JIT/asmjit 符号 0，`ski_vm_execute_proto` / `ski_vm_match_pattern_proto` / `ski::vm_exec::Executor` 均为 0；
   - 两个运行时 `yyparse` / `yylex` / `user_macros` / `formatter` / `ski_compile_statement` 均为 0，运行期 `ski::typecheck::` 服务仍保留在 exec host 中；
   - `ski_native_aot_runtime` 链接层只依赖 `ski_vm_support` + builtins + 值/字节码运行时，不依赖 `ski_vm`；
   - 全局 `SKI_ENABLE_JIT=OFF` 时两个 runtime 均无 JIT；native runtime 仍保持无 VM；
+  - `-DSKI_STANDALONE_MIN_SIZE=ON` 会强制启用 `SKI_LINK_GC` 并默认选择 `MinSizeRel`，可叠加可选 `-DSKI_LTO=ON`；hello / complex / language_core_match native 镜像与 `modules` 测试均通过；
   - hello 启动基线无可测差异（约 1.05 ms 本机单次观测）；native-aot 热路径不执行 JIT/VM。
 - 静态链接第三方库；平台链接策略；
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
@@ -459,7 +462,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - **Linux arm64 暂不发布**：macOS arm64 已覆盖 A64 代码路径；Linux arm64 当前不进入发布矩阵，若未来恢复需先补齐交叉构建与 QEMU 测试。
 - **静态链接合规**：OpenSSL、libpq、MariaDB、libffi 等的静态链接许可与系统 CA 行为需要确认。
 - **JIT 快照的安全与调试成本**：可执行缓存必须严格校验指纹，且只用于本机构建产物。
-- **平台默认值已对齐**：`SKI_ENABLE_JIT` 在受支持的 64 位 x86-64 / AArch64 的 Linux、Windows、macOS 完整 `ski` 构建中默认开启；`ski_standalone` 遵循该值，`ski_native_aot_runtime` 始终关闭 JIT 且不链接 VM。macOS CI 直接验证默认 JIT 配置。Linux aarch64 仍缺少独立 CI。
+- **平台默认值已对齐**：`SKI_ENABLE_JIT` 在受支持的 64 位 x86-64 / AArch64 的 Linux、Windows、macOS 完整 `ski` 构建中默认开启；`ski_standalone` 遵循该值，`ski_native_aot_runtime` 始终关闭 JIT 且不链接 VM。macOS CI 直接验证默认 JIT 配置。Linux aarch64 仍缺少独立 CI。体积优先构建可用 `SKI_STANDALONE_MIN_SIZE=ON`（`-Os`）和可选的 `SKI_LTO=ON`，不需要改变默认 Release 构建。
 - **开放问题**：
   - 后续是否把 stdlib 也纳入缓存（需要数据）？
   - 缓存粒度是项目级还是模块级？

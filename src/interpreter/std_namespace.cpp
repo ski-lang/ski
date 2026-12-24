@@ -16,7 +16,13 @@ namespace ski {
 namespace stdlib {
 namespace {
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 #include "std_container_adapter_source.inc"
+#else
+/* CLI-free runtimes load std.adapter (like other script std modules) from
+ * the application image; only module discovery needs the name. */
+static const char kStdContainerAdapterSource[] = "";
+#endif
 
 value_t *builtin_module(
     std::initializer_list<std::pair<const char *, int>> functions) {

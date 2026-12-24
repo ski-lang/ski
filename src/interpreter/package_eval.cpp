@@ -911,7 +911,7 @@ bool load_package_file(const resolved_package &resolved,
 
 value_t *import_embedded_package(const std::string &dotted,
                                  const char *source, std::string &error) {
-    if (!source || !*source) {
+    if (!source) {
         error = "embedded package has no source: " + dotted;
         return NULL;
     }
@@ -936,6 +936,10 @@ value_t *import_embedded_package(const std::string &dotted,
         if (value_t *value =
                 import_resolved(dotted, resolved, nullptr, error))
             return value;
+    }
+    if (!*source) {
+        error = "embedded package is not available in this runtime: " + dotted;
+        return NULL;
     }
 
     loading_paths.push_back(key);

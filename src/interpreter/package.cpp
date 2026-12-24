@@ -35,6 +35,7 @@
 #include "user_macros.h"
 #include "valuetype.h"
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 #include "std_server_source.inc"
 #include "std_cache_source.inc"
 #include "std_kv_source.inc"
@@ -60,7 +61,13 @@
 #endif
 #include "std_config_source.inc"
 #include "std_test_source.inc"
-#include "std_modules_source.inc"
+#define SKI_EMBEDDED_SOURCE(symbol) symbol
+#else
+/* CLI-free runtimes load std modules from the application image.  Keep the
+ * embedded package names for import resolution/image lookup, but omit the
+ * embedded script text from the binary. */
+#define SKI_EMBEDDED_SOURCE(symbol) nullptr
+#endif
 
 #include <chrono>
 
@@ -165,31 +172,31 @@ struct embedded_package_source {
 };
 
 const embedded_package_source kEmbeddedPackages[] = {
-    {"std.server", kStdServerSource},
-    {"std.cache", kStdCacheSource},
-    {"std.kv", kStdKvSource},
-    {"std.metrics", kStdMetricsSource},
+    {"std.server", SKI_EMBEDDED_SOURCE(kStdServerSource)},
+    {"std.cache", SKI_EMBEDDED_SOURCE(kStdCacheSource)},
+    {"std.kv", SKI_EMBEDDED_SOURCE(kStdKvSource)},
+    {"std.metrics", SKI_EMBEDDED_SOURCE(kStdMetricsSource)},
 #ifdef SKI_ENABLE_TENSOR
-    {"std.array", kStdArraySource},
+    {"std.array", SKI_EMBEDDED_SOURCE(kStdArraySource)},
 #endif
-    {"std.inplace", kStdInplaceSource},
-    {"std.path", kStdPathSource},
-    {"std.dict_key", kStdDictKeySource},
-    {"std.ops", kStdOpsSource},
-    {"std.traits", kStdTraitsSource},
-    {"std.ipc", kStdIpcSource},
-    {"std.rpc", kStdRpcSource},
+    {"std.inplace", SKI_EMBEDDED_SOURCE(kStdInplaceSource)},
+    {"std.path", SKI_EMBEDDED_SOURCE(kStdPathSource)},
+    {"std.dict_key", SKI_EMBEDDED_SOURCE(kStdDictKeySource)},
+    {"std.ops", SKI_EMBEDDED_SOURCE(kStdOpsSource)},
+    {"std.traits", SKI_EMBEDDED_SOURCE(kStdTraitsSource)},
+    {"std.ipc", SKI_EMBEDDED_SOURCE(kStdIpcSource)},
+    {"std.rpc", SKI_EMBEDDED_SOURCE(kStdRpcSource)},
 #ifdef SKI_ENABLE_TENSOR
-    {"std.complex", kStdComplexSource},
-    {"std.grad", kStdGradSource},
-    {"std.matrix", kStdMatrixSource},
-    {"std.linalg", kStdLinalgSource},
-    {"std.vector", kStdVectorSource},
-    {"std.nn", kStdNnSource},
-    {"std.train", kStdTrainSource},
+    {"std.complex", SKI_EMBEDDED_SOURCE(kStdComplexSource)},
+    {"std.grad", SKI_EMBEDDED_SOURCE(kStdGradSource)},
+    {"std.matrix", SKI_EMBEDDED_SOURCE(kStdMatrixSource)},
+    {"std.linalg", SKI_EMBEDDED_SOURCE(kStdLinalgSource)},
+    {"std.vector", SKI_EMBEDDED_SOURCE(kStdVectorSource)},
+    {"std.nn", SKI_EMBEDDED_SOURCE(kStdNnSource)},
+    {"std.train", SKI_EMBEDDED_SOURCE(kStdTrainSource)},
 #endif
-    {"std.config", kStdConfigSource},
-    {"std.test", kStdTestSource},
+    {"std.config", SKI_EMBEDDED_SOURCE(kStdConfigSource)},
+    {"std.test", SKI_EMBEDDED_SOURCE(kStdTestSource)},
 };
 
 const char *find_embedded_source(const std::string &dotted) {
@@ -202,7 +209,7 @@ const char *find_embedded_source(const std::string &dotted) {
     }
     for (const auto &entry : kEmbeddedPackages) {
         if (dotted == entry.name)
-            return entry.source;
+            return entry.source ? entry.source : "";
     }
     return NULL;
 }

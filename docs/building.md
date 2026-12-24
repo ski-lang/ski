@@ -35,9 +35,10 @@ JIT 使用仓库内置的 `third_party/asmjit`（固定 1.25.0，版本与来源
   native provider/entry，缺少 native entry 时直接报错而不是回退 Proto VM。
 
 两者都以 `SKI_NO_SOURCE_FALLBACK=1` 编译，不包含 parser、AST 求值器、字节码
-编译器、宏与 formatter 等前端；共享的 host/config/stats/pattern 等支撑代码放在
-`ski_vm_support`，native runtime 只链接支撑层与 builtins，不链接 `ski_vm`。
-镜像需要预编译好模块与 Proto：
+编译器、宏与 formatter 等前端，也不再把 `lib/std` 源码字符串编进二进制；
+std 脚本模块从镜像中的预编译 Proto 加载。共享的 host/config/stats/pattern
+等支撑代码放在 `ski_vm_support`，native runtime 只链接支撑层与 builtins，
+不链接 `ski_vm`。镜像需要预编译好模块与 Proto：
 
 ```bash
 cmake -S . -B build-standalone -G Ninja \
@@ -46,6 +47,26 @@ cmake -S . -B build-standalone -G Ninja \
 cmake --build build-standalone --parallel --target \
   ski ski_standalone ski_native_aot_runtime
 ```
+
+体积优先的 standalone 构建可加 `-DSKI_STANDALONE_MIN_SIZE=ON`（使用 `-Os`，
+MSVC 为 `/O1`；未显式指定构建类型时默认 `MinSizeRel`），并可叠加
+`-DSKI_LTO=ON` 启用 interprocedural optimization，最后 strip：
+
+```bash
+cmake -S . -B build-standalone-size -G Ninja \
+  -DSKI_STANDALONE_RUNTIME=ON \
+  -DSKI_STANDALONE_MIN_SIZE=ON \
+  -DSKI_LTO=ON \
+  -DSKI_ENABLE_JIT=ON
+cmake --build build-standalone-size --parallel --target \
+  ski ski_standalone ski_native_aot_runtime
+strip build-standalone-size/ski_standalone build-standalone-size/ski_native_aot_runtime
+```
+
+`SKI_STANDALONE_RUNTIME=ON` 会自动启用 `SKI_LINK_GC`（`-ffunction-sections` /
+`-fdata-sections` + `--gc-sections`）；缺少它时 exec host 残留的前端引用会
+导致链接失败。`SKI_STANDALONE_MIN_SIZE` 需要同时开启
+`SKI_STANDALONE_RUNTIME`。
 
 普通完整构建仍可单独指定 `-DSKI_ENABLE_JIT=ON/OFF`：
 
