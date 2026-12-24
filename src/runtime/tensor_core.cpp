@@ -2287,6 +2287,561 @@ bool tensor_unbind(const tensor_storage_ptr &src, std::size_t dim,
     return true;
 }
 
+bool tensor_nonzero(const tensor_storage_ptr &src, tensor_storage_ptr *out,
+                    tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "nonzero requires a tensor");
+        return false;
+    }
+    if (tensor_dtype_is_complex(src->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "nonzero does not support complex dtypes");
+        return false;
+    }
+    const std::size_t count = src->count();
+    std::size_t nonzero_count = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        bool truth = false;
+        if (!read_numeric_truth(*src, i, &truth)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        if (truth)
+            ++nonzero_count;
+    }
+    if (src->rank() == 0) {
+        std::vector<std::size_t> shape = {
+            nonzero_count == 0 ? 0u : 1u, 0u};
+        tensor_storage_ptr dst =
+            tensor_new_storage(TENSOR_I64, shape, error);
+        if (!dst)
+            return false;
+        *out = std::move(dst);
+        return true;
+    }
+    std::vector<std::size_t> shape = {nonzero_count, src->rank()};
+    tensor_storage_ptr dst = tensor_new_storage(TENSOR_I64, shape, error);
+    if (!dst)
+        return false;
+    std::vector<std::size_t> coords(src->rank(), 0);
+    std::size_t row = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        bool truth = false;
+        if (!read_numeric_truth(*src, i, &truth)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        if (!truth)
+            continue;
+        decode_flat(src->shape, i, &coords);
+        for (std::size_t d = 0; d < src->rank(); ++d) {
+            if (!tensor_write_int64(
+                    *dst, row * src->rank() + d,
+                    static_cast<std::int64_t>(coords[d]), error))
+                return false;
+        }
+        ++row;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_masked_select(const tensor_storage_ptr &src,
+                          const tensor_storage_ptr &mask,
+                          tensor_storage_ptr *out, tensor_error *error) {
+    if (!src || !mask) {
+        fail(error, "tensor.shape", "masked_select requires src and mask");
+        return false;
+    }
+    if (src->shape != mask->shape) {
+        fail(error, "tensor.shape_mismatch",
+             "masked_select src and mask must have the same shape");
+        return false;
+    }
+    if (tensor_dtype_is_complex(mask->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "masked_select mask must not be complex");
+        return false;
+    }
+    const std::size_t count = src->count();
+    std::size_t selected = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        bool truth = false;
+        if (!read_numeric_truth(*mask, i, &truth)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        if (truth)
+            ++selected;
+    }
+    std::vector<std::size_t> shape = {selected};
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, shape, error);
+    if (!dst)
+        return false;
+    std::size_t dst_index = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        bool truth = false;
+        if (!read_numeric_truth(*mask, i, &truth)) {
+            fail(error, "tensor.index", "invalid tensor element index");
+            return false;
+        }
+        if (!truth)
+            continue;
+        if (!copy_raw_element(*src, i, *dst, dst_index, error))
+            return false;
+        ++dst_index;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+namespace {
+
+bool resolve_index_flat(const tensor_storage &indices,
+                        const tensor_storage &base, std::size_t entry,
+                        std::size_t *flat, tensor_error *error) {
+    if (indices.rank() == 1) {
+        std::int64_t raw = 0;
+        if (!read_int64(indices, entry, &raw)) {
+            fail(error, "tensor.index", "invalid scatter index");
+            return false;
+        }
+        if (raw < 0 ||
+            static_cast<std::uint64_t>(raw) >=
+                static_cast<std::uint64_t>(base.count())) {
+            fail(error, "tensor.index", "scatter index out of range");
+            return false;
+        }
+        *flat = static_cast<std::size_t>(raw);
+        return true;
+    }
+    if (indices.rank() == 2 && indices.shape[1] == base.rank()) {
+        std::size_t flat_index = 0;
+        for (std::size_t d = 0; d < base.rank(); ++d) {
+            std::int64_t raw = 0;
+            if (!read_int64(indices, entry * base.rank() + d, &raw)) {
+                fail(error, "tensor.index", "invalid scatter coordinate");
+                return false;
+            }
+            if (raw < 0 ||
+                static_cast<std::uint64_t>(raw) >=
+                    static_cast<std::uint64_t>(base.shape[d])) {
+                fail(error, "tensor.index", "scatter coordinate out of range");
+                return false;
+            }
+            flat_index =
+                flat_index * base.shape[d] + static_cast<std::size_t>(raw);
+        }
+        *flat = flat_index;
+        return true;
+    }
+    fail(error, "tensor.shape",
+         "indices must be rank-1 flat indices or [N, rank] coordinates");
+    return false;
+}
+
+} // namespace
+
+bool tensor_index_put(const tensor_storage_ptr &base,
+                      const tensor_storage_ptr &indices,
+                      const tensor_storage_ptr &values, bool add,
+                      tensor_storage_ptr *out, tensor_error *error) {
+    if (!base || !indices || !values) {
+        fail(error, "tensor.shape",
+             "index_put requires base, indices and values tensors");
+        return false;
+    }
+    if (!is_integer_dtype(indices->dtype)) {
+        fail(error, "tensor.dtype_mismatch",
+             "index_put indices must have an integer dtype");
+        return false;
+    }
+    std::size_t entry_count = 0;
+    if (indices->rank() == 1) {
+        entry_count = indices->count();
+    } else if (indices->rank() == 2 &&
+               indices->shape[1] == base->rank()) {
+        entry_count = indices->shape[0];
+    } else {
+        fail(error, "tensor.shape",
+             "indices must be rank-1 flat indices or [N, rank] coordinates");
+        return false;
+    }
+    if (values->rank() != 1 || values->shape[0] != entry_count) {
+        fail(error, "tensor.shape_mismatch",
+             "index_put values must be a rank-1 tensor matching index count");
+        return false;
+    }
+    if (values->dtype != base->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "index_put values dtype must match base dtype");
+        return false;
+    }
+    if (add) {
+        if (tensor_dtype_is_complex(base->dtype)) {
+            fail(error, "tensor.unsupported_dtype",
+                 "scatter_add does not support complex dtypes");
+            return false;
+        }
+    }
+    tensor_storage_ptr dst = tensor_contiguous_copy(base, error);
+    if (!dst)
+        return false;
+    const std::size_t itemsize = base->itemsize();
+    for (std::size_t k = 0; k < entry_count; ++k) {
+        std::size_t target = 0;
+        if (!resolve_index_flat(*indices, *base, k, &target, error))
+            return false;
+        if (!add) {
+            std::size_t from = 0;
+            if (!values->flat_byte_offset(k, &from)) {
+                fail(error, "tensor.index",
+                     "invalid index_put value index");
+                return false;
+            }
+            std::memcpy(dst->bytes() + target * itemsize,
+                        values->bytes() + from, itemsize);
+            continue;
+        }
+        if (is_integer_dtype(base->dtype)) {
+            std::int64_t current = 0;
+            std::int64_t increment = 0;
+            std::int64_t result = 0;
+            if (!read_int64(*dst, target, &current) ||
+                !read_int64(*values, k, &increment)) {
+                fail(error, "tensor.index",
+                     "invalid scatter_add element index");
+                return false;
+            }
+            if (!checked_add_i64(current, increment, &result)) {
+                fail(error, "tensor.overflow",
+                     "integer tensor overflow in scatter_add");
+                return false;
+            }
+            if (!tensor_write_int64(*dst, target, result, error))
+                return false;
+        } else {
+            const double result =
+                tensor_read_double(*dst, target) +
+                tensor_read_double(*values, k);
+            if (!tensor_write_double(*dst, target, result, error))
+                return false;
+        }
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_unique(const tensor_storage_ptr &src, tensor_storage_ptr *out,
+                   tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "unique requires a tensor");
+        return false;
+    }
+    if (tensor_dtype_is_complex(src->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "unique does not support complex dtypes");
+        return false;
+    }
+    tensor_storage_ptr sorted;
+    tensor_storage_ptr indices;
+    if (!tensor_sort_flat(src, false, &sorted, &indices, error))
+        return false;
+    const std::size_t count = sorted->count();
+    std::vector<std::size_t> keep;
+    keep.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        if (keep.empty()) {
+            keep.push_back(i);
+            continue;
+        }
+        const std::size_t previous = keep.back();
+        bool equal = false;
+        if (is_integer_dtype(sorted->dtype)) {
+            std::int64_t left = 0;
+            std::int64_t right = 0;
+            if (!read_int64(*sorted, previous, &left) ||
+                !read_int64(*sorted, i, &right)) {
+                fail(error, "tensor.index",
+                     "invalid unique element index");
+                return false;
+            }
+            equal = left == right;
+        } else {
+            equal = tensor_read_double(*sorted, previous) ==
+                    tensor_read_double(*sorted, i);
+        }
+        if (!equal)
+            keep.push_back(i);
+    }
+    std::vector<std::size_t> shape = {keep.size()};
+    tensor_storage_ptr dst = tensor_new_storage(src->dtype, shape, error);
+    if (!dst)
+        return false;
+    const std::size_t itemsize = src->itemsize();
+    for (std::size_t i = 0; i < keep.size(); ++i) {
+        const std::size_t from = keep[i];
+        std::memcpy(dst->bytes() + i * itemsize,
+                    sorted->bytes() + from * itemsize, itemsize);
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+bool tensor_searchsorted(const tensor_storage_ptr &sorted,
+                         const tensor_storage_ptr &values,
+                         tensor_storage_ptr *out, tensor_error *error) {
+    if (!sorted || !values) {
+        fail(error, "tensor.shape",
+             "searchsorted requires sorted_t and values tensors");
+        return false;
+    }
+    if (sorted->rank() != 1) {
+        fail(error, "tensor.rank",
+             "searchsorted requires a rank-1 sorted tensor");
+        return false;
+    }
+    if (sorted->dtype != values->dtype) {
+        fail(error, "tensor.dtype_mismatch",
+             "searchsorted operands must have the same dtype");
+        return false;
+    }
+    if (tensor_dtype_is_complex(sorted->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "searchsorted does not support complex dtypes");
+        return false;
+    }
+    tensor_storage_ptr dst =
+        tensor_new_storage(TENSOR_I64, values->shape, error);
+    if (!dst)
+        return false;
+    const std::size_t sorted_count = sorted->shape[0];
+    const std::size_t value_count = values->count();
+    for (std::size_t i = 0; i < value_count; ++i) {
+        std::size_t lo = 0;
+        std::size_t hi = sorted_count;
+        while (lo < hi) {
+            const std::size_t mid = lo + (hi - lo) / 2;
+            bool less = false;
+            if (is_integer_dtype(sorted->dtype)) {
+                std::int64_t left = 0;
+                std::int64_t right = 0;
+                if (!read_int64(*sorted, mid, &left) ||
+                    !read_int64(*values, i, &right)) {
+                    fail(error, "tensor.index",
+                         "invalid searchsorted element index");
+                    return false;
+                }
+                less = left < right;
+            } else {
+                less = tensor_read_double(*sorted, mid) <
+                       tensor_read_double(*values, i);
+            }
+            if (less)
+                lo = mid + 1;
+            else
+                hi = mid;
+        }
+        if (!tensor_write_int64(*dst, i, static_cast<std::int64_t>(lo),
+                                error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
+namespace {
+
+bool reduce_extra_axis(const tensor_storage &src,
+                       tensor_extra_reduce_op op, std::size_t dim,
+                       const std::vector<std::size_t> &lane_coords,
+                       tensor_storage &dst, std::size_t dst_flat,
+                       tensor_error *error) {
+    const std::size_t extent = src.shape[dim];
+    std::vector<std::size_t> coords = lane_coords;
+    coords.insert(coords.begin() + static_cast<std::ptrdiff_t>(dim), 0);
+    bool any_truth = false;
+    bool all_truth = true;
+    std::int64_t integer_product = 1;
+    std::int64_t count = 0;
+    double double_product = 1.0;
+    const bool integer = is_integer_dtype(src.dtype);
+    for (std::size_t k = 0; k < extent; ++k) {
+        coords[dim] = k;
+        const std::size_t flat = encode_flat(src.shape, coords);
+        if (op == TENSOR_EXTRA_ANY || op == TENSOR_EXTRA_ALL ||
+            op == TENSOR_EXTRA_COUNT_NONZERO) {
+            bool truth = false;
+            if (!read_numeric_truth(src, flat, &truth)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (truth) {
+                any_truth = true;
+                ++count;
+            } else {
+                all_truth = false;
+            }
+            continue;
+        }
+        if (integer) {
+            std::int64_t value = 0;
+            if (!read_int64(src, flat, &value)) {
+                fail(error, "tensor.index", "invalid tensor element index");
+                return false;
+            }
+            if (!checked_mul_i64(integer_product, value,
+                                 &integer_product)) {
+                fail(error, "tensor.overflow",
+                     "integer tensor overflow in prod");
+                return false;
+            }
+        } else {
+            double_product *= tensor_read_double(src, flat);
+        }
+    }
+    switch (op) {
+        case TENSOR_EXTRA_ANY:
+            dst.bytes()[dst_flat] = any_truth ? 1u : 0u;
+            return true;
+        case TENSOR_EXTRA_ALL:
+            dst.bytes()[dst_flat] = all_truth ? 1u : 0u;
+            return true;
+        case TENSOR_EXTRA_COUNT_NONZERO:
+            return tensor_write_int64(dst, dst_flat, count, error);
+        case TENSOR_EXTRA_PROD:
+            if (integer)
+                return tensor_write_int64(dst, dst_flat, integer_product,
+                                          error);
+            return tensor_write_double(dst, dst_flat, double_product, error);
+    }
+    return false;
+}
+
+} // namespace
+
+bool tensor_reduce_extra(const tensor_storage_ptr &src,
+                         tensor_extra_reduce_op op, int dim, bool keepdim,
+                         tensor_number *scalar_out, tensor_storage_ptr *out,
+                         tensor_error *error) {
+    if (!src) {
+        fail(error, "tensor.shape", "cannot reduce an empty tensor");
+        return false;
+    }
+    if (tensor_dtype_is_complex(src->dtype)) {
+        fail(error, "tensor.unsupported_dtype",
+             "extra reductions do not support complex dtypes");
+        return false;
+    }
+    auto truth_value = [&](std::size_t flat, bool *truth) -> bool {
+        return read_numeric_truth(*src, flat, truth);
+    };
+    if (dim < 0) {
+        bool any_truth = false;
+        bool all_truth = true;
+        std::int64_t integer_product = 1;
+        std::int64_t count = 0;
+        double double_product = 1.0;
+        const bool integer = is_integer_dtype(src->dtype);
+        const std::size_t total = src->count();
+        for (std::size_t i = 0; i < total; ++i) {
+            if (op == TENSOR_EXTRA_ANY || op == TENSOR_EXTRA_ALL ||
+                op == TENSOR_EXTRA_COUNT_NONZERO) {
+                bool truth = false;
+                if (!truth_value(i, &truth)) {
+                    fail(error, "tensor.index",
+                         "invalid tensor element index");
+                    return false;
+                }
+                if (truth) {
+                    any_truth = true;
+                    ++count;
+                } else {
+                    all_truth = false;
+                }
+                continue;
+            }
+            if (integer) {
+                std::int64_t value = 0;
+                if (!read_int64(*src, i, &value)) {
+                    fail(error, "tensor.index",
+                         "invalid tensor element index");
+                    return false;
+                }
+                if (!checked_mul_i64(integer_product, value,
+                                     &integer_product)) {
+                    fail(error, "tensor.overflow",
+                         "integer tensor overflow in prod");
+                    return false;
+                }
+            } else {
+                double_product *= tensor_read_double(*src, i);
+            }
+        }
+        tensor_number result;
+        switch (op) {
+            case TENSOR_EXTRA_ANY:
+                result.is_int = true;
+                result.integer = any_truth ? 1 : 0;
+                break;
+            case TENSOR_EXTRA_ALL:
+                result.is_int = true;
+                result.integer = all_truth ? 1 : 0;
+                break;
+            case TENSOR_EXTRA_COUNT_NONZERO:
+                result.is_int = true;
+                result.integer = count;
+                break;
+            case TENSOR_EXTRA_PROD:
+                if (integer) {
+                    result.is_int = true;
+                    result.integer = integer_product;
+                } else {
+                    result.is_int = false;
+                    result.real = double_product;
+                }
+                break;
+        }
+        if (scalar_out)
+            *scalar_out = result;
+        return true;
+    }
+    if (static_cast<std::size_t>(dim) >= src->rank()) {
+        fail(error, "tensor.index", "reduction dimension out of range");
+        return false;
+    }
+    const std::size_t axis = static_cast<std::size_t>(dim);
+    std::vector<std::size_t> out_shape = src->shape;
+    if (keepdim) {
+        out_shape[axis] = 1;
+    } else {
+        out_shape.erase(out_shape.begin() +
+                        static_cast<std::ptrdiff_t>(axis));
+    }
+    tensor_dtype out_dtype = src->dtype;
+    if (op == TENSOR_EXTRA_ANY || op == TENSOR_EXTRA_ALL)
+        out_dtype = TENSOR_U8;
+    else if (op == TENSOR_EXTRA_COUNT_NONZERO)
+        out_dtype = TENSOR_I64;
+    tensor_storage_ptr dst = tensor_new_storage(out_dtype, out_shape, error);
+    if (!dst)
+        return false;
+    const std::size_t lanes = dst->count();
+    std::vector<std::size_t> out_coords(out_shape.size(), 0);
+    for (std::size_t lane = 0; lane < lanes; ++lane) {
+        decode_flat(out_shape, lane, &out_coords);
+        std::vector<std::size_t> lane_coords = out_coords;
+        if (keepdim)
+            lane_coords.erase(lane_coords.begin() +
+                              static_cast<std::ptrdiff_t>(axis));
+        if (!reduce_extra_axis(*src, op, axis, lane_coords, *dst, lane,
+                               error))
+            return false;
+    }
+    *out = std::move(dst);
+    return true;
+}
+
 void tensor_rng_seed(std::uint64_t seed) { tensor_rng().seed(seed); }
 
 bool tensor_random(const std::vector<std::size_t> &shape, tensor_dtype dtype,

@@ -1303,6 +1303,139 @@ struct value_t *call_tensor_core_builtin(
                     newtensorval(std::move(view)));
             return (struct value_t *)list;
         }
+        case B_tensor_nonzero: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_nonzero(tensor_storage_of(value), &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_masked_select: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            struct tensor_value_t *mask = require_tensor(functype, args[1]);
+            if (!value || !mask)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_masked_select(tensor_storage_of(value),
+                                      tensor_storage_of(mask), &result,
+                                      &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_scatter:
+        case B_tensor_scatter_add:
+        case B_tensor_index_put: {
+            const std::size_t max_arity =
+                functype == B_tensor_scatter ? 4u : 3u;
+            if (!check_arity_range(functype, args.size(), 3, max_arity))
+                return NULL;
+            struct tensor_value_t *base = require_tensor(functype, args[0]);
+            struct tensor_value_t *indices =
+                require_tensor(functype, args[1]);
+            struct tensor_value_t *values = require_tensor(functype, args[2]);
+            if (!base || !indices || !values)
+                return NULL;
+            bool add = functype == B_tensor_scatter_add;
+            if (functype == B_tensor_scatter && args.size() == 4) {
+                if (!args[3] || args[3]->type != T_string) {
+                    yyerror("%s expects mode to be a string",
+                            tensor_builtin_name(functype));
+                    return NULL;
+                }
+                const char *mode =
+                    ((struct string_value_t *)args[3])->value;
+                if (std::strcmp(mode, "overwrite") == 0) {
+                    add = false;
+                } else if (std::strcmp(mode, "add") == 0) {
+                    add = true;
+                } else {
+                    error.set("tensor.invalid_value",
+                              std::string("unknown scatter mode: ") + mode);
+                    return raise_tensor_error(error);
+                }
+            }
+            tensor_storage_ptr result;
+            if (!tensor_index_put(tensor_storage_of(base),
+                                  tensor_storage_of(indices),
+                                  tensor_storage_of(values), add, &result,
+                                  &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_unique: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_unique(tensor_storage_of(value), &result, &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_searchsorted: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *sorted = require_tensor(functype, args[0]);
+            struct tensor_value_t *values = require_tensor(functype, args[1]);
+            if (!sorted || !values)
+                return NULL;
+            tensor_storage_ptr result;
+            if (!tensor_searchsorted(tensor_storage_of(sorted),
+                                     tensor_storage_of(values), &result,
+                                     &error))
+                return raise_tensor_error(error);
+            return newtensorval(std::move(result));
+        }
+        case B_tensor_any:
+        case B_tensor_all:
+        case B_tensor_prod:
+        case B_tensor_count_nonzero: {
+            if (!check_arity_range(functype, args.size(), 1, 3))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            bool has_dim = args.size() >= 2;
+            std::size_t dim = 0;
+            bool keepdim = false;
+            if (has_dim &&
+                !nonnegative_int_arg(args[1], "reduction dimension", dim,
+                                     error))
+                return raise_tensor_error(error);
+            if (args.size() == 3 &&
+                !optional_bool(args, 2, keepdim, error))
+                return raise_tensor_error(error);
+            tensor_extra_reduce_op op = TENSOR_EXTRA_ANY;
+            if (functype == B_tensor_all)
+                op = TENSOR_EXTRA_ALL;
+            else if (functype == B_tensor_prod)
+                op = TENSOR_EXTRA_PROD;
+            else if (functype == B_tensor_count_nonzero)
+                op = TENSOR_EXTRA_COUNT_NONZERO;
+            tensor_number scalar;
+            tensor_storage_ptr result;
+            if (!tensor_reduce_extra(tensor_storage_of(value), op,
+                                     has_dim ? static_cast<int>(dim) : -1,
+                                     keepdim, has_dim ? nullptr : &scalar,
+                                     has_dim ? &result : nullptr, &error))
+                return raise_tensor_error(error);
+            if (has_dim)
+                return newtensorval(std::move(result));
+            if (op == TENSOR_EXTRA_ANY || op == TENSOR_EXTRA_ALL)
+                return newboolval(scalar.integer != 0);
+            if (op == TENSOR_EXTRA_COUNT_NONZERO)
+                return newintval(static_cast<long long>(scalar.integer));
+            if (scalar.is_int)
+                return newintval(static_cast<long long>(scalar.integer));
+            return newfloatval(scalar.real);
+        }
         default:
             yyerror("unknown built-in function %d", functype);
             return NULL;

@@ -273,4 +273,118 @@ check.test("tensor layout helpers", func() {
   }), "tensor.shape_mismatch");
 });
 
+check.test("tensor indexing and search helpers", func() {
+  let m = std.tensor.from_list([[1, 0, 2], [0, 3, 0]], std.tensor.DType.I32);
+  let nz = std.tensor.nonzero(m);
+  check.equal(std.tensor.shape(nz), [3, 2]);
+  check.equal(std.tensor.dtype_name(nz), "i64");
+  check.equal(std.tensor.to_list(nz), [0, 0, 0, 2, 1, 1]);
+  check.equal(std.tensor.shape(std.tensor.nonzero(
+    std.tensor.zeros([2], std.tensor.DType.I32))), [0, 1]);
+
+  let values = std.tensor.from_list([10, 20, 30, 40, 50, 60],
+                                    std.tensor.DType.I32);
+  let mask = std.tensor.gt(
+    values, std.tensor.from_list([15, 15, 35, 35, 55, 55],
+                                 std.tensor.DType.I32));
+  let selected = std.tensor.masked_select(values, mask);
+  check.equal(std.tensor.shape(selected), [3]);
+  check.equal(std.tensor.to_list(selected), [20, 40, 60]);
+
+  let base = std.tensor.from_list([1, 2, 3, 4], std.tensor.DType.I32);
+  let idx = std.tensor.from_list([1, 3], std.tensor.DType.I64);
+  let vals = std.tensor.from_list([9, 7], std.tensor.DType.I32);
+  check.equal(std.tensor.to_list(std.tensor.index_put(base, idx, vals)),
+              [1, 9, 3, 7]);
+  check.equal(std.tensor.to_list(base), [1, 2, 3, 4]);
+  let dup_idx = std.tensor.from_list([0, 0], std.tensor.DType.I64);
+  let dup_vals = std.tensor.from_list([5, 6], std.tensor.DType.I32);
+  check.equal(std.tensor.to_list(std.tensor.index_put(base, dup_idx, dup_vals)),
+              [6, 2, 3, 4]);
+  check.equal(std.tensor.to_list(std.tensor.scatter(base, idx, vals)),
+              [1, 9, 3, 7]);
+  check.equal(std.tensor.to_list(std.tensor.scatter(
+    base, dup_idx, dup_vals, "add")), [12, 2, 3, 4]);
+  check.equal(std.tensor.to_list(std.tensor.scatter_add(
+    base, dup_idx, dup_vals)), [12, 2, 3, 4]);
+
+  let coords = std.tensor.from_list([[0, 1], [1, 0]], std.tensor.DType.I64);
+  let coord_vals = std.tensor.from_list([8, 9], std.tensor.DType.I32);
+  check.equal(std.tensor.to_list(std.tensor.index_put(
+    std.tensor.from_list([[1, 2], [3, 4]], std.tensor.DType.I32),
+    coords, coord_vals)), [1, 8, 9, 4]);
+
+  let unique_i = std.tensor.unique(
+    std.tensor.from_list([3, 1, 2, 1, 3], std.tensor.DType.I32));
+  check.equal(std.tensor.to_list(unique_i), [1, 2, 3]);
+  check.equal(std.tensor.dtype_name(unique_i), "i32");
+  check.equal(std.tensor.to_list(std.tensor.unique(
+    std.tensor.from_list([2.0, 1.0, 2.0, 3.0], std.tensor.DType.F64))),
+    [1.0, 2.0, 3.0]);
+
+  let sorted = std.tensor.from_list([1, 3, 5, 7], std.tensor.DType.I32);
+  let queries = std.tensor.from_list([0, 1, 4, 7, 9], std.tensor.DType.I32);
+  let positions = std.tensor.searchsorted(sorted, queries);
+  check.equal(std.tensor.dtype_name(positions), "i64");
+  check.equal(std.tensor.to_list(positions), [0, 0, 2, 3, 4]);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.index_put(base, std.tensor.from_list([1], std.tensor.DType.F64),
+                         std.tensor.from_list([9], std.tensor.DType.I32));
+  }), "tensor.dtype_mismatch");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.index_put(base,
+                         std.tensor.from_list([4], std.tensor.DType.I64),
+                         std.tensor.from_list([9], std.tensor.DType.I32));
+  }), "tensor.index");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.searchsorted(std.tensor.zeros([2, 2]), queries);
+  }), "tensor.rank");
+});
+
+check.test("tensor extra reductions", func() {
+  let a = std.tensor.from_list([[0, 1, 0], [2, 0, 3]],
+                               std.tensor.DType.I32);
+  check.is_true(std.tensor.any(a));
+  check.is_false(std.tensor.all(a));
+  check.equal(std.tensor.prod(a), 0);
+  check.equal(std.tensor.count_nonzero(a), 3);
+  check.equal(std.tensor.to_list(std.tensor.any(a, 1)), [1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.all(a, 1)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.count_nonzero(a, 1)), [1, 2]);
+  check.equal(std.tensor.to_list(std.tensor.prod(a, 1)), [0, 0]);
+
+  let b = std.tensor.from_list([[1, 2, 0], [0, 0, 0]],
+                               std.tensor.DType.I32);
+  check.equal(std.tensor.dtype_name(std.tensor.any(b, 1)), "u8");
+  check.equal(std.tensor.to_list(std.tensor.any(b, 1)), [1, 0]);
+  check.equal(std.tensor.shape(std.tensor.any(b, 1, true)), [2, 1]);
+  check.equal(std.tensor.to_list(std.tensor.any(b, 1, true)), [1, 0]);
+  check.equal(std.tensor.to_list(std.tensor.any(b, 0)), [1, 1, 0]);
+  check.equal(std.tensor.to_list(std.tensor.all(b, 0)), [0, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.prod(b, 1)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.count_nonzero(b, 0)), [1, 1, 0]);
+
+  let empty = std.tensor.zeros([0], std.tensor.DType.I32);
+  check.is_false(std.tensor.any(empty));
+  check.is_true(std.tensor.all(empty));
+  check.equal(std.tensor.prod(empty), 1);
+  check.equal(std.tensor.count_nonzero(empty), 0);
+
+  let empty_axis = std.tensor.zeros([2, 0], std.tensor.DType.I32);
+  check.equal(std.tensor.to_list(std.tensor.any(empty_axis, 1)), [0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.all(empty_axis, 1)), [1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.prod(empty_axis, 1)), [1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.count_nonzero(empty_axis, 1)),
+              [0, 0]);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.any(a, 2);
+  }), "tensor.index");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.prod(std.tensor.from_list([100000, 100000],
+                                         std.tensor.DType.I32), 0);
+  }), "tensor.overflow");
+});
+
 std.sys.exit(check.finish());

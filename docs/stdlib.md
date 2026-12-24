@@ -1082,6 +1082,17 @@ tensor.roll(t, shift, dim)                 -> tensor
 tensor.tile(t, reps)                       -> tensor
 tensor.stack(tensors[, dim])               -> tensor
 tensor.unbind(t[, dim])                    -> list[tensor]
+tensor.nonzero(t)                          -> tensor
+tensor.masked_select(t, mask)              -> tensor
+tensor.scatter(t, indices, values[, mode]) -> tensor
+tensor.scatter_add(t, indices, values)     -> tensor
+tensor.index_put(t, indices, values)       -> tensor
+tensor.unique(t)                           -> tensor
+tensor.searchsorted(sorted_t, values)      -> tensor
+tensor.any(t[, dim[, keepdim]])            -> bool | tensor
+tensor.all(t[, dim[, keepdim]])            -> bool | tensor
+tensor.prod(t[, dim[, keepdim]])           -> number | tensor
+tensor.count_nonzero(t[, dim[, keepdim]])  -> int | tensor
 tensor.rand(shape[, dtype])                -> tensor
 tensor.randn(shape[, dtype])               -> tensor
 tensor.randint(shape, low, high[, dtype])  -> tensor
@@ -1422,6 +1433,26 @@ Backend override：
 - `stack(tensors[, dim = 0])` 要求非空 tensor 列表、同 shape、同 dtype，`dim` 在
   `0..rank`，返回插入新轴的新 dense tensor；`unbind(t[, dim = 0])` 返回沿该轴
   去掉一维后的共享视图列表，要求 rank >= 1 且 dim 在范围内。
+- `nonzero(t)` 返回 `i64` 坐标 tensor，shape 为 `[N, rank]`（按逻辑 row-major 顺序），
+  要求非 complex；rank 0 时返回 shape `[1, 0]`（非零）或 `[0, 0]`；
+- `masked_select(t, mask)` 要求 `t`/`mask` 同 shape、`mask` 非 complex，按逻辑
+  row-major 顺序选择非零 mask 位置的元素，返回一维 dense tensor（dtype 同 `t`）；
+- `index_put(t, indices, values)` / `scatter(t, indices, values[, mode])` /
+  `scatter_add(t, indices, values)`：`indices` 为整数 tensor，可为 rank-1 flat 索引或
+  `[N, rank]` 坐标；`values` 为 rank-1、长度等于索引数、dtype 与 `t` 相同的 tensor；
+  返回新的 dense tensor，重复索引按输入顺序依次处理（overwrite 后写覆盖先写，add 累加）；
+  `scatter` 的 `mode` 支持 `"overwrite"`（默认）或 `"add"`；`scatter_add` 拒绝 complex，
+  整数溢出报 `tensor.overflow`；索引越界报 `tensor.index`；
+- `unique(t)` 返回按升序排列的一维唯一值 tensor，保持输入 dtype；要求非 complex；
+  浮点 NaN 不互相相等，因此不会合并；当前不提供 counts/inverse 选项；
+- `searchsorted(sorted_t, values)` 要求 `sorted_t` 为 rank-1 且与 `values` 同 dtype、
+  非 complex；返回与 `values` 同 shape 的 `i64` tensor，包含每个值的 lower_bound
+  （升序插入位置）；
+- `any/all/prod/count_nonzero(t[, dim[, keepdim]])`：省略 `dim` 时 `any/all` 返回 bool，
+  `prod` 返回 number（整数按 `i64` 精确累加并检查溢出，浮点返回 float），
+  `count_nonzero` 返回 int；提供 `dim` 时返回 tensor（`any/all` 为 `u8` mask，
+  `count_nonzero` 为 `i64`，`prod` 保持输入 dtype）；均拒绝 complex；空输入语义为
+  `any=false`、`all=true`、`prod=1`、`count_nonzero=0`。
 
 错误 kind：
 
@@ -7781,6 +7812,17 @@ std.tensor.roll
 std.tensor.tile
 std.tensor.stack
 std.tensor.unbind
+std.tensor.nonzero
+std.tensor.masked_select
+std.tensor.scatter
+std.tensor.scatter_add
+std.tensor.index_put
+std.tensor.unique
+std.tensor.searchsorted
+std.tensor.any
+std.tensor.all
+std.tensor.prod
+std.tensor.count_nonzero
 std.tensor.rand
 std.tensor.randn
 std.tensor.randint

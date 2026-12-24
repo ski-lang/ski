@@ -1,6 +1,6 @@
 # Tensor 通用接口补全计划（规划中，暂不执行）
 
-状态：**T0/T1/T2/T4 已实现（2026-12-24）；T3/T5/T6 暂不执行**。
+状态：**T0/T1/T2/T3/T4 已实现（2026-12-24）；T5/T6 暂不执行**。
 本计划补齐后续媒体、图形学、`std.mesh` 与 GPU/device backend 都能复用的 **tensor 通用低层接口**。
 `resize`、FFT/STFT、颜色转换、mesh 拓扑、BVH 等具体算法继续留在对应 std 包或第三方插件中，
 不向 tensor 核心堆积业务算法。
@@ -16,7 +16,10 @@
   fmod/remainder/倒数类函数只接受浮点 dtype；
 - T4：`pad`（constant/reflect/replicate）、`flip`、`roll`、`tile`、`stack`、`unbind`
   已实现；前五者返回新 dense tensor，`unbind` 返回共享视图列表；
-- T3 / T5 / T6 仍未实现，保持规划状态。
+- T3：`nonzero`、`masked_select`、`scatter/scatter_add/index_put`（flat 或坐标索引）、
+  `unique`、`searchsorted`、`any/all/prod/count_nonzero` 已实现；`nonzero` 返回
+  `[N, rank]` i64 坐标（rank 0 为 `[N, 0]`），索引重复按输入顺序处理；
+- T5 / T6 仍未实现，保持规划状态。
 
 相关文档：
 

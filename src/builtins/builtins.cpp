@@ -1566,8 +1566,8 @@ static bool validate_legacy_builtin_args(
     } else if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k) {
         /* P1 tensor core builtins validate their own arity. */
     } else if (functype >= B_tensor_from_raw_bytes &&
-               functype <= B_tensor_unbind) {
-        /* T0/T1/T2/T4 tensor interfaces validate their own arity. */
+               functype <= B_tensor_count_nonzero) {
+        /* T0-T4 tensor interfaces validate their own arity. */
     } else if (functype == B_tensor_set_threads ||
                functype == B_tensor_threads) {
         /* Tensor thread configuration validates its own arity. */
@@ -1836,7 +1836,7 @@ static struct value_t *call_builtin_legacy(
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
         return call_tensor_builtin(functype, args);
     if (functype >= B_tensor_from_raw_bytes &&
-        functype <= B_tensor_unbind)
+        functype <= B_tensor_count_nonzero)
         return call_tensor_builtin(functype, args);
     if (functype == B_tensor_dtype_name ||
         functype == B_tensor_dtype_from_string)

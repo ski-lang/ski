@@ -181,6 +181,17 @@ const char *tensor_builtin_name(int functype) {
         case B_tensor_tile: return "std.tensor.tile";
         case B_tensor_stack: return "std.tensor.stack";
         case B_tensor_unbind: return "std.tensor.unbind";
+        case B_tensor_nonzero: return "std.tensor.nonzero";
+        case B_tensor_masked_select: return "std.tensor.masked_select";
+        case B_tensor_scatter: return "std.tensor.scatter";
+        case B_tensor_scatter_add: return "std.tensor.scatter_add";
+        case B_tensor_index_put: return "std.tensor.index_put";
+        case B_tensor_unique: return "std.tensor.unique";
+        case B_tensor_searchsorted: return "std.tensor.searchsorted";
+        case B_tensor_any: return "std.tensor.any";
+        case B_tensor_all: return "std.tensor.all";
+        case B_tensor_prod: return "std.tensor.prod";
+        case B_tensor_count_nonzero: return "std.tensor.count_nonzero";
         default: return "tensor function";
     }
 }
@@ -230,7 +241,7 @@ struct value_t *call_tensor_builtin(
     if (functype >= B_tensor_sum_axis && functype <= B_tensor_top_k)
         return call_tensor_core_builtin(functype, args);
     if (functype >= B_tensor_from_raw_bytes &&
-        functype <= B_tensor_unbind)
+        functype <= B_tensor_count_nonzero)
         return call_tensor_core_builtin(functype, args);
     if (functype == B_tensor_set_threads || functype == B_tensor_threads)
         return call_tensor_core_builtin(functype, args);

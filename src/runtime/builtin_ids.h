@@ -906,7 +906,19 @@ enum bifs {
     B_tensor_roll,
     B_tensor_tile,
     B_tensor_stack,
-    B_tensor_unbind
+    B_tensor_unbind,
+    /* Appended T3 indexing, selection, search and reductions. */
+    B_tensor_nonzero,
+    B_tensor_masked_select,
+    B_tensor_scatter,
+    B_tensor_scatter_add,
+    B_tensor_index_put,
+    B_tensor_unique,
+    B_tensor_searchsorted,
+    B_tensor_any,
+    B_tensor_all,
+    B_tensor_prod,
+    B_tensor_count_nonzero
 };
 
 #endif

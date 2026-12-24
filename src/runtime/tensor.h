@@ -545,6 +545,34 @@ bool tensor_stack(const std::vector<tensor_storage_ptr> &inputs,
 bool tensor_unbind(const tensor_storage_ptr &src, std::size_t dim,
                    std::vector<tensor_storage_ptr> *out, tensor_error *error);
 
+/* T3 indexing, selection, search, and extra reductions. */
+bool tensor_nonzero(const tensor_storage_ptr &src, tensor_storage_ptr *out,
+                    tensor_error *error);
+bool tensor_masked_select(const tensor_storage_ptr &src,
+                          const tensor_storage_ptr &mask,
+                          tensor_storage_ptr *out, tensor_error *error);
+bool tensor_index_put(const tensor_storage_ptr &base,
+                      const tensor_storage_ptr &indices,
+                      const tensor_storage_ptr &values, bool add,
+                      tensor_storage_ptr *out, tensor_error *error);
+bool tensor_unique(const tensor_storage_ptr &src, tensor_storage_ptr *out,
+                   tensor_error *error);
+bool tensor_searchsorted(const tensor_storage_ptr &sorted,
+                         const tensor_storage_ptr &values,
+                         tensor_storage_ptr *out, tensor_error *error);
+
+enum tensor_extra_reduce_op {
+    TENSOR_EXTRA_ANY = 0,
+    TENSOR_EXTRA_ALL,
+    TENSOR_EXTRA_PROD,
+    TENSOR_EXTRA_COUNT_NONZERO
+};
+
+bool tensor_reduce_extra(const tensor_storage_ptr &src,
+                         tensor_extra_reduce_op op, int dim, bool keepdim,
+                         tensor_number *scalar_out, tensor_storage_ptr *out,
+                         tensor_error *error);
+
 /* Deterministic seeding for the per-thread tensor RNG. */
 void tensor_rng_seed(std::uint64_t seed);
 bool tensor_random(const std::vector<std::size_t> &shape, tensor_dtype dtype,

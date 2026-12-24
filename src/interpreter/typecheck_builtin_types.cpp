@@ -1074,6 +1074,28 @@ const TypeNode *builtin_function_type(int functype) {
         case B_tensor_unbind:
             return poly_builtin({tensor_type(), integer()},
                                 poly_list(tensor_type()), 1);
+        case B_tensor_nonzero:
+            return builtin_sig({tensor_type()}, tensor_type());
+        case B_tensor_masked_select:
+            return builtin_sig({tensor_type(), tensor_type()}, tensor_type());
+        case B_tensor_scatter:
+            return poly_builtin(
+                {tensor_type(), tensor_type(), tensor_type(), text()},
+                tensor_type(), 1);
+        case B_tensor_scatter_add:
+        case B_tensor_index_put:
+            return builtin_sig({tensor_type(), tensor_type(), tensor_type()},
+                               tensor_type());
+        case B_tensor_unique:
+            return builtin_sig({tensor_type()}, tensor_type());
+        case B_tensor_searchsorted:
+            return builtin_sig({tensor_type(), tensor_type()}, tensor_type());
+        case B_tensor_any:
+        case B_tensor_all:
+        case B_tensor_prod:
+        case B_tensor_count_nonzero:
+            return poly_builtin({tensor_type(), integer(), boolean()},
+                                any_type(), 2);
         case B_linalg_det:
             return builtin_sig({tensor_type()}, num());
         case B_linalg_solve:
