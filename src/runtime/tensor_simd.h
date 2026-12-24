@@ -73,6 +73,34 @@ void tensor_simd_math_binary_f32(const float *a, const float *b, float *out,
 void tensor_simd_math_binary_f64(const double *a, const double *b,
                                  double *out, std::size_t count, int op);
 
+/* T1 comparison/logical/classification ops.  `op` is tensor_compare_op,
+ * tensor_logical_binary_op or tensor_fp_check_op.  Output is a dense u8
+ * mask with values 0/1. */
+void tensor_simd_compare_f32(const float *a, const float *b,
+                             unsigned char *out, std::size_t count, int op);
+void tensor_simd_compare_f64(const double *a, const double *b,
+                             unsigned char *out, std::size_t count, int op);
+void tensor_simd_logical_binary_f32(const float *a, const float *b,
+                                    unsigned char *out, std::size_t count,
+                                    int op);
+void tensor_simd_logical_binary_f64(const double *a, const double *b,
+                                    unsigned char *out, std::size_t count,
+                                    int op);
+void tensor_simd_logical_binary_u8(const std::uint8_t *a,
+                                   const std::uint8_t *b,
+                                   unsigned char *out, std::size_t count,
+                                   int op);
+void tensor_simd_logical_not_f32(const float *a, unsigned char *out,
+                                 std::size_t count);
+void tensor_simd_logical_not_f64(const double *a, unsigned char *out,
+                                 std::size_t count);
+void tensor_simd_logical_not_u8(const std::uint8_t *a, unsigned char *out,
+                                std::size_t count);
+void tensor_simd_fp_check_f32(const float *a, unsigned char *out,
+                              std::size_t count, int op);
+void tensor_simd_fp_check_f64(const double *a, unsigned char *out,
+                              std::size_t count, int op);
+
 double tensor_simd_sum_f32(const float *a, std::size_t count);
 double tensor_simd_sum_f64(const double *a, std::size_t count);
 double tensor_simd_min_f32(const float *a, std::size_t count);

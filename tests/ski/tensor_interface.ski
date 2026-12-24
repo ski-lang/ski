@@ -88,6 +88,23 @@ check.test("tensor comparisons and masks", func() {
     std.tensor.eq(a, std.tensor.from_list([1, 2], std.tensor.DType.I32));
   }), "tensor.shape_mismatch");
 
+  let fa = std.tensor.from_list(
+    [1.0, 0.0, -2.0, float("nan")], std.tensor.DType.F32);
+  let fb = std.tensor.from_list(
+    [0.0, 0.0, -2.0, 1.0], std.tensor.DType.F32);
+  check.equal(std.tensor.to_list(std.tensor.eq(fa, fb)),
+              [0, 1, 1, 0]);
+  check.equal(std.tensor.to_list(std.tensor.gt(fa, fb)),
+              [1, 0, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.logical_and(fa, fb)),
+              [0, 0, 1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.logical_not(fa)),
+              [0, 1, 0, 0]);
+  let fa_t = std.tensor.transpose(std.tensor.from_list(
+    [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], std.tensor.DType.F32));
+  check.equal(std.tensor.to_list(std.tensor.eq(fa_t, fa_t)),
+              [1, 1, 1, 1, 1, 1]);
+
   let complex_a = std.tensor.from_parts(
     std.tensor.from_list([1.0, 2.0]),
     std.tensor.from_list([0.0, 0.0]));
@@ -118,6 +135,16 @@ check.test("tensor floating point checks", func() {
   check.equal(std.tensor.to_list(std.tensor.isnan(ints)), [0, 0]);
   check.equal(std.tensor.to_list(std.tensor.isinf(ints)), [0, 0]);
   check.equal(std.tensor.to_list(std.tensor.isfinite(ints)), [1, 1]);
+
+  let values32 = std.tensor.from_list(
+    [1.0, float("nan"), float("inf"), -float("inf")],
+    std.tensor.DType.F32);
+  check.equal(std.tensor.to_list(std.tensor.isnan(values32)),
+              [0, 1, 0, 0]);
+  check.equal(std.tensor.to_list(std.tensor.isinf(values32)),
+              [0, 0, 1, 1]);
+  check.equal(std.tensor.to_list(std.tensor.isfinite(values32)),
+              [1, 0, 0, 0]);
 });
 
 check.test("tensor math extensions", func() {

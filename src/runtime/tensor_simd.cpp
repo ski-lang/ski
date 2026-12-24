@@ -147,6 +147,58 @@ void math_binary_scalar(const T *a, const T *b, T *out, std::size_t count,
     }
 }
 
+template <typename T>
+void compare_scalar(const T *a, const T *b, unsigned char *out,
+                    std::size_t count, int op) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const T left = a[i];
+        const T right = b[i];
+        bool result = false;
+        switch (static_cast<tensor_compare_op>(op)) {
+            case TENSOR_CMP_EQ: result = left == right; break;
+            case TENSOR_CMP_NE: result = left != right; break;
+            case TENSOR_CMP_LT: result = left < right; break;
+            case TENSOR_CMP_LE: result = left <= right; break;
+            case TENSOR_CMP_GT: result = left > right; break;
+            case TENSOR_CMP_GE: result = left >= right; break;
+        }
+        out[i] = result ? 1u : 0u;
+    }
+}
+
+template <typename T>
+void logical_binary_scalar(const T *a, const T *b, unsigned char *out,
+                           std::size_t count, int op) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const bool left = a[i] != static_cast<T>(0);
+        const bool right = b[i] != static_cast<T>(0);
+        const bool result =
+            op == TENSOR_LOGICAL_AND ? (left && right) : (left || right);
+        out[i] = result ? 1u : 0u;
+    }
+}
+
+template <typename T>
+void logical_not_scalar(const T *a, unsigned char *out, std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+        out[i] = a[i] != static_cast<T>(0) ? 0u : 1u;
+}
+
+template <typename T>
+void fp_check_scalar(const T *a, unsigned char *out, std::size_t count,
+                     int op) {
+    for (std::size_t i = 0; i < count; ++i) {
+        const double value = static_cast<double>(a[i]);
+        bool result = false;
+        switch (static_cast<tensor_fp_check_op>(op)) {
+            case TENSOR_FP_ISNAN: result = std::isnan(value); break;
+            case TENSOR_FP_ISINF: result = std::isinf(value); break;
+            case TENSOR_FP_ISFINITE: result = std::isfinite(value); break;
+        }
+        out[i] = result ? 1u : 0u;
+    }
+}
+
 inline bool checked_add_i64_simd(std::int64_t a, std::int64_t b,
                                  std::int64_t *out) {
 #if defined(__GNUC__) || defined(__clang__)
@@ -1031,6 +1083,239 @@ SKI_AVX2_TARGET void math_binary_f64(const double *a, const double *b,
         _mm256_storeu_pd(out + i, result);
     }
     math_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+/* T1 comparison/logical/classification kernels. */
+SKI_AVX2_TARGET void store_mask_f32x8(__m256 mask, unsigned char *out) {
+    const __m256i bits = _mm256_and_si256(
+        _mm256_castps_si256(mask), _mm256_set1_epi32(1));
+    const __m128i p16 = _mm_packs_epi32(
+        _mm256_castsi256_si128(bits), _mm256_extracti128_si256(bits, 1));
+    const __m128i p8 = _mm_packus_epi16(p16, p16);
+    _mm_storel_epi64(reinterpret_cast<__m128i *>(out), p8);
+}
+
+SKI_AVX2_TARGET void store_mask_f64x4(__m256d mask, unsigned char *out) {
+    const __m256i bits = _mm256_and_si256(
+        _mm256_castpd_si256(mask), _mm256_set1_epi64x(1));
+    const __m256i gathered = _mm256_permutevar8x32_epi32(
+        bits, _mm256_setr_epi32(0, 2, 4, 6, 0, 2, 4, 6));
+    const __m128i low = _mm256_castsi256_si128(gathered);
+    const __m128i p16 = _mm_packs_epi32(low, low);
+    const __m128i p8 = _mm_packus_epi16(p16, p16);
+    const std::uint32_t packed =
+        static_cast<std::uint32_t>(_mm_cvtsi128_si32(p8));
+    std::memcpy(out, &packed, sizeof(packed));
+}
+
+SKI_AVX2_TARGET __m256 compare_mask_f32x8(__m256 left, __m256 right,
+                                          int op) {
+    switch (static_cast<tensor_compare_op>(op)) {
+        case TENSOR_CMP_EQ: return _mm256_cmp_ps(left, right, _CMP_EQ_OQ);
+        case TENSOR_CMP_NE: return _mm256_cmp_ps(left, right, _CMP_NEQ_UQ);
+        case TENSOR_CMP_LT: return _mm256_cmp_ps(left, right, _CMP_LT_OQ);
+        case TENSOR_CMP_LE: return _mm256_cmp_ps(left, right, _CMP_LE_OQ);
+        case TENSOR_CMP_GT: return _mm256_cmp_ps(left, right, _CMP_GT_OQ);
+        case TENSOR_CMP_GE: return _mm256_cmp_ps(left, right, _CMP_GE_OQ);
+    }
+    return _mm256_setzero_ps();
+}
+
+SKI_AVX2_TARGET __m256d compare_mask_f64x4(__m256d left, __m256d right,
+                                           int op) {
+    switch (static_cast<tensor_compare_op>(op)) {
+        case TENSOR_CMP_EQ: return _mm256_cmp_pd(left, right, _CMP_EQ_OQ);
+        case TENSOR_CMP_NE: return _mm256_cmp_pd(left, right, _CMP_NEQ_UQ);
+        case TENSOR_CMP_LT: return _mm256_cmp_pd(left, right, _CMP_LT_OQ);
+        case TENSOR_CMP_LE: return _mm256_cmp_pd(left, right, _CMP_LE_OQ);
+        case TENSOR_CMP_GT: return _mm256_cmp_pd(left, right, _CMP_GT_OQ);
+        case TENSOR_CMP_GE: return _mm256_cmp_pd(left, right, _CMP_GE_OQ);
+    }
+    return _mm256_setzero_pd();
+}
+
+SKI_AVX2_TARGET void compare_f32(const float *a, const float *b,
+                                 unsigned char *out, std::size_t count,
+                                 int op) {
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 left = _mm256_loadu_ps(a + i);
+        const __m256 right = _mm256_loadu_ps(b + i);
+        store_mask_f32x8(compare_mask_f32x8(left, right, op), out + i);
+    }
+    compare_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+SKI_AVX2_TARGET void compare_f64(const double *a, const double *b,
+                                 unsigned char *out, std::size_t count,
+                                 int op) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d left = _mm256_loadu_pd(a + i);
+        const __m256d right = _mm256_loadu_pd(b + i);
+        store_mask_f64x4(compare_mask_f64x4(left, right, op), out + i);
+    }
+    compare_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+SKI_AVX2_TARGET void logical_binary_f32(const float *a, const float *b,
+                                        unsigned char *out,
+                                        std::size_t count, int op) {
+    const __m256 zero = _mm256_setzero_ps();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 left = _mm256_loadu_ps(a + i);
+        const __m256 right = _mm256_loadu_ps(b + i);
+        const __m256 left_nz =
+            _mm256_cmp_ps(left, zero, _CMP_NEQ_UQ);
+        const __m256 right_nz =
+            _mm256_cmp_ps(right, zero, _CMP_NEQ_UQ);
+        const __m256 mask =
+            op == TENSOR_LOGICAL_AND ? _mm256_and_ps(left_nz, right_nz)
+                                     : _mm256_or_ps(left_nz, right_nz);
+        store_mask_f32x8(mask, out + i);
+    }
+    logical_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+SKI_AVX2_TARGET void logical_binary_f64(const double *a, const double *b,
+                                        unsigned char *out,
+                                        std::size_t count, int op) {
+    const __m256d zero = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d left = _mm256_loadu_pd(a + i);
+        const __m256d right = _mm256_loadu_pd(b + i);
+        const __m256d left_nz =
+            _mm256_cmp_pd(left, zero, _CMP_NEQ_UQ);
+        const __m256d right_nz =
+            _mm256_cmp_pd(right, zero, _CMP_NEQ_UQ);
+        const __m256d mask =
+            op == TENSOR_LOGICAL_AND ? _mm256_and_pd(left_nz, right_nz)
+                                     : _mm256_or_pd(left_nz, right_nz);
+        store_mask_f64x4(mask, out + i);
+    }
+    logical_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+SKI_AVX2_TARGET void logical_binary_u8(const std::uint8_t *a,
+                                       const std::uint8_t *b,
+                                       unsigned char *out, std::size_t count,
+                                       int op) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i ones = _mm256_set1_epi8(1);
+    std::size_t i = 0;
+    for (; i + 32 <= count; i += 32) {
+        const __m256i left = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i *>(a + i));
+        const __m256i right = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i *>(b + i));
+        const __m256i left_nz = _mm256_xor_si256(
+            _mm256_cmpeq_epi8(left, zero), _mm256_set1_epi8(-1));
+        const __m256i right_nz = _mm256_xor_si256(
+            _mm256_cmpeq_epi8(right, zero), _mm256_set1_epi8(-1));
+        const __m256i mask =
+            op == TENSOR_LOGICAL_AND ? _mm256_and_si256(left_nz, right_nz)
+                                     : _mm256_or_si256(left_nz, right_nz);
+        _mm256_storeu_si256(reinterpret_cast<__m256i *>(out + i),
+                            _mm256_and_si256(mask, ones));
+    }
+    logical_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+SKI_AVX2_TARGET void logical_not_f32(const float *a, unsigned char *out,
+                                     std::size_t count) {
+    const __m256 zero = _mm256_setzero_ps();
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 x = _mm256_loadu_ps(a + i);
+        store_mask_f32x8(_mm256_cmp_ps(x, zero, _CMP_EQ_OQ), out + i);
+    }
+    logical_not_scalar(a + i, out + i, count - i);
+}
+
+SKI_AVX2_TARGET void logical_not_f64(const double *a, unsigned char *out,
+                                     std::size_t count) {
+    const __m256d zero = _mm256_setzero_pd();
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d x = _mm256_loadu_pd(a + i);
+        store_mask_f64x4(_mm256_cmp_pd(x, zero, _CMP_EQ_OQ), out + i);
+    }
+    logical_not_scalar(a + i, out + i, count - i);
+}
+
+SKI_AVX2_TARGET void logical_not_u8(const std::uint8_t *a,
+                                    unsigned char *out, std::size_t count) {
+    const __m256i zero = _mm256_setzero_si256();
+    const __m256i ones = _mm256_set1_epi8(1);
+    std::size_t i = 0;
+    for (; i + 32 <= count; i += 32) {
+        const __m256i x = _mm256_loadu_si256(
+            reinterpret_cast<const __m256i *>(a + i));
+        _mm256_storeu_si256(
+            reinterpret_cast<__m256i *>(out + i),
+            _mm256_and_si256(_mm256_cmpeq_epi8(x, zero), ones));
+    }
+    logical_not_scalar(a + i, out + i, count - i);
+}
+
+SKI_AVX2_TARGET void fp_check_f32(const float *a, unsigned char *out,
+                                  std::size_t count, int op) {
+    const __m256 sign_mask = _mm256_set1_ps(-0.0f);
+    const __m256 inf = _mm256_set1_ps(
+        std::numeric_limits<float>::infinity());
+    std::size_t i = 0;
+    for (; i + 8 <= count; i += 8) {
+        const __m256 x = _mm256_loadu_ps(a + i);
+        __m256 mask = _mm256_setzero_ps();
+        switch (static_cast<tensor_fp_check_op>(op)) {
+            case TENSOR_FP_ISNAN:
+                mask = _mm256_cmp_ps(x, x, _CMP_UNORD_Q);
+                break;
+            case TENSOR_FP_ISINF: {
+                const __m256 abs_x = _mm256_andnot_ps(sign_mask, x);
+                mask = _mm256_cmp_ps(abs_x, inf, _CMP_EQ_OQ);
+                break;
+            }
+            case TENSOR_FP_ISFINITE: {
+                const __m256 abs_x = _mm256_andnot_ps(sign_mask, x);
+                mask = _mm256_cmp_ps(abs_x, inf, _CMP_LT_OQ);
+                break;
+            }
+        }
+        store_mask_f32x8(mask, out + i);
+    }
+    fp_check_scalar(a + i, out + i, count - i, op);
+}
+
+SKI_AVX2_TARGET void fp_check_f64(const double *a, unsigned char *out,
+                                  std::size_t count, int op) {
+    const __m256d sign_mask = _mm256_set1_pd(-0.0);
+    const __m256d inf = _mm256_set1_pd(
+        std::numeric_limits<double>::infinity());
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const __m256d x = _mm256_loadu_pd(a + i);
+        __m256d mask = _mm256_setzero_pd();
+        switch (static_cast<tensor_fp_check_op>(op)) {
+            case TENSOR_FP_ISNAN:
+                mask = _mm256_cmp_pd(x, x, _CMP_UNORD_Q);
+                break;
+            case TENSOR_FP_ISINF: {
+                const __m256d abs_x = _mm256_andnot_pd(sign_mask, x);
+                mask = _mm256_cmp_pd(abs_x, inf, _CMP_EQ_OQ);
+                break;
+            }
+            case TENSOR_FP_ISFINITE: {
+                const __m256d abs_x = _mm256_andnot_pd(sign_mask, x);
+                mask = _mm256_cmp_pd(abs_x, inf, _CMP_LT_OQ);
+                break;
+            }
+        }
+        store_mask_f64x4(mask, out + i);
+    }
+    fp_check_scalar(a + i, out + i, count - i, op);
 }
 
 SKI_AVX2_TARGET __m256 expm1_f32x8(__m256 y) {
@@ -4905,6 +5190,218 @@ void math_binary_f64(const double *a, const double *b, double *out,
     math_binary_scalar(a + i, b + i, out + i, count - i, op);
 }
 
+/* T1 comparison/logical/classification kernels. */
+void store_mask_f32x4(uint32x4_t mask, unsigned char *out) {
+    const uint32x4_t bits = vandq_u32(mask, vdupq_n_u32(1));
+    const std::uint32_t packed =
+        vgetq_lane_u32(bits, 0) |
+        (vgetq_lane_u32(bits, 1) << 8) |
+        (vgetq_lane_u32(bits, 2) << 16) |
+        (vgetq_lane_u32(bits, 3) << 24);
+    std::memcpy(out, &packed, sizeof(packed));
+}
+
+void store_mask_f64x2(uint64x2_t mask, unsigned char *out) {
+    const uint64x2_t bits = vandq_u64(mask, vdupq_n_u64(1));
+    const std::uint32_t packed =
+        static_cast<std::uint32_t>(vgetq_lane_u64(bits, 0)) |
+        (static_cast<std::uint32_t>(vgetq_lane_u64(bits, 1)) << 8);
+    std::memcpy(out, &packed, 2);
+}
+
+uint32x4_t compare_mask_f32x4(float32x4_t left, float32x4_t right, int op) {
+    switch (static_cast<tensor_compare_op>(op)) {
+        case TENSOR_CMP_EQ: return vceqq_f32(left, right);
+        case TENSOR_CMP_NE: return vmvnq_u32(vceqq_f32(left, right));
+        case TENSOR_CMP_LT: return vcltq_f32(left, right);
+        case TENSOR_CMP_LE: return vcleq_f32(left, right);
+        case TENSOR_CMP_GT: return vcgtq_f32(left, right);
+        case TENSOR_CMP_GE: return vcgeq_f32(left, right);
+    }
+    return vdupq_n_u32(0);
+}
+
+uint64x2_t compare_mask_f64x2(float64x2_t left, float64x2_t right, int op) {
+    switch (static_cast<tensor_compare_op>(op)) {
+        case TENSOR_CMP_EQ: return vceqq_f64(left, right);
+        case TENSOR_CMP_NE: return vmvnq_u64(vceqq_f64(left, right));
+        case TENSOR_CMP_LT: return vcltq_f64(left, right);
+        case TENSOR_CMP_LE: return vcleq_f64(left, right);
+        case TENSOR_CMP_GT: return vcgtq_f64(left, right);
+        case TENSOR_CMP_GE: return vcgeq_f64(left, right);
+    }
+    return vdupq_n_u64(0);
+}
+
+void compare_f32(const float *a, const float *b, unsigned char *out,
+                 std::size_t count, int op) {
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t left = vld1q_f32(a + i);
+        const float32x4_t right = vld1q_f32(b + i);
+        store_mask_f32x4(compare_mask_f32x4(left, right, op), out + i);
+    }
+    compare_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+void compare_f64(const double *a, const double *b, unsigned char *out,
+                 std::size_t count, int op) {
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t left = vld1q_f64(a + i);
+        const float64x2_t right = vld1q_f64(b + i);
+        store_mask_f64x2(compare_mask_f64x2(left, right, op), out + i);
+    }
+    compare_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+void logical_binary_f32(const float *a, const float *b, unsigned char *out,
+                        std::size_t count, int op) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t left = vld1q_f32(a + i);
+        const float32x4_t right = vld1q_f32(b + i);
+        const uint32x4_t left_nz =
+            vmvnq_u32(vceqq_f32(left, zero));
+        const uint32x4_t right_nz =
+            vmvnq_u32(vceqq_f32(right, zero));
+        const uint32x4_t mask =
+            op == TENSOR_LOGICAL_AND ? vandq_u32(left_nz, right_nz)
+                                     : vorrq_u32(left_nz, right_nz);
+        store_mask_f32x4(mask, out + i);
+    }
+    logical_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+void logical_binary_f64(const double *a, const double *b, unsigned char *out,
+                        std::size_t count, int op) {
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t left = vld1q_f64(a + i);
+        const float64x2_t right = vld1q_f64(b + i);
+        const uint64x2_t left_nz =
+            vmvnq_u64(vceqq_f64(left, zero));
+        const uint64x2_t right_nz =
+            vmvnq_u64(vceqq_f64(right, zero));
+        const uint64x2_t mask =
+            op == TENSOR_LOGICAL_AND ? vandq_u64(left_nz, right_nz)
+                                     : vorrq_u64(left_nz, right_nz);
+        store_mask_f64x2(mask, out + i);
+    }
+    logical_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+void logical_binary_u8(const std::uint8_t *a, const std::uint8_t *b,
+                       unsigned char *out, std::size_t count, int op) {
+    const uint8x16_t zero = vdupq_n_u8(0);
+    const uint8x16_t ones = vdupq_n_u8(1);
+    std::size_t i = 0;
+    for (; i + 16 <= count; i += 16) {
+        const uint8x16_t left = vld1q_u8(a + i);
+        const uint8x16_t right = vld1q_u8(b + i);
+        const uint8x16_t left_nz = vmvnq_u8(vceqq_u8(left, zero));
+        const uint8x16_t right_nz = vmvnq_u8(vceqq_u8(right, zero));
+        const uint8x16_t mask =
+            op == TENSOR_LOGICAL_AND ? vandq_u8(left_nz, right_nz)
+                                     : vorrq_u8(left_nz, right_nz);
+        vst1q_u8(reinterpret_cast<std::uint8_t *>(out + i),
+                 vandq_u8(mask, ones));
+    }
+    logical_binary_scalar(a + i, b + i, out + i, count - i, op);
+}
+
+void logical_not_f32(const float *a, unsigned char *out, std::size_t count) {
+    const float32x4_t zero = vdupq_n_f32(0.0f);
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t x = vld1q_f32(a + i);
+        store_mask_f32x4(vceqq_f32(x, zero), out + i);
+    }
+    logical_not_scalar(a + i, out + i, count - i);
+}
+
+void logical_not_f64(const double *a, unsigned char *out,
+                     std::size_t count) {
+    const float64x2_t zero = vdupq_n_f64(0.0);
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t x = vld1q_f64(a + i);
+        store_mask_f64x2(vceqq_f64(x, zero), out + i);
+    }
+    logical_not_scalar(a + i, out + i, count - i);
+}
+
+void logical_not_u8(const std::uint8_t *a, unsigned char *out,
+                    std::size_t count) {
+    const uint8x16_t zero = vdupq_n_u8(0);
+    const uint8x16_t ones = vdupq_n_u8(1);
+    std::size_t i = 0;
+    for (; i + 16 <= count; i += 16) {
+        const uint8x16_t x = vld1q_u8(a + i);
+        vst1q_u8(reinterpret_cast<std::uint8_t *>(out + i),
+                 vandq_u8(vceqq_u8(x, zero), ones));
+    }
+    logical_not_scalar(a + i, out + i, count - i);
+}
+
+void fp_check_f32(const float *a, unsigned char *out, std::size_t count,
+                  int op) {
+    const float32x4_t inf =
+        vdupq_n_f32(std::numeric_limits<float>::infinity());
+    std::size_t i = 0;
+    for (; i + 4 <= count; i += 4) {
+        const float32x4_t x = vld1q_f32(a + i);
+        uint32x4_t mask = vdupq_n_u32(0);
+        switch (static_cast<tensor_fp_check_op>(op)) {
+            case TENSOR_FP_ISNAN:
+                mask = vmvnq_u32(vceqq_f32(x, x));
+                break;
+            case TENSOR_FP_ISINF: {
+                const float32x4_t abs_x = vabsq_f32(x);
+                mask = vceqq_f32(abs_x, inf);
+                break;
+            }
+            case TENSOR_FP_ISFINITE: {
+                const float32x4_t abs_x = vabsq_f32(x);
+                mask = vcltq_f32(abs_x, inf);
+                break;
+            }
+        }
+        store_mask_f32x4(mask, out + i);
+    }
+    fp_check_scalar(a + i, out + i, count - i, op);
+}
+
+void fp_check_f64(const double *a, unsigned char *out, std::size_t count,
+                  int op) {
+    const float64x2_t inf =
+        vdupq_n_f64(std::numeric_limits<double>::infinity());
+    std::size_t i = 0;
+    for (; i + 2 <= count; i += 2) {
+        const float64x2_t x = vld1q_f64(a + i);
+        uint64x2_t mask = vdupq_n_u64(0);
+        switch (static_cast<tensor_fp_check_op>(op)) {
+            case TENSOR_FP_ISNAN:
+                mask = vmvnq_u64(vceqq_f64(x, x));
+                break;
+            case TENSOR_FP_ISINF: {
+                const float64x2_t abs_x = vabsq_f64(x);
+                mask = vceqq_f64(abs_x, inf);
+                break;
+            }
+            case TENSOR_FP_ISFINITE: {
+                const float64x2_t abs_x = vabsq_f64(x);
+                mask = vcltq_f64(abs_x, inf);
+                break;
+            }
+        }
+        store_mask_f64x2(mask, out + i);
+    }
+    fp_check_scalar(a + i, out + i, count - i, op);
+}
+
 void tanh_f32(const float *a, float *out, std::size_t count) {
     std::size_t i = 0;
     for (; i + 4 <= count; i += 4)
@@ -8622,6 +9119,140 @@ void tensor_simd_math_binary_f64(const double *a, const double *b,
         }
 #endif
         math_binary_scalar(a + begin, b + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_compare_f32(const float *a, const float *b,
+                             unsigned char *out, std::size_t count, int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            compare_f32(a + begin, b + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        compare_scalar(a + begin, b + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_compare_f64(const double *a, const double *b,
+                             unsigned char *out, std::size_t count, int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            compare_f64(a + begin, b + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        compare_scalar(a + begin, b + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_logical_binary_f32(const float *a, const float *b,
+                                    unsigned char *out, std::size_t count,
+                                    int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            logical_binary_f32(a + begin, b + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        logical_binary_scalar(a + begin, b + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_logical_binary_f64(const double *a, const double *b,
+                                    unsigned char *out, std::size_t count,
+                                    int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            logical_binary_f64(a + begin, b + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        logical_binary_scalar(a + begin, b + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_logical_binary_u8(const std::uint8_t *a,
+                                   const std::uint8_t *b,
+                                   unsigned char *out, std::size_t count,
+                                   int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            logical_binary_u8(a + begin, b + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        logical_binary_scalar(a + begin, b + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_logical_not_f32(const float *a, unsigned char *out,
+                                 std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            logical_not_f32(a + begin, out + begin, length);
+            return;
+        }
+#endif
+        logical_not_scalar(a + begin, out + begin, length);
+    });
+}
+
+void tensor_simd_logical_not_f64(const double *a, unsigned char *out,
+                                 std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            logical_not_f64(a + begin, out + begin, length);
+            return;
+        }
+#endif
+        logical_not_scalar(a + begin, out + begin, length);
+    });
+}
+
+void tensor_simd_logical_not_u8(const std::uint8_t *a, unsigned char *out,
+                                std::size_t count) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            logical_not_u8(a + begin, out + begin, length);
+            return;
+        }
+#endif
+        logical_not_scalar(a + begin, out + begin, length);
+    });
+}
+
+void tensor_simd_fp_check_f32(const float *a, unsigned char *out,
+                              std::size_t count, int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            fp_check_f32(a + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        fp_check_scalar(a + begin, out + begin, length, op);
+    });
+}
+
+void tensor_simd_fp_check_f64(const double *a, unsigned char *out,
+                              std::size_t count, int op) {
+    run_flat(count, [&](std::size_t begin, std::size_t length) {
+#if SKI_TENSOR_SIMD
+        if (simd_kernels_available()) {
+            fp_check_f64(a + begin, out + begin, length, op);
+            return;
+        }
+#endif
+        fp_check_scalar(a + begin, out + begin, length, op);
     });
 }
 

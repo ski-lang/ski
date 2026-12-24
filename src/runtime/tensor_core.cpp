@@ -1682,6 +1682,26 @@ bool tensor_compare(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         return false;
     unsigned char *target = dst->host_bytes();
     const std::size_t count = a->count();
+    if (a->is_contiguous() && b->is_contiguous() &&
+        (a->dtype == TENSOR_F32 || a->dtype == TENSOR_F64)) {
+        if (a->dtype == TENSOR_F32) {
+            const float *left = reinterpret_cast<const float *>(
+                a->host_bytes() + a->offset);
+            const float *right = reinterpret_cast<const float *>(
+                b->host_bytes() + b->offset);
+            tensor_simd_compare_f32(left, right, target, count,
+                                    static_cast<int>(op));
+        } else {
+            const double *left = reinterpret_cast<const double *>(
+                a->host_bytes() + a->offset);
+            const double *right = reinterpret_cast<const double *>(
+                b->host_bytes() + b->offset);
+            tensor_simd_compare_f64(left, right, target, count,
+                                    static_cast<int>(op));
+        }
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         bool result = false;
         if (!compare_values(*a, *b, i, op, &result)) {
@@ -1719,6 +1739,41 @@ bool tensor_logical_binary(const tensor_storage_ptr &a,
         return false;
     unsigned char *target = dst->host_bytes();
     const std::size_t count = a->count();
+    if (a->is_contiguous() && b->is_contiguous() &&
+        a->dtype == b->dtype) {
+        if (a->dtype == TENSOR_F32) {
+            const float *left = reinterpret_cast<const float *>(
+                a->host_bytes() + a->offset);
+            const float *right = reinterpret_cast<const float *>(
+                b->host_bytes() + b->offset);
+            tensor_simd_logical_binary_f32(left, right, target, count,
+                                           static_cast<int>(op));
+            *out = std::move(dst);
+            return true;
+        }
+        if (a->dtype == TENSOR_F64) {
+            const double *left = reinterpret_cast<const double *>(
+                a->host_bytes() + a->offset);
+            const double *right = reinterpret_cast<const double *>(
+                b->host_bytes() + b->offset);
+            tensor_simd_logical_binary_f64(left, right, target, count,
+                                           static_cast<int>(op));
+            *out = std::move(dst);
+            return true;
+        }
+        if (a->dtype == TENSOR_U8) {
+            const std::uint8_t *left =
+                reinterpret_cast<const std::uint8_t *>(
+                    a->host_bytes() + a->offset);
+            const std::uint8_t *right =
+                reinterpret_cast<const std::uint8_t *>(
+                    b->host_bytes() + b->offset);
+            tensor_simd_logical_binary_u8(left, right, target, count,
+                                          static_cast<int>(op));
+            *out = std::move(dst);
+            return true;
+        }
+    }
     for (std::size_t i = 0; i < count; ++i) {
         bool left = false;
         bool right = false;
@@ -1752,6 +1807,30 @@ bool tensor_logical_not(const tensor_storage_ptr &src, tensor_storage_ptr *out,
         return false;
     unsigned char *target = dst->host_bytes();
     const std::size_t count = src->count();
+    if (src->is_contiguous()) {
+        if (src->dtype == TENSOR_F32) {
+            const float *values = reinterpret_cast<const float *>(
+                src->host_bytes() + src->offset);
+            tensor_simd_logical_not_f32(values, target, count);
+            *out = std::move(dst);
+            return true;
+        }
+        if (src->dtype == TENSOR_F64) {
+            const double *values = reinterpret_cast<const double *>(
+                src->host_bytes() + src->offset);
+            tensor_simd_logical_not_f64(values, target, count);
+            *out = std::move(dst);
+            return true;
+        }
+        if (src->dtype == TENSOR_U8) {
+            const std::uint8_t *values =
+                reinterpret_cast<const std::uint8_t *>(
+                    src->host_bytes() + src->offset);
+            tensor_simd_logical_not_u8(values, target, count);
+            *out = std::move(dst);
+            return true;
+        }
+    }
     for (std::size_t i = 0; i < count; ++i) {
         bool value = false;
         if (!read_numeric_truth(*src, i, &value)) {
@@ -1781,6 +1860,22 @@ bool tensor_fp_check(const tensor_storage_ptr &src, tensor_fp_check_op op,
     unsigned char *target = dst->host_bytes();
     const std::size_t count = src->count();
     const bool floating = is_float_dtype(src->dtype);
+    if (src->is_contiguous() &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
+        if (src->dtype == TENSOR_F32) {
+            const float *values = reinterpret_cast<const float *>(
+                src->host_bytes() + src->offset);
+            tensor_simd_fp_check_f32(values, target, count,
+                                     static_cast<int>(op));
+        } else {
+            const double *values = reinterpret_cast<const double *>(
+                src->host_bytes() + src->offset);
+            tensor_simd_fp_check_f64(values, target, count,
+                                     static_cast<int>(op));
+        }
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         bool result = false;
         if (floating) {

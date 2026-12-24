@@ -1414,7 +1414,9 @@ Backend override：
   浮点比较遵循 IEEE 语义（NaN 比较为 false，`ne` 对 NaN 为 true）；
 - `logical_and(a, b)` / `logical_or(a, b)` / `logical_not(t)` 接受非 complex 实数 tensor，
   非零为 true，返回 `u8` mask；`isnan/isinf/isfinite(t)` 对浮点逐元素判断，对整数恒为
-  `0/0/1`，同样返回 `u8` mask；
+  `0/0/1`，同样返回 `u8` mask；连续 `f32/f64` 的比较（`eq/ne/lt/le/gt/ge`）、逻辑运算与
+  浮点分类，以及连续 `u8` mask 的 `logical_and/or/not` 走 SIMD 快路径
+  （`SKI_SIMD_LEVEL=scalar` 或 `SKI_SIMD=OFF` 回退标量），非连续视图与其他 dtype 走标量路径；
 - `where(cond, a, b)` 接受上述 `u8` mask（任何非零值均为 true）。
 - `floor/ceil/round/trunc(t)` 支持非 complex 数值 tensor 并保持输入 dtype；浮点结果
   保持浮点 dtype（`round` 为 half-away-from-zero），整数为恒等；`sign(t)` 对浮点返回

@@ -1941,6 +1941,299 @@ bool check_t2_kernels() {
     return true;
 }
 
+bool check_t1_kernels() {
+    const std::size_t sizes[] = {0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 31, 32,
+                                 33};
+    const double compare_left[] = {
+        -2.5, -0.0, 0.0, 1.0, -1.0,
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+        0.5, -0.5, 3.0, 3.0000001, 1e30, -1e30,
+        std::numeric_limits<double>::quiet_NaN(),
+        -std::numeric_limits<double>::infinity(),
+    };
+    const double compare_right[] = {
+        -2.5, 0.0, -0.0, 2.0, -1.0,
+        std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::infinity(),
+        1.0, -0.5, 0.5, 3.0, 3.0, 1e30, -1e30, 2.0,
+        std::numeric_limits<double>::quiet_NaN(),
+    };
+    const double logical_left[] = {
+        0.0, -0.0, 1.0, -2.5,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(), 0.5,
+        0.0, 0.0,
+        std::numeric_limits<double>::quiet_NaN(),
+        5.0, -5.0, 0.1, -0.1, 0.0,
+    };
+    const double logical_right[] = {
+        0.0, 3.0, 0.0, -2.5, 0.0,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(), 0.0,
+        0.0, 1.0,
+        std::numeric_limits<double>::quiet_NaN(),
+        0.0, 2.0, 0.0, -0.1, 1.0,
+    };
+    const double fp_values[] = {
+        0.0, -0.0, 1.0, -1.0,
+        std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(), 1e-300, 1e-40,
+        std::numeric_limits<double>::max(),
+        std::numeric_limits<double>::denorm_min(), -std::numeric_limits<double>::denorm_min(),
+        2.0, -2.0, 1e300, -1e300,
+    };
+    for (const char *level : {"scalar", "avx2"}) {
+        for (std::size_t count : sizes) {
+            std::vector<float> left32(count);
+            std::vector<float> right32(count);
+            std::vector<double> left64(count);
+            std::vector<double> right64(count);
+            std::vector<std::uint8_t> leftu8(count);
+            std::vector<std::uint8_t> rightu8(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                left32[i] = static_cast<float>(
+                    compare_left[i % 16]);
+                right32[i] = static_cast<float>(
+                    compare_right[i % 16]);
+                left64[i] = compare_left[i % 16];
+                right64[i] = compare_right[i % 16];
+                leftu8[i] = static_cast<std::uint8_t>(
+                    (i % 5 == 0) ? 0 : ((i * 37 + 1) & 0xFF));
+                rightu8[i] = static_cast<std::uint8_t>(
+                    (i % 7 == 0) ? 0 : ((i * 53 + 3) & 0xFF));
+            }
+            auto compare_masks = [&](auto &&run, const char *kind,
+                                     int op) {
+                std::vector<unsigned char> reference(count, 0xAA);
+                std::vector<unsigned char> actual(count, 0x55);
+                set_simd_level("scalar");
+                run(reference);
+                set_simd_level(level);
+                run(actual);
+                if (actual != reference) {
+                    std::fprintf(stderr,
+                                 "t1 mismatch kind=%s op=%d count=%zu "
+                                 "level=%s\n",
+                                 kind, op, count, level);
+                    return false;
+                }
+                return true;
+            };
+            for (int op = 0; op < 6; ++op) {
+                if (!compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_compare_f32(
+                                left32.data(), right32.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "compare32", op) ||
+                    !compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_compare_f64(
+                                left64.data(), right64.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "compare64", op)) {
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            for (int op = 0; op < 2; ++op) {
+                std::vector<float> l32(count);
+                std::vector<float> r32(count);
+                std::vector<double> l64(count);
+                std::vector<double> r64(count);
+                for (std::size_t i = 0; i < count; ++i) {
+                    l32[i] = static_cast<float>(logical_left[i % 16]);
+                    r32[i] = static_cast<float>(logical_right[i % 16]);
+                    l64[i] = logical_left[i % 16];
+                    r64[i] = logical_right[i % 16];
+                }
+                if (!compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_logical_binary_f32(
+                                l32.data(), r32.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "logical_f32", op) ||
+                    !compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_logical_binary_f64(
+                                l64.data(), r64.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "logical_f64", op) ||
+                    !compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_logical_binary_u8(
+                                leftu8.data(), rightu8.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "logical_u8", op)) {
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            std::vector<float> not32(count);
+            std::vector<double> not64(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                not32[i] = static_cast<float>(logical_left[i % 16]);
+                not64[i] = logical_left[i % 16];
+            }
+            if (!compare_masks(
+                    [&](const std::vector<unsigned char> &out) {
+                        tensor_simd_logical_not_f32(
+                            not32.data(),
+                            const_cast<unsigned char *>(out.data()), count);
+                    },
+                    "not_f32", 0) ||
+                !compare_masks(
+                    [&](const std::vector<unsigned char> &out) {
+                        tensor_simd_logical_not_f64(
+                            not64.data(),
+                            const_cast<unsigned char *>(out.data()), count);
+                    },
+                    "not_f64", 0) ||
+                !compare_masks(
+                    [&](const std::vector<unsigned char> &out) {
+                        tensor_simd_logical_not_u8(
+                            leftu8.data(),
+                            const_cast<unsigned char *>(out.data()), count);
+                    },
+                    "not_u8", 0)) {
+                clear_simd_level();
+                return false;
+            }
+            std::vector<float> fp32(count);
+            std::vector<double> fp64(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                fp32[i] = static_cast<float>(fp_values[i % 16]);
+                fp64[i] = fp_values[i % 16];
+            }
+            for (int op = 0; op < 3; ++op) {
+                if (!compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_fp_check_f32(
+                                fp32.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "fp_f32", op) ||
+                    !compare_masks(
+                        [&](const std::vector<unsigned char> &out) {
+                            tensor_simd_fp_check_f64(
+                                fp64.data(),
+                                const_cast<unsigned char *>(out.data()),
+                                count, op);
+                        },
+                        "fp_f64", op)) {
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+        set_simd_level(level);
+
+        tensor_error error;
+        tensor_storage_ptr left = make_tensor(
+            TENSOR_F32, {2, 3}, {1.0, 2.0, 3.0, 4.0, 5.0, 6.0});
+        tensor_storage_ptr right = make_tensor(
+            TENSOR_F32, {2, 3}, {1.0, 4.0, 2.0, 4.0, 6.0, 5.0});
+        if (!left || !right) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr compared;
+        if (!tensor_compare(left, right, TENSOR_CMP_GT, &compared, &error) ||
+            compared->dtype != TENSOR_U8 ||
+            compared->shape != std::vector<std::size_t>({2, 3})) {
+            clear_simd_level();
+            return false;
+        }
+        const unsigned char expected_cmp[] = {0, 0, 1, 0, 0, 1};
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (compared->host_bytes()[i] != expected_cmp[i]) {
+                clear_simd_level();
+                return false;
+            }
+        }
+        tensor_storage_ptr transposed = tensor_transpose_view(left, &error);
+        tensor_storage_ptr transposed_cmp;
+        if (!transposed ||
+            !tensor_compare(transposed, transposed, TENSOR_CMP_EQ,
+                            &transposed_cmp, &error) ||
+            transposed_cmp->shape !=
+                std::vector<std::size_t>({3, 2})) {
+            clear_simd_level();
+            return false;
+        }
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (transposed_cmp->host_bytes()[i] != 1) {
+                clear_simd_level();
+                return false;
+            }
+        }
+        tensor_storage_ptr mask_a = make_tensor(
+            TENSOR_U8, {6}, {0, 1, 2, 0, 255, 1});
+        tensor_storage_ptr mask_b = make_tensor(
+            TENSOR_U8, {6}, {0, 0, 1, 2, 255, 0});
+        tensor_storage_ptr logical;
+        if (!mask_a || !mask_b ||
+            !tensor_logical_binary(mask_a, mask_b, TENSOR_LOGICAL_AND,
+                                   &logical, &error) ||
+            !tensor_logical_not(mask_a, &logical, &error)) {
+            clear_simd_level();
+            return false;
+        }
+        const unsigned char expected_not[] = {1, 0, 0, 1, 0, 0};
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (logical->host_bytes()[i] != expected_not[i]) {
+                clear_simd_level();
+                return false;
+            }
+        }
+        tensor_storage_ptr fp_source = make_tensor(
+            TENSOR_F32, {6},
+            {0.0, std::numeric_limits<double>::quiet_NaN(),
+             std::numeric_limits<double>::infinity(),
+             -std::numeric_limits<double>::infinity(), -0.0, 1.5});
+        tensor_storage_ptr fp_mask;
+        if (!fp_source ||
+            !tensor_fp_check(fp_source, TENSOR_FP_ISFINITE, &fp_mask,
+                             &error) ||
+            !tensor_fp_check(fp_source, TENSOR_FP_ISNAN, &fp_mask,
+                             &error) ||
+            !tensor_fp_check(fp_source, TENSOR_FP_ISINF, &fp_mask,
+                             &error)) {
+            clear_simd_level();
+            return false;
+        }
+        const unsigned char expected_finite[] = {1, 0, 0, 0, 1, 1};
+        if (!tensor_fp_check(fp_source, TENSOR_FP_ISFINITE, &fp_mask,
+                             &error)) {
+            clear_simd_level();
+            return false;
+        }
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (fp_mask->host_bytes()[i] != expected_finite[i]) {
+                clear_simd_level();
+                return false;
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_signed_reductions() {
     const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64,
                                  101};
@@ -3106,6 +3399,7 @@ int main() {
         {"integer_scale_kernels", check_integer_scale_kernels},
         {"unary_kernels", check_unary_kernels},
         {"t2_math_kernels", check_t2_kernels},
+        {"t1_mask_kernels", check_t1_kernels},
         {"parallel_matmul", check_parallel_matmul},
         {"parallel_integer_matmul", check_parallel_integer_matmul},
         {"signed_reductions", check_signed_reductions},

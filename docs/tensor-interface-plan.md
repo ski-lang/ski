@@ -10,7 +10,9 @@
 - T0：`tensor.from_raw_bytes(bytes, shape[, dtype])` / `tensor.to_raw_bytes(t)` 已实现，
   首版为拷贝式 dense row-major raw bytes（不带 options/零拷贝）；
 - T1：`eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite` 已实现，
-  统一返回 `u8` mask（0/1）；比较要求同 shape/dtype 且不支持 complex；
+  统一返回 `u8` mask（0/1）；比较要求同 shape/dtype 且不支持 complex；连续 f32/f64
+  比较、逻辑与浮点分类，以及连续 u8 mask 的逻辑运算走 AVX2/NEON SIMD（非连续视图和
+  其他 dtype 走标量参考）；
 - T2：`floor/ceil/round/trunc/sign`、`minimum/maximum`、`reciprocal/rsqrt/exp2/log2/log10`、
   `fmod/remainder` 已实现；round 为 half-away-from-zero，minimum/maximum 传播 NaN，
   fmod/remainder/倒数类函数只接受浮点 dtype；连续 f32/f64 的
