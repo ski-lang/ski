@@ -78,6 +78,7 @@ Release 包包含 `ski` 与两个 CLI-free runtime（`ski_bytecode_runtime`、
 - 根据 `uname` 选择 `linux` / `macos` 和 `x86_64` / `arm64`；
 - 下载 `<version>-<os>-<arch>.tar.gz`，从 release 的 `SHA256SUMS` 校验；
 - 在替换安装前先执行包内 `ski --version` 验证二进制可运行；
+- 相对 `--prefix` / `--bin-dir` 会规范化为绝对路径；版本目录 staging 后替换，符号链接原子更新；
 - 更新 shell 启动文件中的受管 PATH 块：
   - `zsh` → `~/.zshrc`；
   - `bash` → `~/.bashrc`（macOS 若存在 `~/.bash_profile` 则用它）；

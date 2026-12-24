@@ -264,6 +264,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 | --- | --- |
 | [docs/roadmap.md](docs/roadmap.md) | 唯一状态源：当前状态、按需路线、明确不做与已确认决策 |
 | [docs/roadmap-history.md](docs/roadmap-history.md) | 历史路线、阶段执行记录、审计与历史 benchmark |
+| [docs/release-notes/v0.2.1.md](docs/release-notes/v0.2.1.md) | v0.2.1 发布说明：Windows 安装包修复与图标更新 |
 | [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md) | v0.2.0 发布说明：native-AOT、CLI-free runtime 与 Tensor 更新 |
 | [docs/tutorial.md](docs/tutorial.md) | 从脚本运行、语言基础到并发、网络和标准库的教程 |
 | [SYNTAX.md](SYNTAX.md) | 词法、语法、类型、求值语义与标准库索引 |

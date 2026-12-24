@@ -133,6 +133,25 @@ if [ -z "$BIN_DIR" ]; then
     BIN_DIR="$PREFIX/bin"
 fi
 
+abs_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s/%s\n' "$(pwd)" "$1" ;;
+    esac
+}
+
+PREFIX=$(abs_path "$PREFIX")
+BIN_DIR=$(abs_path "$BIN_DIR")
+
+validate_version() {
+    case "$1" in
+        ''|'.'|'..'|*/*|*' '*) die "invalid version: $1" ;;
+    esac
+    case "$1" in
+        *[!A-Za-z0-9._+-]*) die "invalid version: $1" ;;
+    esac
+}
+
 detect_os_arch() {
     os_raw=$(uname -s 2>/dev/null || echo unknown)
     case "$os_raw" in
@@ -273,10 +292,19 @@ sha256_file() {
 
 TMP_ROOT="${TMPDIR:-/tmp}"
 TMP_DIR=$(mktemp -d "${TMP_ROOT%/}/ski-install.XXXXXX")
+STAGE_DIR=""
+TMP_LINK=""
 cleanup() {
     rm -rf "$TMP_DIR"
+    if [ -n "$STAGE_DIR" ]; then
+        rm -rf "$STAGE_DIR"
+    fi
+    if [ -n "$TMP_LINK" ]; then
+        rm -f "$TMP_LINK"
+    fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 ARCHIVE_NAME=""
 if [ -n "$ARCHIVE" ]; then
@@ -299,11 +327,7 @@ else
         [ -n "$VERSION" ] || die "cannot determine latest release version; pass --version"
     fi
     VERSION="${VERSION#v}"
-    case "$VERSION" in
-        */*|*' '*|'')
-            die "invalid version: $VERSION"
-            ;;
-    esac
+    validate_version "$VERSION"
     case "$OS/$ARCH" in
         linux/x86_64|macos/arm64)
             ;;
@@ -332,11 +356,7 @@ else
 fi
 
 VERSION="${VERSION#v}"
-case "$VERSION" in
-    */*|*' '*|'')
-        die "invalid version: $VERSION"
-        ;;
-esac
+validate_version "$VERSION"
 
 mkdir -p "$TMP_DIR/extract"
 tar -xzf "$TMP_DIR/$ARCHIVE_NAME" -C "$TMP_DIR/extract" || \
@@ -360,15 +380,27 @@ fi
 
 VERSION_DIR="$PREFIX/versions/$VERSION"
 mkdir -p "$PREFIX/versions" "$BIN_DIR"
-rm -rf "$VERSION_DIR"
-cp -R "$EXTRACT_ROOT" "$VERSION_DIR"
-chmod 755 "$VERSION_DIR/bin/ski"
 
 if [ -e "$BIN_DIR/ski" ] && [ ! -L "$BIN_DIR/ski" ] && [ "$FORCE" != "1" ]; then
     die "$BIN_DIR/ski exists and is not a symlink; refuse to overwrite without --force"
 fi
-rm -f "$BIN_DIR/ski"
-ln -s "$VERSION_DIR/bin/ski" "$BIN_DIR/ski"
+
+# Stage the extracted tree next to the target version before swapping it in,
+# so a failed copy does not destroy an existing installation.
+STAGE_DIR="$PREFIX/versions/.ski-stage.$$"
+rm -rf "$STAGE_DIR"
+cp -R "$EXTRACT_ROOT" "$STAGE_DIR"
+chmod 755 "$STAGE_DIR/bin/ski"
+rm -rf "$VERSION_DIR"
+mv "$STAGE_DIR" "$VERSION_DIR"
+STAGE_DIR=""
+
+# Replace the launcher symlink atomically.
+TMP_LINK="$BIN_DIR/.ski-link.$$"
+rm -f "$TMP_LINK"
+ln -s "$VERSION_DIR/bin/ski" "$TMP_LINK"
+mv -f "$TMP_LINK" "$BIN_DIR/ski"
+TMP_LINK=""
 
 log "installed ski $VERSION to $VERSION_DIR"
 log "linked $BIN_DIR/ski"
