@@ -309,6 +309,8 @@ SKI_JIT_ALWAYS_INLINE int jit_scalar_kind(const value_t *value) {
 SKI_JIT_ALWAYS_INLINE long long jit_scalar_int(const value_t *value) {
     if (value->type == T_byte)
         return (long long)((const byte_value_t *)value)->value;
+    if (value->type == T_char)
+        return (long long)((const char_value_t *)value)->value;
     return ((const int_value_t *)value)->value;
 }
 

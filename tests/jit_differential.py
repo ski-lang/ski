@@ -704,6 +704,21 @@ CASES = [
         expect_debug="[jit] enter fl",
     ),
     case(
+        "char-index-compare-loop",
+        "import std;\n"
+        "func find_diff(a: string, b: string): int {\n"
+        "  let i = 0;\n"
+        "  while (i < a.length()) {\n"
+        "    if (a[i] != b[i]) { return i; }\n"
+        "    i = i + 1;\n"
+        "  }\n"
+        "  return -1;\n"
+        "}\n"
+        "std.console.write_line(str(find_diff(\"abc\", \"abd\")));\n"
+        "std.console.write_line(str(find_diff(\"same\", \"same\")));\n",
+        expect_debug="[jit] enter find_diff",
+    ),
+    case(
         "scalar-plan-overflow-diagnostic",
         "import std;\n"
         "func add(a: int, b: int): int { return a + b; }\n"
