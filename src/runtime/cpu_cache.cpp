@@ -14,7 +14,8 @@
 #include <fstream>
 #endif
 
-#if (defined(__x86_64__) || defined(_M_X64)) && \
+#if defined(__linux__) && \
+    (defined(__x86_64__) || defined(_M_X64)) && \
     (defined(__GNUC__) || defined(__clang__))
 #include <cpuid.h>
 #define SKI_CACHE_CPUID 1
@@ -39,9 +40,6 @@ std::size_t next_power_of_two(std::size_t value) {
 /* Deterministic cache parameters (Intel leaf 4, AMD leaf 0x8000001D). */
 bool cpuid_cache_topology(cache_topology &topology) {
     unsigned int max_leaf = 0;
-    unsigned int ebx = 0;
-    unsigned int ecx = 0;
-    unsigned int edx = 0;
     if (!__get_cpuid_max(0, nullptr))
         return false;
     max_leaf = __get_cpuid_max(0, nullptr);

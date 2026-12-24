@@ -803,7 +803,8 @@ bool run_from_source() {
         if (!cross_fail_ok || !pass_ok || !handler_ok || !loop_ok ||
             !bits_ok || !slots_ok || !list_ok || !dict_ok ||
             !dynamic_index_ok || !dynamic_compound_ok ||
-            !dynamic_incdec_ok || !append_self_ok || !pass_across_ok ||
+            !dynamic_incdec_ok || !spread_method_ok || !slice_write_ok ||
+            !append_self_ok || !pass_across_ok ||
             !recover_ok ||
             !index_write_ok || !self_index_ok || !self_slice_ok ||
             !self_ref_ok || !inplace_slice_ok || !nested_index_ok ||
