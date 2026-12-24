@@ -1310,6 +1310,97 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        struct value_t *direct_pair = nullptr;
+        std::string direct_error;
+        const bool made = script_eval(
+            "func add(a: int, b: int): int { return a + b; }\n"
+            "func mul(a: int, b: int): int { return a * b; }\n"
+            "func calc(n: int): int { return add(n, mul(n, 2)) + 1; }\n"
+            "[calc, add, mul]\n",
+            options, direct_pair, direct_error);
+        bool direct_ok = made && direct_pair && direct_pair->type == T_list &&
+                         ((struct list_value_t *)direct_pair)->payload &&
+                         ((struct list_value_t *)direct_pair)
+                                 ->payload->items.size() == 3;
+        struct value_t *direct_fn = nullptr;
+        struct value_t *direct_add = nullptr;
+        struct value_t *direct_mul = nullptr;
+        if (direct_ok) {
+            auto *items = &((struct list_value_t *)direct_pair)
+                                ->payload->items;
+            direct_fn = (*items)[0];
+            direct_add = (*items)[1];
+            direct_mul = (*items)[2];
+            direct_ok = direct_fn && direct_fn->type == T_func &&
+                        direct_add && direct_add->type == T_func &&
+                        direct_mul && direct_mul->type == T_func;
+        }
+        if (!direct_ok) {
+            std::fprintf(stderr, "direct scalar compile failed: %s\n",
+                         direct_error.c_str());
+        } else {
+            ski::bc::ProtoPtr direct_proto = ski_vm_prepare_function_body(
+                ((struct func_value_t *)direct_fn)->def);
+            ski::bc::ProtoPtr add_proto = ski_vm_prepare_function_body(
+                ((struct func_value_t *)direct_add)->def);
+            ski::bc::ProtoPtr mul_proto = ski_vm_prepare_function_body(
+                ((struct func_value_t *)direct_mul)->def);
+            direct_ok = direct_proto && add_proto && mul_proto &&
+                        direct_proto->scalar_plan.eligible &&
+                        add_proto->scalar_plan.eligible &&
+                        mul_proto->scalar_plan.eligible;
+            if (!direct_ok)
+                std::fprintf(stderr,
+                             "direct scalar probe missing scalar plan\n");
+            compiled_provider compiled;
+            if (direct_ok &&
+                !compile_provider({direct_proto.get(), add_proto.get(),
+                                   mul_proto.get()},
+                                  compiled, direct_error)) {
+                std::fprintf(stderr,
+                             "direct scalar lowering failed: %s\n",
+                             direct_error.c_str());
+                direct_ok = false;
+            }
+            if (direct_ok) {
+                const ski_aot_entry *entry = compiled.provider->find(
+                    ski::aot::proto_fingerprint(*direct_proto));
+                direct_ok = entry && entry->entry && entry->scalar_abi;
+                if (!direct_ok)
+                    std::fprintf(stderr,
+                                 "direct scalar ABI was not registered\n");
+            }
+            if (direct_ok) {
+                struct value_t *vm_result =
+                    call_value_args(direct_fn, {newintval(10)});
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                struct value_t *native_result =
+                    call_value_args(direct_fn, {newintval(10)});
+                ski::aot::set_active_native_provider(nullptr);
+                const bool match =
+                    vm_result && vm_result->type == T_int &&
+                    ((struct int_value_t *)vm_result)->value == 31 &&
+                    native_result && native_result->type == T_int &&
+                    ((struct int_value_t *)native_result)->value == 31;
+                freeval(vm_result);
+                freeval(native_result);
+                if (!match) {
+                    std::fprintf(stderr,
+                                 "direct scalar mismatch\n");
+                    direct_ok = false;
+                }
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(direct_pair);
+        if (!direct_ok) {
+            std::fprintf(stderr, "direct scalar probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *guard_pair = nullptr;
         std::string guard_error;
         const bool made = script_eval(

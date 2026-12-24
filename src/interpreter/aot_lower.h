@@ -28,6 +28,7 @@ class native_module_builder {
         std::uint64_t hash = 0;
         std::string symbol;
         std::string name;
+        std::string scalar_abi;
     };
     std::vector<entry> entries_;
     std::string functions_;

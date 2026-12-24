@@ -51,6 +51,7 @@
 #include <fstream>
 #include <limits>
 #include <unordered_map>
+#include <unordered_set>
 
 #if defined(__linux__)
 #include <elf.h>
@@ -2121,6 +2122,247 @@ long long scalar_self_guard_op(long long slot, const char *name,
     return fn->def->code.get() == g_current_def->code.get() ? 1 : 0;
 }
 
+static bool scalar_direct_kind_valid(std::uint8_t raw) {
+    return raw >= 1 && raw <= 5;
+}
+
+static bool scalar_proto_matches_signature(
+    const ski::bc::Proto &proto, std::uint64_t packed,
+    std::uint8_t &return_kind, std::vector<std::uint8_t> &param_kinds) {
+    if (!ski::scalar::unpack_scalar_direct_signature(
+            packed, return_kind, param_kinds))
+        return false;
+    if (!scalar_direct_kind_valid(return_kind))
+        return false;
+    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    if (!plan.eligible || plan.version != 1 ||
+        plan.ops.size() != proto.code.size() ||
+        proto.stack_depth.size() < proto.code.size() ||
+        plan.params.size() != proto.nparams ||
+        plan.slots.size() != proto.slots.size() ||
+        plan.return_kind == ski::bc::ScalarKind::None ||
+        static_cast<std::uint8_t>(plan.return_kind) != return_kind ||
+        plan.params.size() != param_kinds.size())
+        return false;
+    for (std::size_t i = 0; i < param_kinds.size(); ++i) {
+        if (!scalar_direct_kind_valid(param_kinds[i]) ||
+            static_cast<std::uint8_t>(plan.params[i].kind) !=
+                param_kinds[i])
+            return false;
+    }
+    return true;
+}
+
+static std::shared_ptr<function_def> resolve_scalar_direct_def(
+    long long slot, const char *name, long long length) {
+    (void)length;
+    if (!name || !*name || !g_current_def || !g_current_def->code)
+        return nullptr;
+    struct symbol *sym = current_global_symbol(slot, name);
+    if (!sym || sym->is_uninitialized || !sym->val ||
+        sym->val->type != T_func)
+        return nullptr;
+    struct func_value_t *fn = (struct func_value_t *)sym->val;
+    if (!fn->def || !fn->def->code)
+        return nullptr;
+    return fn->def;
+}
+
+static bool validate_scalar_direct_graph(
+    struct function_def *root_def, struct function_def *def,
+    const ski::bc::Proto &proto, std::uint64_t signature,
+    std::unordered_set<const ski::bc::Proto *> &visited,
+    native_provider *provider) {
+    if (!root_def || !root_def->code || !def || !def->code || !provider)
+        return false;
+    std::uint8_t return_kind = 0;
+    std::vector<std::uint8_t> param_kinds;
+    if (!scalar_proto_matches_signature(proto, signature, return_kind,
+                                        param_kinds))
+        return false;
+    function_code *code = def->code.get();
+    function_code *root_code = root_def->code.get();
+    if (!code || code->variadic || code->is_generator || code->is_method ||
+        !code->generic_params.empty() ||
+        def->closure != root_def->closure ||
+        code->package != root_code->package ||
+        code->source != root_code->source)
+        return false;
+    const ski_aot_entry *entry = provider->find(proto_fingerprint(proto));
+    if (!entry || !entry->scalar_abi)
+        return false;
+    if (!visited.insert(&proto).second)
+        return true;
+    std::vector<std::uint32_t> direct_loads;
+    std::vector<std::pair<std::uint32_t, const ski::bc::CallDesc *>>
+        direct_calls;
+    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op == ski::bc::Op::LoadGlobal ||
+            op == ski::bc::Op::LoadName) {
+            const bool self_load =
+                (ins.flags &
+                 ski::bc::kInstrFlagScalarSelfCall) != 0;
+            const bool direct_load =
+                (ins.flags &
+                 ski::bc::kInstrFlagScalarDirectCall) != 0;
+            if (!self_load && !direct_load)
+                continue;
+            if (self_load == direct_load ||
+                ins.b >= proto.consts.size())
+                return false;
+            const char *name = proto.consts[ins.b].name.c_str();
+            if (direct_load) {
+                direct_loads.push_back(static_cast<std::uint32_t>(pc));
+                continue;
+            }
+            const long long slot =
+                op == ski::bc::Op::LoadGlobal
+                    ? static_cast<long long>(ins.a)
+                    : -1LL;
+            std::shared_ptr<function_def> bound =
+                resolve_scalar_direct_def(slot, name, 0);
+            if (!bound || bound->code.get() != def->code.get())
+                return false;
+            continue;
+        }
+        if (op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
+            continue;
+        const bool self_call =
+            (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+        const bool direct_call =
+            (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+        if (!self_call && !direct_call)
+            continue;
+        if (self_call == direct_call)
+            return false;
+        if (!direct_call)
+            continue;
+        if (ins.a >= proto.call_descs.size() || direct_loads.empty())
+            return false;
+        const ski::bc::CallDesc *desc = &proto.call_descs[ins.a];
+        if (!desc->scalar_direct)
+            return false;
+        const std::uint32_t load_pc = direct_loads.back();
+        direct_loads.pop_back();
+        direct_calls.emplace_back(load_pc, desc);
+    }
+    if (!direct_loads.empty())
+        return false;
+    for (const auto &site : direct_calls) {
+        const std::uint32_t load_pc = site.first;
+        const ski::bc::CallDesc *desc = site.second;
+        if (load_pc >= proto.code.size())
+            return false;
+        const ski::bc::Instr &load_ins = proto.code[load_pc];
+        const ski::bc::Op load_op = static_cast<ski::bc::Op>(load_ins.op);
+        if ((load_op != ski::bc::Op::LoadGlobal &&
+             load_op != ski::bc::Op::LoadName) ||
+            load_ins.b >= proto.consts.size())
+            return false;
+        const long long slot =
+            load_op == ski::bc::Op::LoadGlobal
+                ? static_cast<long long>(load_ins.a)
+                : -1LL;
+        const char *name = proto.consts[load_ins.b].name.c_str();
+        std::shared_ptr<function_def> target =
+            resolve_scalar_direct_def(slot, name, 0);
+        if (!target)
+            return false;
+        const std::uint64_t target_sig =
+            ski::scalar::pack_scalar_direct_signature(
+                desc->scalar_return_kind, desc->scalar_param_kinds);
+        if (target_sig == 0)
+            return false;
+        ski::bc::ProtoPtr target_proto =
+            ski_vm_cached_function_body(target);
+        if (!target_proto)
+            return false;
+        if (!validate_scalar_direct_graph(root_def, target.get(),
+                                          *target_proto, target_sig,
+                                          visited, provider))
+            return false;
+    }
+    return true;
+}
+
+void *scalar_direct_resolve_op(long long slot, const char *name,
+                               long long length, long long signature) {
+    std::shared_ptr<function_def> target =
+        resolve_scalar_direct_def(slot, name, length);
+    if (!target || !g_current_def || !g_current_def->code)
+        return nullptr;
+    function_code *code = target->code.get();
+    function_code *root_code = g_current_def->code.get();
+    if (!code || code->variadic || code->is_generator || code->is_method ||
+        !code->generic_params.empty() ||
+        target->closure != g_current_def->closure ||
+        code->package != root_code->package ||
+        code->source != root_code->source)
+        return nullptr;
+    ski::bc::ProtoPtr proto = ski_vm_cached_function_body(target);
+    if (!proto)
+        return nullptr;
+    std::uint8_t return_kind = 0;
+    std::vector<std::uint8_t> param_kinds;
+    if (!scalar_proto_matches_signature(*proto,
+                                        static_cast<std::uint64_t>(signature),
+                                        return_kind, param_kinds))
+        return nullptr;
+    native_provider *provider = active_native_provider();
+    if (!provider)
+        return nullptr;
+    const ski_aot_entry *entry = provider->find(proto_fingerprint(*proto));
+    return entry && entry->scalar_abi ? entry->scalar_abi : nullptr;
+}
+
+long long scalar_direct_guard_op(long long slot, const char *name,
+                                 long long length, long long signature) {
+    std::shared_ptr<function_def> target =
+        resolve_scalar_direct_def(slot, name, length);
+    if (!target || !g_current_def || !g_current_def->code)
+        return 0;
+    native_provider *provider = active_native_provider();
+    if (!provider)
+        return 0;
+    ski::bc::ProtoPtr proto = ski_vm_cached_function_body(target);
+    if (!proto)
+        return 0;
+    std::unordered_set<const ski::bc::Proto *> visited;
+    return validate_scalar_direct_graph(
+               g_current_def, target.get(), *proto,
+               static_cast<std::uint64_t>(signature), visited, provider)
+               ? 1
+               : 0;
+}
+
+long long scalar_direct_call_enter_op(long long slot, const char *name,
+                                       long long length, long long line,
+                                       long long column) {
+    std::shared_ptr<function_def> target =
+        resolve_scalar_direct_def(slot, name, length);
+    if (!target || !target->code)
+        return 0;
+    if (diag_call_depth() >= 64)
+        return 0;
+    function_code *code = target->code.get();
+    const std::string *caller_source =
+        diag_intern_source(diag_current_source_name());
+    int frame_line = static_cast<int>(line);
+    int frame_column = static_cast<int>(column);
+    if (frame_line <= 0) {
+        frame_line = g_error_line > 0 ? g_error_line : code->def_line;
+        frame_column = g_error_line > 0 ? g_error_column
+                                        : code->def_column;
+    }
+    const char *frame_name =
+        code->name.empty() ? "<anonymous>" : code->name.c_str();
+    diag_push_call(frame_name, caller_source, frame_line,
+                   frame_column);
+    return 1;
+}
+
 long long scalar_call_enter_op(long long line, long long column) {
     if (!g_current_def || !g_current_def->code)
         return 0;
@@ -2922,6 +3164,9 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_self_guard = &scalar_self_guard_op;
     helpers.scalar_call_enter = &scalar_call_enter_op;
     helpers.scalar_call_leave = &scalar_call_leave_op;
+    helpers.scalar_direct_resolve = &scalar_direct_resolve_op;
+    helpers.scalar_direct_guard = &scalar_direct_guard_op;
+    helpers.scalar_direct_call_enter = &scalar_direct_call_enter_op;
 }
 
 

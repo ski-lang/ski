@@ -2,6 +2,7 @@
 #define SKI_SCALAR_CONTRACT_H
 
 #include <cstdint>
+#include <vector>
 
 struct value_t;
 
@@ -46,6 +47,15 @@ value_t *apply_byte_mixed_shift(char op, long long lhs, long long rhs,
 value_t *apply_float_binary(char op, double lhs, double rhs);
 value_t *apply_int_negate(long long value);
 value_t *apply_float_negate(double value);
+
+/* Pack a scalar direct-call signature (return kind + parameter kinds) for the
+ * AOT helper table.  Kinds use the bytecode ScalarKind numeric values. */
+std::uint64_t pack_scalar_direct_signature(
+    std::uint8_t return_kind,
+    const std::vector<std::uint8_t> &param_kinds);
+bool unpack_scalar_direct_signature(
+    std::uint64_t packed, std::uint8_t &return_kind,
+    std::vector<std::uint8_t> &param_kinds);
 
 } // namespace scalar
 } // namespace ski

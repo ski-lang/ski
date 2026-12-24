@@ -161,9 +161,19 @@ struct ski_aot_helpers {
     /* Push/pop one diagnostic call frame around an unboxed internal call. */
     long long (*scalar_call_enter)(long long, long long);
     void (*scalar_call_leave)(long long);
+    /* Resolve a guarded static scalar direct-call target to its internal
+     * unboxed scalar ABI pointer. */
+    void *(*scalar_direct_resolve)(long long, const char *, long long,
+                                   long long);
+    /* Validate a direct-call target (and its reachable scalar call graph). */
+    long long (*scalar_direct_guard)(long long, const char *, long long,
+                                     long long);
+    /* Push one diagnostic frame for a direct scalar call target. */
+    long long (*scalar_direct_call_enter)(long long, const char *, long long,
+                                          long long, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 64;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 66;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)
@@ -172,6 +182,8 @@ struct ski_aot_entry {
     std::uint64_t proto_hash;
     const char *name;
     void *entry;
+    /* Internal unboxed scalar ABI for scalar-plan functions, or null. */
+    void *scalar_abi;
 };
 
 /* Exported by a provider library as `ski_aot_entry_table`. */
@@ -181,7 +193,7 @@ struct ski_aot_entry_table {
     const struct ski_aot_entry *entries;
 };
 
-inline constexpr std::uint64_t kSkiAotEntryTableVersion = 1;
+inline constexpr std::uint64_t kSkiAotEntryTableVersion = 2;
 inline constexpr const char *kSkiAotEntryTableSymbol =
     "ski_aot_entry_table";
 

@@ -1,5 +1,7 @@
 #include "aot_scalar_lower.h"
 
+#include "scalar_contract.h"
+
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -14,6 +16,83 @@ using ski::bc::ScalarParamInfo;
 using ski::bc::ScalarSlotInfo;
 
 namespace {
+
+struct scalar_direct_site {
+    uint32_t load_pc = 0;
+    uint32_t call_pc = 0;
+    const ski::bc::CallDesc *desc = nullptr;
+    std::uint64_t signature = 0;
+};
+
+bool scalar_kind_valid(std::uint8_t raw) {
+    const ScalarKind kind = static_cast<ScalarKind>(raw);
+    return kind == ScalarKind::Int || kind == ScalarKind::Float ||
+           kind == ScalarKind::Bool || kind == ScalarKind::Char ||
+           kind == ScalarKind::Byte;
+}
+
+bool analyze_scalar_direct_sites(
+    const ski::bc::Proto &proto,
+    std::vector<scalar_direct_site> &out) {
+    out.clear();
+    std::vector<uint32_t> loads;
+    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op == ski::bc::Op::LoadGlobal || op == ski::bc::Op::LoadName) {
+            const bool self_load =
+                (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+            const bool direct_load =
+                (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+            if (!self_load && !direct_load)
+                continue;
+            if (self_load == direct_load)
+                return false;
+            if (direct_load)
+                loads.push_back(static_cast<uint32_t>(pc));
+            continue;
+        }
+        if (op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
+            continue;
+        const bool self_call =
+            (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+        const bool direct_call =
+            (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+        if (!self_call && !direct_call)
+            continue;
+        if (self_call == direct_call)
+            return false;
+        if (!direct_call)
+            continue;
+        /* Direct cross-function tail calls stay on the boxed generic path
+         * until the native scalar ABI supports cross-frame tail reuse. */
+        if (op == ski::bc::Op::TailCall)
+            return false;
+        if (ins.a >= proto.call_descs.size() || loads.empty())
+            return false;
+        const ski::bc::CallDesc &desc = proto.call_descs[ins.a];
+        if (!desc.scalar_direct ||
+            !scalar_kind_valid(desc.scalar_return_kind))
+            return false;
+        for (std::uint8_t kind : desc.scalar_param_kinds) {
+            if (!scalar_kind_valid(kind))
+                return false;
+        }
+        const std::uint64_t signature =
+            ski::scalar::pack_scalar_direct_signature(
+                desc.scalar_return_kind, desc.scalar_param_kinds);
+        if (signature == 0)
+            return false;
+        scalar_direct_site site;
+        site.load_pc = loads.back();
+        loads.pop_back();
+        site.call_pc = static_cast<uint32_t>(pc);
+        site.desc = &desc;
+        site.signature = signature;
+        out.push_back(site);
+    }
+    return loads.empty();
+}
 
 const char *scalar_type(ScalarKind kind) {
     return kind == ScalarKind::Float ? "double" : "i64";
@@ -150,9 +229,11 @@ class scalar_lowerer {
   public:
     scalar_lowerer(const ski::bc::Proto &proto, const ski::bc::ScalarPlan &plan,
                    const std::string &symbol,
-                   const std::string &generic_symbol, bool internal = false)
+                   const std::string &generic_symbol, bool internal = false,
+                   const std::vector<scalar_direct_site> *direct_sites = nullptr)
         : proto_(proto), plan_(plan), symbol_(symbol),
-          generic_symbol_(generic_symbol), internal_(internal) {}
+          generic_symbol_(generic_symbol), internal_(internal),
+          direct_sites_(direct_sites) {}
 
     bool emit(std::string &out) {
         globals_.clear();
@@ -177,6 +258,16 @@ class scalar_lowerer {
     const std::string &symbol_;
     const std::string &generic_symbol_;
     bool internal_ = false;
+    const std::vector<scalar_direct_site> *direct_sites_ = nullptr;
+    int direct_site_index(std::uint32_t call_pc) const {
+        if (!direct_sites_)
+            return -1;
+        for (std::size_t i = 0; i < direct_sites_->size(); ++i) {
+            if ((*direct_sites_)[i].call_pc == call_pc)
+                return static_cast<int>(i);
+        }
+        return -1;
+    }
     std::string globals_;
     std::string header_;
     std::string body_;
@@ -204,7 +295,7 @@ class scalar_lowerer {
 
     void load_helper_fields(const std::vector<std::pair<const char *, int>> &fields) {
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 123; ++i)
+        for (int i = 0; i < 126; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (const auto &field : fields) {
@@ -717,7 +808,7 @@ class scalar_lowerer {
         const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
                                       113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 121; ++i)
+        for (int i = 0; i < 126; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -820,6 +911,8 @@ class scalar_lowerer {
             {"scalar_float_binary", 115}, {"scalar_int_unary", 116},
             {"scalar_byte_binary", 119}, {"scalar_byte_mixed_shift", 120},
             {"scalar_call_enter", 122}, {"scalar_call_leave", 123},
+            {"scalar_direct_resolve", 124},
+            {"scalar_direct_call_enter", 126},
         });
         for (uint32_t i = 0; i < proto_.nparams; ++i) {
             const ScalarParamInfo *param = param_info(i);
@@ -865,7 +958,55 @@ class scalar_lowerer {
                            std::to_string(i) + "\n";
             }
         }
-        header_ += "  br label %L0\n";
+        if (direct_sites_ && !direct_sites_->empty()) {
+            for (std::size_t i = 0; i < direct_sites_->size(); ++i) {
+                const scalar_direct_site &site = (*direct_sites_)[i];
+                if (site.load_pc >= proto_.code.size())
+                    return false;
+                const ski::bc::Instr &load_ins = proto_.code[site.load_pc];
+                const ski::bc::Op load_op =
+                    static_cast<ski::bc::Op>(load_ins.op);
+                if ((load_op != ski::bc::Op::LoadGlobal &&
+                     load_op != ski::bc::Op::LoadName) ||
+                    load_ins.b >= proto_.consts.size())
+                    return false;
+                const std::string &name = proto_.consts[load_ins.b].name;
+                if (name.empty())
+                    return false;
+                const std::string gname =
+                    "@" + symbol_ + "_direct_name_" + std::to_string(i);
+                globals_ += gname + " = private unnamed_addr constant [" +
+                            std::to_string(name.size() + 1) + " x i8] c\"" +
+                            scalar_llvm_string(name) + "\\00\"\n";
+                if (i > 0)
+                    header_ += "Ldirect_ok_" + std::to_string(i) + ":\n";
+                const std::string fn = "%direct_fn_" + std::to_string(i);
+                const std::string ok = "%direct_ok_" + std::to_string(i);
+                const long long slot =
+                    load_op == ski::bc::Op::LoadGlobal
+                        ? static_cast<long long>(load_ins.a)
+                        : -1LL;
+                header_ += "  " + fn +
+                           " = call ptr %h_scalar_direct_resolve(i64 " +
+                           std::to_string(slot) + ", ptr " + gname +
+                           ", i64 " + std::to_string(name.size()) +
+                           ", i64 " + std::to_string(site.signature) + ")\n";
+                header_ += "  " + ok + " = icmp ne ptr " + fn +
+                           ", null\n";
+                const std::string next_label =
+                    i + 1 < direct_sites_->size()
+                        ? "Ldirect_ok_" + std::to_string(i + 1)
+                        : "Ldirect_done";
+                header_ += "  br i1 " + ok + ", label %" + next_label +
+                           ", label %Ldirect_fail\n";
+            }
+            header_ += "Ldirect_done:\n";
+            header_ += "  br label %L0\n";
+            header_ += "Ldirect_fail:\n";
+            header_ += "  ret i32 0\n";
+        } else {
+            header_ += "  br label %L0\n";
+        }
         (void)target_;
         return true;
     }
@@ -885,6 +1026,7 @@ class scalar_lowerer {
             {"value_kind", 111}, {"float_value", 112},
             {"bool_value", 113}, {"char_value", 117},
             {"byte_value", 118}, {"scalar_self_guard", 121},
+            {"scalar_direct_guard", 125},
         });
 
         struct self_guard_site {
@@ -915,8 +1057,12 @@ class scalar_lowerer {
                 guards.push_back({ins.a, name});
         }
 
+        const bool has_direct_sites =
+            direct_sites_ && !direct_sites_->empty();
         const std::string after_params =
-            guards.empty() ? "Lbody" : "Lselfguard_0";
+            !guards.empty()
+                ? "Lselfguard_0"
+                : (has_direct_sites ? "Ldirectguard_0" : "Lbody");
         if (proto_.nparams == 0) {
             header_ += "  br label %" + after_params + "\n";
         } else {
@@ -965,9 +1111,56 @@ class scalar_lowerer {
             const std::string next_label =
                 j + 1 < guards.size()
                     ? "Lselfguard_" + std::to_string(j + 1)
-                    : "Lbody";
+                    : (has_direct_sites ? "Ldirectguard_0" : "Lbody");
             header_ += "  br i1 " + ok + ", label %" + next_label +
                        ", label %Lfallback\n";
+        }
+
+        if (has_direct_sites) {
+            for (std::size_t j = 0; j < direct_sites_->size(); ++j) {
+                const scalar_direct_site &site = (*direct_sites_)[j];
+                if (site.load_pc >= proto_.code.size())
+                    return false;
+                const ski::bc::Instr &load_ins = proto_.code[site.load_pc];
+                const ski::bc::Op load_op =
+                    static_cast<ski::bc::Op>(load_ins.op);
+                if ((load_op != ski::bc::Op::LoadGlobal &&
+                     load_op != ski::bc::Op::LoadName) ||
+                    load_ins.b >= proto_.consts.size())
+                    return false;
+                const std::string &name = proto_.consts[load_ins.b].name;
+                if (name.empty())
+                    return false;
+                header_ += "Ldirectguard_" + std::to_string(j) + ":\n";
+                const std::string gname =
+                    "@" + symbol_ + "_direct_guard_name_" +
+                    std::to_string(j);
+                globals_ += gname +
+                            " = private unnamed_addr constant [" +
+                            std::to_string(name.size() + 1) + " x i8] c\"" +
+                            scalar_llvm_string(name) + "\\00\"\n";
+                const long long slot =
+                    load_op == ski::bc::Op::LoadGlobal
+                        ? static_cast<long long>(load_ins.a)
+                        : -1LL;
+                const std::string passed =
+                    "%directguard_" + std::to_string(j);
+                const std::string ok =
+                    "%directguard_ok_" + std::to_string(j);
+                header_ += "  " + passed +
+                           " = call i64 %h_scalar_direct_guard(i64 " +
+                           std::to_string(slot) + ", ptr " + gname +
+                           ", i64 " + std::to_string(name.size()) +
+                           ", i64 " + std::to_string(site.signature) + ")\n";
+                header_ += "  " + ok + " = icmp ne i64 " + passed +
+                           ", 0\n";
+                const std::string next_label =
+                    j + 1 < direct_sites_->size()
+                        ? "Ldirectguard_" + std::to_string(j + 1)
+                        : "Lbody";
+                header_ += "  br i1 " + ok + ", label %" + next_label +
+                           ", label %Lfallback\n";
+            }
         }
 
         header_ += "Lbody:\n";
@@ -1060,76 +1253,198 @@ class scalar_lowerer {
                     break;
                 case ski::bc::Op::LoadGlobal:
                 case ski::bc::Op::LoadName: {
-                    if (!internal_ ||
-                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    if (!internal_)
+                        return false;
+                    const uint8_t call_flags = static_cast<uint8_t>(
+                        ins.flags & (ski::bc::kInstrFlagScalarSelfCall |
+                                     ski::bc::kInstrFlagScalarDirectCall));
+                    if (call_flags != ski::bc::kInstrFlagScalarSelfCall &&
+                        call_flags != ski::bc::kInstrFlagScalarDirectCall)
                         return false;
                     line("store i64 0, ptr %st_" + std::to_string(depth));
                     break;
                 }
                 case ski::bc::Op::Call: {
-                    if (!internal_ ||
-                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    if (!internal_)
+                        return false;
+                    const bool self_call =
+                        (ins.flags &
+                         ski::bc::kInstrFlagScalarSelfCall) != 0;
+                    const bool direct_call =
+                        (ins.flags &
+                         ski::bc::kInstrFlagScalarDirectCall) != 0;
+                    if (self_call == direct_call)
                         return false;
                     const uint32_t argc = ins.b;
-                    if (argc != proto_.nparams ||
-                        depth < static_cast<int>(argc) + 1)
+                    if (depth < static_cast<int>(argc) + 1)
                         return false;
                     const std::string id = std::to_string(next_++);
-                    const std::string args_ptr = "%self_args_" + id;
+                    const std::string args_ptr =
+                        (direct_call ? "%direct_args_" : "%self_args_") + id;
                     const uint32_t arg_count = argc > 0 ? argc : 1;
-                    line(args_ptr + " = alloca [" + std::to_string(arg_count) +
-                         " x i64]");
+                    if (self_call) {
+                        if (argc != proto_.nparams)
+                            return false;
+                        line(args_ptr + " = alloca [" +
+                             std::to_string(arg_count) + " x i64]");
+                        for (uint32_t i = 0; i < argc; ++i) {
+                            const ScalarParamInfo *param = param_info(i);
+                            if (!param ||
+                                param->kind == ScalarKind::None)
+                                return false;
+                            const uint32_t arg_depth =
+                                static_cast<uint32_t>(
+                                    depth - static_cast<int>(argc) + i);
+                            const std::string value =
+                                load_stack(arg_depth, param->kind);
+                            std::string bits = value;
+                            if (param->kind == ScalarKind::Float) {
+                                bits = fresh("self_arg_bits");
+                                line(bits + " = bitcast double " + value +
+                                     " to i64");
+                            }
+                            const std::string slot =
+                                "%self_arg_slot_" + id + "_" +
+                                std::to_string(i);
+                            line(slot + " = getelementptr [" +
+                                 std::to_string(arg_count) +
+                                 " x i64], ptr " + args_ptr +
+                                 ", i64 0, i64 " + std::to_string(i));
+                            line("store i64 " + bits + ", ptr " + slot);
+                        }
+                        const std::string out_slot =
+                            "%self_out_" + id;
+                        line(out_slot + " = alloca i64");
+                        const std::string pushed =
+                            "%self_diag_" + id;
+                        line(pushed +
+                             " = call i64 %h_scalar_call_enter(i64 " +
+                             std::to_string(loc.line) + ", i64 " +
+                             std::to_string(loc.column) + ")");
+                        const std::string status =
+                            "%self_status_" + id;
+                        line(status + " = call i32 @" + symbol_ +
+                             "(ptr %table, ptr " + args_ptr + ", ptr " +
+                             out_slot + ")");
+                        line("call void %h_scalar_call_leave(i64 " +
+                             pushed + ")");
+                        const std::string failed =
+                            "%self_failed_" + id;
+                        const std::string fail_label =
+                            label("Lselffail");
+                        const std::string ok_label =
+                            label("Lselfok");
+                        line(failed + " = icmp eq i32 " + status +
+                             ", 0");
+                        line("br i1 " + failed + ", label %" +
+                             fail_label + ", label %" + ok_label);
+                        label_line(fail_label);
+                        emit_failure_return();
+                        label_line(ok_label);
+                        const std::string result_bits =
+                            "%self_bits_" + id;
+                        line(result_bits + " = load i64, ptr " +
+                             out_slot);
+                        line("store i64 " + result_bits + ", ptr %st_" +
+                             std::to_string(
+                                 depth - static_cast<int>(argc) - 1));
+                        break;
+                    }
+                    const int site_index =
+                        direct_site_index(static_cast<uint32_t>(pc));
+                    if (site_index < 0)
+                        return false;
+                    const scalar_direct_site &site =
+                        (*direct_sites_)[site_index];
+                    const ski::bc::CallDesc &desc = *site.desc;
+                    if (argc != desc.scalar_param_kinds.size())
+                        return false;
+                    line(args_ptr + " = alloca [" +
+                         std::to_string(arg_count) + " x i64]");
                     for (uint32_t i = 0; i < argc; ++i) {
-                        const ScalarParamInfo *param = param_info(i);
-                        if (!param || param->kind == ScalarKind::None)
+                        const ScalarKind kind = static_cast<ScalarKind>(
+                            desc.scalar_param_kinds[i]);
+                        if (kind == ScalarKind::None)
                             return false;
                         const uint32_t arg_depth =
-                            static_cast<uint32_t>(depth - static_cast<int>(argc) + i);
+                            static_cast<uint32_t>(
+                                depth - static_cast<int>(argc) + i);
                         const std::string value =
-                            load_stack(arg_depth, param->kind);
+                            load_stack(arg_depth, kind);
                         std::string bits = value;
-                        if (param->kind == ScalarKind::Float) {
-                            bits = fresh("self_arg_bits");
+                        if (kind == ScalarKind::Float) {
+                            bits = fresh("direct_arg_bits");
                             line(bits + " = bitcast double " + value +
                                  " to i64");
                         }
-                        const std::string slot = "%self_arg_slot_" + id +
-                                                 "_" + std::to_string(i);
+                        const std::string slot =
+                            "%direct_arg_slot_" + id + "_" +
+                            std::to_string(i);
                         line(slot + " = getelementptr [" +
                              std::to_string(arg_count) +
                              " x i64], ptr " + args_ptr +
                              ", i64 0, i64 " + std::to_string(i));
                         line("store i64 " + bits + ", ptr " + slot);
                     }
-                    const std::string out_slot = "%self_out_" + id;
+                    const std::string out_slot = "%direct_out_" + id;
                     line(out_slot + " = alloca i64");
-                    const std::string pushed = "%self_diag_" + id;
-                    line(pushed + " = call i64 %h_scalar_call_enter(i64 " +
+                    if (site.load_pc >= proto_.code.size())
+                        return false;
+                    const ski::bc::Instr &load_ins =
+                        proto_.code[site.load_pc];
+                    const ski::bc::Op load_op =
+                        static_cast<ski::bc::Op>(load_ins.op);
+                    if ((load_op != ski::bc::Op::LoadGlobal &&
+                         load_op != ski::bc::Op::LoadName) ||
+                        load_ins.b >= proto_.consts.size())
+                        return false;
+                    const std::string &call_name =
+                        proto_.consts[load_ins.b].name;
+                    const long long call_slot =
+                        load_op == ski::bc::Op::LoadGlobal
+                            ? static_cast<long long>(load_ins.a)
+                            : -1LL;
+                    const std::string call_gname =
+                        "@" + symbol_ + "_direct_name_" +
+                        std::to_string(site_index);
+                    const std::string pushed = "%direct_diag_" + id;
+                    line(pushed +
+                         " = call i64 %h_scalar_direct_call_enter(i64 " +
+                         std::to_string(call_slot) + ", ptr " +
+                         call_gname + ", i64 " +
+                         std::to_string(call_name.size()) + ", i64 " +
                          std::to_string(loc.line) + ", i64 " +
                          std::to_string(loc.column) + ")");
-                    const std::string status = "%self_status_" + id;
-                    line(status + " = call i32 @" + symbol_ +
+                    const std::string status = "%direct_status_" + id;
+                    const std::string fn =
+                        "%direct_fn_" + std::to_string(site_index);
+                    line(status + " = call i32 " + fn +
                          "(ptr %table, ptr " + args_ptr + ", ptr " +
                          out_slot + ")");
-                    line("call void %h_scalar_call_leave(i64 " + pushed + ")");
-                    const std::string failed = "%self_failed_" + id;
-                    const std::string fail_label = label("Lselffail");
-                    const std::string ok_label = label("Lselfok");
+                    line("call void %h_scalar_call_leave(i64 " + pushed +
+                         ")");
+                    const std::string failed = "%direct_failed_" + id;
+                    const std::string fail_label = label("Ldirectfail");
+                    const std::string ok_label = label("Ldirectok");
                     line(failed + " = icmp eq i32 " + status + ", 0");
                     line("br i1 " + failed + ", label %" + fail_label +
                          ", label %" + ok_label);
                     label_line(fail_label);
                     emit_failure_return();
                     label_line(ok_label);
-                    const std::string result_bits = "%self_bits_" + id;
+                    const std::string result_bits =
+                        "%direct_bits_" + id;
                     line(result_bits + " = load i64, ptr " + out_slot);
                     line("store i64 " + result_bits + ", ptr %st_" +
-                         std::to_string(depth - static_cast<int>(argc) - 1));
+                         std::to_string(
+                             depth - static_cast<int>(argc) - 1));
                     break;
                 }
                 case ski::bc::Op::TailCall: {
                     if (!internal_ ||
-                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
+                        (ins.flags &
+                         ski::bc::kInstrFlagScalarDirectCall) != 0)
                         return false;
                     const uint32_t argc = ins.b;
                     if (argc != proto_.nparams ||
@@ -1582,25 +1897,18 @@ bool lower_scalar_function(const ski::bc::Proto &proto,
         return false;
     if (plan.params.size() != proto.nparams)
         return false;
-    bool has_self_calls = false;
-    for (const ski::bc::Instr &ins : proto.code) {
-        if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
-            has_self_calls = true;
-            break;
-        }
-    }
-    if (!has_self_calls) {
-        scalar_lowerer lowerer(proto, plan, symbol, generic_symbol);
-        return lowerer.emit(out);
-    }
+    std::vector<scalar_direct_site> direct_sites;
+    if (!analyze_scalar_direct_sites(proto, direct_sites))
+        return false;
     const std::string internal_symbol = symbol + "_scalar_abi";
     std::string wrapper;
-    scalar_lowerer wrapper_lowerer(proto, plan, symbol, generic_symbol, false);
+    scalar_lowerer wrapper_lowerer(proto, plan, symbol, generic_symbol,
+                                   false, &direct_sites);
     if (!wrapper_lowerer.emit_recursive_wrapper(internal_symbol, wrapper))
         return false;
     std::string internal;
     scalar_lowerer internal_lowerer(proto, plan, internal_symbol,
-                                    generic_symbol, true);
+                                    generic_symbol, true, &direct_sites);
     if (!internal_lowerer.emit(internal))
         return false;
     out = wrapper + internal;

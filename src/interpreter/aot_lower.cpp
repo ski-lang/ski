@@ -3287,7 +3287,10 @@ bool aot_scalar_fastpath_enabled() {
 }
 
 bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
-                    std::string &function_out, std::string &error) {
+                    std::string &function_out, std::string &error,
+                    std::string *scalar_abi_symbol = nullptr) {
+    if (scalar_abi_symbol)
+        scalar_abi_symbol->clear();
     if (aot_scalar_fastpath_enabled() && proto.scalar_plan.eligible) {
         std::string scalar;
         const std::string generic_symbol = symbol + "_generic";
@@ -3300,6 +3303,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 return false;
             }
             function_out = generic + scalar;
+            if (scalar_abi_symbol)
+                *scalar_abi_symbol = symbol + "_scalar_abi";
             return true;
         }
     }
@@ -3332,7 +3337,8 @@ bool native_module_builder::add(const ski::bc::Proto &proto,
     item.symbol = "ski_native_" + std::to_string(entries_.size());
     item.name = proto.name.empty() ? item.symbol : proto.name;
     std::string function;
-    if (!lower_function(proto, item.symbol, function, error))
+    if (!lower_function(proto, item.symbol, function, error,
+                        &item.scalar_abi))
         return false;
     functions_ += function;
     functions_ += '\n';
@@ -3345,7 +3351,7 @@ std::string native_module_builder::text() const {
     ir += "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
     ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
     ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
-    ir += "%aot_entry = type { i64, ptr, ptr }\n";
+    ir += "%aot_entry = type { i64, ptr, ptr, ptr }\n";
     ir += "%aot_table = type { i64, i64, ptr }\n";
     ir += functions_;
     if (entries_.empty()) {
@@ -3364,10 +3370,16 @@ std::string native_module_builder::text() const {
     for (std::size_t i = 0; i < entries_.size(); ++i) {
         ir += std::string(i == 0 ? "" : ", ") + "%aot_entry { i64 " +
               std::to_string(entries_[i].hash) + ", ptr @ski_native_" +
-              std::to_string(i) + "_name, ptr @" + entries_[i].symbol + " }";
+              std::to_string(i) + "_name, ptr @" + entries_[i].symbol +
+              ", ptr ";
+        if (entries_[i].scalar_abi.empty())
+            ir += "null";
+        else
+            ir += "@" + entries_[i].scalar_abi;
+        ir += " }";
     }
     ir += "]\n";
-    ir += "@ski_aot_entry_table = global %aot_table { i64 1, i64 " +
+    ir += "@ski_aot_entry_table = global %aot_table { i64 2, i64 " +
           std::to_string(entries_.size()) + ", ptr @ski_native_entries }\n";
     return ir;
 }

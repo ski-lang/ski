@@ -308,5 +308,32 @@ value_t *apply_float_negate(double value) {
     return newfloatval(result);
 }
 
+std::uint64_t pack_scalar_direct_signature(
+    std::uint8_t return_kind,
+    const std::vector<std::uint8_t> &param_kinds) {
+    if (param_kinds.size() > 16)
+        return 0;
+    std::uint64_t packed = static_cast<std::uint64_t>(param_kinds.size());
+    packed |= static_cast<std::uint64_t>(return_kind & 0x7u) << 8;
+    for (std::size_t i = 0; i < param_kinds.size(); ++i)
+        packed |= static_cast<std::uint64_t>(param_kinds[i] & 0x7u)
+                  << (11 + i * 3);
+    return packed;
+}
+
+bool unpack_scalar_direct_signature(
+    std::uint64_t packed, std::uint8_t &return_kind,
+    std::vector<std::uint8_t> &param_kinds) {
+    const std::size_t count = static_cast<std::size_t>(packed & 0xffu);
+    if (count > 16)
+        return false;
+    return_kind = static_cast<std::uint8_t>((packed >> 8) & 0x7u);
+    param_kinds.resize(count);
+    for (std::size_t i = 0; i < count; ++i)
+        param_kinds[i] = static_cast<std::uint8_t>(
+            (packed >> (11 + i * 3)) & 0x7u);
+    return true;
+}
+
 } // namespace scalar
 } // namespace ski
