@@ -48,6 +48,17 @@ main();
 转换函数。`len` / `iter!` 已移除，长度用 `x.length()`，迭代用 `x.iter()`，
 `range` 用 `std.utils.range`。
 
+## 运算符与成员测试
+
+- 逻辑运算：`&&` / `||` / `!` 也可写 `and` / `or` / `not`，短路与返回 `bool` 规则相同；
+- 类型测试：`x is T`；否定固定写 `x is not T`（等价 `!(x is T)`，`if`/`while` 条件里会交换收窄分支）；
+- 成员测试：`x in c` / `x not in c`。list / pair / tuple / deque / heap 按值相等；
+  dict / set 按 key 规则（不能作 key 的值报错）；string 接受子串或 `char`；bytes 接受子串或 `byte`；
+- `and` / `or` / `not` / `in` 是 contextual keyword，声明名、字段名、参数名等普通
+  名字位置仍可作标识符（如 `let not = 1;`、`obj.in`、`f(and)`）；`for x in xs` 的 `in`
+  仍是循环分隔符；
+- 非内置容器（如 tensor、用户 struct）不支持 `in`，报 `operator in is not defined for ...`。
+
 ## 管道与占位符
 
 `|>` 把左侧值插入右侧调用的第一个参数，左结合：
@@ -135,7 +146,8 @@ for let i = 0; i < 3; i = i + 1 {
 - `for x in xs` / `for k, v in d` 不带 `let`，也不带圆括号；
 - 双变量 for-in 只支持 dict；list / string / bytes / set / deque / heap /
   generator 只支持单变量；
-- 旧的 `for (let x in xs) { ... }` 仍然有效；
+- 旧的 `for (let x in xs) { ... }` 仍然有效；循环变量列表后的 `in` 是分隔符，不是成员测试
+  （成员测试写作 `x in xs`，可用于 C 风格 `for` 的初始化/条件表达式）；
 - C 风格 `for i = 0; ...` 是赋值，`i` 必须已经声明；要新建变量写
   `for let i = 0; ...`。
 
@@ -363,6 +375,8 @@ println(str(total));          // 6
 | `syntax error: opening brace must be on the same line as its header` | 省略括号的 `if` / `while` / `for` 头部要求 `{` 与头部同一行 |
 | `syntax error: unexpected built-in function` | 省略条件括号后写了单语句 body，或 for-in 后直接写语句；改用 `{ ... }` |
 | `runtime error: cannot add string and int` | 字符串拼接里混入了非字符串，套 `str()` |
+| `runtime error: operator in is not defined for ...` | `in` / `not in` 只支持内置容器、string、bytes；tensor/用户类型改用 `std.list.contains` 或迭代 |
+| `runtime error: operator in: ...` | dict/set 的 key 不可哈希或类型不支持；先确认 key 类型 |
 | `runtime error: key not found` | dict 没有该 key；用 `std.dict.get` / `std.dict.has` |
 | `runtime error: two-variable for-in requires dict, got list` | list 不能用 `for i, x in xs`；用 `std.iter.for_each` |
 | `runtime error: match: no arm matched` | match 未穷尽且没有 `default` |
@@ -394,7 +408,7 @@ grep -n 'std\.iter' docs/stdlib.md SYNTAX.md
 | 注释、空白、换行 | §1.3–1.4 |
 | 整数/浮点/字符串/字符/bytes/null | §2 |
 | 真值规则 | §3 |
-| 算术、比较、逻辑、三元、索引、切片、lambda | §4 |
+| 算术、比较、成员测试、逻辑、三元、索引、切片、lambda | §4 |
 | 变量与类型标注 | §5.2 |
 | if / while / do while | §5.3–5.4 |
 | for / for-in / `std.iter.for_each` | §5.5 |

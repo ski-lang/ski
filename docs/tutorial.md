@@ -199,6 +199,24 @@ if (name == null) {
 `&&` / `||` 短路求值。`>>` 是算术右移，`>>>` 是逻辑右移；`-1 >> 1 == -1`，
 `-1 >>> 1 == 9223372036854775807`。
 
+逻辑运算还提供 contextual keyword 形式：`a and b`、`a or b`、`not a` 分别等价于
+`a && b`、`a || b`、`!a`；`a is not T` 等价于 `!(a is T)`。成员测试使用
+`a in b` / `a not in b`，支持 list / pair / tuple / deque / heap / dict key /
+set / string（子串或 char）/ bytes（子串或 byte）：
+
+```text
+2 in [1, 2, 3]          // true
+4 not in [1, 2, 3]      // true
+"a" in {"a": 1}         // true
+"bc" in "abcd"          // true
+'c' in "abcd"           // true
+1 is not string         // true
+not (2 in [1, 2])       // false
+```
+
+`and` / `or` / `not` / `in` / `is not` 在这些运算符位置是 contextual keyword，
+在变量、字段、参数等名字位置仍可作为普通标识符。
+
 #### 管道与占位符
 
 管道 `|>` 把左侧值作为右侧调用的第一个参数：
@@ -1062,6 +1080,7 @@ let sum = match point {
 - 支持 or-pattern：`case 1 | 2 | 3`、`case E.A | E.B`；
 - 支持整数范围模式：`case 1..9`（包含两端）；
 - `case is Type` 是类型模式，例如 `case is int`、`case is Point`、`case is Callable`；`Callable` 是默认导入的 prelude proto；
+- `x is not T` 是表达式；需要在 `match` 中排除类型时写在守卫里，例如 `case x if x is not int => ...`；
 - enum 匹配在没有 `default` 且缺少变体时报告 `match is not exhaustive`；
 - `case pattern as name` 把整个匹配值绑定到 `name`；
 - `case == IDLE` 匹配常量、名字或无载荷枚举变体；
@@ -1861,6 +1880,7 @@ std.type.source(x)    // 调试用源文件路径
 x is int
 x is Point
 x is Drawable
+x is not string
 ```
 
 `any` 只是类型约束，不会丢失运行时类型。遍历异构列表时可以这样分派：
@@ -1876,8 +1896,15 @@ for (let value in values) {
 ```
 
 `is` 只接受类型名或 proto 名作为右操作数，并按结构式签名匹配做运行时检查；类型名按包解析。
-`is` 是 contextual keyword：只在 `expr is T` / `case is T` 右侧接类型时作为运算符；
+`is` 是 contextual keyword：只在 `expr is T` / `expr is not T` / `case is T` 右侧接类型时作为运算符；
 其他位置仍是普通标识符，可作变量、字段、类型名或宏名。函数类型签名仍不允许作为右操作数。
+`x is not T` 等价于 `!(x is T)`，并可用于条件收窄（then/else 分支的收窄方向互换）。
+
+`and` / `or` / `not` 是 `&&` / `||` / `!` 的 contextual keyword 形式，短路与返回
+`bool` 规则完全一致。`in` / `not in` 是成员测试：list / pair / tuple / deque /
+heap 按值相等查找，dict / set 按 key 规则查找，string 接受子串或 `char`，bytes
+接受子串或 `byte`；`not in` 固定成对。它们在声明名、字段名、参数和普通名字
+位置仍是普通标识符（如 `let not = 1;`、`obj.in`、`f(and)`）。
 
 #### 内置函数
 
@@ -1911,7 +1938,8 @@ apply(std.math.sqrt, 16)
 - `-> {}` 是空块体 lambda（返回 `null`）；`->` 后的第一个 `{` 固定按块体解析，因此要返回字典字面量时写 `({...})`，例如 `x -> ({ "v": x })`。
 - 块内单独出现的 `{}` 按空字典表达式处理；需要空代码块语句时写 `{ ; }`。
 - 空字典和空代码块都可以跨行书写，也可以包含注释。
-- 比较运算符包括 `>`、`<`、`<>`/`!=`、`==`、`>=`、`<=`。
+- 比较运算符包括 `>`、`<`、`<>`/`!=`、`==`、`>=`、`<=`；成员测试用 `a in b` / `a not in b`；
+- 逻辑运算可用 `&&` / `||` / `!` 或 `and` / `or` / `not`；类型测试可用 `is T` / `is not T`；
 - `//` 开始单行注释，`/* ... */` 开始可跨行的块注释（不嵌套）。
 - 花括号、方括号、圆括号内部的换行会被自动忽略，支持多行表达式。
 - 提倡紧凑 K&R 风格：`{` 贴头部行，`}` 与后续 `else` / `while` 同行。唯一强制要求是省略括号的控制头（`if cond` / `else if cond` / `while cond` / `for x in xs`）的 `{` 必须与头部同一行；

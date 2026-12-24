@@ -69,8 +69,16 @@ contextual keyword；其他位置可作为变量、字段或宏名。
 `weak` 只在 `weak T` 类型前缀位置作为 contextual keyword；其他位置可作为变量、
 字段或宏名。
 
-`is` 只在 `expr is T` 与 `case is T` 类型测试位置作为 contextual keyword；其他
-位置可作为变量、字段、类型名或宏名。函数类型签名仍不允许出现在 `is` 右侧。
+`is` 只在 `expr is T`、`expr is not T` 与 `case is T` 类型测试位置作为
+contextual keyword；其他位置可作为变量、字段、类型名或宏名。函数类型签名仍
+不允许出现在 `is` 右侧。`is not` 是固定搭配，等价于 `!(expr is T)`。
+
+`and` / `or` / `not` 是运算符位置的 contextual keyword：`a and b` / `a or b`
+分别等价于 `a && b` / `a || b`，`not a` 等价于 `!a`。`a in b` / `a not in b`
+是成员测试及其否定，`not in` 固定成对；`a is not T` 等价于 `!(a is T)`。
+它们在声明名、字段名、函数参数、调用实参等普通名字位置仍是标识符，例如
+`let not = 1;`、`obj.in`、`f(and)`。`in` 在 `for` 头部的循环变量列表后仍只作
+分隔符；表达式 `a in b` 的成员测试语义见 4.2。
 
 `def` 已不再使用，匿名/命名函数统一使用 `func`。
 
@@ -480,16 +488,40 @@ a < b     // true
 参数为 Comparable 用户值时也会调用 `op_cmp`。自定义相等不改变 dict/set key 判定、
 `list.contains` 或模式匹配；这些路径仍使用各自的既有相等逻辑。
 
+#### 成员测试：`in` / `not in`
+
+```text
+a in b
+a not in b
+```
+
+- `in` 返回 `bool`，`not in` 是固定搭配，等价于 `not (a in b)`；
+- `list` / `pair` / `tuple` / `deque` / `heap` 按元素结构值相等线性查找（与
+  `std.list.contains` 相同；自定义 `op_eq` 不改变该路径）；
+- `dict` 检查 key 是否存在，`set` 检查成员，使用与 `dict.has` / `set.has` 相同的
+  key 判定与哈希规则；不能作为 key 的值会报错；
+- `string` 左侧可以是 `string`（子串）或 `char`（该字符是否存在）；
+- `bytes` 左侧可以是 `bytes`（子串）或 `byte`（该字节是否存在）；
+- 其他容器（例如 `tensor`、用户 struct/enum）报
+  `operator in is not defined for ...`，用户类型可先用 `std.list.contains` 或
+  `iter()` 自行实现；
+- `for x in xs` 中的 `in` 是循环语法分隔符，与表达式成员测试不冲突。
+
 ### 4.3 逻辑运算
 
 ```text
 a && b
 a || b
 !a
+
+a and b
+a or b
+not a
 ```
 
-- `&&` / `||` / `!` 返回 `bool`，并短路求值；
-- 真值规则见上一节。
+- `&&` / `||` / `!` 与关键字形式 `and` / `or` / `not` 完全等价，返回 `bool`，
+  并短路求值；`not` 与 `!` 优先级相同；
+- 真值规则见上一节；关键字形式是 contextual keyword，名字位置仍可作为标识符。
 
 ### 4.4 位运算
 
@@ -916,6 +948,7 @@ std.type.package_name(x)
 std.type.module_name(x)
 std.type.source(x)
 x is Type
+x is not Type
 ```
 
 - `std.type.kind_of(x)` 返回粗略运行时类别；
@@ -923,7 +956,8 @@ x is Type
 - `std.type.package_name(x)` 返回逻辑包名：入口为 `main`，包内类型为包名；
 - `std.type.module_name(x)` 返回 Module 容器名；普通包和入口为空字符串；
 - `std.type.source(x)` 返回调试用源文件路径；普通值返回空字符串；
-- `is` 用类型名判断运行时值是否匹配。
+- `is` 用类型名判断运行时值是否匹配；`is not` 是固定搭配，等价于
+  `!(x is Type)`，只用于表达式（模式类型仍写 `case is Type`）。
 
 `kind_of` 返回值：
 
@@ -1019,19 +1053,20 @@ proto 是结构式契约：方法名、参数个数、参数类型、`self` 接�
 ->
 = += -= *= /= %= &= |= ^= <<= >>= >>>= **=
 ? :
-||
-&&
+or ||
+and &&
 |
 |>
 as
 ^
 &
 比较运算
-is
+is / is not
+in / not in
 << >> >>>
 + -
 * / %
-一元 - ! ~
+一元 - ! ~ not
 **
 前缀 ++ --
 索引/字段/调用
@@ -2977,8 +3012,9 @@ for a, b, c in triples() {
 - 操作数以 dict 字面量开头时可以省略括号，例如 `for k, v in {"a": 1}`；
 - 操作数本身以 struct / 函数 / match 等复合字面量结尾时仍要加括号，例如
   `for p in (Point { x: 1 })`；
-- `in` 是 contextual keyword，只在循环变量列表后作分隔符；其他位置仍是普通
-  标识符，例如 `let in = 1;`；
+- `in` 是 contextual keyword：在 `for` 循环变量列表后作分隔符，在表达式中作
+  成员测试运算符（`x in xs` / `x not in xs`，见 4.2）；在声明名、字段名或
+  纯名字位置仍是普通标识符，例如 `let in = 1;`；
 - 省略形式在顶层要求 `{` 和头部同一行，规则与 `if` / `while` 相同；
 - list 单变量遍历元素；需要下标时用 `std.utils.range(list.length())` 或 C 风格 `for`；
 - deque / heap / set 单变量遍历元素（heap 按层序，set 按插入顺序）；

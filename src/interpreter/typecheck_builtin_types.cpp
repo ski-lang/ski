@@ -1187,6 +1187,8 @@ const TypeNode *builtin_function_type(int functype) {
             return builtin_sig({text()}, http_same_site_type());
         case B_http_same_site_name:
             return builtin_sig({http_same_site_type()}, text());
+        case B_in_op:
+            return builtin_sig({any_type(), any_type()}, boolean());
         case B_error_trace:
             return builtin_sig(
                 {type_builtin(TYPE_ERROR)},

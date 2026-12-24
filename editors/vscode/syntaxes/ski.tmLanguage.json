@@ -179,7 +179,7 @@
         },
         {
           "name": "keyword.other.ski",
-          "match": "\\b(?:let|const|func|struct|impl|proto|enum|extern|package|import|include|export|as|is|in|macro)\\b"
+          "match": "\\b(?:let|const|func|struct|impl|proto|enum|extern|package|import|include|export|as|is|in|and|or|not|macro)\\b"
         },
         {
           "name": "variable.language.ski",

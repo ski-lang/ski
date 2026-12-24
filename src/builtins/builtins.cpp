@@ -911,7 +911,121 @@ static struct value_t *call_inout_builtin(
     return NULL;
 }
 
+/* `key in container` / `key not in container`.  Arguments arrive as
+ * (container, key) so the value follows the same order as std.list.contains,
+ * std.dict.has and std.set.has. */
+static struct value_t *call_in_builtin(
+    int, const std::vector<struct value_t *> &args) {
+    if (args.size() != 2 || !args[0] || !args[1]) {
+        yyerror("operator in expects a container and a key");
+        return NULL;
+    }
+    struct value_t *container = args[0];
+    struct value_t *key = args[1];
+    bool found = false;
+    switch (container->type) {
+        case T_list: {
+            struct list_value_t *list = (struct list_value_t *)container;
+            for (struct value_t *item : list->payload->items) {
+                if (value_equals(item, key)) {
+                    found = true;
+                    break;
+                }
+            }
+            break;
+        }
+        case T_dict: {
+            if (!dict_key_allowed(key)) {
+                yyerror("operator in: %s, got %s", dict_key_error(),
+                        typename_of(key));
+                return NULL;
+            }
+            found = dict_find_index((struct dict_value_t *)container, key) >= 0;
+            break;
+        }
+        case T_set: {
+            if (!dict_key_allowed(key)) {
+                yyerror("operator in: %s, got %s", dict_key_error(),
+                        typename_of(key));
+                return NULL;
+            }
+            found = set_contains(((struct set_value_t *)container)->payload.get(),
+                                 key);
+            break;
+        }
+        case T_deque: {
+            std::vector<struct value_t *> items;
+            deque_items_in_order(
+                ((struct deque_value_t *)container)->payload.get(), items);
+            for (struct value_t *item : items) {
+                if (value_equals(item, key)) {
+                    found = true;
+                    break;
+                }
+            }
+            break;
+        }
+        case T_heap: {
+            std::vector<struct value_t *> items;
+            heap_items_level_order(
+                ((struct heap_value_t *)container)->payload.get(), items);
+            for (struct value_t *item : items) {
+                if (value_equals(item, key)) {
+                    found = true;
+                    break;
+                }
+            }
+            break;
+        }
+        case T_string: {
+            const char *text =
+                ((struct string_value_t *)container)->value;
+            std::string needle;
+            if (key->type == T_string) {
+                needle = ((struct string_value_t *)key)->value;
+            } else if (key->type == T_char) {
+                if (!utf8_encode(((struct char_value_t *)key)->value,
+                                 needle)) {
+                    yyerror("operator in: invalid character");
+                    return NULL;
+                }
+            } else {
+                yyerror("operator in expects string or char on the left of "
+                        "string, got %s",
+                        typename_of(key));
+                return NULL;
+            }
+            found = std::strstr(text, needle.c_str()) != NULL;
+            break;
+        }
+        case T_bytes: {
+            const std::string &data =
+                ((struct bytes_value_t *)container)->value.read();
+            if (key->type == T_bytes) {
+                const std::string needle =
+                    ((struct bytes_value_t *)key)->value.read();
+                found = data.find(needle) != std::string::npos;
+            } else if (key->type == T_byte) {
+                const char byte = (char)((struct byte_value_t *)key)->value;
+                found = data.find(byte) != std::string::npos;
+            } else {
+                yyerror("operator in expects bytes or byte on the left of "
+                        "bytes, got %s",
+                        typename_of(key));
+                return NULL;
+            }
+            break;
+        }
+        default:
+            yyerror("operator in is not defined for %s",
+                    typename_of(container));
+            return NULL;
+    }
+    return newboolval(found);
+}
+
 static const builtin_dispatch_entry kBuiltinDispatch[] = {
+    {B_in_op, B_in_op, call_in_builtin},
     {B_slice, B_slice, dispatch_slice},
     {B_ref_set, B_ref_wrap, call_ref_builtin},
     {B_weak_wrap, B_weak_wrap, call_ref_builtin},

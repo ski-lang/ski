@@ -657,6 +657,37 @@ def run_cases():
         finally:
             os.unlink(path)
 
+    keyword_source = (
+        "let a=1 in [1,2];\n"
+        "let b=3 not in [1,2];\n"
+        "let c=not(false)and true;\n"
+        "let d=1 is not string;\n"
+        "let e='c'in \"abcd\";\n"
+    )
+    keyword_expected = (
+        "let a = 1 in [1, 2];\n"
+        "let b = 3 not in [1, 2];\n"
+        "let c = not (false) and true;\n"
+        "let d = 1 is not string;\n"
+        "let e = 'c' in \"abcd\";\n"
+    )
+    keyword_path = write_temp(keyword_source)
+    try:
+        formatted = run_fmt(keyword_path)
+        assert formatted.returncode == 0, decode(formatted.stderr)
+        assert decode(formatted.stdout) == keyword_expected, decode(
+            formatted.stdout
+        )
+        second = run_fmt("-", stdin=formatted.stdout)
+        assert second.returncode == 0, decode(second.stderr)
+        assert second.stdout == formatted.stdout, (
+            "fmt must be idempotent for keyword operators\n"
+            f"first:\n{decode(formatted.stdout)}\n"
+            f"second:\n{decode(second.stdout)}"
+        )
+    finally:
+        os.unlink(keyword_path)
+
     wrap_source = (
         "func long(a:int,b:int,c:int):int{return a;}\n"
         "call(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,"

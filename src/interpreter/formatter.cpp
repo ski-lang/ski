@@ -342,7 +342,13 @@ bool is_prefix_candidate(const std::string &text) {
 bool is_join_word(const std::string &text) {
     return text == "else" || text == "while" || text == "in" ||
            text == "is" || text == "as" || text == "from" ||
-           text == "on";
+           text == "on" || text == "and" || text == "or" ||
+           text == "not";
+}
+
+bool is_word_operator(const std::string &text) {
+    return text == "and" || text == "or" || text == "not" ||
+           text == "in";
 }
 
 bool is_control_keyword(const std::string &text) {
@@ -365,11 +371,11 @@ bool should_space(const Token &prev, const Token &cur, bool expect_operand,
         p == "$" || p == "..." || p == "..")
         return false;
     if (c == "(" && prev.kind == TokenKind::Word)
-        return is_control_keyword(p);
+        return is_control_keyword(p) || is_word_operator(p);
     if (c == "[" &&
         (prev.kind == TokenKind::Word || prev.kind == TokenKind::Number ||
          p == ")" || p == "]"))
-        return false;
+        return is_word_operator(p);
     if (c == "?" || p == "?")
         return cur.space_before;
     if (c == ":")
@@ -586,7 +592,8 @@ bool is_expression_end_word(const std::string &text) {
         "if",     "else",   "while",  "for",    "do",     "func",
         "macro",  "postfix", "struct", "enum", "proto", "import", "export",
         "from",   "in",     "is",     "as",     "match",  "case",
-        "switch", "throw",  "defer",  "launch", "await",
+        "switch", "throw",  "defer",  "launch", "await",  "and",
+        "or",     "not",
     };
     for (const char *word : excluded) {
         if (text == word)

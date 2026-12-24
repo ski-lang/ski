@@ -50,11 +50,11 @@ syntax match skiEnumMember '\<\u\w*\ze\.'
 syntax match skiEnumVariant '\.\zs\u\w*'
 
 " Keywords ------------------------------------------------------------------
-" `on` / `error`, `as` / `ref` / `weak` / `is`, and `launch` / `wait` / `await`
-" are contextual keywords, highlighted here for readability only; they remain
-" usable as identifiers outside their keyword slots.
+" `on` / `error`, `as` / `ref` / `weak` / `is` / `in`, `and` / `or` / `not`,
+" and `launch` / `wait` / `await` are contextual keywords, highlighted here for
+" readability only; they remain usable as identifiers outside their keyword slots.
 syntax keyword skiKeyword let const func yield defer launch await wait macro
-syntax keyword skiKeyword in is as
+syntax keyword skiKeyword in is as and or not
 syntax keyword skiConditional if else switch case default match
 syntax keyword skiRepeat while do for
 syntax keyword skiStatement return break continue goto fail on error recover pass

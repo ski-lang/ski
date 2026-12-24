@@ -39,6 +39,8 @@ const char *keyword_detail(const std::string &word) {
         {"on", "exception handler"},  {"error", "exception handling"},
         {"is", "type test"},
         {"as", "cast"},
+        {"and", "logical and"},       {"or", "logical or"},
+        {"not", "logical not"},
         {"true", "boolean literal"},  {"false", "boolean literal"},
         {"null", "null literal"},
     };

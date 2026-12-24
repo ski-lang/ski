@@ -410,6 +410,20 @@ static void end_macro_call_block() {
 
 static char *copy_text(const char *text);
 
+/* `key in container` / `key not in container` lower to the hidden runtime
+ * membership helper, which handles built-in containers with their own key or
+ * element equality rules.  Keeping a normal call node also keeps every AST
+ * walker and the bytecode/JIT path unchanged. */
+static struct ast *new_in_expr(struct ast *key, struct ast *container) {
+    struct ast *args = newast('L', container, newast('L', key, NULL));
+    struct ast *call = newcall(newbuiltin(B_in_op), args);
+    if (key) {
+        call->line = key->line;
+        call->column = key->column;
+    }
+    return call;
+}
+
 /* A postfix callee token carries either a plain name or a dotted canonical
  * macro path.  Rebuild the path AST consumed by macro_path() before handing it
  * to the shared macro-call helpers. */
@@ -2218,6 +2232,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token MATCH "match"
 %token RETURN "return" BREAK "break" CONTINUE "continue"
 %token ON "on" ERROR "error"
+%token AND "and" OR "or" NOT "not" IN "in" NOT_IN "not in"
 %token IS "is" GOTO "goto"
 %token <str> LABEL "label"
 %token COLONCOLON "::"
@@ -2251,8 +2266,8 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %right AND_ASSIGN OR_ASSIGN XOR_ASSIGN SHL_ASSIGN SHR_ASSIGN USHR_ASSIGN POW_ASSIGN
 %right '?' TYPE_QUESTION MACRO_TYPE_QUESTION
 %right IF
-%left LOGOR
-%left LOGAND
+%left LOGOR OR
+%left LOGAND AND
 %left '|'
 %left PIPE
 %precedence AS
@@ -2260,6 +2275,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %left '&' AMP_EXPR
 %nonassoc <fn> CMP
 %precedence IS
+%nonassoc IN NOT_IN
 %left SHL SHR USHR
 %left '+' '-'
 %left '*' '/' '%'
@@ -3205,8 +3221,12 @@ struct_field: NAME ':' exp               { $$ = newstructinit($1, $3); }
     | ELLIPSIS exp                       { $$ = newstructinit(NULL, $2); }
     ;
 
-/* `in` is contextual: it is only a separator in a for-loop variable list. */
-for_in: NAME {
+/* `in` is contextual: it is the separator in a for-loop header, where it may
+ * arrive as the dedicated IN token or as a NAME depending on the loop's
+ * variable-list shape. */
+for_in: IN {
+      }
+    | NAME {
         expect_contextual_keyword($1, "in");
         free($1);
       }
@@ -3390,7 +3410,13 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
             newast('L', $1, newast('L', $3, NULL)));
       }
     | exp LOGAND exp                      { $$ = newast('A', $1, $3); }
+    | exp AND exp                         { $$ = newast('A', $1, $3); }
     | exp LOGOR exp                       { $$ = newast('Q', $1, $3); }
+    | exp OR exp                          { $$ = newast('Q', $1, $3); }
+    | exp IN exp                          { $$ = new_in_expr($1, $3); }
+    | exp NOT_IN exp                      {
+        $$ = newast('!', new_in_expr($1, $3), NULL);
+      }
     | exp '&' exp                         { $$ = newarith('&', $1, $3); }
     /* `&` right after a nullable-type suffix: the type grammar cannot
      * continue an intersection here, so the lexer marks it as an
@@ -3499,6 +3525,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | '-' exp %prec UMINUS                { $$ = newunary('M', $2); }
     | '+' exp %prec UMINUS                { $$ = $2; }
     | '!' exp %prec NOT                   { $$ = newast('!', $2, NULL); }
+    | NOT exp %prec NOT                   { $$ = newast('!', $2, NULL); }
     | '~' exp %prec BITNOT                { $$ = newast('~', $2, NULL); }
     | INC exp                             { $$ = newincdec($2, 1, true); }
     | DEC exp                             { $$ = newincdec($2, -1, true); }
@@ -3507,6 +3534,10 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | exp CMP exp                         { $$ = newcmp($2, $1, $3); }
     | exp IS type %prec RARROW            {
         $$ = newis($1, runtime_type_or_error($3, "'is'"));
+      }
+    | exp IS NOT type %prec RARROW        {
+        $$ = newast('!',
+                    newis($1, runtime_type_or_error($4, "'is'")), NULL);
       }
     | exp AS type %prec AS                {
         /*

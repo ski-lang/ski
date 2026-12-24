@@ -3,7 +3,7 @@
 SkiScript（Ski）的 VS Code 扩展：
 
 - `.ski` 文件识别；
-- TextMate 语法高亮（关键字含 `launch` / `await` / `macro`、类型含 `tensor` / `ref` / `weak`、`std.*`、struct/enum/proto、字符串、数字与运算符）；
+- TextMate 语法高亮（关键字含 `launch` / `await` / `macro` / `and` / `or` / `not` / `in` / `is`、类型含 `tensor` / `ref` / `weak`、`std.*`、struct/enum/proto、字符串、数字与运算符）；
 - 常用结构片段（`main`、`fn`、`lambda`、`doblock`、`if`、`forin`、`match`、`struct`、`impl`、`enum`、`tensor`、`launch` / `taskscope`、`package`、`importpkg`、`onerror` 等）；
 - 括号自动闭合、`//` 注释、简单缩进规则；
 - 通过 `vscode-languageclient` 自动启动 `ski lsp --stdio`，提供诊断、补全、悬停提示、跳转定义、文档符号与格式化；

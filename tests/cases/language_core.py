@@ -4,7 +4,9 @@
 Numeric literal and operator cases live in
 tests/ski/language_core_numbers.ski.  Iteration cases live in
 tests/ski/language_core_iteration.ski.  Logical, bitwise, bool, and
-ternary cases live in tests/ski/language_core_operators.ski.  Switch
+ternary cases live in tests/ski/language_core_operators.ski.  Keyword
+logical/is-not/membership operators live in
+tests/ski/language_core_keywords.ski.  Switch
 cases live in tests/ski/language_core_switch.ski.  Pattern matching cases
 live in tests/ski/language_core_match.ski.  Increment, compound assignment,
 const propagation, and slice cases live in
@@ -27,6 +29,7 @@ def run_cases():
     run_ski("language_core_numbers.ski")
     run_ski("language_core_iteration.ski")
     run_ski("language_core_operators.ski")
+    run_ski("language_core_keywords.ski")
     run_ski("language_core_switch.ski")
     run_ski("language_core_match.ski")
     run_ski("language_core_indexing.ski")

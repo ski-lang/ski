@@ -365,6 +365,45 @@ void check_contextual_is_keyword() {
             "is! must use the ordinary macro bang path");
 }
 
+void check_contextual_operator_keywords() {
+    std::vector<token> tokens = lex_source(
+        "let and = 1;\n"
+        "let or = 2;\n"
+        "let not = 3;\n"
+        "let in = 4;\n"
+        "println(and + or + (not) + in);\n"
+        "let a = x and y or not z;\n"
+        "let b = x in xs;\n"
+        "let c = x not in xs;\n"
+        "let d = x is not int;\n"
+        "value.and;\n"
+        "value.or;\n"
+        "value.not;\n"
+        "value.in;\n"
+        "for x in xs { }\n"
+        "for (let y in ys) { }\n"
+        "for a, b, c in triples() { }\n"
+        "for in in [1, 2] { }\n");
+    require(count_kind(tokens, SKI_TOK_AND) == 1,
+            "and operator keyword count mismatch");
+    require(count_kind(tokens, SKI_TOK_OR) == 1,
+            "or operator keyword count mismatch");
+    require(count_kind(tokens, SKI_TOK_NOT) == 2,
+            "not operator keyword count mismatch");
+    require(count_kind(tokens, SKI_TOK_NOT_IN) == 1,
+            "not in operator keyword count mismatch");
+    require(count_kind(tokens, SKI_TOK_IN) >= 1,
+            "in operator keyword missing");
+    require(count_kind(tokens, SKI_TOK_IS) == 1,
+            "is operator keyword count mismatch");
+    for (const char *word : {"and", "or", "not", "in"}) {
+        require(has_text(tokens, SKI_TOK_NAME, word),
+                "contextual operator keyword must stay an identifier");
+        require(has_member_name(tokens, word),
+                "contextual operator member must stay an ordinary name");
+    }
+}
+
 void check_user_macro_tokens() {
     std::vector<token> tokens = lex_source(
         "macro twice(x: expr) { return #x * 2; }\n"
@@ -423,6 +462,7 @@ int main() {
     check_contextual_ref_keyword();
     check_contextual_weak_keyword();
     check_contextual_is_keyword();
+    check_contextual_operator_keywords();
     check_user_macro_tokens();
     check_user_macro_paste_tokens();
 

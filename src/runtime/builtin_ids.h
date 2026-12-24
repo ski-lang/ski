@@ -918,7 +918,9 @@ enum bifs {
     B_tensor_any,
     B_tensor_all,
     B_tensor_prod,
-    B_tensor_count_nonzero
+    B_tensor_count_nonzero,
+    /* Hidden operator support: `x in container` / `x not in container`. */
+    B_in_op
 };
 
 #endif

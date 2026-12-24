@@ -3,7 +3,7 @@
 SkiScript（Ski）的 Vim/Neovim 支持：
 
 - `.ski` 文件类型识别；
-- 语法高亮（关键字含 `launch` / `await` / `macro`、类型含 `tensor` / `ref` / `weak`、`std.*`、字符串、数字、注释、声明与运算符）；
+- 语法高亮（关键字含 `launch` / `await` / `macro` / `and` / `or` / `not` / `in` / `is`、类型含 `tensor` / `ref` / `weak`、`std.*`、字符串、数字、注释、声明与运算符）；
 - `//` 注释格式和 `commentstring`；
 - 基于大括号的缩进；
 - `:SkiRun` 运行当前文件（先保存未保存的修改）；

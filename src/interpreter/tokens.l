@@ -266,6 +266,11 @@ static bool expression_start_token(int tok) {
         case SKI_TOK_CMP:
         case SKI_TOK_IS:
         case SKI_TOK_AS:
+        case SKI_TOK_AND:
+        case SKI_TOK_OR:
+        case SKI_TOK_NOT:
+        case SKI_TOK_IN:
+        case SKI_TOK_NOT_IN:
         case '?':
         case ':':
         case ',':
@@ -751,6 +756,10 @@ static bool block_follow_continues_expression(int tok, block_expr_kind kind) {
         case SKI_TOK_USHR_ASSIGN:
         case SKI_TOK_LOGAND:
         case SKI_TOK_LOGOR:
+        case SKI_TOK_AND:
+        case SKI_TOK_OR:
+        case SKI_TOK_IN:
+        case SKI_TOK_NOT_IN:
         case SKI_TOK_SHL:
         case SKI_TOK_SHR:
         case SKI_TOK_USHR:
@@ -1172,6 +1181,28 @@ static int contextual_weak_token() {
         (last_token == SKI_TOK_NAME &&
          (prev_token == '[' || prev_token == ',')))
         return SKI_TOK_WEAK;
+    return contextual_name_token();
+}
+
+/* `not` is a contextual prefix operator where an expression may start.  It
+ * stays an ordinary identifier in declarations (`let not = 1`), member
+ * positions (`obj.not`) and operand positions such as `f(not)`. */
+static int contextual_not_token() {
+    if (expression_start_token(last_token))
+        return SKI_TOK_NOT;
+    return contextual_name_token();
+}
+
+/* `and` / `or` are contextual binary operators after an expression. */
+static int contextual_and_token() {
+    if (expression_end_token(last_token))
+        return SKI_TOK_AND;
+    return contextual_name_token();
+}
+
+static int contextual_or_token() {
+    if (expression_end_token(last_token))
+        return SKI_TOK_OR;
     return contextual_name_token();
 }
 
@@ -1955,6 +1986,7 @@ TYPE_PREFIX_NEXT ([A-Za-z_]|{UTF8_SEQ}|#)
 NOT_IDENT [^A-Za-z0-9_]
 EXPR_CONT_TAIL (("on"|"in"|"as"|"is"){NOT_IDENT}|"->")
 EXPR_START_NEXT ([A-Za-z_]|{UTF8_SEQ}|[0-9]|\"|\'|\(|\[|\{|-|\!|~|\+|"$"|\.|"#")
+NOT_NEXT ([A-Za-z_]|{UTF8_SEQ}|[0-9]|\"|\'|\(|\[|\{|-|\!|~|\+|"$"|"#")
 /* Whitespace and comments between `?` and the token that decides its role. */
 WS_OR_COMMENT ([ \t\r\n]|"/*"([^*]|"*"+[^*/])*"*"+"/"|"//"[^\n]*)
 /* Operators that can both continue an expression and start a ternary branch. */
@@ -2046,7 +2078,13 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
             for_header = FOR_HEADER_COMMA;
         else if (for_header != FOR_HEADER_NONE)
             for_header = FOR_HEADER_NONE;
+    } else if ((yytext[0] == '=' || yytext[0] == ';') &&
+               for_paren_header) {
+        /* A C-style for header has already left the for-in variable list. */
+        for_paren_header = false;
     }
+    if (yytext[0] == '=' && for_header != FOR_HEADER_NONE)
+        for_header = FOR_HEADER_NONE;
     /* After a nullable suffix `&` can only be the expression operator; the
      * type grammar would otherwise read it as an intersection. */
     if (yytext[0] == '&' && last_token == SKI_TOK_TYPE_QUESTION)
@@ -2520,6 +2558,40 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
 "fail"/"!" { MACRO_CALLEE_OR_POSTFIX_NAME(); }
 "fail" { MEMBER_NAME_AFTER_DOT(); YYRET(contextual_name_token()); }
 "is"/"!" { MACRO_CALLEE_NAME(); }
+"not"[ \t]+"in"/[^A-Za-z0-9_] {
+    MEMBER_NAME_AFTER_DOT();
+    if (expression_end_token(last_token))
+        YYRET(SKI_TOK_NOT_IN);
+    diag_scan_rewind(yytext + 3, yyleng - 3);
+    yyless(3);
+    yylloc.last_column = yylloc.first_column + 3;
+    YYRET(contextual_name_token());
+  }
+"not"/[ \t]*{NOT_NEXT} {
+    MEMBER_NAME_AFTER_DOT();
+    YYRET(contextual_not_token());
+  }
+"and" {
+    MEMBER_NAME_AFTER_DOT();
+    YYRET(contextual_and_token());
+  }
+"or" {
+    MEMBER_NAME_AFTER_DOT();
+    YYRET(contextual_or_token());
+  }
+"in" {
+    MEMBER_NAME_AFTER_DOT();
+    note_contextual_in_name(yytext, yyleng);
+    bool in_separator = contextual_in_separator;
+    note_for_name_token();
+    if (in_separator || !expression_end_token(last_token)) {
+        int tok = make_name_token(yytext, yyleng);
+        if (tok == 0)
+            return 0;
+        YYRET(tok);
+    }
+    YYRET(SKI_TOK_IN);
+  }
 "is"/[ \t]*"as"[^A-Za-z0-9_] {
     MEMBER_NAME_AFTER_DOT();
     YYRET(contextual_name_token());

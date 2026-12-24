@@ -1,0 +1,145 @@
+import std;
+import std.test as check;
+
+struct KeywordFields {
+  in: int;
+  and: int;
+  or: int;
+  not: int;
+}
+
+func keyword_params(and: int, or: int, not: int, in: int): int {
+  return and + or + (not) + in;
+}
+
+check.test("keyword logical forms", func() {
+  check.equal(true and true, true);
+  check.equal(true and false, false);
+  check.equal(false or true, true);
+  check.equal(false or false, false);
+  check.equal(not false, true);
+  check.equal(not true, false);
+  check.equal(not not true, true);
+  check.equal(1 < 2 and 3 > 2 or false, true);
+  check.equal(true and false or true, true);
+  check.equal(true or false and false, true);
+});
+
+check.test("keyword logical short-circuit", func() {
+  let hits = 0;
+  func bump() {
+    hits = hits + 1;
+    return true;
+  }
+  check.equal(false and bump(), false);
+  check.equal(hits, 0);
+  check.equal(true or bump(), true);
+  check.equal(hits, 0);
+  check.equal(true and bump(), true);
+  check.equal(hits, 1);
+  check.equal(false or bump(), true);
+  check.equal(hits, 2);
+});
+
+check.test("is not expression", func() {
+  check.equal(1 is int, true);
+  check.equal(1 is not int, false);
+  check.equal("x" is not int, true);
+  check.equal(1 is not string, true);
+  check.equal(1 is not int or "x" is not int, true);
+  check.equal(1 is not string and 2 is int, true);
+  check.equal((1 is int) == true, true);
+  check.equal(not (1 is int), false);
+  let value: int | string = "text";
+  if (value is not int) {
+    check.equal(value, "text");
+  } else {
+    check.fail("expected non-int branch");
+  }
+});
+
+check.test("membership in containers", func() {
+  check.equal(2 in [1, 2, 3], true);
+  check.equal(4 in [1, 2, 3], false);
+  check.equal(2 not in [1, 2, 3], false);
+  check.equal(4 not in [1, 2, 3], true);
+  check.equal(1 + 2 in [3, 4], true);
+  check.equal(1 in [1, 2] and "a" in {"a": 1}, true);
+  check.equal(3 not in [1, 2] and 4 not in [1, 2], true);
+
+  check.equal("a" in {"a": 1}, true);
+  check.equal("b" in {"a": 1}, false);
+  check.equal(1 in {1: "one"}, true);
+  check.equal(2 not in {1: "one"}, true);
+
+  let set = std.set.from_list([1, 2]);
+  check.equal(1 in set, true);
+  check.equal(3 in set, false);
+  check.equal(3 not in set, true);
+
+  let deque = std.deque.from_list([1, 2, 3]);
+  check.equal(2 in deque, true);
+  check.equal(4 in deque, false);
+
+  let heap = std.heap.from_list([1, 2, 3], func(a, b) -> a < b);
+  check.equal(2 in heap, true);
+  check.equal(4 in heap, false);
+
+  check.equal(2 in (1, 2, 3), true);
+  check.equal(4 not in (1, 2, 3), true);
+  check.equal("b" in pair("a", "b"), true);
+});
+
+check.test("membership in text and bytes", func() {
+  check.equal("bc" in "abcd", true);
+  check.equal("zz" in "abcd", false);
+  check.equal('c' in "abcd", true);
+  check.equal('z' in "abcd", false);
+  check.equal("cd" not in "abcd", false);
+  check.equal('z' not in "abcd", true);
+
+  let bytes = std.bytes.from_string("abcd");
+  check.equal(std.bytes.from_string("bc") in bytes, true);
+  check.equal(std.bytes.from_string("zz") in bytes, false);
+  check.equal(byte(98) in bytes, true);
+  check.equal(byte(122) in bytes, false);
+});
+
+check.test("membership errors", func() {
+  check.error(func() { 1 in "abc"; }, "operator in");
+  check.error(func() { 1 in 5; }, "operator in is not defined for int");
+  check.error(func() { [] in {"a": 1}; }, "operator in");
+});
+
+check.test("keyword forms in conditions and loops", func() {
+  let out = [];
+  let flag = false;
+  if not flag {
+    out = std.list.append(out, "not");
+  }
+  while not flag {
+    flag = true;
+  }
+  for (let i = (1 in [1]) ? 0 : 2; i < 3; i = i + 1) {
+    out = std.list.append(out, i);
+  }
+  for x in [4, 5] {
+    out = std.list.append(out, x);
+  }
+  check.equal(out, ["not", 0, 1, 2, 4, 5]);
+});
+
+check.test("contextual identifiers stay usable", func() {
+  let and = 3;
+  let or = 4;
+  let not = 5;
+  let in = 6;
+  check.equal(and + or + (not) + in, 18);
+  check.equal((and) and (or), true);
+  check.equal(not, 5);
+  let fields = KeywordFields { in: 7, and: 8, or: 9, not: 10 };
+  check.equal(fields.in + fields.and + fields.or + fields.not, 34);
+  check.equal(keyword_params(1, 2, 3, 4), 10);
+});
+
+std.sys.exit(check.finish());

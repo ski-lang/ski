@@ -30,7 +30,7 @@ const std::vector<std::string> &keyword_list() {
         "proto", "impl", "macro", "postfix", "extern", "package", "module", "import",
         "include", "export", "return", "break", "continue", "goto", "yield",
         "defer", "launch", "await", "try", "on", "error",
-        "is", "as", "true", "false", "null",
+        "is", "as", "and", "or", "not", "true", "false", "null",
     };
     return words;
 }

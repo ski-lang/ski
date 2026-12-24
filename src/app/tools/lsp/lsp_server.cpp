@@ -235,6 +235,8 @@ const char *keyword_detail(const std::string &word) {
         {"recover", "exception handling"}, {"fail", "failure"},
         {"pass", "no-op"},            {"is", "type test"},
         {"as", "cast"},
+        {"and", "logical and"},       {"or", "logical or"},
+        {"not", "logical not"},
         {"true", "boolean literal"},  {"false", "boolean literal"},
         {"null", "null literal"},
     };
