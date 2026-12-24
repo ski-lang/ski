@@ -455,7 +455,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - 不做模型 zoo、tokenizer 或默认模型格式运行时；这些属于用户包或可选插件。
 - 不在默认构建引入 CUDA / GPU 后端；保持 CPU fallback + 可选插件。
 - `std.nn` 只做 forward-only 参考层，不内置参数初始化、反向传播或训练状态。
-- 图像/音频处理不进入核心 tensor 值域或默认依赖：`std.image` / `std.audio`、裸像素/PCM buffer、codec 插件与 FFT/STFT 等按需实现，当前只保留 [`media-plan.md`](media-plan.md) 的架构边界与阶段设计。
+- 图像/音频/视频处理不进入核心 tensor 值域或默认依赖：`std.image` / `std.audio`、裸像素/PCM buffer、FFT/STFT 等按需实现；视频/图像/音频文件格式与编解码由第三方库的 native plugin / 外部包提供，不放入解释器或核心 plugin ABI；当前只保留 [`media-plan.md`](media-plan.md) 的架构边界与阶段设计。
 
 ---
 
@@ -471,7 +471,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - Tensor API 是普通函数，写入是函数式：`t = tensor.set(t, i, x)`、`m = m.set_row(i, row)`；`row.set(...)` 单独成句不产生效果，文档不采用。模块为 `std.tensor`（C++ 内建，存储 / shape / dtype / 视图 / 逐元素 / 归约 / matmul）与 `std.linalg`（内嵌包，Vector / Matrix + 算法），不拆 `std.vector` / `std.matrix`；`std._linalg` 已用于 LU / `det` / `solve` / `inverse` / `identity` / `diag`，扩展分解通过 tensor plugin op 接入。计算统一走 `linalg.*`，Vector/Matrix 方法只做访问和委托。
 - Tensor 视图：`slice` / `transpose` 返回共享视图；`reshape` 接受连续 tensor，或只去掉长度为 1 的轴（`Matrix.col` 需要）；其他非连续布局报 `tensor.not_contiguous`；`contiguous()` 已连续时返回自身；P1 不支持负 stride 和隐式 broadcast；允许 rank 0 与空维度，最大 rank 8，shape 乘积溢出检查。
 - Tensor dtype 与后端：默认 `f64`，仅接受 `f32` / `f64` / `i32` / `i64` 和 `tensor.f32` 等常量；整数越界报 `tensor.overflow`，f32 写入就近偶数舍入；浮点归约默认 `f64` 累加、整数默认 `i64`；Tensor 不可哈希，不作 dict / set key，相等性用 `tensor.equal` / `tensor.all_close`。SIMD 采用标量 baseline + x86-64 AVX2 运行时检测；SSE2 不单独手写，AVX-512 后置，提供 `SKI_SIMD=OFF`；非连续默认标量，kernel 不自动连续化；浮点归约只保证同一构建内确定。错误 kind 为 `tensor.shape` / `tensor.shape_mismatch` / `tensor.dtype_mismatch` / `tensor.rank` / `tensor.index` / `tensor.overflow` / `tensor.not_contiguous` / `tensor.unsupported_dtype`，以及新增的 `linalg.not_square` / `linalg.singular` / `linalg.invalid_value`；FFI 只暴露 opaque handle，P1 不定义序列化格式。
-- Tensor 设备与后端：设备（`cpu` / `<provider>:<index>`）是 tensor 值属性，只有显式 `to_device` / `cpu` 改变设备；运算默认不跨设备、不回退 CPU，不支持报 `tensor.op_unsupported`；OpenBLAS/LAPACK 等 host-op 插件使用 `ski_tensor_plugin`，CUDA/Metal/HIP 等 device backend 使用独立子项目与通用 `ski_device_backend` C ABI；设备/后端查询、device 作用域 override 与 provider + index 表示已落地，详见 [`gpu-backend-plan.md`](gpu-backend-plan.md) 与 [`backends.md`](backends.md)。
+- Tensor 设备与后端：设备（`cpu` / `<provider>:<index>`）是 tensor 值属性，只有显式 `to_device` / `cpu` 改变设备；运算默认不跨设备、不回退 CPU，不支持报 `tensor.op_unsupported`；OpenBLAS/LAPACK 等 host-op 插件使用 `ski_tensor_plugin`，CUDA/Metal/HIP 等 device backend 作为可选解释器/runtime native plugin 使用独立子项目与通用 `ski_device_backend` C ABI；device backend 允许直接接入 tensor storage/stream 是与 tensor 高效协作的工程妥协，解释器核心保持通用、厂商中立，tensor 公开 API 不暴露 vendor 专用接口；设备/后端查询、device 作用域 override 与 provider + index 表示已落地，详见 [`gpu-backend-plan.md`](gpu-backend-plan.md) 与 [`backends.md`](backends.md)。
 - `std.task.wait!(e)` 等价于 `e.wait()`，要求 `e: task[T]` 并返回 `T`；`std.task.wait!(launch f())` 合法，`.` 后名字按普通成员解析。`launch` 直接作用于完整调用链；需要“启动后等待”时写 `std.task.wait!(launch f())` 或 `(launch f()).wait()`。`launch` 保留为动作关键字，不改为 `task` / `spawn` / `job`。
 - `std.task.wait!(t) on error(...)` 与 `on error()` 的 handler 绑定高于前缀 `launch`；任务内错误可被捕获。裸写 `launch f() on error(...)` 会告警，因为 handler 不覆盖任务体。结构化并发边界使用 `std.task.scope(fn)`。
 - `on error` handler 可通过 `return` / `break` / `continue` / `goto` 退出，原始错误视为已处理；默认参数值和 `defer` 表达式中的 handler 仍只允许 `recover` / `pass` / `fail`。
@@ -526,7 +526,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | [`wrapper-slice-step-plan.md`](wrapper-slice-step-plan.md) | Wrapper 切片 step / strided view 实现计划 |
 | [`wrapper-indexing.md`](wrapper-indexing.md) | Wrapper 下标语义与协议规范 |
 | [`data-loader-plan.md`](data-loader-plan.md) | DataLoader 与训练编排按需计划（未实现） |
-| [`media-plan.md`](media-plan.md) | 图像/音频媒体层、裸 buffer、FFT/STFT 与 codec 插件的按需计划（暂不执行） |
+| [`media-plan.md`](media-plan.md) | 图像/音频媒体计算层、裸 buffer、FFT/STFT 的按需计划；文件格式/编解码归属第三方 native plugin（暂不执行） |
 | [`tensor-plan.md`](tensor-plan.md) | Tensor / Vector / Matrix 的按需开发计划、里程碑与验收标准 |
 | [`linalg-plan.md`](linalg-plan.md) | 原生 LU、det、solve、inverse 的契约、dtype、错误 kind、测试矩阵，以及基础矩阵库 B1–B7 API 收尾 |
 | [`tensor-plugin-plan.md`](tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、backend override 和 unload 生命周期 |

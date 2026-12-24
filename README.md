@@ -587,7 +587,7 @@ let folded = std.unicode.casefold("Straße");
 | [docs/tensor-plugin-plan.md](docs/tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、生命周期和分阶段计划 |
 | [docs/backends.md](docs/backends.md) | 可选计算后端：OpenBLAS host-op 插件、CUDA/device backend 与 backend override |
 | [docs/gpu-backend-plan.md](docs/gpu-backend-plan.md) | GPU/device backend 统一接口、G0–G7 阶段计划与设备查询/传输边界 |
-| [docs/media-plan.md](docs/media-plan.md) | 图像/音频媒体处理架构边界与按需阶段计划（暂不执行） |
+| [docs/media-plan.md](docs/media-plan.md) | 图像/音频媒体计算架构边界与按需阶段计划；文件格式/编解码由第三方 native plugin 提供（暂不执行） |
 | [docs/tensor-plan.md](docs/tensor-plan.md) | Tensor / Vector / Matrix 核心开发计划与里程碑记录 |
 | [docs/ml-inference-plan.md](docs/ml-inference-plan.md) | ML 推理数学、轻量层原型和训练/CUDA 边界 |
 | [docs/attention-fusion-plan.md](docs/attention-fusion-plan.md) | Attention 融合（flash 式分块）设计：API、数值契约、掩码、反向路线 |

@@ -34,6 +34,8 @@ device 作用域的 backend override、构造函数可选 `device` 参数；无 
 回退：GPU 未实现的操作报错，不静默回退 CPU
 依赖：默认构建不依赖 CUDA 头文件、库或驱动
 ABI：现有 CPU op 插件 ABI 保持兼容；设备后端需要独立的扩展层
+边界：解释器核心保持通用/厂商中立；GPU 后端作为可选解释器/runtime device backend 插件动态加载，
+      允许直接接入 tensor storage/stream 以换取高效协作（工程妥协）；公开 API 不暴露 vendor 专用接口
 ```
 
 非目标（本计划内不做）：

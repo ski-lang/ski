@@ -26,29 +26,36 @@
 - 没有实时媒体设备或流式 I/O 抽象；
 - `tensor.from_bytes` 读取 `SKTN` 容器格式，不能直接作为裸像素/PCM buffer 导入。
 
-因此媒体能力定位为：**在 tensor 之上的可选 media compute 层 + 可选 codec/媒体内核插件**，
-不把图像或音频专用类型塞进核心值域，也不让默认构建依赖媒体编解码库。
+因此媒体能力定位为：**在 tensor 之上的可选 media compute 层**；文件格式/容器/编解码
+（视频/图像/音频）**不在核心、解释器或 `std` 插件层实现**，由第三方库的 native plugin /
+外部包负责。核心不定义 codec ABI、不内置编解码依赖，只在边界上接收/交出原始帧、
+PCM、裸 buffer 或 tensor。
 
 ## 2. 架构边界
 
 ### 2.1 分层
 
 ```text
-std.image / std.audio            未来 script 包装层（元数据、常用流程）
+第三方 native plugin / 外部包           文件格式/容器/编解码（FFmpeg / libpng /
+（不在核心/解释器实现）                 libsndfile / 等），输出原始帧/PCM/bytes
+        ↓ raw pixels / PCM / frames
+std.image / std.audio            未来 script 计算包装层（元数据、常用流程）
         ↓
 std.tensor                       现有数值张量（不新增媒体值类型）
         ↓
-std._image / std._audio          可选 native 媒体 kernel（按需/feature gate）
+std._image / std._audio          可选 native 计算 kernel（按需/feature gate）
         ↓
 device backend（未来 GPU）       resize/color/FFT/conv 等设备 kernel
-        ↓
-可选 codec 插件                   PNG/JPEG/WebP、WAV/FLAC/MP3/Opus 等
 ```
 
 规则：
 
+- **文件格式与编解码是外部生态能力**：视频/图像/音频文件的 demux、decode、encode、mux
+  由第三方库的 native plugin 或外部包实现，不放入解释器、核心 `std` 或本项目
+  `backends/`；不定义核心 codec plugin ABI，不提供内置 codec 目标；
 - `std.tensor` 继续保持纯数值语义，不加入 `Image` / `Audio` 值类型、采样率或 codec 依赖；
-- `std.image` / `std.audio` 未来是 **compute / script 层**，类似 `std.nn` / `std.linalg`；
+- `std.image` / `std.audio` 未来是 **compute / script 层**，类似 `std.nn` / `std.linalg`，
+  只处理已经解码好的像素/PCM/frame，不负责读取媒体文件；
 - 媒体元数据放在包装类型中，不放入裸 tensor：
 
 ```text
@@ -63,7 +70,11 @@ Audio:
   format: f32 | i16 | ...
 ```
 
-- codec 作为可选插件 / FFI 能力，不进入核心默认构建；没有 codec 时 CPU 媒体计算仍可用；
+- 第三方 native plugin / 外部包通过已有的 native module / FFI / 外部包机制接入
+  （例如 FFmpeg、libpng、libjpeg、libsndfile）；解码结果以裸像素/PCM/frame 或 tensor
+  交给 `std.image` / `std.audio` 或用户代码，编码同理；核心不持有 codec 依赖；
+- 媒体 GPU 计算 kernel 走解释器/runtime 的可选 device backend 插件（与 CUDA 相同边界，
+  为与 tensor 高效协作允许接入 storage/stream），与第三方 codec native plugin 是不同层；
 - 第一版媒体算法优先用现有 tensor 运算实现 CPU 参考，性能热点再下沉为可选 native kernel；
 - 未来 GPU 加速统一走 `ski_device_backend` 通用接口，不新建独立 GPU 媒体 API。
 
@@ -95,7 +106,7 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 音频：
 
 - 内部推荐 `f32` 归一化到 `[-1, 1]`；
-- 外部 PCM 的 `u8` offset binary、`i16`/`i24`/`i32` 转换由 codec/audio wrapper 处理；
+- 外部 PCM 的 `u8` offset binary、`i16`/`i24`/`i32` 转换由第三方 codec native plugin 或 `std.audio` 包装层处理；
 - 推荐 planar `[channels, samples]` 作为张量布局，interleaved 只在文件/codec 边界出现；
 - sample rate、通道数、位深存于 `Audio` 包装，不塞进 tensor。
 
@@ -106,23 +117,31 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 | M0 | `from_raw_bytes` / `to_raw_bytes`、裸 buffer 元数据、大 buffer 测试 | 需要媒体需求时 |
 | M1 | 媒体模块骨架与包装类型（script 层） | M0 |
 | M2 | CPU 基础算子（先用现有 tensor 运算，再按性能下沉 native） | M1 |
-| M3 | 可选 codec 插件契约与至少一个参考 codec | M1 |
+| M3 | 第三方 native plugin / 外部包的 raw buffer 交接验证（仅边界，不实现 codec） | M1 |
 | M4 | 设备后端媒体 kernel（可选，取决于 GPU 后端阶段） | GPU G1+ |
 
 错误命名（规划）：
 
 - 媒体包装层使用 `image.*` / `audio.*` 错误 kind；
 - 底层 tensor 仍使用 `tensor.*`；
-- 未实现的 op / codec 明确报 `image.unsupported` / `audio.unsupported` 或对应 unsupported 类错误，不静默回退。
+- 未实现的 op 明确报 `image.unsupported` / `audio.unsupported` 或对应 unsupported 类错误，
+  不静默回退；文件格式编解码错误由第三方 native plugin 自己的错误域报告。
+
+### 视频/容器边界（明确不做）
+
+- 视频容器、demux/mux、视频/音频 codec、字幕、流媒体协议均不作为核心或解释器插件实现；
+- 需要视频时由第三方 native plugin（如 FFmpeg 绑定）解码为帧 tensor / 音频 tensor，
+  再由 `std.image` / `std.audio` 或 `std.tensor` 处理；
+- 不规划 `std.video` 内置模块，不定义核心 video/codec ABI。
 
 ## 4. 图像处理子计划（暂不执行）
 
-### I0：基础像素与加载
+### I0：基础像素与裸 buffer
 
 - `Image` 包装类型与元数据（layout/color/dtype）；
 - HWC↔CHW、RGB↔BGR、Gray、crop / flip / pad；
 - 使用 `slice` / `permute` / `contiguous` / `pad2d` / `astype` 提供 CPU 参考实现；
-- 补 `from_raw_bytes` 支持。
+- 补 `from_raw_bytes` 支持，供第三方 native plugin 交接解码后的像素。
 
 ### I1：缩放与颜色/像素调整
 
@@ -137,11 +156,12 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 - 形态学与直方图等常用算子；
 - 热点 kernel 可选 native SIMD 实现；GPU 作为可选加速。
 
-### I3：可选 codec 插件
+### I3：第三方 codec 集成边界（外部）
 
-- 图像 codec 插件纯 C ABI / 外部库适配；
-- 优先 WAV/PNG/JPEG 等最小参考，不默认引入第三方依赖；
-- 解码后统一交给裸 buffer / `Image` 包装。
+- PNG/JPEG/WebP 等文件格式由第三方 native plugin / 外部包提供编解码；
+- 本仓库不定义核心 codec plugin ABI、不内置 codec 目标；如提供示例绑定，放在
+  `examples/` 或外部包中，不进入核心默认构建；
+- 编解码结果通过裸 bytes / `from_raw_bytes` / `Image` 包装交接。
 
 ### I4：GPU 媒体 kernel
 
@@ -150,12 +170,12 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 
 ## 5. 音频处理子计划（暂不执行）
 
-### A0：PCM 与 WAV
+### A0：PCM 与裸 buffer
 
 - `Audio` 包装类型（samples、sample_rate、channels、dtype）；
-- WAV PCM 8/16/24/32-bit 与 f32 读写；
-- PCM ↔ f32 转换（含饱和/舍入/offset binary）；
-- `from_raw_bytes` / `to_raw_bytes`。
+- PCM 8/16/24/32-bit、f32 之间的转换（含饱和/舍入/offset binary）；
+- `from_raw_bytes` / `to_raw_bytes`，供第三方 native plugin 交接解码后的 PCM；
+- WAV/FLAC/MP3/Opus 等文件格式读写不在此层实现。
 
 ### A1：基础编辑与混音
 
@@ -171,11 +191,12 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 - 重采样 / sample-rate conversion；
 - 先实现 CPU 参考与数值测试，性能热点再 native SIMD；GPU 后续可选。
 
-### A3：压缩 codec 与流式文件
+### A3：第三方 codec 与流式文件（外部）
 
-- FLAC / MP3 / Opus / AAC 等通过可选 codec 插件或 FFI；
-- 支持流式读取/写入时明确 chunk、seek、错误恢复和内存上限；
-- 不把 codec 库加入默认构建。
+- WAV / FLAC / MP3 / Opus / AAC 等由第三方 native plugin / 外部包提供编解码；
+- 本仓库不定义核心 codec plugin ABI、不内置 codec 目标；流式读取/写入、seek、错误恢复
+  和内存上限由对应第三方 plugin 负责；
+- 解码结果以 PCM raw buffer / `Audio` 包装交接。
 
 ### A4：实时音频（按需，高门槛）
 
@@ -187,10 +208,9 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 
 - CPU 参考结果与数学定义/参考库对照；
 - 图像：不同 layout/stride/边界、U8/F32、裁剪/翻转/缩放/颜色转换；
-- 音频：不同 sample rate/channels/PCM 位深、归一化、WAV round-trip、STFT 重建误差；
-- codec 可用性按 capability 跳过，不要求所有构建安装全部 codec；
-- GPU kernel 与 CPU 参考差分，容差按 op 定义；
-- 默认构建 `SKI_ENABLE_TENSOR` 不新增 codec 依赖；
+- 音频：不同 sample rate/channels/PCM 位深、归一化、裸 buffer round-trip、STFT 重建误差；
+- 第三方 codec native plugin 的可用性由外部包/环境决定，核心测试按能力跳过，不要求安装任何 codec；
+- 核心默认构建 `SKI_ENABLE_TENSOR` 不新增任何媒体文件格式/codec 依赖；
 - 媒体模块未实现前不加入 `lib/std/modules.ski`，不注册 public module，不写入
   `docs/stdlib.md` 的已实现 API 清单。
 
@@ -198,6 +218,6 @@ tensor.to_raw_bytes(t[, options])                     -> bytes
 
 - 本文件仅为设计与架构边界记录；
 - 不新增 `std.image` / `std.audio` 模块；
-- 不新增 codec 依赖或原生媒体 kernel；
+- 不新增文件格式/codec 实现或核心 codec ABI；
 - 不修改 tensor 数值语义；
 - 触发条件出现后，按 M0 → M1 → M2/M3 的顺序独立启动和验收。

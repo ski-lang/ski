@@ -98,6 +98,11 @@ CUDA / cuBLAS 是显式设备后端，不是可替换 CPU op 的插件：
   `"cpu"`，请求 `"cuda:0"` 返回 `tensor.device_unavailable`；
 - 当前默认构建不包含 CUDA，GPU 能力按 `docs/gpu-backend-plan.md` 分阶段接入。
 
+GPU 后端是**可选的解释器/runtime device backend 插件**：解释器核心保持通用、厂商中立；
+为了与 tensor 的 COW storage、device buffer、stream/event 和 kernel 分派高效协作，允许
+device backend 通过独立纯 C ABI 直接接入 runtime/storage 层（而不是强行走纯 op 插件 ABI），
+这是有边界的工程妥协。`backends/cuda/` 子项目属于这一插件层，主程序仍通过动态加载使用它。
+
 CUDA 后端位于独立子项目 `backends/cuda/`，使用 MSVC + CUDA Toolkit 单独构建，
 主程序仍用 MSYS2/MinGW 构建并动态加载纯 C ABI DLL。所有 device backend 共用
 `backends/common/include/ski_device_backend.h` 并导出统一入口

@@ -76,20 +76,51 @@ server 门面 / metrics / cache / kv / rpc / nn
 图像/音频能力按“tensor 之上的可选 compute 层”预留，不把媒体值类型或 codec 依赖放进核心：
 
 ```text
+第三方 native plugin / 外部包     文件格式/容器/编解码（FFmpeg/libpng/libsndfile 等）
+        ↓ raw pixels / PCM / frames
 std.image / std.audio        未来 script 包装层 + 媒体元数据
 std.tensor                   保持纯数值 COW 值类型
-std._image / std._audio      可选 native 媒体 kernel（按需 feature gate）
-backends/codecs              可选媒体 codec 插件（未来，当前不创建）
+std._image / std._audio      可选 native 计算 kernel（按需 feature gate）
 ```
 
 - `std.image` / `std.audio` 属于 compute/script 层，未来通过 `lib/std/image.ski` /
   `lib/std/audio.ski` 提供；当前**未注册**，不在 `lib/std/modules.ski` 中；
-- 编解码（PNG/JPEG/WebP、WAV/FLAC/MP3/Opus 等）只通过可选插件/FFI 提供，不进入核心默认依赖；
+- 视频/图像/音频文件格式、容器、demux/mux 与编解码**不放入解释器、核心 `std` 或本项目
+  `backends/`**；由第三方库的 native plugin / 外部包通过既有原生模块/FFI/包机制实现，
+  核心不定义 codec plugin ABI、不引入 codec 依赖；
+- 解码后的裸像素/PCM/frame 交给 `std.tensor` 或媒体计算包装层处理，编码同理；
 - 媒体专用热点（resize、color、FFT/STFT、媒体卷积）先用现有 tensor 运算实现参考，再按需
   下沉 native kernel；GPU 加速统一遵守 device backend 接口；
 - 裸像素/PCM buffer 导入属于 tensor 通用能力（规划中的 `from_raw_bytes` / `to_raw_bytes`），
   与当前 `SKTN` 容器格式的 `from_bytes` / `to_bytes` 区分；
 - 完整阶段、布局和验收边界见 [`media-plan.md`](media-plan.md)；当前不排期、不执行。
+
+### 2.1.2 GPU/device backend 解释器插件边界
+
+解释器核心保持通用、厂商中立，不内置 CUDA/Metal/HIP 逻辑；GPU 后端作为**可选的解释器/runtime
+native plugin** 接入，这是为了与 tensor 高效配合而做的工程妥协，而不是语言或解释器的通用模型：
+
+```text
+解释器 / VM / AST / GC / std 公开 API      保持通用，不认识 CUDA/Metal/HIP
+        ↓ 稳定 C ABI + 动态加载
+runtime device backend plugin 接口        设备查询、alloc/free、copy、stream/event、
+        ↓                                  kernel resolve/launch、同步
+backends/cuda（MSVC+CUDA 子项目）          vendored/独立实现的 GPU 后端
+backends/metal / hip / ...                 未来分别实现同一接口
+```
+
+边界规则：
+
+- 设备仍是 tensor 值的通用属性（`provider + index`），公开 API 保持 `std.tensor.device/devices/
+  to_device/cpu/synchronize`，不新增 vendor 专用语言接口；
+- 因为 tensor storage、device buffer、stream/event 与 kernel 分派必须紧密协作，device backend
+  允许通过独立 device backend C ABI 直接接入 runtime/storage 层，而不是强行走纯 op 插件 ABI；
+- 该插件仍通过动态加载的 `backends/common/include/ski_device_backend.h` 边界通信，不向解释器
+  核心引入 CUDA 头文件、MSVC ABI、异常或默认依赖；
+- CPU 默认路径、CPU 参考实现和错误 kind 不因 GPU 插件改变；插件缺失/不可用时按普通可选能力
+  降级或报错；
+- 媒体文件格式/编解码不属于这一类解释器插件：它们是第三方 native plugin / 外部包能力，核心
+  不定义媒体 codec ABI。
 
 依赖方向：
 
@@ -179,7 +210,7 @@ fast path。
 
 内部 ABI 保留 `value_t*` 和 `dupval/freeval` 的性能；外部 ABI 使用 `ski_value*` 不透明句柄，不暴露 C++ 类型。
 
-Tensor 插件（OpenBLAS/LAPACK host op）使用 `ski_tensor_plugin` C ABI；CUDA/Metal/HIP 等 device backend 使用独立子项目与 `backends/common/include/ski_device_backend.h` 的通用纯 C ABI，只传 opaque handle/固定宽度整数，不跨 DLL 传 C++ 类型或异常。
+Tensor 插件（OpenBLAS/LAPACK host op）使用 `ski_tensor_plugin` C ABI；CUDA/Metal/HIP 等 device backend 作为可选的解释器/runtime native plugin 使用独立子项目与 `backends/common/include/ski_device_backend.h` 的通用纯 C ABI，只传 opaque handle/固定宽度整数，不跨 DLL 传 C++ 类型或异常。device backend 允许直接接入 tensor storage/stream 是出于高效协作的工程妥协，不改变解释器核心的厂商中立性。
 
 ## 4. 文件归属
 
@@ -206,8 +237,8 @@ Tensor 插件（OpenBLAS/LAPACK host op）使用 `ski_tensor_plugin` C ABI；CUD
 - `std.db` 的 SQLite / PostgreSQL / MySQL / MariaDB 驱动分别依赖 sqlite3 / libpq / MariaDB Connector/C（或 libmysqlclient）；驱动通过 `db_internal.h` 的 C++ 接口静态链接，不跨越 native module ABI。
 - `std.cache` 是 `lib/std/cache.ski` 内嵌包，基于 `std.net` / `std.tls` 实现 RESP2，不引入额外 native 依赖。
 - `std.kv` 是 `lib/std/kv.ski` 内嵌包，默认复用 `std.db` 的 SQLite 后端；LevelDB / RocksDB 目录后端仅保留为未来能力。
-- `backends/openblas/` 是可选 host-op 插件（同主工具链构建）；`backends/cuda/` 是独立 MSVC+CUDA 子项目，通过 `backends/common/include/ski_device_backend.h` 的纯 C ABI 动态加载；未来媒体 codec 按同样可选插件原则放在 `backends/codecs/`，当前不创建。
-- 图像/音频未来分别由 `lib/std/image.ski`、`lib/std/audio.ski` 的 script 包装层承载，当前未注册、不进入默认构建；边界见 [`media-plan.md`](media-plan.md)。
+- `backends/openblas/` 是可选 host-op 插件（同主工具链构建）；`backends/cuda/` 是独立 MSVC+CUDA 子项目，通过 `backends/common/include/ski_device_backend.h` 的纯 C ABI 动态加载。
+- 媒体文件格式/编解码不属于解释器或本项目的 native plugin；由第三方库的 native plugin / 外部包实现。本项目只规划 `lib/std/image.ski`、`lib/std/audio.ski` 的计算包装层（当前未注册、不进入默认构建），边界见 [`media-plan.md`](media-plan.md)。
 
 ## 5. 关键接口
 
