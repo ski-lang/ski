@@ -40,6 +40,8 @@ endif()
 if(SKI_LINK_GC)
   if(MSVC)
     add_link_options(/OPT:REF)
+  elseif(APPLE)
+    add_link_options(-Wl,-dead_strip)
   else()
     add_compile_options(-ffunction-sections -fdata-sections)
     add_link_options(-Wl,--gc-sections)
@@ -852,7 +854,7 @@ find_package(ZLIB QUIET)
 if(ZLIB_FOUND)
   target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_ZLIB=1)
   target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_ZLIB=1)
-  target_link_libraries(ski_interpreter INTERFACE ZLIB::ZLIB)
+  target_link_libraries(ski_exec_host PRIVATE ZLIB::ZLIB)
 endif()
 
 add_library(ski_builtins STATIC
@@ -1160,6 +1162,14 @@ if(SKI_USE_MIMALLOC)
   message(STATUS "Using mimalloc: ${MIMALLOC_LIBRARY}")
 endif()
 
+# Standalone runtimes compile the exec-host sources without the source
+# frontend; these typechecker state definitions are referenced by the shared
+# type/runtime helpers and normally provided by the frontend archive.
+set(SKI_STANDALONE_TYPECHECK_SOURCES
+  src/interpreter/typecheck_state.cpp
+  src/interpreter/typecheck_generic.cpp
+)
+
 # Standalone runtimes are built alongside the CLI for every build and are
 # installed with it, so `ski image pack` can always pick the matching host.
 set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
@@ -1183,7 +1193,10 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ${SKI_RUNTIME_TARGET_INCLUDE_DIRS})
   target_compile_definitions(ski_standalone PRIVATE
     SKI_NO_SOURCE_FALLBACK=1)
-  add_library(ski_standalone_objects OBJECT ${SKI_EXEC_HOST_SOURCES})
+  add_library(ski_standalone_objects OBJECT
+    ${SKI_EXEC_HOST_SOURCES}
+    ${SKI_STANDALONE_TYPECHECK_SOURCES}
+  )
   target_include_directories(ski_standalone_objects PRIVATE
     ${SKI_INTERPRETER_INCLUDE_DIRS})
   target_link_libraries(ski_standalone_objects PRIVATE
@@ -1209,6 +1222,9 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ${SKI_LIBUV_TARGET}
     Boost::context
   )
+  if(ZLIB_FOUND)
+    target_link_libraries(ski_standalone PRIVATE ZLIB::ZLIB)
+  endif()
 
   # Native-AOT runtime: no VM interpreter and no JIT even when the build has
   # them enabled for the CLI/proto runtime.  Its entry loop requires a native
@@ -1222,7 +1238,10 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   target_compile_definitions(ski_native_aot_runtime PRIVATE
     SKI_NO_SOURCE_FALLBACK=1
     SKI_NATIVE_AOT_RUNTIME=1)
-  add_library(ski_native_aot_runtime_objects OBJECT ${SKI_EXEC_HOST_SOURCES})
+  add_library(ski_native_aot_runtime_objects OBJECT
+    ${SKI_EXEC_HOST_SOURCES}
+    ${SKI_STANDALONE_TYPECHECK_SOURCES}
+  )
   target_include_directories(ski_native_aot_runtime_objects PRIVATE
     ${SKI_INTERPRETER_INCLUDE_DIRS})
   target_link_libraries(ski_native_aot_runtime_objects PRIVATE
@@ -1249,6 +1268,9 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ${SKI_LIBUV_TARGET}
     Boost::context
   )
+  if(ZLIB_FOUND)
+    target_link_libraries(ski_native_aot_runtime PRIVATE ZLIB::ZLIB)
+  endif()
 
   foreach(runtime_target IN ITEMS ski_standalone ski_native_aot_runtime)
     install(TARGETS ${runtime_target}

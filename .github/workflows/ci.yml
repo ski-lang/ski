@@ -476,6 +476,7 @@ jobs:
             libssl-dev \
             libuv1-dev \
             libzstd-dev \
+            llvm \
             ninja-build \
             pkg-config \
             python3 \

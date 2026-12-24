@@ -3548,11 +3548,15 @@ void ski_vm_begin_statement_record(std::vector<std::string> &records) {
     records.clear();
     g_statement_record = &records;
     g_statement_positions.clear();
+#ifndef SKI_NO_SOURCE_FALLBACK
     ski::typecheck::set_statement_recheck_hook(&rerecord_statement);
+#endif
 }
 
 void ski_vm_end_statement_record() {
+#ifndef SKI_NO_SOURCE_FALLBACK
     ski::typecheck::set_statement_recheck_hook(nullptr);
+#endif
     g_statement_positions.clear();
     g_statement_record = nullptr;
 }
