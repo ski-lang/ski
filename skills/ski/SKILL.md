@@ -367,11 +367,12 @@ println(str(total));          // 6
   ```
 
   - 默认 Proto 镜像可跨平台生成/运行，不依赖 LLVM；`.skibc` 字节码缓存按平台隔离；
-  - `--native`（等价 `--level=native-aot`）构建时调用 `opt`、`llc`、`ld.lld`，
-    将可 lowering 的 Proto 编成原生 provider 嵌入 `.skim`；运行时支持函数直接原生执行，
+  - `--native`（等价 `--level=native-aot`）构建时调用 `opt`、`llc`，
+    将可 lowering 的 Proto 编成可重定位原生对象并作为 provider 嵌入 `.skim`；
+    `ski` 运行时内置对象加载与重定位，不依赖 `ld.lld` 等第三方链接器；运行时支持函数直接原生执行，
     未覆盖或校验失败的函数回退 VM；需要本机 LLVM 工具链，产物绑定目标平台 / ABI；
   - `SKI_AOT_STRICT=report` 可报告 VM 回退，`tools/native_strict_scan.py` 做全语料扫描；
-  - `SKI_PROFILE=embed|app|full` 用于运行时裁剪，`SKI_STANDALONE_RUNTIME=ON` 构建 `ski_standalone`。
+  - `SKI_PROFILE=embed|app|full` 用于运行时裁剪；`ski_standalone` 与 `ski_native_aot_runtime` 与 `ski` 一同构建、一同安装，供 `ski image pack` 自动选择。
 
 ## 常见报错速查
 
@@ -438,4 +439,4 @@ grep -n 'std\.iter' docs/stdlib.md SYNTAX.md
 - [ ] 异步/并发代码在 fiber 内用 `launch` / `await`，没有把 `*_async` 当同步函数在顶层裸调；
 - [ ] 包/模块路径、入口包名和 `ski.mod` 依赖关系明确；
 - [ ] 用到的 `std.*` 函数在 `docs/stdlib.md` 中存在；`std` 默认可见，其他包已显式导入。
-- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run`；需要原生代码时确认本机有 `opt` / `llc` / `ld.lld` 并使用 `--native`（或 `--level=native-aot`），默认 Proto 镜像保持跨平台可移植。
+- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run`；需要原生代码时确认本机有 `opt` / `llc` 并使用 `--native`（或 `--level=native-aot`），默认 Proto 镜像保持跨平台可移植。

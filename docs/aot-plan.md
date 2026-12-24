@@ -200,7 +200,7 @@ platform_key             // os-arch-compiler
 - 0 依赖 profile 关闭动态 native module / tensor plugin 加载，或改为静态注册；
 - `std` 已内嵌；用户模块进镜像；
 - JIT 仍是能力位：完整 CLI 与 `ski_standalone`（proto/.skim）构建遵循 `SKI_ENABLE_JIT`；`ski_native_aot_runtime` 始终不链接 JIT，即使全局开启；
-- CMake 增加聚合选项 `SKI_STANDALONE_RUNTIME`，在同一构建额外产出两个 CLI-free runtime target：`ski_standalone`（`.skim` / proto）与 `ski_native_aot_runtime`（native-aot），完整 `ski` CLI 仍保留完整前端（见 7.6）。
+- CMake 默认在同一构建产出并安装两个 CLI-free runtime target：`ski_standalone`（`.skim` / proto）与 `ski_native_aot_runtime`（native-aot），完整 `ski` CLI 仍保留完整前端（见 7.6）。
 
 ### 7.4 glibc / libc 策略
 
@@ -220,7 +220,7 @@ platform_key             // os-arch-compiler
 
 ### 7.6 运行时裁剪：frontend vs exec host（后续目标，v1 不裁剪）
 
-**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** `SKI_STANDALONE_RUNTIME=ON` 构建 `ski_standalone` 与 `ski_native_aot_runtime`，两者都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译 Proto 加载。`ski_native_aot_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern Proto 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/Proto，源码 include、宏导入和动态 source fallback 会明确失败。
+**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** 默认构建与安装都会产出 `ski`、`ski_standalone` 与 `ski_native_aot_runtime`；两个 runtime 都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译 Proto 加载。`ski_native_aot_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern Proto 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/Proto，源码 include、宏导入和动态 source fallback 会明确失败。
 
 裁剪现状（2026-12-24）：两个 runtime target 的链接中均无 `libski_frontend.a`，`yyparse`、`yylex`、`eval(ast*)`、compiler/optimizer、`user_macros`、formatter、`ski_compile_statement` 均为 0；剩余 `ski::typecheck::` 符号来自运行期类型关系/类型文本解析/类型匹配（已随 `typecheck_types.cpp` 等并入 `ski_exec_host`），属于运行时类型内核，不再视为编译器前端。
 
@@ -253,9 +253,9 @@ platform_key             // os-arch-compiler
 - 动态 import 源码、`std.eval`、REPL、用户宏展开都会把 frontend 拉回来，必须由 profile 开关显式关闭（例如 `--no-source-fallback`）。
 - 镜像构建时，任何模块回退 AST 都应直接失败，而不是留到运行时才发现。
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
-- `SKI_STANDALONE_RUNTIME` 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须通过独立 target 实现。
+- standalone runtime targets 不给共享的 `ski_interpreter` 加 `SKI_NO_SOURCE_FALLBACK`：同一构建里的 `ski` CLI、测试和 fuzzer 都链接该库，共享定义会同时关闭它们的源码解析。裁剪必须通过独立 target 实现。
 - 两个半库互相调用（parser 加载 package，package 加载又解析源码）：CMake >= 3.24 且非 Apple 平台用 `$<LINK_GROUP:RESCAN,...>` 包住两者；Apple 平台按 exec host → frontend 的顺序链接。
-- **裁剪已落地（standalone）**：`ski_exec_host` 以 `SKI_NO_SOURCE_FALLBACK` 编译后不再引用任何 frontend 符号（`nm` 审计为 0）。`SKI_STANDALONE_RUNTIME=ON` 时额外构建 `ski_standalone_objects`（同一 exec host 源文件、带该宏的 OBJECT 库）并直接链入 `ski_standalone`；正常 `ski_exec_host` / `ski_frontend` 不受影响，同一构建里的 CLI 与测试保持完整源码能力。
+- **裁剪已落地（standalone）**：`ski_exec_host` 以 `SKI_NO_SOURCE_FALLBACK` 编译后不再引用任何 frontend 符号（`nm` 审计为 0）。默认构建为 `ski_standalone_objects` 与 `ski_native_aot_runtime_objects` 各编译一份 exec host OBJECT 库并直接链入对应 runtime；正常 `ski_exec_host` / `ski_frontend` 不受影响，同一构建里的 CLI 与测试保持完整源码能力。
   - 验证：`ski_standalone` 不含 `yyparse` / `yylex` / `ski_compile_statement` / `user_macros` / `formatter` 等 frontend 符号；`ski` 仍包含它们。
   - Windows CLANG64 已构建并验证：镜像构建 → `ski pack`（默认选中同目录 `ski_standalone.exe`）→ 运行打包产物成功；同时修复了 `platform_set_env` 在 Windows 上只更新 Win32 环境块、进程内 `getenv` 读不到值的问题（`_putenv_s` 同步 CRT 副本）。
   - 剩余：干净容器验收与启动时间基线对比。
@@ -282,34 +282,25 @@ platform_key             // os-arch-compiler
 
 `jit compile_ms` 指标保留，未来若出现高占比负载可重新评估；届时仍需 GOT / 位置无关重构。
 
-### 8.2 A3：原生 AOT（仅 standalone）
+### 8.2 A3：原生 AOT（LLVM 可选后端）
 
-定位：A3 是 standalone 的**打包级别**，只在平台相关的可执行文件中启用；`.skim` 与已安装 `ski` 的运行时永远不使用 A3。
+定位：A3 在 `.skim` 镜像构建期把可 lowering 的 Proto 编译为 native provider 并嵌入镜像；只有显式 `--native` / `--level=native-aot` 才需要 LLVM 工具链，默认构建与 Proto 镜像不依赖 LLVM。原生 provider 绑定目标平台 / ABI，因此带 provider 的 `.skim` 不再是跨平台产物。三种交付物的对照（`.skim` 应用镜像包、proto 版 standalone、native 版 standalone）见 [`building.md`](building.md)。
 
-打包级别：
-
-| 级别 | 参数 | 内容 | 回退 |
+| 产物 | 生成 | 内容 | 回退 |
 | --- | --- | --- | --- |
-| `proto`（默认） | `--level=proto` | 内嵌 `.skim` + runtime | VM / JIT |
-| `native-aot` | `--level=native-aot` | 构建期原生编译（A3） | 必要时 VM |
+| `.skim` 应用镜像包 | `ski image build [--level=proto\|native-aot]` | 入口 / 模块 Proto + 可选 native provider，不含 runtime | 由承载 runtime 决定 |
+| proto 版 standalone | `ski image pack ... --runtime ski_standalone` | `ski_standalone`（VM + 可选 JIT）+ 追加镜像 | native provider 优先，其余回退 VM |
+| native 版 standalone | native-AOT `.skim` + `ski image pack ... --runtime ski_native_aot_runtime` | `ski_native_aot_runtime`（无 VM / JIT / 前端）+ 追加镜像 | 无 VM 回退；缺 native provider / entry / body 直接报错 |
 
-`native-aot` 的首选产出是 runtime 可执行文件加原生代码库；要成为单文件，需要把库内嵌并在启动时解压到缓存，或后续把原生代码静态链接进可执行文件。
-
-JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
+当前实现：原生 provider 从可 lowering 的 Proto 生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；运行时由 `ski_native_aot_runtime` / `ski_standalone` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 复制选定 runtime 并追加镜像与 trailer，得到单文件可执行产物。`ski_native_aot_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端，运行期拒绝 VM 回退；`ski_standalone` 带 VM（及按构建决定的 JIT），用于 Proto 镜像和需要 VM 兜底的部署。`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 用于检查 native 路径的 VM 回退。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
 
 初步数据（2026-12-23，Linux x64）：对 `work(300)`（while 循环、槽位、复合赋值）预热后各调用 300 次，VM/JIT 约 61.0 µs/call，原生 provider 约 28.7 µs/call（约 2.1×）。这是微基准，不代表所有负载，但说明朴素的 helper 式原生代码已能胜过 VM/JIT。
 
-LLVM 是**可选后端**：
+LLVM 是**可选的构建期依赖**：
 
-- CMake `find_package(LLVM QUIET)`；只有 standalone 构建且系统安装了 LLVM 时才定义能力位；
-- `-DSKI_LLVM_AOT=ON` 时若找不到 LLVM 直接配置失败，避免“以为启用了”；默认关闭；
-- `--level=native-aot` 需要同时满足：构建带 LLVM 能力、LLVM 工具链可用、链接器可用、运行时库可用；否则给出明确错误，不静默降级；
-- 产物指纹包含 LLVM 版本、目标架构 / ABI、RuntimeProfile 与优化级别；
-- 默认构建与 `.skim` 都不依赖 LLVM。
-
-首选形态（原生代码提供者）：保留 runtime 可执行文件，把 LLVM 产物构建成 `.so` / `.dll`，由运行时在启动时加载并注册函数入口。runtime 与原生库同包构建、同包发布，因此 `value_t` 布局、helper 表和调用约定的一致性由构造保证；产物仍记录指纹（RuntimeProfile、helper 表 hash、LLVM 版本、优化级别），加载时校验，防止误配。AOT 库通过运行时传入的**显式 helper 函数指针表**调用动态操作，而不是依赖可执行文件导出的动态符号。未编译的函数或校验失败的库回退 Proto / VM。
-
-后续形态（完整原生可执行文件）：Proto → LLVM IR → 目标文件 → 与运行时链接。每个 opcode 展开为 helper 调用 + 内联 fast path；可证明的静态类型做去装箱 / 去分派；generator / fiber / handler / defer / 动态调用保留运行时路径。VM 永远是参考实现，AST / VM / AOT 三方差分是验收门槛。
+- 默认构建与 Proto `.skim` 不要求 LLVM；执行 `ski image build --native` / `--level=native-aot` 时要求 `PATH` 中有 `opt`、`llc`，缺失时给出明确错误，不静默降级；不需要第三方链接器；
+- 原生 provider 随 `.skim` 嵌入并由 `ski_standalone` / `ski_native_aot_runtime` 加载；provider 采用显式 helper 函数指针表调用动态操作，不依赖可执行文件导出的动态符号；
+- 未编译的函数或校验失败在 proto / `.skim` 运行时宿主中回退 Proto / VM；在 `ski_native_aot_runtime` 中则直接报错。
 
 触发条件（任一）：
 
@@ -333,7 +324,7 @@ LLVM 是**可选后端**：
 | P3 | 写回、失效与并发 | P2 | 1 周 |
 | P4 | 指标与默认值决策 | P3 | 2–3 天 |
 | P5 | A1 镜像与加载器 | P4 | 2–3 周 |
-| P6 | `SKI_STANDALONE_RUNTIME`、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
+| P6 | standalone runtime targets、运行时裁剪与 `ski pack` | P5 | 2–3 周 |
 | P8 | A3 standalone 原生 AOT（条件，LLVM 可选） | P6 或明确需求 | 月级 |
 
 ### P0 测量与基线（已完成）
@@ -405,9 +396,9 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 未 strip 的二进制约 207 MB，strip 后约 10.6 MB：**调试信息才是当前体积的大头**，发布构建应先去掉调试信息；
 - 真正的运行时裁剪需要独立的 standalone 入口（不引用 CLI / 源码回退），并让镜像覆盖启动所需的全部 std 模块，之后 GC 才能移除前端符号。
 
-- `SKI_STANDALONE_RUNTIME` 聚合 profile（`ski_standalone` + `ski_native_aot_runtime` 两个 CLI-free runtime target + link GC；同一构建仍产出完整 `ski` CLI）；两个 runtime 随 `ski` 一同安装；
-- `ski pack app.ski -o app`，生成嵌入镜像的入口；`ski pack` / `ski image pack` 在未显式给 `--runtime` 时：镜像头携带 native provider 时优先同目录 `ski_native_aot_runtime`，否则优先 `ski_standalone`；找不到对应 runtime 时退回当前 `ski`（release 包目前只包含 `ski`）；
-- CI `standalone` job：`SKI_STANDALONE_RUNTIME=ON` 构建 `ski` + `ski_standalone`，执行镜像构建 / 打包 / 运行 smoke test，打印二进制体积与 `SKI_STARTUP_STATS` 启动基线，并跑 modules 测试；
+- 默认构建同时产出 `ski`、`ski_standalone` + `ski_native_aot_runtime`（两个 CLI-free runtime target + link GC），并将三者一起安装；
+- `ski pack app.ski -o app`，生成嵌入镜像的入口；`ski pack` / `ski image pack` 在未显式给 `--runtime` 时：镜像头携带 native provider 时优先同目录 `ski_native_aot_runtime`，否则优先 `ski_standalone`；安装包包含两个 runtime，因此已安装环境正常可直接命中匹配宿主，找不到时退回当前 `ski`；
+- CI `standalone` job：默认构建 `ski` + 两个 runtime，执行镜像构建 / 打包 / 运行 smoke test，打印二进制体积与 `SKI_STARTUP_STATS` 启动基线，并跑 modules 测试；
 - 启动基线（2026-12-22，WSL2 Linux x64，Release，镜像与产物位于 `/tmp`，`SKI_STARTUP_STATS=1`，3 次取最小值）：
 
   | 负载 | total |
@@ -417,10 +408,10 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 
   两者都包含 std namespace 初始化（约 0.3 ms）与 adapter 解析（约 0.3 ms），是当前启动的主要成本；具体数值随机器变化，比较时以同一机器上的相对结果为准。
 
-- 双 runtime / VM / JIT 裁剪实测（2026-12-24，Linux x64，fresh `SKI_STANDALONE_RUNTIME=ON` + `SKI_ENABLE_JIT=ON`，strip 后）：
-  - 默认 Release：`ski_standalone` 8,834,280 字节，`ski_native_aot_runtime` 8,023,272 字节；相比裁剪前 fresh Release native runtime 的 8,551,656 字节，仅移除嵌入式 std 源码即减少 528,384 字节（约 6.2%）；
-  - `-DSKI_STANDALONE_MIN_SIZE=ON`（`-Os` / `MinSizeRel`）：`ski_standalone` 4,423,560 字节，`ski_native_aot_runtime` 3,854,216 字节；native runtime 较裁剪前 Release 减少 54.9%；
-  - `-DSKI_STANDALONE_MIN_SIZE=ON -DSKI_LTO=ON`：`ski_standalone` 3,952,608 字节，`ski_native_aot_runtime` 3,432,400 字节；native runtime 较裁剪前 Release 减少 59.9%；
+- 双 runtime / VM / JIT 裁剪实测（2026-12-24，Linux x64，默认构建 + `SKI_ENABLE_JIT=ON`，strip 后）：
+  - 默认 Release：`ski_standalone` 8,842,472 字节，`ski_native_aot_runtime` 8,031,464 字节；相比裁剪前 fresh Release native runtime 的 8,551,656 字节，移除嵌入式 std 源码并加入内置对象加载器后减少 520,192 字节（约 6.1%）；
+  - `-DSKI_STANDALONE_MIN_SIZE=ON`（`-Os` / `MinSizeRel`）：`ski_standalone` 4,431,752 字节，`ski_native_aot_runtime` 3,866,504 字节；native runtime 较裁剪前 Release 减少 54.8%；
+  - `-DSKI_STANDALONE_MIN_SIZE=ON -DSKI_LTO=ON`：`ski_standalone` 3,960,800 字节，`ski_native_aot_runtime` 3,440,624 字节；native runtime 较裁剪前 Release 减少 59.8%；
   - `ski_native_aot_runtime` 剩余 `kStd*Source` 仅 2,578 字节（`std_modules_source` 清单 + 空 `std.adapter` 占位），JIT/asmjit 符号 0，`ski_vm_execute_proto` / `ski_vm_match_pattern_proto` / `ski::vm_exec::Executor` 均为 0；
   - 两个运行时 `yyparse` / `yylex` / `user_macros` / `formatter` / `ski_compile_statement` 均为 0，运行期 `ski::typecheck::` 服务仍保留在 exec host 中；
   - `ski_native_aot_runtime` 链接层只依赖 `ski_vm_support` + builtins + 值/字节码运行时，不依赖 `ski_vm`；

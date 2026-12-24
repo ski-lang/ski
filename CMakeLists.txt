@@ -15,19 +15,13 @@ option(SKI_SIMD "Enable runtime AVX2 tensor kernels" ON)
 option(SKI_ENABLE_NIGHTLY "Register long-running nightly soak tests" OFF)
 option(SKI_VM_ONLY "Build without the AST reference backend" OFF)
 option(SKI_STANDALONE_RUNTIME
-  "Build the standalone image runtime (no CLI or source parser entry)" OFF)
+  "Compatibility flag: standalone runtimes are always built" ON)
 option(SKI_STANDALONE_MIN_SIZE
   "Optimize standalone runtime builds for binary size (-Os)" OFF)
-if(SKI_STANDALONE_MIN_SIZE AND NOT SKI_STANDALONE_RUNTIME)
-  message(FATAL_ERROR
-    "SKI_STANDALONE_MIN_SIZE requires SKI_STANDALONE_RUNTIME=ON")
-endif()
 option(SKI_LINK_GC
   "Drop unreferenced code and data sections from the final binaries" OFF)
-if(SKI_STANDALONE_RUNTIME)
-  set(SKI_LINK_GC ON CACHE BOOL
-    "Drop unreferenced code and data sections from the final binaries" FORCE)
-endif()
+set(SKI_LINK_GC ON CACHE BOOL
+  "Drop unreferenced code and data sections from the final binaries" FORCE)
 option(SKI_LTO "Enable interprocedural optimization (LTO)" OFF)
 if(SKI_LTO)
   include(CheckIPOSupported)
@@ -1168,16 +1162,17 @@ if(SKI_USE_MIMALLOC)
   message(STATUS "Using mimalloc: ${MIMALLOC_LIBRARY}")
 endif()
 
-if(SKI_STANDALONE_RUNTIME)
-  set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/app
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
-    ${CMAKE_CURRENT_BINARY_DIR}
-  )
+# Standalone runtimes are built alongside the CLI for every build and are
+# installed with it, so `ski image pack` can always pick the matching host.
+set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/app
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  ${CMAKE_CURRENT_BINARY_DIR}
+)
 
   # Proto / .skim runtime: runs compiled Proto images through the VM (and the
   # JIT when the main build has SKI_ENABLE_JIT=ON).  The source frontend is
@@ -1284,7 +1279,8 @@ if(SKI_STANDALONE_RUNTIME)
       target_link_libraries(${runtime_target} PRIVATE ${MIMALLOC_LIBRARY})
     endif()
   endforeach()
-endif()
+  add_dependencies(${PROJECT_NAME} ski_standalone ski_native_aot_runtime)
+
 # Embedded Ski standard-library packages.  Each .ski source is turned into
 # a C string at build time and imported in memory by package.cpp.
 set(SKI_EMBEDDED_SOURCES
@@ -1923,7 +1919,8 @@ if(BUILD_TESTING)
   add_test(NAME vm_link_test COMMAND vm_link_test)
   set_tests_properties(vm_link_test PROPERTIES LABELS "core")
 
-  # Minimal native-provider experiment: Proto -> LLVM IR -> clang -> .so.
+  # Minimal native-provider experiment: Proto -> LLVM IR -> relocatable
+  # object, loaded by native_provider's in-process object loader.
   # Only runs where a clang driver is available; LLVM itself is not linked.
   find_program(SKI_CLANG_EXECUTABLE NAMES clang)
   if(SKI_CLANG_EXECUTABLE AND NOT WIN32)
@@ -1943,7 +1940,6 @@ if(BUILD_TESTING)
     )
     find_program(SKI_OPT_EXECUTABLE NAMES opt)
     find_program(SKI_LLC_EXECUTABLE NAMES llc)
-    find_program(SKI_LLD_EXECUTABLE NAMES ld.lld lld)
     target_compile_definitions(aot_probe_test PRIVATE
       SKI_CLANG_PATH="${SKI_CLANG_EXECUTABLE}")
     if(SKI_OPT_EXECUTABLE)
@@ -1953,10 +1949,6 @@ if(BUILD_TESTING)
     if(SKI_LLC_EXECUTABLE)
       target_compile_definitions(aot_probe_test PRIVATE
         SKI_LLC_PATH="${SKI_LLC_EXECUTABLE}")
-    endif()
-    if(SKI_LLD_EXECUTABLE)
-      target_compile_definitions(aot_probe_test PRIVATE
-        SKI_LLD_PATH="${SKI_LLD_EXECUTABLE}")
     endif()
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       target_compile_options(aot_probe_test PRIVATE -Wall -Wextra)
@@ -2163,7 +2155,7 @@ if(BUILD_TESTING)
     endif()
     if(NOT SKI_SANITIZE AND NOT SKI_TSAN AND NOT WIN32
        AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
-       AND SKI_LLC_EXECUTABLE AND SKI_LLD_EXECUTABLE)
+       AND SKI_LLC_EXECUTABLE)
       set(SKI_NATIVE_STRICT_SCAN_COMMAND
         ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tools/native_strict_scan.py
@@ -2786,16 +2778,18 @@ if(UNIX)
     set(SKI_BUNDLE_DEPS_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
   endif()
   install(CODE "
-    execute_process(
-      COMMAND bash \"${SKI_BUNDLE_DEPS_SCRIPT}\"
-              \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/${PROJECT_NAME}\"
-              \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${SKI_RUNTIME_LIBDIR}\"
-              \"${SKI_BUNDLE_DEPS_RPATH}\"
-      RESULT_VARIABLE _ski_bundle_result)
-    if(NOT _ski_bundle_result EQUAL 0)
-      message(FATAL_ERROR
-        \"bundling runtime dependencies failed: \${_ski_bundle_result}\")
-    endif()
+    foreach(_ski_binary_name \"${PROJECT_NAME}\" ski_standalone ski_native_aot_runtime)
+      execute_process(
+        COMMAND bash \"${SKI_BUNDLE_DEPS_SCRIPT}\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${_ski_binary_name}\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${SKI_RUNTIME_LIBDIR}\"
+                \"${SKI_BUNDLE_DEPS_RPATH}\"
+        RESULT_VARIABLE _ski_bundle_result)
+      if(NOT _ski_bundle_result EQUAL 0)
+        message(FATAL_ERROR
+          \"bundling runtime dependencies failed for \${_ski_binary_name}: \${_ski_bundle_result}\")
+      endif()
+    endforeach()
   ")
 endif()
 
@@ -2807,18 +2801,21 @@ if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
   endif()
   # The post-build step resolves the non-system runtime DLLs next to the
   # executable; install the same set so the packaged tree runs standalone.
-  install(CODE "
-    execute_process(
-      COMMAND \"${CMAKE_COMMAND}\"
-              -DBINARY=$<TARGET_FILE:${PROJECT_NAME}>
-              -DDESTINATION=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}
-              -DEXTRA_DIRS=${SKI_COMPILER_DIR}
-              -P \"${CMAKE_CURRENT_SOURCE_DIR}/tools/copy_windows_dlls.cmake\"
-      RESULT_VARIABLE _ski_dll_result)
-    if(NOT _ski_dll_result EQUAL 0)
-      message(WARNING \"copy_windows_dlls failed: \${_ski_dll_result}\")
-    endif()
-  ")
+  foreach(_ski_runtime_target ${PROJECT_NAME} ski_standalone
+                              ski_native_aot_runtime)
+    install(CODE "
+      execute_process(
+        COMMAND \"${CMAKE_COMMAND}\"
+                -DBINARY=$<TARGET_FILE:${_ski_runtime_target}>
+                -DDESTINATION=\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}
+                -DEXTRA_DIRS=${SKI_COMPILER_DIR}
+                -P \"${CMAKE_CURRENT_SOURCE_DIR}/tools/copy_windows_dlls.cmake\"
+        RESULT_VARIABLE _ski_dll_result)
+      if(NOT _ski_dll_result EQUAL 0)
+        message(WARNING \"copy_windows_dlls failed for ${_ski_runtime_target}: \${_ski_dll_result}\")
+      endif()
+    ")
+  endforeach()
 endif()
 
 install(FILES LICENSE README.md THIRD_PARTY_NOTICES.md

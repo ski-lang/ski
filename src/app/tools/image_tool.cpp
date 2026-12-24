@@ -648,7 +648,9 @@ bool visit_native_proto(const ski::bc::Proto &proto,
     return true;
 }
 
-/* Lower every supported function in the image and build one provider .so. */
+/* Lower every supported function in the image and build one relocatable
+ * native object.  The runtime maps and relocates it itself; no external
+ * linker is invoked. */
 bool collect_native_provider(
     const ski::bc::store::application_image &image, std::string &output,
     std::string &error) {
@@ -695,7 +697,6 @@ bool collect_native_provider(
     const fs::path ir_path = directory / "provider.ll";
     const fs::path opt_path = directory / "provider.opt.ll";
     const fs::path object = directory / "provider.o";
-    const fs::path library = directory / "provider.so";
     {
         std::ofstream out(ir_path);
         out << builder.text();
@@ -705,7 +706,7 @@ bool collect_native_provider(
         if (!platform_run_command_status(command, {}, status) ||
             status != 0) {
             error = "native-aot requires the LLVM tools on PATH "
-                    "(opt, llc, ld.lld): " + command;
+                    "(opt, llc): " + command;
             return false;
         }
         return true;
@@ -715,9 +716,7 @@ bool collect_native_provider(
             shell_quote(opt_path.string())) &&
         run("llc -filetype=obj -relocation-model=pic " + shell_quote(opt_path.string()) + " -o " +
             shell_quote(object.string())) &&
-        run("ld.lld -shared " + shell_quote(object.string()) + " -o " +
-            shell_quote(library.string())) &&
-        platform_read_file(library.string(), output, error);
+        platform_read_file(object.string(), output, error);
     fs::remove_all(directory, ec);
     return ok;
 }

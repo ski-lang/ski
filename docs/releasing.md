@@ -56,11 +56,19 @@ sh install.sh
 ```text
 ~/.ski/
   versions/<version>/
-    bin/ski
+    bin/
+      ski
+      ski_standalone
+      ski_native_aot_runtime
+    lib/ski/...
     share/doc/ski/...
   bin/
     ski -> ../versions/<version>/bin/ski
 ```
+
+Release 包包含 `ski` 与两个 CLI-free runtime（`ski_standalone`、
+`ski_native_aot_runtime`）；`ski image pack` 默认从同目录选择匹配的 runtime，
+无需用户手动拷贝。
 
 `install.sh` 行为：
 
@@ -133,8 +141,8 @@ cpack --config build/CPackConfig.cmake -G RPM
 - Linux / macOS 发布包自带非系统运行时库，Windows 将它们放在可执行文件
   同目录；安装后不依赖构建机或 Homebrew 路径：
   - Linux：非系统库位于 `lib/ski`，可执行文件使用相对 `$ORIGIN` RPATH，打包 libuv、Boost.Context、
-    PCRE2、zlib、Brotli、libffi、libstdc++、libgcc_s 等；glibc / 动态加载器
-    仍来自目标系统，因此发布构建仍需控制 glibc 基线。
+    PCRE2、zlib、Brotli、libffi、libstdc++、libgcc_s 等；`ski` 与两个 runtime 均使用
+    同一 `lib/ski` 布局；glibc / 动态加载器仍来自目标系统，因此发布构建仍需控制 glibc 基线。
   - macOS：复制 Homebrew dylib 到 `lib/ski`，用 `install_name_tool` 统一改写为
     `@rpath`，并为修改后的 Mach-O 重新做 ad-hoc 签名；最终 smoke test 会检查
     `otool -L` 不再包含 Homebrew 绝对路径。

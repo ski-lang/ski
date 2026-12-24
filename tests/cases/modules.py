@@ -742,7 +742,7 @@ def run_cases():
             ),
         )
         native_env = dict(os.environ, SKI_VM="1")
-        if all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+        if all(shutil.which(tool) for tool in ("opt", "llc")):
             native_main = write(
                 tmp,
                 "native_main.ski",
@@ -1331,7 +1331,7 @@ def run_cases():
             os.path.dirname(os.path.abspath(BIN)),
             "ski_native_aot_runtime" + exe_suffix)
         if os.path.exists(native_runtime) and all(
-                shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+                shutil.which(tool) for tool in ("opt", "llc")):
             native_entry = write(
                 tmp,
                 "native_runtime_entry.ski",

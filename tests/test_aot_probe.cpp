@@ -1,8 +1,9 @@
 /*
- * Native-provider experiment: lower a Proto to LLVM IR, build a shared
- * library with the LLVM tools, load it and call the native entry with the
- * runtime helper table.  Covers both a hand-built Proto and a real function
- * compiled from source, compared against the VM.
+ * Native-provider experiment: lower a Proto to LLVM IR, build a relocatable
+ * object with the LLVM tools (no linker), map it through native_provider's
+ * object loader and call the native entry with the runtime helper table.
+ * Covers both a hand-built Proto and a real function compiled from source,
+ * compared against the VM.
  */
 #include "aot_lower.h"
 #include "native_provider.h"
@@ -86,50 +87,57 @@ bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
     std::filesystem::remove_all(out.directory, ec);
     std::filesystem::create_directories(out.directory, ec);
     const std::filesystem::path ir_path = out.directory / "probe.ll";
-    const std::filesystem::path library = out.directory / "probe.so";
     {
         std::ofstream stream(ir_path);
         stream << ir;
     }
 
     int status = 0;
-#if defined(SKI_LLC_PATH) && defined(SKI_LLD_PATH)
-    std::string ir_input = ir_path.string();
+#if defined(SKI_LLC_PATH)
+    const std::filesystem::path object = out.directory / "probe.o";
+    std::string input = ir_path.string();
 #if defined(SKI_OPT_PATH)
     const std::filesystem::path optimized = out.directory / "probe.opt.ll";
     const std::string opt_command =
-        std::string(SKI_OPT_PATH) + " -O2 -S \"" + ir_input + "\" -o \"" +
+        std::string(SKI_OPT_PATH) + " -O2 -S \"" + input + "\" -o \"" +
         optimized.string() + "\"";
     status = std::system(opt_command.c_str());
     if (status == 0)
-        ir_input = optimized.string();
+        input = optimized.string();
 #endif
-    const std::filesystem::path object = out.directory / "probe.o";
     if (status == 0) {
         const std::string llc_command =
-            std::string(SKI_LLC_PATH) + " -filetype=obj -relocation-model=pic \"" + ir_input +
-            "\" -o \"" + object.string() + "\"";
+            std::string(SKI_LLC_PATH) +
+            " -filetype=obj -relocation-model=pic \"" + input + "\" -o \"" +
+            object.string() + "\"";
         status = std::system(llc_command.c_str());
     }
-    if (status == 0) {
-        const std::string lld_command =
-            std::string(SKI_LLD_PATH) + " -shared \"" + object.string() +
-            "\" -o \"" + library.string() + "\"";
-        status = std::system(lld_command.c_str());
+    if (status != 0) {
+        error = "native code generation failed";
+        return false;
     }
+    std::string object_bytes;
+    if (!platform_read_file(object.string(), object_bytes, error))
+        return false;
+    out.provider = std::make_unique<ski::aot::native_provider>();
+    return out.provider->load_from_bytes(object_bytes, error);
 #else
+    /* Non-Linux probe fallback: use the platform compiler driver's shared
+     * library output.  The ski CLI image builder itself always embeds an
+     * unlinked relocatable object for the in-process loader. */
+    const std::filesystem::path library = out.directory / "probe.so";
     const std::string command =
         std::string(SKI_CLANG_PATH) +
-        " -shared -fPIC -O2 -Wno-override-module -o \"" + library.string() +
-        "\" \"" + ir_path.string() + "\"";
+        " -shared -fPIC -O2 -Wno-override-module -o \"" +
+        library.string() + "\" \"" + ir_path.string() + "\"";
     status = std::system(command.c_str());
-#endif
     if (status != 0) {
         error = "native code generation failed";
         return false;
     }
     out.provider = std::make_unique<ski::aot::native_provider>();
     return out.provider->load(library.string(), error);
+#endif
 #endif
 }
 
@@ -1639,7 +1647,7 @@ int main() {
         return 1;
     if (!run_from_source())
         return 1;
-    std::printf("ok: Proto -> LLVM IR -> .so -> helper table\n");
+    std::printf("ok: Proto -> LLVM IR -> relocatable object -> helper table\n");
     return 0;
 #endif
 }

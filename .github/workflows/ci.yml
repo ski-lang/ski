@@ -476,8 +476,6 @@ jobs:
             libssl-dev \
             libuv1-dev \
             libzstd-dev \
-            lld \
-            llvm \
             ninja-build \
             pkg-config \
             python3 \
@@ -488,7 +486,6 @@ jobs:
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
-            -DSKI_STANDALONE_RUNTIME=ON \
             -DSKI_STANDALONE_MIN_SIZE=ON \
             -DSKI_ENABLE_JIT=ON \
             -DSKI_ENABLE_SQLITE=ON

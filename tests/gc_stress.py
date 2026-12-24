@@ -462,7 +462,7 @@ def check_ref_lifetime():
 
 
 def check_native_stress():
-    if not all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+    if not all(shutil.which(tool) for tool in ("opt", "llc")):
         return True
     with tempfile.TemporaryDirectory() as tmp:
         source = os.path.join(tmp, "native_gc_stress.ski")

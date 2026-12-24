@@ -68,7 +68,7 @@ def run_scan(script, *, allow_env_skip=False, env_updates=None):
 
 
 def check_cli_classification():
-    if not all(shutil.which(tool) for tool in ("opt", "llc", "ld.lld")):
+    if not all(shutil.which(tool) for tool in ("opt", "llc")):
         return
     with tempfile.TemporaryDirectory() as tmp:
         skip_script = os.path.join(tmp, "skip.ski")

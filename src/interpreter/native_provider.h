@@ -4,8 +4,10 @@
 #include "aot_provider.h"
 #include "bytecode.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace ski {
@@ -102,6 +104,9 @@ class native_provider {
     ski_aot_helpers helpers_{};
     const ski_aot_entry_table *entries_ = nullptr;
     std::string temporary_root_;
+    void *object_mapping_ = nullptr;
+    std::size_t object_mapping_size_ = 0;
+    std::unordered_map<std::string, void *> object_symbols_;
 };
 
 } // namespace aot

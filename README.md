@@ -191,26 +191,40 @@ let total = std.task.scope(func() {
 
 ## AOT 编译与 `.skim` 应用镜像
 
-Ski 提供两级应用镜像：
+Ski 的 AOT 交付物分为三种，不要把**镜像包**和**已打包的独立可执行文件**混为一谈：
+
+| 产物 | 形态 | 生成方式 | 执行方式 | 关键区别 |
+| --- | --- | --- | --- | --- |
+| **`.skim` 应用镜像包** | 单个 `.skim` 镜像文件，**不含可执行 runtime** | `ski image build app.ski -o app.skim`（默认 `--level=proto`）；加 `--native` 或 `--level=native-aot` 生成带 native provider 的镜像 | `ski image run app.skim [args...]`，或作为 `ski image pack` 的输入 | 默认 Proto 镜像平台无关；native-AOT 镜像内嵌构建期生成的原生 provider，绑定目标平台 / ABI |
+| **proto 版 standalone** | 单个可执行文件 = `ski_standalone` runtime + 追加的 `.skim` 镜像 | `ski image pack app.skim -o app_proto --runtime build/ski_standalone`（`ski pack` 同义） | 直接运行 `./app_proto [args...]` | 带 VM，并按 `SKI_ENABLE_JIT` 决定是否带 JIT；运行 Proto 镜像，也能加载 native provider 并在未编译函数上回退 VM |
+| **native 版 standalone** | 单个可执行文件 = `ski_native_aot_runtime` runtime + 追加的 native-AOT `.skim` 镜像 | 先 `ski image build app.ski -o app_native.skim --native`，再 `ski image pack app_native.skim -o app_native --runtime build/ski_native_aot_runtime` | 直接运行 `./app_native [args...]` | 不链接 VM / JIT / 编译器前端；要求镜像带 native provider 与 native entry；缺原生实现直接报错，不向 VM 回退；体积最小 |
+
+`.skim` 镜像本身有两级内容：
 
 - **默认 Proto / 字节码镜像**：平台无关的 `.skim`，不依赖 LLVM，可在不同平台生成和运行；
-- **native-AOT 镜像**：`--native` 或 `--level=native-aot` 在构建期使用 LLVM 工具链（`opt`、`llc`、`ld.lld` 需在 `PATH`）把镜像中可 lowering 的 Proto 编译为原生 provider，并嵌入 `.skim`；运行时加载原生代码，受支持函数直接原生执行，未编译、不支持或校验失败的函数回退 Proto / VM。
+- **native-AOT 镜像**：`--native` 或 `--level=native-aot` 在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像中可 lowering 的 Proto 编译为原生 provider，并嵌入 `.skim`；`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码，受支持函数直接原生执行，未编译、不支持或校验失败的函数回退 Proto / VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物；`ski_native_aot_runtime` 运行时不会做 VM 回退。
 
 ```bash
-ski image build app.ski -o app.skim              # 默认：平台无关 Proto 镜像
-ski image build app.ski --native -o app.skim     # native-AOT 镜像（等价 --level=native-aot）
-ski image inspect app.skim                       # 查看元数据 / 入口 / native provider 大小
-ski image verify app.skim                        # 校验镜像完整性与指纹
-ski image run app.skim                           # 执行镜像
-ski pack app.skim -o app                         # 将镜像与运行时打包为可执行入口
-ski pack app.ski -o app                          # 或从入口源码（默认 Proto 镜像）直接打包
+# 1) 生成 .skim 应用镜像包（默认 proto；加 --native 生成 native-AOT 镜像）
+ski image build app.ski -o app.skim
+ski image build app.ski --native -o app_native.skim     # 等价 --level=native-aot
+ski image inspect app.skim                              # 查看元数据 / 入口 / native provider 大小
+ski image verify app.skim                               # 校验镜像完整性与指纹
+ski image run app.skim                                  # 用当前 ski 运行时执行镜像包
+
+# 2) 打包 proto 版 standalone（VM + 可选 JIT 的 CLI-free runtime）
+ski image pack app.skim -o app_proto --runtime ./build/ski_standalone
+
+# 3) 打包 native 版 standalone（无 VM / JIT 的 CLI-free runtime）
+ski image pack app_native.skim -o app_native \
+  --runtime ./build/ski_native_aot_runtime
 ```
 
-> 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`。`ski pack` 未显式指定 `--runtime` 时会优先复用同目录的 `ski_standalone`。
+> 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`；两个 runtime 与 `ski` 一同编译并安装到同一个 `bin/` 目录，随安装包一起发布。`ski pack` 是 `ski image pack` 的同义写法，也可以直接给 `app.ski`（会先生成默认 Proto `.skim` 再打包）。未显式指定 `--runtime` 时，打包器会优先复用当前可执行文件同目录的运行时：native 镜像优先 `ski_native_aot_runtime`（不存在时用 `ski_standalone`）；proto 镜像优先 `ski_standalone`；都没有时退回使用当前 `ski` 自身作为宿主。`--bundle-libs` 可把 runtime 的非系统共享库一并复制到输出目录的 `lib/ski`。
 
-- **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认镜像只校验可移植字段，可跨平台生成和运行；
+- **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认 Proto 镜像只校验可移植字段，可跨平台生成和运行；
 - **native-AOT（A3）**：`--native` / `--level=native-aot` 已实现，原生 provider 随 `.skim` 嵌入并由运行时加载；`SKI_AOT_STRICT=report` 可报告运行时回退到 VM 的 Proto，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和 Proto 镜像不依赖 LLVM；
-- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`SKI_STANDALONE_RUNTIME=ON` 构建精简 `ski_standalone` 用于镜像打包；
+- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_standalone` 与 `ski_native_aot_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
 - **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；不冻结字节码 ABI，不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
 
 ## 标准库与工具链

@@ -43,8 +43,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
+#include <unordered_map>
+
+#if defined(__linux__)
+#include <elf.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 namespace ski {
 namespace aot {
@@ -2604,6 +2614,444 @@ void *new_dict(void **items, long long count) {
     return dict;
 }
 
+void initialize_helpers(ski_aot_helpers &helpers) {
+    helpers.version = kSkiAotHelpersVersion;
+    helpers.make_int = &make_int;
+    helpers.int_value = &int_value;
+    helpers.binary_op = &binary_op;
+    helpers.release_value = &release_value;
+    helpers.dup_value = &dup_value;
+    helpers.unary_op = &unary_op;
+    helpers.compare_values = &compare_values;
+    helpers.null_value = &null_value;
+    helpers.make_float = &make_float;
+    helpers.make_bool = &make_bool;
+    helpers.truthy = &truthy_value;
+    helpers.call_value = &call_value;
+    helpers.get_index = &get_index;
+    helpers.new_list = &new_list;
+    helpers.new_dict = &new_dict;
+    helpers.make_string = &make_string;
+    helpers.load_upvalue = &load_upvalue;
+    helpers.store_upvalue = &store_upvalue;
+    helpers.compound_upvalue = &compound_upvalue;
+    helpers.incdec_upvalue = &incdec_upvalue;
+    helpers.is_type = &is_type;
+    helpers.load_global = &load_global;
+    helpers.store_global = &store_global;
+    helpers.define_decl = &define_decl;
+    helpers.make_builtin = &make_builtin;
+    helpers.case_match = &case_match;
+    helpers.assign_index_const = &assign_index_const;
+    helpers.push_scope = &push_scope;
+    helpers.pop_scope = &pop_scope;
+    helpers.iter_length = &iter_length;
+    helpers.iter_item = &iter_item;
+    helpers.iter_fail = &iter_fail;
+    helpers.call_spread = &call_spread;
+    helpers.frame_new = &frame_new;
+    helpers.frame_free = &frame_free;
+    helpers.frame_param = &frame_param;
+    helpers.frame_set_param = &frame_set_param;
+    helpers.frame_slot = &frame_slot;
+    helpers.frame_set_slot = &frame_set_slot;
+    helpers.frame_clear_slot = &frame_clear_slot;
+    helpers.frame_param_address = &frame_param_address;
+    helpers.frame_slot_address = &frame_slot_address;
+    helpers.defer_push = &defer_push;
+    helpers.defer_run_all = &defer_run_all;
+    helpers.match_pattern = &match_pattern;
+    helpers.pop_all_scopes = &pop_all_scopes;
+    helpers.runtime_fail = &runtime_fail;
+    helpers.bind_name = &bind_name;
+    helpers.handler_push = &handler_push;
+    helpers.handler_pop = &handler_pop;
+    helpers.handler_clear = &handler_clear;
+    helpers.handler_fail = &handler_fail;
+    helpers.call_value_checked = &call_value_checked;
+    helpers.rethrow_unwind = &rethrow_unwind;
+    helpers.make_closure = &make_closure;
+    helpers.make_control = &make_control;
+    helpers.fiber_yield = &fiber_yield;
+    helpers.fiber_yield_control = &fiber_yield_control;
+    helpers.list_append_self = &list_append_self;
+    helpers.bind_type_args = &bind_type_args;
+    helpers.index_write = &index_write;
+    helpers.call_spread_method = &call_spread_method;
+    helpers.export_name = &export_name;
+    helpers.set_inout_target = &set_inout_target;
+    helpers.clear_inout_target = &clear_inout_target;
+    helpers.global_address = &global_address;
+    helpers.upvalue_address = &upvalue_address;
+    helpers.set_inout_place = &set_inout_place;
+    helpers.clear_inout_place = &clear_inout_place;
+    helpers.compound_index_const = &compound_index_const;
+    helpers.incdec_index_const = &incdec_index_const;
+    helpers.inout_publish = &inout_publish;
+    helpers.inout_take = &inout_take;
+    helpers.inout_store = &inout_store;
+    helpers.declare_struct = &declare_struct;
+    helpers.new_construct = &new_construct;
+    helpers.declare_enum = &declare_enum;
+    helpers.declare_protocol = &declare_protocol;
+    helpers.declare_impl = &declare_impl;
+    helpers.check_redefine = &check_redefine;
+    helpers.bind_func = &bind_func;
+    helpers.declare_package = &declare_package;
+    helpers.import_module = &import_module;
+    helpers.get_field_or_enum = &get_field_or_enum;
+    helpers.call_method_value = &call_method_value;
+    helpers.call_method_value_wb = &call_method_value_wb;
+    helpers.call_value_launch = &call_value_launch;
+    helpers.normalize_error_value = &normalize_error_value;
+    helpers.param_pattern_fail = &param_pattern_fail;
+    helpers.make_char = &make_char;
+    helpers.make_byte = &make_byte;
+    helpers.call_method_value_checked = &call_method_value_checked;
+    helpers.iter_begin = &iter_begin_tracked;
+    helpers.iter_next = &native_iter_next;
+    helpers.iter_end = &iter_end_tracked;
+    helpers.handler_push_flags = &handler_push_flags;
+    helpers.take_failure_value = &take_failure_value;
+    helpers.call_spread_ex = &call_spread_ex;
+    helpers.slot_store = &slot_store;
+    helpers.param_store = &param_store;
+    helpers.compound_op = &compound_op;
+    helpers.increment_op = &increment_op;
+    helpers.check_result = &check_result;
+    helpers.set_location = &set_location_helper;
+    helpers.gc_safepoint = &native_gc_safepoint;
+    helpers.frame_roots_push = &frame_roots_push;
+    helpers.frame_roots_pop = &frame_roots_pop;
+    helpers.store_back_place = &store_back_place;
+    helpers.store_back_place_global = &store_back_place_global;
+
+}
+
+
+#if defined(__linux__)
+struct elf_loaded_object {
+    void *mapping = nullptr;
+    std::size_t mapping_size = 0;
+    std::unordered_map<std::string, void *> symbols;
+};
+
+bool is_elf_relocatable(const std::string &bytes) {
+    if (bytes.size() < sizeof(Elf64_Ehdr))
+        return false;
+    Elf64_Ehdr header{};
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    return std::memcmp(header.e_ident, ELFMAG, SELFMAG) == 0 &&
+           header.e_ident[EI_CLASS] == ELFCLASS64 &&
+           header.e_ident[EI_DATA] == ELFDATA2LSB &&
+           header.e_type == ET_REL;
+}
+
+bool elf_range_ok(std::size_t total, std::uint64_t offset,
+                  std::uint64_t size) {
+    return offset <= total && size <= total - offset;
+}
+
+bool load_elf_relocatable(const std::string &bytes, elf_loaded_object &out,
+                          std::string &error) {
+    Elf64_Ehdr header{};
+    std::memcpy(&header, bytes.data(), sizeof(header));
+    if (header.e_machine != EM_X86_64) {
+        error = "native provider object has unsupported ELF machine";
+        return false;
+    }
+    if (header.e_shoff == 0 || header.e_shnum == 0 ||
+        header.e_shentsize != sizeof(Elf64_Shdr) ||
+        header.e_shstrndx >= header.e_shnum ||
+        !elf_range_ok(bytes.size(), header.e_shoff,
+                      (std::uint64_t)header.e_shnum * sizeof(Elf64_Shdr))) {
+        error = "native provider object has an invalid ELF section table";
+        return false;
+    }
+    const std::size_t section_count = header.e_shnum;
+    std::vector<Elf64_Shdr> sections(section_count);
+    std::memcpy(sections.data(), bytes.data() + header.e_shoff,
+                section_count * sizeof(Elf64_Shdr));
+
+    std::vector<std::uint64_t> section_offset(section_count, 0);
+    std::uint64_t cursor = 0;
+    for (std::size_t i = 1; i < section_count; ++i) {
+        const Elf64_Shdr &section = sections[i];
+        if ((section.sh_flags & SHF_ALLOC) == 0 ||
+            section.sh_type == SHT_NULL)
+            continue;
+        std::uint64_t alignment = section.sh_addralign ? section.sh_addralign : 1;
+        if ((alignment & (alignment - 1)) != 0) {
+            error = "native provider object has an invalid section alignment";
+            return false;
+        }
+        if (cursor > std::numeric_limits<std::uint64_t>::max() - alignment) {
+            error = "native provider object is too large";
+            return false;
+        }
+        cursor = (cursor + alignment - 1) & ~(alignment - 1);
+        if (cursor > std::numeric_limits<std::uint64_t>::max() - section.sh_size) {
+            error = "native provider object is too large";
+            return false;
+        }
+        section_offset[i] = cursor;
+        cursor += section.sh_size;
+    }
+    if (cursor == 0) {
+        error = "native provider object has no allocated sections";
+        return false;
+    }
+    if (cursor > std::numeric_limits<std::size_t>::max()) {
+        error = "native provider object is too large";
+        return false;
+    }
+    void *mapping = mmap(nullptr, (std::size_t)cursor,
+                         PROT_READ | PROT_WRITE | PROT_EXEC,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mapping == MAP_FAILED) {
+        error = std::string("cannot map native provider object: ") +
+                std::strerror(errno);
+        return false;
+    }
+    auto drop_mapping = [&]() {
+        munmap(mapping, (std::size_t)cursor);
+        mapping = nullptr;
+    };
+
+    std::vector<unsigned char *> section_base(section_count, nullptr);
+    for (std::size_t i = 1; i < section_count; ++i) {
+        const Elf64_Shdr &section = sections[i];
+        if ((section.sh_flags & SHF_ALLOC) == 0 ||
+            section.sh_type == SHT_NULL)
+            continue;
+        unsigned char *base =
+            static_cast<unsigned char *>(mapping) + section_offset[i];
+        section_base[i] = base;
+        if (section.sh_type == SHT_NOBITS) {
+            std::memset(base, 0, (std::size_t)section.sh_size);
+            continue;
+        }
+        if (!elf_range_ok(bytes.size(), section.sh_offset,
+                          section.sh_size)) {
+            drop_mapping();
+            error = "native provider object section is truncated";
+            return false;
+        }
+        if (section.sh_size != 0)
+            std::memcpy(base, bytes.data() + section.sh_offset,
+                        (std::size_t)section.sh_size);
+    }
+
+    std::size_t symtab_index = 0;
+    bool found_symtab = false;
+    for (std::size_t i = 1; i < section_count; ++i) {
+        if (sections[i].sh_type == SHT_SYMTAB) {
+            symtab_index = i;
+            found_symtab = true;
+            break;
+        }
+    }
+    if (!found_symtab) {
+        drop_mapping();
+        error = "native provider object has no symbol table";
+        return false;
+    }
+    const Elf64_Shdr &symtab_sh = sections[symtab_index];
+    if (symtab_sh.sh_entsize != sizeof(Elf64_Sym) ||
+        symtab_sh.sh_size % sizeof(Elf64_Sym) != 0 ||
+        !elf_range_ok(bytes.size(), symtab_sh.sh_offset,
+                      symtab_sh.sh_size)) {
+        drop_mapping();
+        error = "native provider object has an invalid symbol table";
+        return false;
+    }
+    if (symtab_sh.sh_link >= section_count) {
+        drop_mapping();
+        error = "native provider object has an invalid string table";
+        return false;
+    }
+    const Elf64_Shdr &strtab_sh = sections[symtab_sh.sh_link];
+    if (!elf_range_ok(bytes.size(), strtab_sh.sh_offset,
+                      strtab_sh.sh_size)) {
+        drop_mapping();
+        error = "native provider object has an invalid string table";
+        return false;
+    }
+    const char *strtab = bytes.data() + strtab_sh.sh_offset;
+    const std::size_t strtab_size = (std::size_t)strtab_sh.sh_size;
+    const std::size_t symbol_count =
+        (std::size_t)(symtab_sh.sh_size / sizeof(Elf64_Sym));
+    std::vector<Elf64_Sym> symbols(symbol_count);
+    std::memcpy(symbols.data(), bytes.data() + symtab_sh.sh_offset,
+                (std::size_t)symtab_sh.sh_size);
+    std::vector<std::uintptr_t> symbol_address(symbol_count, 0);
+    std::unordered_map<std::string, void *> exported;
+    for (std::size_t i = 0; i < symbol_count; ++i) {
+        const Elf64_Sym &symbol = symbols[i];
+        std::string name;
+        if (symbol.st_name != 0) {
+            if (symbol.st_name >= strtab_size) {
+                drop_mapping();
+                error = "native provider object has an invalid symbol name";
+                return false;
+            }
+            const char *begin = strtab + symbol.st_name;
+            if (std::memchr(begin, '\0', strtab_size - symbol.st_name) == nullptr) {
+                drop_mapping();
+                error = "native provider object has an invalid symbol name";
+                return false;
+            }
+            name = begin;
+        }
+        std::uintptr_t address = 0;
+        if (symbol.st_shndx == SHN_UNDEF) {
+            if ((ELF64_ST_BIND(symbol.st_info) != STB_WEAK) && !name.empty()) {
+                void *resolved = dlsym(RTLD_DEFAULT, name.c_str());
+                if (!resolved) {
+                    drop_mapping();
+                    error = "native provider object references undefined symbol " +
+                            name;
+                    return false;
+                }
+                address = (std::uintptr_t)resolved;
+            }
+        } else if (symbol.st_shndx == SHN_ABS) {
+            address = (std::uintptr_t)symbol.st_value;
+        } else if (symbol.st_shndx == SHN_COMMON) {
+            drop_mapping();
+            error = "native provider object uses common symbols";
+            return false;
+        } else if (symbol.st_shndx < section_count &&
+                   section_base[symbol.st_shndx]) {
+            address = (std::uintptr_t)section_base[symbol.st_shndx] +
+                      (std::uintptr_t)symbol.st_value;
+        } else {
+            drop_mapping();
+            error = "native provider object has an invalid symbol section";
+            return false;
+        }
+        symbol_address[i] = address;
+        if (!name.empty() && address != 0 &&
+            (ELF64_ST_BIND(symbol.st_info) == STB_GLOBAL ||
+             ELF64_ST_BIND(symbol.st_info) == STB_WEAK)) {
+            exported[name] = (void *)address;
+        }
+    }
+
+    auto relocate = [&](unsigned char *target, std::uint64_t target_size,
+                        const Elf64_Rela &entry,
+                        std::uintptr_t symbol,
+                        std::string &reloc_error) -> bool {
+        const std::uint64_t offset = entry.r_offset;
+        const std::uint32_t type = ELF64_R_TYPE(entry.r_info);
+        const std::int64_t addend = entry.r_addend;
+        auto fits = [&](std::uint64_t width) {
+            return offset <= target_size &&
+                   width <= target_size - offset;
+        };
+        unsigned char *place = target + offset;
+        const std::uintptr_t place_address = (std::uintptr_t)place;
+        switch (type) {
+            case R_X86_64_NONE:
+                return true;
+            case R_X86_64_64: {
+                if (!fits(8))
+                    return false;
+                const std::uint64_t value = (std::uint64_t)((std::int64_t)symbol + addend);
+                std::memcpy(place, &value, 8);
+                return true;
+            }
+            case R_X86_64_PC32:
+            case R_X86_64_PLT32: {
+                if (!fits(4))
+                    return false;
+                const std::int64_t delta =
+                    (std::int64_t)symbol + addend - (std::int64_t)place_address;
+                if (delta < std::numeric_limits<std::int32_t>::min() ||
+                    delta > std::numeric_limits<std::int32_t>::max())
+                    return false;
+                const std::int32_t value = (std::int32_t)delta;
+                std::memcpy(place, &value, 4);
+                return true;
+            }
+            case R_X86_64_32:
+            case R_X86_64_32S: {
+                if (!fits(4))
+                    return false;
+                const std::uint64_t value =
+                    (std::uint64_t)((std::int64_t)symbol + addend);
+                if (type == R_X86_64_32 && value > std::numeric_limits<std::uint32_t>::max())
+                    return false;
+                if (type == R_X86_64_32S &&
+                    ((std::int64_t)value < std::numeric_limits<std::int32_t>::min() ||
+                     (std::int64_t)value > std::numeric_limits<std::int32_t>::max()))
+                    return false;
+                const std::uint32_t stored = (std::uint32_t)value;
+                std::memcpy(place, &stored, 4);
+                return true;
+            }
+            case R_X86_64_PC64: {
+                if (!fits(8))
+                    return false;
+                const std::int64_t delta =
+                    (std::int64_t)symbol + addend - (std::int64_t)place_address;
+                std::memcpy(place, &delta, 8);
+                return true;
+            }
+            default:
+                reloc_error = "unsupported native provider relocation type " +
+                              std::to_string(type);
+                return false;
+        }
+    };
+
+    for (std::size_t i = 1; i < section_count; ++i) {
+        const Elf64_Shdr &rela_sh = sections[i];
+        if (rela_sh.sh_type != SHT_RELA)
+            continue;
+        if (rela_sh.sh_info >= section_count ||
+            !section_base[rela_sh.sh_info])
+            continue;
+        if (rela_sh.sh_entsize != sizeof(Elf64_Rela) ||
+            rela_sh.sh_size % sizeof(Elf64_Rela) != 0 ||
+            !elf_range_ok(bytes.size(), rela_sh.sh_offset,
+                          rela_sh.sh_size)) {
+            drop_mapping();
+            error = "native provider object has an invalid relocation table";
+            return false;
+        }
+        const std::size_t rela_count =
+            (std::size_t)(rela_sh.sh_size / sizeof(Elf64_Rela));
+        std::vector<Elf64_Rela> relocations(rela_count);
+        std::memcpy(relocations.data(), bytes.data() + rela_sh.sh_offset,
+                    (std::size_t)rela_sh.sh_size);
+        const Elf64_Shdr &target_sh = sections[rela_sh.sh_info];
+        for (const Elf64_Rela &entry : relocations) {
+            const std::size_t symbol_index = (std::size_t)ELF64_R_SYM(entry.r_info);
+            if (symbol_index >= symbol_address.size()) {
+                drop_mapping();
+                error = "native provider object has an invalid relocation symbol";
+                return false;
+            }
+            std::string reloc_error;
+            if (!relocate(section_base[rela_sh.sh_info], target_sh.sh_size,
+                          entry, symbol_address[symbol_index], reloc_error)) {
+                drop_mapping();
+                error = reloc_error.empty()
+                            ? "native provider object relocation is out of range"
+                            : reloc_error;
+                return false;
+            }
+        }
+    }
+
+    out.mapping = mapping;
+    out.mapping_size = (std::size_t)cursor;
+    out.symbols = std::move(exported);
+    return true;
+}
+#endif
+
 } // namespace
 
 native_provider::~native_provider() {
@@ -2627,116 +3075,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
         return false;
     }
 #endif
-    helpers_.version = kSkiAotHelpersVersion;
-    helpers_.make_int = &make_int;
-    helpers_.int_value = &int_value;
-    helpers_.binary_op = &binary_op;
-    helpers_.release_value = &release_value;
-    helpers_.dup_value = &dup_value;
-    helpers_.unary_op = &unary_op;
-    helpers_.compare_values = &compare_values;
-    helpers_.null_value = &null_value;
-    helpers_.make_float = &make_float;
-    helpers_.make_bool = &make_bool;
-    helpers_.truthy = &truthy_value;
-    helpers_.call_value = &call_value;
-    helpers_.get_index = &get_index;
-    helpers_.new_list = &new_list;
-    helpers_.new_dict = &new_dict;
-    helpers_.make_string = &make_string;
-    helpers_.load_upvalue = &load_upvalue;
-    helpers_.store_upvalue = &store_upvalue;
-    helpers_.compound_upvalue = &compound_upvalue;
-    helpers_.incdec_upvalue = &incdec_upvalue;
-    helpers_.is_type = &is_type;
-    helpers_.load_global = &load_global;
-    helpers_.store_global = &store_global;
-    helpers_.define_decl = &define_decl;
-    helpers_.make_builtin = &make_builtin;
-    helpers_.case_match = &case_match;
-    helpers_.assign_index_const = &assign_index_const;
-    helpers_.push_scope = &push_scope;
-    helpers_.pop_scope = &pop_scope;
-    helpers_.iter_length = &iter_length;
-    helpers_.iter_item = &iter_item;
-    helpers_.iter_fail = &iter_fail;
-    helpers_.call_spread = &call_spread;
-    helpers_.frame_new = &frame_new;
-    helpers_.frame_free = &frame_free;
-    helpers_.frame_param = &frame_param;
-    helpers_.frame_set_param = &frame_set_param;
-    helpers_.frame_slot = &frame_slot;
-    helpers_.frame_set_slot = &frame_set_slot;
-    helpers_.frame_clear_slot = &frame_clear_slot;
-    helpers_.frame_param_address = &frame_param_address;
-    helpers_.frame_slot_address = &frame_slot_address;
-    helpers_.defer_push = &defer_push;
-    helpers_.defer_run_all = &defer_run_all;
-    helpers_.match_pattern = &match_pattern;
-    helpers_.pop_all_scopes = &pop_all_scopes;
-    helpers_.runtime_fail = &runtime_fail;
-    helpers_.bind_name = &bind_name;
-    helpers_.handler_push = &handler_push;
-    helpers_.handler_pop = &handler_pop;
-    helpers_.handler_clear = &handler_clear;
-    helpers_.handler_fail = &handler_fail;
-    helpers_.call_value_checked = &call_value_checked;
-    helpers_.rethrow_unwind = &rethrow_unwind;
-    helpers_.make_closure = &make_closure;
-    helpers_.make_control = &make_control;
-    helpers_.fiber_yield = &fiber_yield;
-    helpers_.fiber_yield_control = &fiber_yield_control;
-    helpers_.list_append_self = &list_append_self;
-    helpers_.bind_type_args = &bind_type_args;
-    helpers_.index_write = &index_write;
-    helpers_.call_spread_method = &call_spread_method;
-    helpers_.export_name = &export_name;
-    helpers_.set_inout_target = &set_inout_target;
-    helpers_.clear_inout_target = &clear_inout_target;
-    helpers_.global_address = &global_address;
-    helpers_.upvalue_address = &upvalue_address;
-    helpers_.set_inout_place = &set_inout_place;
-    helpers_.clear_inout_place = &clear_inout_place;
-    helpers_.compound_index_const = &compound_index_const;
-    helpers_.incdec_index_const = &incdec_index_const;
-    helpers_.inout_publish = &inout_publish;
-    helpers_.inout_take = &inout_take;
-    helpers_.inout_store = &inout_store;
-    helpers_.declare_struct = &declare_struct;
-    helpers_.new_construct = &new_construct;
-    helpers_.declare_enum = &declare_enum;
-    helpers_.declare_protocol = &declare_protocol;
-    helpers_.declare_impl = &declare_impl;
-    helpers_.check_redefine = &check_redefine;
-    helpers_.bind_func = &bind_func;
-    helpers_.declare_package = &declare_package;
-    helpers_.import_module = &import_module;
-    helpers_.get_field_or_enum = &get_field_or_enum;
-    helpers_.call_method_value = &call_method_value;
-    helpers_.call_method_value_wb = &call_method_value_wb;
-    helpers_.call_value_launch = &call_value_launch;
-    helpers_.normalize_error_value = &normalize_error_value;
-    helpers_.param_pattern_fail = &param_pattern_fail;
-    helpers_.make_char = &make_char;
-    helpers_.make_byte = &make_byte;
-    helpers_.call_method_value_checked = &call_method_value_checked;
-    helpers_.iter_begin = &iter_begin_tracked;
-    helpers_.iter_next = &native_iter_next;
-    helpers_.iter_end = &iter_end_tracked;
-    helpers_.handler_push_flags = &handler_push_flags;
-    helpers_.take_failure_value = &take_failure_value;
-    helpers_.call_spread_ex = &call_spread_ex;
-    helpers_.slot_store = &slot_store;
-    helpers_.param_store = &param_store;
-    helpers_.compound_op = &compound_op;
-    helpers_.increment_op = &increment_op;
-    helpers_.check_result = &check_result;
-    helpers_.set_location = &set_location_helper;
-    helpers_.gc_safepoint = &native_gc_safepoint;
-    helpers_.frame_roots_push = &frame_roots_push;
-    helpers_.frame_roots_pop = &frame_roots_pop;
-    helpers_.store_back_place = &store_back_place;
-    helpers_.store_back_place_global = &store_back_place_global;
+    initialize_helpers(helpers_);
 
     entries_ = nullptr;
     if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
@@ -2755,6 +3094,32 @@ bool native_provider::load(const std::string &path, std::string &error) {
 
 bool native_provider::load_from_bytes(const std::string &bytes,
                                       std::string &error) {
+    error.clear();
+    unload();
+#if defined(__linux__)
+    if (is_elf_relocatable(bytes)) {
+        elf_loaded_object object;
+        if (!load_elf_relocatable(bytes, object, error))
+            return false;
+        object_mapping_ = object.mapping;
+        object_mapping_size_ = object.mapping_size;
+        object_symbols_ = std::move(object.symbols);
+        initialize_helpers(helpers_);
+        entries_ = nullptr;
+        if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
+            const auto *table = (const ski_aot_entry_table *)symbol;
+            if (table->version != kSkiAotEntryTableVersion ||
+                table->count > 1000000 ||
+                (table->count != 0 && !table->entries)) {
+                unload();
+                error = "native provider entry table is invalid";
+                return false;
+            }
+            entries_ = table;
+        }
+        return true;
+    }
+#endif
     static std::atomic<std::uint64_t> counter{0};
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() /
@@ -2791,14 +3156,22 @@ bool native_provider::load_from_bytes(const std::string &bytes,
 }
 
 void native_provider::unload() {
-    if (!handle_)
-        return;
+    if (handle_) {
 #ifdef _WIN32
-    FreeLibrary((HMODULE)handle_);
+        FreeLibrary((HMODULE)handle_);
 #else
-    dlclose(handle_);
+        dlclose(handle_);
 #endif
-    handle_ = nullptr;
+        handle_ = nullptr;
+    }
+#if defined(__linux__)
+    if (object_mapping_) {
+        munmap(object_mapping_, object_mapping_size_);
+        object_mapping_ = nullptr;
+        object_mapping_size_ = 0;
+    }
+#endif
+    object_symbols_.clear();
     helpers_ = ski_aot_helpers{};
     entries_ = nullptr;
     if (!temporary_root_.empty()) {
@@ -2821,13 +3194,15 @@ const ski_aot_entry *native_provider::find(
 }
 
 void *native_provider::lookup(const std::string &name) const {
-    if (!handle_)
-        return nullptr;
+    if (handle_) {
 #ifdef _WIN32
-    return (void *)GetProcAddress((HMODULE)handle_, name.c_str());
+        return (void *)GetProcAddress((HMODULE)handle_, name.c_str());
 #else
-    return dlsym(handle_, name.c_str());
+        return dlsym(handle_, name.c_str());
 #endif
+    }
+    auto found = object_symbols_.find(name);
+    return found == object_symbols_.end() ? nullptr : found->second;
 }
 
 struct value_t *try_native_call(

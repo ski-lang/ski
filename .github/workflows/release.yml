@@ -53,7 +53,8 @@ jobs:
             -DBUILD_TESTING=ON \
             -DSKI_VERSION="$version" \
             -DSKI_ENABLE_SQLITE=ON
-          cmake --build build --target ski --parallel
+          cmake --build build --parallel --target \
+            ski ski_standalone ski_native_aot_runtime
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-linux-x86_64.tar.gz"
@@ -63,6 +64,9 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
           test -n "$binary"
+          for runtime in ski_standalone ski_native_aot_runtime; do
+            test -x "$(dirname "$binary")/$runtime"
+          done
           ldd_output=$(ldd "$binary")
           printf '%s\n' "$ldd_output"
           if printf '%s\n' "$ldd_output" | grep -q 'not found'; then
@@ -134,7 +138,8 @@ jobs:
             -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
             -DBISON_EXECUTABLE="$(brew --prefix bison)/bin/bison" \
             -DFLEX_EXECUTABLE="$(brew --prefix flex)/bin/flex"
-          cmake --build build --target ski --parallel
+          cmake --build build --parallel --target \
+            ski ski_standalone ski_native_aot_runtime
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-macos-arm64.tar.gz"
@@ -144,6 +149,11 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
           test -n "$binary"
+          for runtime in ski_standalone ski_native_aot_runtime; do
+            runtime_binary="$(dirname "$binary")/$runtime"
+            test -x "$runtime_binary"
+            codesign --verify --strict "$runtime_binary"
+          done
           if otool -L "$binary" | grep -E '/opt/homebrew|/usr/local'; then
             echo "unexpected Homebrew dependency in ski" >&2
             exit 1
@@ -220,7 +230,8 @@ jobs:
             -DSKI_VERSION="$version" \
             -DSKI_ENABLE_POSTGRES=OFF \
             -DSKI_ENABLE_SQLITE=ON
-          cmake --build build --target ski --parallel
+          cmake --build build --parallel --target \
+            ski ski_standalone ski_native_aot_runtime
           cpack --config build/CPackConfig.cmake -G ZIP
           cpack --config build/CPackConfig.cmake -G NSIS
 
@@ -243,6 +254,9 @@ jobs:
           )
           binary=$(find "$smoke_dir" -name ski.exe -type f | head -n 1)
           test -n "$binary"
+          for runtime in ski_standalone.exe ski_native_aot_runtime.exe; do
+            test -f "$(dirname "$binary")/$runtime"
+          done
           "$binary" --version
           printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
             > "$smoke_dir/smoke.ski"
