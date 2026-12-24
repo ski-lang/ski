@@ -1208,3 +1208,360 @@ SKI_VM_STATS=1 SKI_JIT_DEBUG=1 ./build/ski <script>
 - Windows JIT 35/35、Windows 非 JIT 33/33、WSL 35/35，0 警告
 - VM 在所有 `bench_vm` 用例上快于 AST（ratio 0.36–0.90）
 - `thread_bench` 使用多次重复中的最好成绩作为门槛
+
+---
+
+## 2026-12-24 roadmap 精简归档
+
+以下为 2026-12-24 精简前 `roadmap.md` 的近期完成列表与第 2 节按需路线详情，仅作历史记录；当前状态与优先级以 [`roadmap.md`](roadmap.md) 为准。
+
+### 1.2 最近完成
+
+- Tensor 统一设备与后端接口（G0/G0.5）：新增 `std.tensor.device/devices/to_device/cpu/synchronize`、`backend_providers()/resolve_backend()`、device 作用域 backend override 与可选构造 `device` 参数；设备表示泛化为 provider + index；可选后端整理到 `backends/openblas`（host-op 插件）与 `backends/cuda`（独立 MSVC+CUDA 子项目），共用 `backends/common/include/ski_device_backend.h` 通用 device backend C ABI；CUDA 设备数据面待 G1；另记录 [`media-plan.md`](media-plan.md) 图像/音频规划（暂不执行）。
+- Tensor 通用接口 T0-T5：新增 `from_raw_bytes` / `to_raw_bytes` 裸 buffer 接口，`eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite`（返回 `u8` mask），`floor/ceil/round/trunc/sign`、`minimum/maximum`、`reciprocal/rsqrt/exp2/log2/log10`、`fmod/remainder`，`pad/flip/roll/tile/stack/unbind` 通用 layout，`nonzero/masked_select/scatter/scatter_add/index_put/unique/searchsorted` 与 `any/all/prod/count_nonzero`；T5 将 storage 数据改为 `tensor_buffer`（device/nbytes/owner/readonly，host-only 访问不隐式同步），新增 `backends/common/include/ski_tensor_view.h` 纯 C 视图描述并在 `ski_tensor_api` 追加兼容的 `view()`；T6 仍按 [`tensor-interface-plan.md`](tensor-interface-plan.md) 规划。
+- Tensor T2 逐元素数学 SIMD：连续 `f32`/`f64` 的 `floor/ceil/round/trunc/sign`、`minimum/maximum`、`reciprocal/rsqrt/exp2/log2/log10` 接入 AVX2/NEON 向量内核并复用 `tensor_simd` wrapper 的线程分块，`fmod/remainder` 保持标量；保留标量参考与 `SKI_SIMD_LEVEL=scalar`/`SKI_SIMD=OFF` 回退。
+- Tensor T1 比较/逻辑/mask SIMD：连续 `f32`/`f64` 的 `eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite` 与连续 `u8` mask 的 `logical_and/or/not` 接入 AVX2/NEON 内核并复用线程分块，保留标量参考与 SIMD 关闭回退。
+- Tensor T3 any/all/count_nonzero SIMD：连续 `f32`/`f64` 的全量归约与任意轴归约、连续 `u8` 的全量及末轴归约使用 AVX2/NEON 计数值内核，`any/all` 由非零计数派生；保留标量参考与 SIMD 关闭回退。
+- LSP / 工具体验增强：check-only 分析结果附带函数完整签名（含推断参数/返回类型与 `T: Constraint` 泛型约束）以及 struct / enum / proto 声明成员；hover 与 completion 展示函数、方法、字段和类型签名，支持按接收者推断类型解析成员并修复未知标识符因 fallback 误显示为 keyword；新增 `textDocument/signatureHelp`（`(` / `,` 触发，方法跳过隐式 `self` 槽位），并在工作区索引中保存导出符号签名。
+- 发布打包与用户安装：新增 `ski --version`（版本 / 平台架构 / JIT 状态）；CPack 包名统一为 `ski-<version>-<os>-<arch>` 并包含 `THIRD_PARTY_NOTICES.md`；Windows 以 NSIS `setup.exe` 为主安装包、ZIP 为便携包；Linux / macOS 提供 `tar.gz` + `tools/install.sh` 安装到 `~/.ski`；`v*` tag 触发 `.github/workflows/release.yml` 构建、smoke test、生成 `SHA256SUMS` 并发布 GitHub Release，详见 [`releasing.md`](releasing.md)。
+- 延迟类型检查的 generator 摘要补齐：未注解顶层 generator、泛型 generator、方法、顶层装饰器函数及装饰器生成的 wrapper 的 yield 元素与 send 类型纳入依赖图/SCC 预推断并写入 `function_code` 摘要，前向调用、自递归 generator 与普通函数前置调用 lint/LSP 均得到精确类型；裸 `callable` 标注保留已推断函数签名，内联 `struct` 装饰器方法在 check-only 模式也完成类型登记；LSP hover / completion 展示推断后的 `generator[element, send]`；诊断抑制预推断仍发布安全摘要，实际声明按序复检。
+- `&self` / `ref` 挂起风险静态诊断：lint/LSP 通过函数级 `may_suspend` / `may_write_receiver` 依赖固定点检查 `&self` 方法跨挂起点并传播装饰器隐藏 body、`self` 方法调用、局部/直接 lambda 与回调参数；识别 task 的 `.wait()`（`task_wait` 标记）避免自定义 `wait` 误报；`ref` / `weak` 参数、局部别名或结构字段按基本块/分支路径做读后写跨度分析，纯只读或互斥分支不误报；支持 `SKI_SUSPEND_LINT=0` 关闭与 `SKI_SUSPEND_LINT=error` 升级。
+- 未注解推断值的动态修改策略一般化：下标 / 字段写入、容器修改方法（`append` / `insert` / `merge` / `add` / `push` 等）、对应内建函数及 `&self` 方法对未注解推断根绑定放宽类型实参并同步更新推断类型（如 `list[any]`）；显式注解与字段声明仍严格检查；LSP 的推断结果同步反映放宽后的类型。
+- 变量与 struct/enum 字段统一默认初始化：支持 `name: T = expr;`、`name: T;`、`name = expr;`、`name;` 四种字段形式；类型标注作为写入约束，缺失类型为 `any`；默认值递归覆盖基础类型、容器、非空 union、pair/tuple、struct、enum 与泛型实例化；`tensor`、`std.array.Array`、`std.linalg.Vector`/`Matrix` 等无自然默认值类型及可空传播规则已落地；`std.meta`/`std.struct.decode`/跨线程类型元数据同步字段默认标记与隐式默认求值。
+- `std.test` 测试框架与 `ski test` runner：P0–P4 已完成，测试库迁入 `lib/std/test.ski`，`extras/testing` 原型结束；支持并行子进程、超时、TAP / JSON / JUnit、快照、fixture、matcher 与 `only` / `skip`。
+- 静态运行时快路径与 JIT P1–P3 / A1–A2：封闭精确类型变量存储、参数、返回值与字段/下标写入；字面量/pattern/tiny 调用、递归帧、槽位整数、全局/字段/下标缓存、`&self` 与常量键 `STORE_BACK_PLACE` 等优化；`SKI_STATIC_FASTPATH=0`、GC stress 差分与官方基准门限通过，详见 [`static-fast-path-plan.md`](static-fast-path-plan.md)。
+- 泛型具体化与运行时类型保留：`type_instance` intern、兼容匹配 + COW、结构相等、帧级 `TypeEnv`、跨线程完整类型文本与运行时约束校验落地，见 [`generic-reification-plan.md`](generic-reification-plan.md) 与 [`generic-runtime-plan.md`](generic-runtime-plan.md)。
+- 嵌入式最小运行时分级：`SKI_PROFILE=embed/app/full`、特性条件化与核心测试矩阵（B0–B3、B6）完成，见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md)。
+- vm Executor 拆分：`vm.cpp` 6,226 → 108 行；Executor 声明集中在 `vm_executor.h`，run 循环与指令域拆到 `vm_exec_{run,ops,jump,values,symbols,calls,stack,binary,params,slots,frames}.cpp`
+- typecheck 拆分：`typecheck_checker.h` 只保留声明，Checker 方法按域拆到 `typecheck_{stmt,infer,decl,literal,expr_helpers,range,call,expr,env,generic_methods,pattern,func,ops,ns,types_methods,assign}.cpp`
+- JIT `&self` 错误路径泄漏修复：拒绝不可写接收者时释放 receiver 与参数，`-L lsan` 恢复全绿
+- tuple 完善：打印为 `(a, b)`；支持 `()` / `(1,)` 字面量、`tuple[]` / `tuple[int]` 类型与 `(a,)` / `()` 解构模式
+- tuple 赋值：`let a, b = ...` / `const a, b = ...` 解构声明可省略 tuple 括号，单目标 `let x = 1, 2` 打包为 tuple；新增 Python 风格 `a, b = b, a` 同时赋值语句（等式右侧先整体求值，REPL 顶层可省分号）
+- 新增 `std.ref.get` 显式解引用、`std.meta` 对 `ref` / `weak` 返回 `TypeKind.Ref` + `target`、`std.traits.Printable`、`std.list.insert` / `remove_at`
+- Windows TLS 链接修复：`user_macros` 的共享 thread-local 状态改为单一定义，MinGW 不再报重复 TLS init function
+- CI 分层：`linux` / `sanitizers` / `tsan` / `fuzzers` / `windows-mingw` / `macos` / `profiles` 全部通过；macOS 默认启用 JIT 并在完整非基准套件中覆盖 A64 JIT smoke / differential；Windows UCRT64 全量构建与 portable tests 通过，fuzzers smoke 通过
+- fuzz corpus：三个 fuzz 目标带 seed corpus 在 CI smoke
+- sanitizer 恢复：TypeNode intern 改为进程级并加锁，新增 `static_type_test`；ASan/UBSan 10 个 shard 通过；修复 `tensor.concat` 零长度 `memcpy` 的 UBSan 报告
+- LSan 恢复：修复 root scope 清理、worker / script 线程 import seed、lexer lookahead、HTTP client / process I/O 临时值、process-server native join 参数 double-free 与主线程 int 缓存 teardown；`-L lsan` 5/5 通过（含 io_scripts）
+- TSan 稳定化：修复 worker 启动阶段 `yyin` 无锁读取与 flex scanner reset 的竞争；恢复 `worker_vm_tsan_test` / `env_ffi_tsan_test`，全量 TSan 通过；libuv 等未插桩模块的报告用 `ignore_noninstrumented_modules` 隔离
+- embedded package include：新增 `embedded_includes.*`，`std.nn` 已拆出 internal、layers、ops、attention、tensor_ops、rope、norm、losses、activations、init、conv、state、quant 十三个片段，`nn.ski` 3,917 → 732 行
+- Windows PostgreSQL：libpq 增加链接探测，自动禁用与 MinGW 不兼容的 MSVC 构建库；Windows CI 显式关闭 PostgreSQL 驱动
+- 文件 / stream / console / kv / watch / config.watch 归一化 P0–P3：新路径与错误模型、`*_path`、`std.console`、`std.kv` task 协议、`std.fs.watch` OS 原生监听、配置自动重载
+- `std.config` JSON 子集：分层合并、环境变量、typed getters、`save` / `watch` 及完整错误语义
+- 服务 CI：PostgreSQL / MySQL / Valkey 集成服务与全量 ctest
+- RBAC / 角色、权限 middleware、W3C trace context、访问日志 trace 字段与请求级 debug middleware（授权 header、事件时间线、脱敏变量摘要）
+- `std.cache` Redis / Valkey 客户端与共享 Session / 限流 store；SQLite 单文件 `std.kv`
+- 启动 profiling、AST arena、内存输入 fast path；JIT 默认启用并保持开关 kill switch
+- GC 可靠性：VM / AST / JIT / worker / server / native async / FFI 安全点，scope/cell/ref 预算与 `SKI_GC_STATS`，Message handle weak capability，线程环 graph collector 删除，VM/JIT closed upvalue cell root 泄漏修复；`std.gc.stats()` 诊断入口
+- Ref 容器目标：`ref(expr)` 接受任意非 ref/weak/null 值；容器 ref 支持字段/下标读写、`ref.*` 快照与 `std.ref.set` 替换，GC / weak / 线程限制保持；原地 API 可在此之上实现
+- `&self` inout 接收者：只读 `self`、值/ref/weak/动态接收者写回、字段/下标 `STORE_BACK_PLACE`、JIT 支持、协议分派、嵌套/尾返回/异常语义；剩余项见 [`inout-receiver-plan.md`](inout-receiver-plan.md)，ref / in-place 后续见 [`ref-inplace-plan.md`](ref-inplace-plan.md)
+- 位运算：新增逻辑右移 `>>>` / `>>>=`；`>>` 保持算术右移，`>>>` 按 64 位无符号位模式右移，`x >>> 0` 保留原位模式
+- `as ref T` 是静态断言：要求值已是 `ref T`，不会包装；包装用 `ref(value)`
+- `is ref T`：运行时检查 ref 并在分支内收窄为 `ref T`
+- Inout receiver：方法可声明 `&self`，修改成员并在正常返回后写回接收者；普通 `self` 只读；支持变量、参数、全局名和静态类型已知的字段/下标；`&self` 方法可实现 proto 方法，`impl ref T` 明确不做
+- Tensor `u8` dtype：新增无符号 8 位存储（`std.tensor.DType.U8`，别名 `uint8`），值域 `0..255`，越界报 `tensor.overflow`；elementwise、归约、`astype`、`from_bytes` / `to_bytes`、`matmul`（u8 × u8 → i32）和 `std.array` 已支持
+- Tensor `u16` / `u32` dtype：新增无符号 16 / 32 位存储（`U16` / `U32`，别名 `uint16` / `uint32`），脚本侧仍以非负 `int` 读写并做范围检查；`u64` 暂不提供
+- 无符号整数 SIMD：u8 / u16 / u32 的 sum / min / max 归约与 u8 × u8 matmul 增加 AVX2 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量且结果一致
+- Complex 连续 SIMD：`complex64` / `complex128` 的逐元素 add/sub/mul/div、scale、conj、`from_parts` / 分量读取和 matmul 增加 AVX2（matmul 需 FMA）/ NEON kernel，标量参考与 `SKI_SIMD_LEVEL=scalar` 保持一致
+- M11：用户宏 v1、跨包宏、G1–G6 泛型实参 / `type` 片段 / formatter / lint / LSP / VM-JIT 同步
+- 标准库 API 清理：旧名删除、`std.*` 规范路径、`length()` / `iter()` 方法化
+- `std` 异步 API 与 fiber 模型对齐：`*_async` 普通值返回、fiber guard、`await` / `launch` 语义与 ABI 保留
+- Tensor P1 / 基础矩阵库：`std.tensor` 的 COW 存储、视图、逐元素/归约、AVX2/标量 kernel、`matmul`，`std.linalg` 的 Vector / Matrix、`dot` / `matmul`、LU / `det` / `solve` / `inverse`、identity / diag、transpose / trace / norm、equal / all_close、运算符与 `op_neg`
+- Tensor 扩展 op / backend：内部 registry、`std.tensor.call/has_op/ops`、独立 `ski_tensor_plugin` C ABI、加载器、bound op、严格 unload 计数；`set_backend` 支持 `matmul` / `solve` / `inverse` / `det` 的通用与 dtype 专用覆盖；OpenBLAS 参考插件覆盖 CBLAS matmul 与 LAPACK solve / inverse / det / QR / SVD / Eigh / eig / eigvals / Cholesky / lstsq
+- `std.config` TOML 只读务实子集：table、dotted key、字符串、数字、bool、数组、inline table；`.toml` 路径与 `format = "toml"` 可加载
+- ML 推理栈：`std.nn` 的 softmax / top-k / loss、Linear / LayerNorm / Embedding / MultiHeadAttention / Mlp、CNN 与量化层；`examples/llm` 的采样与惩罚、GQA/MQA、批量 attention、RoPE、KV cache/prefill/generate、TransformerBlock / Transformer、ALiBi
+- 低精度张量：新增 `i8` dtype、`i8 @ i8 -> i32` matmul 与 AVX2 int8 kernel；新增 C++ `tensor.quantize_symmetric` / `quantize_symmetric_axis` / `dequantize_symmetric`、`tensor.unfold2d`、fused `tensor.matmul_i8_scaled`；`nn.quantize_linear_weight` + `quantized_linear_packed` 复用预量化权重，int8 linear/conv 改为 C++ 量化/反量化与 C++ im2col；新增 `f16` / `bf16` dtype，matmul、连续逐元素/scale 与 sum/min/max 归约走 AVX2（f16 用 F16C，bf16 用位拼接）；`std.nn` 层保留 f16/bf16 dtype，Transformer cache 自动匹配 embedding dtype
+- 高级线性代数：QR / SVD / 对称 Eigh / 通用 eig / eigvals / Cholesky / lstsq / least_squares / pseudo_inverse / rank / condition_number / spectral_norm / nuclear_norm；f32 / f64 均由默认 CPU fallback 提供，插件注册同名 op 时优先
+- Complex 矩阵封装：`ComplexVector` / `ComplexMatrix`、`complex_vector` / `complex_matrix` 构造、Hermitian `complex_dot`、复数矩阵乘、共轭 / 伴随和逐元素运算；Complex 包装底层使用交错 `complex64` / `complex128` tensor，并提供 `get_pair` / `set_pair` / `real` / `imag` / `conj` / `from_parts`；`complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` 默认使用内建 CPU fallback，OpenBLAS 插件注册同名 op 时优先
+- CI 稳定化：Linux thread benchmark 基线按 GitHub runner 重新校准，保留 60% regression 门槛
+- 平台范围收敛：仅 64 位 CPU，x86-32 / arm32 明确不支持
+- 网络库解构 N0–N6：`std.server` 门面与 `_server` native namespace、`http_server.cpp` 配置与 runtime 拆分、`std.ipc` / `std.rpc` 独立分层与文档分类、server conformance 测试和基准回归说明
+- ML 运行时收口：生成逻辑抽到 `examples/llm`，`std.nn` 保留推理层；线代、张量与低精度核心能力均有 conformance / benchmark 基线
+- 嵌入内核前置：内部 `script_eval` helper 与 `ski_engine` C API 完成，配套 `tests/test_engine_c_api.cpp`、`docs/embedding.md`；E2 `std.eval` 未公开，K0–K3 仅规划
+- 标量数值幂：新增 `**`、`**=` 与 `std.math.ipow`；整数非负指数走精确整数幂，显式 `int` 的 `**=` 对负指数报错，推断绑定可转 `float`
+- VM 方法派发修复：`new` 构造器不再被实例方法查找当作普通方法，AST / VM / JIT 行为对齐
+- no-JIT generator 校验修复：generator body 在创建 generator 时编译，`goto in generator` 错误在调用点报告，与 JIT / Release 行为对齐
+- Tensor `i16` dtype：新增 2 字节有符号整数存储、`int16` 别名、读写/astype/逐元素/归约/matmul/序列化/randint/take 支持，并补 tensor 测试
+- `std.array`：新增基于 rank-1 tensor 的一维 typed array 薄封装；支持 i8/i16/i32/i64/f16/bf16/f32/f64、构造函数指定 dtype、get/set/slice/astype/COW 和 `iter()`
+- 限定类型路径：类型注解、struct/enum 字面量、`Type.new(...)`、`is` / `as`、match pattern、`let` 解构和参数解构支持多级包路径（如 `aa.bb.T`、`std.linalg.Vector`），import 会注册完整可见路径别名并保留 namespace 的 logical package
+- `std.bytes.ByteOrder`：新增 native enum，`to_int` / `from_int` 改为 enum-only 字节序参数，补 `byte_order(text)` 解析入口和 enum 静态检查
+- `std.net.AddressFamily` / `MulticastAction`：TCP/UDP/resolve 的 family 和 membership mode 改为 enum，补 `address_family(text)` 解析入口与相关静态签名
+- `std.tensor.DType`：新增 native enum，`tensor.dtype()` 返回 `DType`，新增 `dtype_name` / `dtype_from_string`，tensor/array/linalg/nn/llm 的 dtype 参数与返回链路统一为 enum
+- `std.fs.OpenMode`：`fs.open` 的 mode 改为 enum，新增 `fs.open_mode(text)` 动态解析
+- `std.io.SeekWhence` / `std.encoding.ErrorMode`：`io.seek` 的 `whence`、文本 I/O 与 `fs` 文本 API 的 `errors` 改为 enum，`encoding.decode` / `encode` 第三参数改为 `ErrorMode`，补 `seek_whence(text)` / `error_mode(text)` 解析入口和静态签名
+- `std.log` 级别保持 `string`：宏 `level` 的 `ident[...]` 已在展开期校验闭集，级别来自 `--log-level` / 环境变量 / 配置文件等字符串边界且只作输出阈值，因此不引入 `std.log.Level`；新增 `std.log.levels()` 供配置校验。规则：闭集但纯配置阈值、不切换代码路径的参数不强制 enum
+- `std.nn.Activation` / `std.nn.Reduction` / `std.nn.PaddingMode`：`activation_tensor` 的 activation、`cross_entropy` 的 reduction、`pad2d` 的 mode 改为 enum，Transformer 层的 `activation` 字段同步，新增 `activation(text)` / `reduction(text)` / `padding_mode(text)` 解析入口
+- `std.path.Style` / `std.config.Format` / `std.config.MergeConflict` / `std.tls.ClientAuth`：路径风格、配置格式、合并冲突策略和 TLS 客户端认证改为 enum，补 `style(text)` / `format_from_string` / `merge_conflict_from_string` / `client_auth(text)` 等解析入口
+- `std.ipc.Protocol` / `std.rpc.Protocol`：IPC/RPC 的 `protocol` 改为 enum-only，新增 `ipc.protocol` / `ipc.protocol_name`，`std.rpc` 与 `std.worker.pool` 复用同一 enum
+- `web.StackPaths`：`web.error_log` 的 `stack_paths` 改为 enum，新增 `web.stack_paths` / `web.stack_paths_name`
+- `std.server.Model` / `Strategy` / `UnsupportedPolicy`：server 的 `model`、`strategy`、`on_unsupported` 改为 enum-only；`protocol` 因 `register_protocol` 的自定义协议能力保持 string；补 `server.model` / `strategy` / `unsupported_policy` 及反向命名函数
+- `std.log.Format` / `Output` / `TimeZone` / `OnError`：`log.new` 的 `format`、`output`、`time`、`on_error` 改为 enum；`level` 继续作为字符串阈值；补 `log.format` / `output` / `timezone` / `on_error` 解析入口
+- `std.http.Protocol` / `SameSite`：HTTP 客户端与 `std.http.server` 共用 `protocol` enum，`std.server.new` 内置 HTTP 分支在边界内转换；`set_cookie` 的 `same_site` 改为 enum；补 `http.protocol` / `protocol_name` 和 `http.same_site` / `same_site_name`
+- 输出闭集：`fs.stat` 的 `kind`、`fs.watch` / `config.watch` 的 `type`、`net.local_addr` / `tcp_peer_addr` / `udp_recvfrom` 的 `family`、WebSocket 消息 `type`、`meta.type_info` / `generic_info` 的 `kind`、server 访问器与 `stats()` / `capabilities()` 的 model/strategy、`tensor.backends()` 的 dtype 改为 enum；通用 backend override 的 dtype 返回 `null`
+- 明确保留 string：`std.server.protocol`（自定义协议名开放集合）、`std.type.kind_of`（包含 `return` / `break` / `continue` / `class` / `unknown` 等内部 kind，且用于反射和错误消息拼接）、HTTP 响应 `protocol`（`http/1.1` / `h2` wire 标签）、日志 level 阈值、HTTP method、encoding 名、backend / plugin / op 名、URL scheme / driver 等开放集合
+
+### 2.1 统一模块导出机制（已完成）
+
+目标：所有 module 的公共导出面由 `lib/std/modules.ski` 声明；builtin 实现继续保留在 C++ 私有模块中。
+
+最终接口只有三种形式：
+
+```text
+module <name> = native;                 // std.<name> -> 私有 std._<name>
+module <name> = native if <define>;     // 条件 native 模块
+module <name> = script;                 // 加载 lib/std/<name>.ski
+```
+
+`package.cpp` 的 resolver 负责：
+
+```text
+1. native 模块：把私有 _<name> 导出挂到公共 std.<name>
+2. script 模块：首次访问时加载 lib/std/<name>.ski
+3. 所有路径共用同一份 namespace payload
+```
+
+script 模块只在真正需要脚本逻辑时保留（`complex` / `linalg` / `nn` / `path` / `fsm` 等）；`set` / `deque` / `heap` 直接走 native 模块。
+
+剩余是可选增强：复杂模块的显式签名、更多 LSP 的 script 模块索引、最终文档收尾。
+
+### 2.2 兼容入口：`std.http.server`（保留）
+
+`std.http.server(config)` 与 `std.server.new(config)` 行为一致，作为长期兼容入口保留。
+
+当前决定：
+
+```text
+不设按日期的移除窗口
+文档与示例优先使用 std.server
+代码库尚未引入运行时 deprecated 警告机制
+```
+
+移除条件：
+
+```text
+先引入可观测的 deprecation 机制
+并完成至少一个发布周期的迁移提示
+再单独决策
+```
+
+### 2.3 运行时脚本执行与嵌入内核（按需）
+
+状态：**E0 / E1 已完成；E2 按需；K0–K3 仅规划，暂不执行**。当前不排期公开 `std.eval`。
+
+结论：
+
+```text
+std.eval 不是核心必需能力
+内部 script_eval 是嵌入内核的前置组件
+ski_engine C API 是宿主嵌入的真正交付物
+```
+
+目标路径：
+
+```text
+E0  内部 script_eval helper（已完成）
+E1  ski_engine C API（已完成）
+E2  std.eval / std.eval_file 薄封装（可选）
+K0–K3 极简嵌入内核（规划，暂不执行）
+```
+
+E0：`src/interpreter/script_eval.*`，复用
+`parse_package_source` / `parse_worker_source_impl` 的 parser gate、
+scanner checkpoint、diag source 保存恢复和 isolated scope。
+
+已实现：
+
+```text
+src/interpreter/script_eval.h/.cpp
+  parser gate / scanner checkpoint / diag 恢复
+  isolated scope
+  import / base_dir
+  最后表达式结果捕获
+  嵌套 eval
+私有 std._script.eval 仅供内部测试，不进入公开 stdlib 文档
+tests/cases/script_eval.py
+```
+
+E0 是 E1 和 E2 的共同基础，不单独对外暴露。
+
+E1：宿主 C API：
+
+```text
+src/engine/ski_engine.h/.cpp      CMake 目标 ski_engine
+ski_engine_config_init / new / free
+ski_engine_run_file（文件 + 固定入口函数）
+ski_host_function / ski_engine_native / ski_engine_host_context
+ski_engine_set_global / ski_engine_set_error
+ski_engine_task_new / task_post / post / cancel_post / run_pending
+ski_value opaque handle
+ski_status + last_error_kind / last_error_message
+value 构造 / 读取 / list / dict
+tests/test_engine_c_api.cpp
+docs/embedding.md
+```
+
+v1 约束：
+
+```text
+单线程同时一个 engine
+engine 只能在创建线程使用
+不做沙箱
+不承诺跨版本二进制 ABI；config 用 size 版本化
+```
+
+E2：可选脚本层 eval：
+
+```text
+std.eval(source[, options])      -> any
+std.eval_file(path[, options])   -> any
+std.try_eval(...)                -> result
+std.eval_module(path)            -> namespace
+```
+
+仅在出现“当前 VM、当前作用域内动态执行 Ski 源码”的真实需求时提供。
+没有该需求时，E2 可以长期不实现。
+
+E2 MVP 语义：
+
+```text
+默认 isolated scope
+允许 import
+返回最后表达式值
+错误 fail!；try_eval 返回 result
+单线程 / 当前 eval context
+无沙箱
+```
+
+K：极简嵌入内核（规划，暂不执行）：
+
+```text
+目标：让其他语言通过 C ABI 嵌入裁剪后的 Ski 内核
+当前：ski_engine 是薄 C API + 完整运行时，还未达到极简内核
+```
+
+分级开关与裁剪决定见 [`embedded-minimal-plan.md`](embedded-minimal-plan.md)（B0–B3、B6 已落地；B4/B5 不排期）。K0–K3 嵌入内核仍为按需规划。
+
+当前缺口：
+
+```text
+只有静态库，没有 shared library / 导出宏 / install
+没有宿主导入函数注册
+没有结构化 diagnostics 和调用栈
+没有 per-engine 中断、超时、指令预算、递归限制
+Windows engine_new 会调用 platform_init，修改控制台编码和 stdin 模式
+跨语言生命周期仍需手写 wrapper
+```
+
+目标拆分：
+
+```text
+ski_kernel
+  platform / runtime / bytecode / value_runtime / vm
+  interpreter + parser/compiler
+
+ski_kernel_std
+  string / list / dict / math / error / assert / type / result
+  可选：fs / process / thread
+
+ski_engine
+  C ABI
+  shared library
+  宿主函数注册
+  错误、中断、限制
+```
+
+最小 profile 默认排除：
+
+```text
+HTTP / HTTPS / HTTP2 / WebSocket
+DB / SQLite / PostgreSQL / MySQL
+Tensor / Linalg
+Server / worker / process
+TLS / 压缩
+JIT（可选）
+LSP / CLI / 工具链
+```
+
+阶段：
+
+```text
+K0  engine shared library + 导出 + install + Python ctypes 冒烟
+K1  SKI_MINIMAL profile + ski_kernel / ski_kernel_std
+K2  宿主函数注册 + 结构化错误 + per-engine 中断/限制
+K3  能力边界和资源限制；不等同于安全沙箱
+```
+
+语言绑定注意：
+
+```text
+Python ctypes/cffi、Rust bindgen、C# P/Invoke、JVM JNA 可直接绑定 C ABI
+Go cgo 需要 runtime.LockOSThread，engine 固定在一个 OS 线程
+值由宿主显式释放；engine 释放后不得继续使用其值
+```
+
+启动条件：
+
+```text
+需要宿主语言嵌入完整运行时        -> E0 + E1
+需要其他语言动态加载 shared 库    -> K0
+需要小体积 / 可控能力边界         -> K1
+需要宿主回调和执行限额            -> K2
+需要不可信脚本隔离                -> K1 + K3，且不能只靠裁剪标准库
+worker-script / 子进程已覆盖的场景不触发
+```
+
+不包含：
+
+```text
+热更新 / 模块替换
+多实例隔离
+不可信代码沙箱
+AOT / 磁盘字节码
+```
+
+工作量参考：
+
+```text
+E0 script_eval helper      已完成
+E1 ski_engine C API      已完成
+E2 std.eval 薄封装         约 1 周，可选
+K0 shared library          约 1–3 天
+K1 最小构建 profile        约 1–2 周
+K2 宿主回调和执行控制      约 1–2 周
+K3 能力边界 / 资源限制     更长，且独立于 K1
+```
+
+下列为按需触发事项：
+
+| 事项 | 触发条件 | 形态 |
+| --- | --- | --- |
+| JSON API 部署增强 | 多进程部署需要账户锁定；需要本地交互式 DAP debugger；需要对接 OTLP 而非 Prometheus 文本 | 在现有 JSON API 边界内追加，不改范围 |
+| 包管理 M1 收尾 | 有 macOS 并发锁验证需求；有目标平台交叉编译需求 | macOS `flock` 验证、交叉编译矩阵 |
+| 私有生态 M3 | 私有模块仓库 / 离线分发有明确需求 | SumDB / proxy / 私有认证按私有需求接入；公共生态仍暂缓 |
+| `std.config` 新格式 | TOML 只读已内置；需要 TOML 写入或 YAML / INI | 注册式 format handler；YAML 仅受限子集；不启用 `format = "auto"` 内容嗅探 |
+| XML 支持 | 需要读取 XML 数据或 XML 配置 | 单列 `std.xml` / 数据交换能力；默认禁用 DTD 与外部实体；不直接加入 `std.config` 默认格式矩阵 |
+| Tensor 高级线性代数 | LU / `det` / `solve` / `inverse`、QR / SVD / Eigh / eig / eigvals、Cholesky、lstsq 已完成；需要新的分解或大规模后端时继续 | 默认核心覆盖实数与复数分解及谱分解 CPU fallback；OpenBLAS/LAPACK 插件可选加速并覆盖 `qr` / `svd` / `eigh` / `eig` / `eigvals` / `cholesky` / `lstsq` 及 f32 变体；契约见 [`linalg-plan.md`](linalg-plan.md)；SVD / QR 也可通过 `std.linalg` 组合出 `least_squares` / `pseudo_inverse` / `rank` / `condition_number` |
+| Tensor 基础矩阵库收尾 | 已完成 B1–B7；后续仅在 Matrix / Vector API 需要扩展时继续 | B1 get/set、B2 运算符、B3 identity/diag、B4 transpose/trace/norm、B5 equal/all_close、B6 便捷构造、B7 文档测试已完成；QR / SVD 不属于基础范围 |
+| Wrapper 切片 step / strided view（已完成） | 本轮下标 / 切片统一重构结束后 | `tensor.slice` 支持可选 step；正 step 为零拷贝 strided view，负 step 为反转稠密副本；`Array` / `Vector` / `Matrix` / line 类型 / 复数 wrapper 均已放开；切片赋值仍只支持 step 1 |
+| 泛型具体化与容器元素类型（已完成） | 出现进一步类型具体化、元素级检查或跨线程场景时按边界扩展 | 已实现 [`generic-reification-plan.md`](generic-reification-plan.md)：值携带 `type_instance`、兼容匹配 + COW 隔离、实例 + 结构相等、元素类型跟随变量、跨线程发送完整类型文本并重新解析 |
+| Complex 矩阵封装 | 基础封装、complex SIMD、tensor complex dtype 与内建 CPU 复数线代已完成；需要新的复数分解或插件加速时继续 | `ComplexVector` / `ComplexMatrix` 底层使用交错 `complex64` / `complex128` tensor；`complex_solve` / `complex_inverse` / `complex_det` / `complex_eig` / `complex_eigvals` 默认走内建 CPU fallback，OpenBLAS 插件通过交错 buffer 调用 LAPACK 并优先 |
+| Tensor 扩展 op / backend / OpenBLAS | 已有独立 tensor plugin ABI、加载器、bound op、dtype-aware backend；新增算法或后端时继续 | 主程序保留 tensor core 和默认 kernel；算法/后端通过 `ski_tensor_plugin` 注册；`std.tensor.set_backend` / `clear_backend` 支持 `matmul` / `solve` / `inverse` / `det` 的通用与 dtype 专用覆盖；`std.linalg` 绑定抽象 op 名；OpenBLAS 作为可选参考插件，CBLAS matmul + LAPACK 分解；插件生命周期和 unload 契约见 [`tensor-plugin-plan.md`](tensor-plugin-plan.md) |
+| Tensor CUDA / device backend | 已有 GPU 大规模矩阵或 ML 工作负载，且需要显式设备执行 | G0/G0.5 查询与选择接口已完成；`backends/cuda` 使用 MSVC + CUDA Toolkit 独立构建并导出通用 C ABI。按 [`gpu-backend-plan.md`](gpu-backend-plan.md) 从 G1 设备内存/显式传输开始，再接逐元素、cuBLAS matmul、reduction/nn、attention、异步与分配器；保持前端 row-major、COW、显式传输与错误 kind |
+| Tensor CPU 并行后端 | 大矩阵运算需要多核加速，且 worker pool 不足 | 优先接入现有 worker/thread pool；OpenMP 仅作为可选动态后端，不作为默认并行模型，避免与 OpenBLAS / CUDA 线程池叠加 |
+| ML 低精度扩展 | 需要 fully fused int8 conv、depthwise / grouped int8 或 KV cache 预分配以满足端到端性能目标 | 在现有量化接口与 KV cache 上继续优化；不改变 forward-only 边界 |
+| ML 运行时插件 | 需要 ONNX Runtime / llama.cpp / 指定模型格式 | 作为独立可选插件或用户包接入；核心保留 `std.tensor` / `std.linalg` / `std.nn` / `examples/llm` 原语 |
+| 挂起分析缓存（三方库） | 跨运行复用 mutex / 挂起分析结果，且三方库版本会更新 | 首次在三方库上做挂起分析时，沿调用链计算结果并按“包路径 + 版本 + 依赖闭包 hash”记录到模块缓存目录；库内容变化（hash 不同）时自动失效重算；读取缓存时仍做边界校验，损坏即忽略。内置函数使用 `builtin_suspend.h` 的元数据，不走该缓存 |
+| Tensor / linalg 异步包装 | CPU/GPU 后端需要与 fiber 调度协作 | `*_async` 保持普通函数，返回同步值类型；`launch` 创建 task，`await` 等待；不在 kernel 元素循环中 yield |
+| 旧编码后端 | 有 GB18030-2022 / Big5 / Shift_JIS / EUC-JP 等真实输入 | 作为 `std` 编码后端扩展，按编码模块接入 |
+| HTTP/2 extended CONNECT | 有代理 / 隧道场景 | 在现有 HTTP/2 栈内扩展 |
+| fiber serve loop 迁移（N2c） | 有第二个 stream 协议需要复用 fiber server 运行时，或需要独立替换 fiber serve loop | 先抽协议配置 adapter，再迁移 `handle_connection` / `start_http_server` / `http_serve` |
+| server adapter 收敛（N7） | 新增 server 模型 / stream 协议入口，或 adapter 数量继续增长 | 把 `http.cpp` ↔ `http_server.cpp` 的双向 wrapper 收敛为单向协议服务接口 |
+| server runtime 基础能力抽取 | 用户需要不依赖 `std.server` 实现自定义服务 | 按 [`server-runtime-plan.md`](server-runtime-plan.md) 分阶段抽取：`std.sys` drain、POSIX `std.ipc.shared_state`、连接跟踪、HTTP/2 低层会话；model/strategy/worker 编排保留在 `std.server` |
+| web 框架迁移（N4） | 已完成 | `std.route` / `std.web` 已迁入 `extras/web`（`web.route` / `web.web`）；不再属于 std，作为独立模块演进 |
+| QUIC / HTTP3 | 有移动网络切换、弱网抗队头阻塞或 1-RTT / 0-RTT 需求 | 独立可选模块（如 `std.http3` + CMake option），先 client 后 server；不并入现有五种 TCP server 模式 |
+| `std.kv` 目录后端 | 有高写入量或大数据量需求 | LevelDB / RocksDB 作为可选目录后端，不放入 `std.db` / `std.cache` |
+| 运行时脚本执行 / 嵌入内核 | 需要宿主嵌入或当前 VM 内动态脚本；worker-script / 子进程已覆盖的场景不触发 | E0 `script_eval` 与 E1 `ski_engine` C API 已完成；E2 `std.eval` 非必要，仅在明确动态执行需求时提供；见 2.3 |
+| 极简嵌入内核（K0–K3） | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 执行限制 | 先 K0 shared library，再 K1 最小 profile；K2 宿主回调和限额；K3 能力边界。当前仅规划，暂不执行；见 2.3 |
+| FFI fuzz | 需要对 manifest / bindgen 输入做持续健壮性验证 | fuzz 目标覆盖 manifest JSON、头文件解析、类型与布局校验；配合 sanitizers |
+| AOT / 磁盘字节码缓存 | A0 / A1 已完成，A2 / A3 待定 | A0 字节码缓存与 A1 应用镜像（build / inspect / run、压缩、strip-source、hermetic、std 按需）已落地；A2 / A3 视数据与需求再定；不冻结字节码 ABI，不预编译 stdlib。见 [`aot-plan.md`](aot-plan.md) |
+| Windows x64 CI | 正式发布前 | 仅 MinGW-w64/GCC 构建与 CI 进入发布门槛，不含 MSVC |
