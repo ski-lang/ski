@@ -6,7 +6,7 @@
 
 set -eu
 
-REPO="${SKI_RELEASE_REPO:-skiscript/skiscript}"
+REPO="${SKI_RELEASE_REPO:-ski-lang/ski}"
 BASE_URL="${SKI_RELEASE_BASE_URL:-https://github.com/${REPO}/releases/download}"
 API_URL="${SKI_RELEASE_API_URL:-https://api.github.com/repos/${REPO}/releases/latest}"
 

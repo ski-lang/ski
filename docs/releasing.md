@@ -50,7 +50,7 @@ release 提供 `install.sh`：
 
 ```bash
 curl -fsSL -o install.sh \
-  https://github.com/skiscript/skiscript/releases/latest/download/install.sh
+  https://github.com/ski-lang/ski/releases/latest/download/install.sh
 sh install.sh
 ```
 

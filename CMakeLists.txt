@@ -2872,9 +2872,9 @@ endif()
 set(CPACK_PACKAGE_NAME "ski")
 set(CPACK_PACKAGE_VENDOR "Ski")
 set(CPACK_PACKAGE_CONTACT
-    "https://github.com/skiscript/skiscript")
+    "https://github.com/ski-lang/ski")
 set(CPACK_PACKAGE_HOMEPAGE_URL
-    "https://github.com/skiscript/skiscript")
+    "https://github.com/ski-lang/ski")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
     "Ski language interpreter, bytecode VM and JIT")
 set(CPACK_PACKAGE_VERSION "${SKI_VERSION}")
@@ -2899,7 +2899,7 @@ if(WIN32)
   set(CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
   set(CPACK_NSIS_MODIFY_PATH ON)
   set(CPACK_NSIS_URL_INFO_ABOUT
-      "https://github.com/skiscript/skiscript")
+      "https://github.com/ski-lang/ski")
   set(CPACK_NSIS_MUI_ICON "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ski.ico")
   set(CPACK_NSIS_MUI_UNIICON "${CMAKE_CURRENT_SOURCE_DIR}/src/app/ski.ico")
   # Per-user installation under %LOCALAPPDATA%\ski-lang\Ski.

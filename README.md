@@ -28,7 +28,7 @@ Linux / macOS 使用 release 压缩包与 `install.sh`，无需 root，默认安
 
 ```bash
 curl -fsSL -o install.sh \
-  https://github.com/skiscript/skiscript/releases/latest/download/install.sh
+  https://github.com/ski-lang/ski/releases/latest/download/install.sh
 sh install.sh
 # 可选：指定版本 / 安装目录 / 不修改 shell 配置
 sh install.sh --version 0.1.0 --prefix "$HOME/.ski" --no-modify-path
