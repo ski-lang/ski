@@ -1,0 +1,27 @@
+import std;
+
+func pending() {
+  yield 1;
+  yield 2;
+}
+
+func paused() {
+  yield 1;
+  yield 2;
+}
+
+func churn(count: int) {
+  let i = 0;
+  while i < count {
+    let unstarted = pending();
+    unstarted = null;
+
+    let suspended = paused();
+    std.generator.next(suspended);
+    suspended = null;
+
+    i += 1;
+  }
+}
+
+churn(256);

@@ -232,6 +232,7 @@ jobs:
             -DSKI_ENABLE_SQLITE=ON
           cmake --build build --parallel --target \
             ski ski_bytecode_runtime ski_native_runtime
+          build/ski.exe tests/fiber_teardown.ski
           cpack --config build/CPackConfig.cmake -G ZIP
           cpack --config build/CPackConfig.cmake -G NSIS
 

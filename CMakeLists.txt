@@ -1107,19 +1107,6 @@ if(WIN32 AND MINGW)
     LINK_FLAGS " -Wl,--stack,16777216")
 endif()
 
-if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
-  # GCC 16.2 at -O3 miscompiles the forced unwind used to destroy unstarted or
-  # suspended boost.context fibers: the SEH unwinder crashes in
-  # RtlVirtualUnwind2.  The trigger is SLP vectorisation of fiber_entry(), the
-  # catch landing pad.  clang 23 at -O3 handles the same source correctly, so
-  # this is a GCC codegen defect rather than a lifetime bug in the fiber code.
-  # Disable SLP for this translation unit only; the rest of the build and the
-  # evaluator/VM hot paths keep -O3.
-  set_source_files_properties(
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/fiber.cpp
-    PROPERTIES COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3;-fno-tree-slp-vectorize>")
-endif()
-
 if(SKI_COPY_RUNTIME_DLLS)
   get_filename_component(SKI_COMPILER_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
   # The MSYS2 runtime and third-party DLLs are not on the default DLL search
@@ -2052,6 +2039,16 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME proto_codec_test COMMAND proto_codec_test)
   set_tests_properties(proto_codec_test PROPERTIES LABELS "core")
+
+  # Regression: destroying unstarted/suspended generator fibers must survive
+  # Boost.Context forced unwind under the normal Release -O3 build on Windows.
+  add_test(NAME fiber_teardown_test
+    COMMAND $<TARGET_FILE:${PROJECT_NAME}>
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/fiber_teardown.ski)
+  set_tests_properties(fiber_teardown_test PROPERTIES
+    LABELS "core"
+    ENVIRONMENT "SKI_VM=1"
+  )
 
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)

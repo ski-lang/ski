@@ -342,7 +342,7 @@ jobs:
       - name: Run portable tests
         run: |
           ctest --test-dir build --output-on-failure \
-            -R 'lexer_test|type_text_parser_test|bytecode_verifier_test|runtime_link_test|gc_roots_test|vm_link_test|engine_c_api_test|http1_parser_test'
+            -R 'lexer_test|type_text_parser_test|bytecode_verifier_test|runtime_link_test|gc_roots_test|vm_link_test|engine_c_api_test|http1_parser_test|fiber_teardown_test'
 
   macos:
     runs-on: macos-latest
