@@ -29,7 +29,8 @@ cmake -S . -B build-openblas -DSKI_BUILD_OPENBLAS_PLUGIN=ON
 cmake --build build-openblas --target ski_openblas_plugin
 ```
 
-插件是独立共享库，不链接进 `ski` 主程序。需要在部署环境中显式加载：
+插件源码位于 `backends/openblas/`，是独立共享库，不链接进 `ski` 主程序。
+需要在部署环境中显式加载：
 
 ```ski
 import std;
@@ -97,3 +98,13 @@ CUDA / cuBLAS 是显式设备后端，不是可替换 CPU op 的插件：
 - `backend_providers()` 报告 CUDA 是否构建/可用；未启用 CUDA 时设备列表只有
   `"cpu"`，请求 `"cuda:0"` 返回 `tensor.device_unavailable`；
 - 当前默认构建不包含 CUDA，GPU 能力按 `docs/gpu-backend-plan.md` 分阶段接入。
+
+CUDA 后端位于独立子项目 `backends/cuda/`，使用 MSVC + CUDA Toolkit 单独构建，
+主程序仍用 MSYS2/MinGW 构建并动态加载纯 C ABI DLL：
+
+```text
+cmake -S backends/cuda -B build-cuda-backend -G "Visual Studio 18 2026" -A x64
+cmake --build build-cuda-backend --config Release
+```
+
+当前子项目只包含 ABI 骨架，设备内存、传输与 kernel 在 G1 起实现。

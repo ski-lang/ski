@@ -179,8 +179,8 @@ ctest --test-dir build -R mysql_plugin_test --output-on-failure
 ABI v2 异步查询和 ABI v3 `new_string_len` 安全文本传输；构建、脚本封装和
 环境变量见 [`examples/mysql/README.md`](../examples/mysql/README.md)。
 
-tensor 插件 ABI 提供一个可选的 OpenBLAS 测试插件，默认不构建。需要 OpenBLAS
-开发文件和 `cblas.h`：
+tensor 插件 ABI 提供一个可选的 OpenBLAS 测试插件（`backends/openblas/`），
+默认不构建。需要 OpenBLAS 开发文件和 `cblas.h`：
 
 ```bash
 cmake -S . -B build -G Ninja -DSKI_BUILD_OPENBLAS_PLUGIN=ON

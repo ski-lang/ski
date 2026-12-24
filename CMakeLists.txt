@@ -1606,29 +1606,10 @@ if(APPLE)
   )
 endif()
 
-# Optional OpenBLAS/LAPACK tensor backend.  The plugin is a standalone shared
-# library and does not alter the default native CPU path.
+# Optional host-op backends.  OpenBLAS uses the same toolchain as the main
+# program; CUDA is a standalone MSVC+nvcc subproject under backends/cuda.
 if(SKI_BUILD_OPENBLAS_PLUGIN)
-  find_path(OPENBLAS_INCLUDE_DIR NAMES cblas.h
-    PATH_SUFFIXES openblas64 openblas x86_64-linux-gnu
-                  x86_64-linux-gnu/openblas-pthread)
-  find_library(OPENBLAS_LIBRARY NAMES openblas openblas64)
-  if(NOT OPENBLAS_INCLUDE_DIR OR NOT OPENBLAS_LIBRARY)
-    message(FATAL_ERROR
-      "SKI_BUILD_OPENBLAS_PLUGIN is ON but OpenBLAS was not found")
-  endif()
-  add_library(ski_openblas_plugin SHARED
-    tests/native/openblas_plugin.cpp)
-  target_include_directories(ski_openblas_plugin PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
-    ${OPENBLAS_INCLUDE_DIR}
-  )
-  target_link_libraries(ski_openblas_plugin PRIVATE
-    ${OPENBLAS_LIBRARY} Threads::Threads)
-  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(ski_openblas_plugin PRIVATE -Wall -Wextra)
-  endif()
-  message(STATUS "OpenBLAS tensor backend enabled (${OPENBLAS_LIBRARY})")
+  add_subdirectory(backends/openblas)
 endif()
 
 include(CTest)

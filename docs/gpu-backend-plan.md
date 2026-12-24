@@ -282,8 +282,10 @@ struct tensor_kernel_call {
 
 拟触达文件：
 
-- 新增：`src/runtime/tensor_device.h/.cpp`、`src/runtime/tensor_cuda.cpp`；
-- 新增条件构建目录/源文件：`src/runtime/cuda/`（设备操作与后续 kernel）；
+- 新增独立子项目目录 `backends/cuda/`（MSVC + nvcc CMake 项目，产物
+  `ski_cuda_backend.dll`，纯 C ABI 头见 `backends/cuda/include/ski_cuda_backend.h`）；
+- 主程序侧新增动态加载与适配：`src/runtime/tensor_cuda_backend.h/.cpp`、
+  `src/runtime/tensor_cuda.cpp`；主程序不 include CUDA 头文件、不静态链接 CUDA；
 - 修改：`tensor.h/.cpp` 及所有 `bytes()` 访问点、`value_ops.cpp`、
   `valuetype.cpp`、`thread_transfer_codec.cpp`、`builtins_tensor_storage.cpp`；
 - CMake：`SKI_ENABLE_CUDA`、`find_package(CUDAToolkit)`、条件 target；
