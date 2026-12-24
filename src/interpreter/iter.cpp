@@ -4,6 +4,7 @@
 #include "eval_helpers.h"
 #include "eval_internal.h"
 #include "fiber.h"
+#include "gc_roots.h"
 #include "refvalue.h"
 #include "runtime_context.h"
 #include "structtype.h"
@@ -21,12 +22,14 @@ namespace {
 struct iter_source {
     explicit iter_source(struct value_t *source)
         : owned(nullptr, freeval) {
+        gc_root_scope roots(active_scope_context());
         struct value_t *raw = dupval(source);
         if (!unwrap_ref_for_iteration(raw)) {
             failed = true;
             return;
         }
         owned.reset(raw);
+        roots.add(owned.get());
         if (fiber_is_generator(owned.get())) {
             if (!get_generator_value(owned.get(), generator))
                 failed = true;
@@ -47,6 +50,7 @@ struct iter_source {
                     failed = true;
                     return;
                 }
+                roots.add(result);
                 std::unique_ptr<struct value_t, decltype(&freeval)> guard(
                     result, freeval);
                 if (!fiber_is_generator(result) ||
@@ -92,6 +96,17 @@ struct iter_source {
     void close() {
         if (generator && !generator_done(generator))
             generator_close(generator);
+    }
+
+    void mark(native_iter_mark_fn mark, void *ctx) const {
+        if (!mark)
+            return;
+        if (owned && owned.get())
+            mark(ctx, owned.get());
+        for (struct value_t *item : items) {
+            if (item)
+                mark(ctx, item);
+        }
     }
 
     ~iter_source() {
@@ -552,6 +567,19 @@ long long native_iter_next(void *handle, void **out_key, void **out_value) {
 
 void native_iter_end(void *handle) {
     delete (native_iter_state *)handle;
+}
+
+void native_iter_mark_roots(void *handle, native_iter_mark_fn mark, void *ctx) {
+    native_iter_state *state = (native_iter_state *)handle;
+    if (!state || !mark)
+        return;
+    if (state->two_vars) {
+        if (state->dict && state->dict.get())
+            mark(ctx, state->dict.get());
+        return;
+    }
+    if (state->source)
+        state->source->mark(mark, ctx);
 }
 
 struct value_t *call_iter_builtin(

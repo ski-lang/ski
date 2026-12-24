@@ -135,9 +135,10 @@ struct ski_aot_helpers {
     void *(*increment_op)(void *, long long);
     void *(*check_result)(void *, void **);
     void (*set_location)(long long, long long);
+    void (*gc_safepoint)(void);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 57;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 58;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

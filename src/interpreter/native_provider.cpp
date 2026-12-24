@@ -10,6 +10,7 @@
 #include "refvalue.h"
 #include "diagnostics.h"
 #include "structtype.h"
+#include "gc.h"
 #include "gc_roots.h"
 #include "eval.h"
 #include "eval_context.h"
@@ -38,6 +39,7 @@
 #include <dlfcn.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <filesystem>
 #include <fstream>
@@ -368,6 +370,7 @@ struct native_frame {
     ski::frame_values slots;
     ski::upvalue_registry upvalues;
     std::vector<std::vector<defer_record>> defer_scopes;
+    std::vector<void *> iter_handles;
     struct native_handler {
         long long kind;
         long long scope_depth;
@@ -398,6 +401,20 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
         if (value)
             mark(mark_ctx, value);
     }
+    for (const std::vector<defer_record> &scope : frame->defer_scopes) {
+        for (const defer_record &record : scope) {
+            for (const std::shared_ptr<struct upvalue_cell> &cell :
+                 record.upvalues) {
+                if (!cell)
+                    continue;
+                struct value_t *value = upvalue_cell_value(cell.get());
+                if (value)
+                    mark(mark_ctx, value);
+            }
+        }
+    }
+    for (void *handle : frame->iter_handles)
+        native_iter_mark_roots(handle, mark, mark_ctx);
 }
 
 void *frame_new(void **args, long long nparams, long long nslots) {
@@ -427,6 +444,9 @@ void frame_free(void *pointer) {
         return;
     if (frame->context)
         gc_roots_pop(*frame->context, frame->root_mark);
+    for (void *handle : frame->iter_handles)
+        native_iter_end(handle);
+    frame->iter_handles.clear();
     frame->upvalues.close_all();
     if (frame->pushed_function_scope)
         ski_vm_eval_popscope();
@@ -2102,6 +2122,32 @@ void set_location_helper(long long line, long long column) {
         diag_set_location((int)line, (int)column);
 }
 
+void native_gc_safepoint() {
+    gc_safepoint(active_scope_context());
+}
+
+void *iter_begin_tracked(void *input, long long two_vars) {
+    void *handle = native_iter_begin(input, two_vars);
+    if (handle && !g_frame_stack.empty())
+        g_frame_stack.back()->iter_handles.push_back(handle);
+    return handle;
+}
+
+void iter_end_tracked(void *handle) {
+    if (!handle)
+        return;
+    for (auto frame = g_frame_stack.rbegin(); frame != g_frame_stack.rend();
+         ++frame) {
+        std::vector<void *> &handles = (*frame)->iter_handles;
+        auto found = std::find(handles.begin(), handles.end(), handle);
+        if (found != handles.end()) {
+            handles.erase(found);
+            break;
+        }
+    }
+    native_iter_end(handle);
+}
+
 void *call_method_value_wb(void *receiver, void *name, void **args,
                            long long argc) {
     return call_method_value_impl(receiver, name, args, argc, true);
@@ -2623,9 +2669,9 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.make_char = &make_char;
     helpers_.make_byte = &make_byte;
     helpers_.call_method_value_checked = &call_method_value_checked;
-    helpers_.iter_begin = &native_iter_begin;
+    helpers_.iter_begin = &iter_begin_tracked;
     helpers_.iter_next = &native_iter_next;
-    helpers_.iter_end = &native_iter_end;
+    helpers_.iter_end = &iter_end_tracked;
     helpers_.handler_push_flags = &handler_push_flags;
     helpers_.take_failure_value = &take_failure_value;
     helpers_.call_spread_ex = &call_spread_ex;
@@ -2635,6 +2681,7 @@ bool native_provider::load(const std::string &path, std::string &error) {
     helpers_.increment_op = &increment_op;
     helpers_.check_result = &check_result;
     helpers_.set_location = &set_location_helper;
+    helpers_.gc_safepoint = &native_gc_safepoint;
     helpers_.store_back_place = &store_back_place;
     helpers_.store_back_place_global = &store_back_place_global;
 

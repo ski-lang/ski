@@ -720,6 +720,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     !record_state((std::uint32_t)pc + 1, stack))
                     return fail(error,
                                 "inconsistent stack at a branch merge");
+                if (instruction.b <= pc && stack.empty() &&
+                    handler_states.empty())
+                    body += "  call void %gc_safepoint()\n";
 
                 const bool jump_true = (instruction.flags & 0x80) != 0;
                 const std::string cond = "%cond" + std::to_string(next++);
@@ -748,6 +751,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                     !record_state((std::uint32_t)pc + 1, stack))
                     return fail(error,
                                 "inconsistent stack at a branch merge");
+                if (instruction.b <= pc && stack.empty() &&
+                    handler_states.empty())
+                    body += "  call void %gc_safepoint()\n";
 
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
@@ -762,6 +768,9 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             case ski::bc::Op::Jump: {
                 if (!record_state(instruction.b, stack))
                     return fail(error, "inconsistent state at a branch merge");
+                if (instruction.b <= pc && stack.empty() &&
+                    handler_states.empty())
+                    body += "  call void %gc_safepoint()\n";
                 body += "  br label %L" + std::to_string(instruction.b) +
                         "\n";
                 reachable = false;
@@ -1902,6 +1911,8 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
                 const std::string handle = "%v" + std::to_string(next++);
                 body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
                         index + "\n";
+                if (stack.empty() && handler_states.empty())
+                    body += "  call void %gc_safepoint()\n";
                 const std::string id = std::to_string(next++);
                 const std::string status = "%iter_status" + id;
                 body += "  " + status + " = call i64 %iter_next(ptr " +
@@ -3043,6 +3054,11 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
     body += "cleanup:\n";
     for (std::size_t i = 0; i < iter_count; ++i) {
         const std::string index = std::to_string(i);
+        body += "  %iter_handle_clean" + index + " = load ptr, ptr "
+                "%iter_handle_slot" + index + "\n";
+        body += "  call void %iter_end(ptr %iter_handle_clean" + index +
+                ")\n";
+        body += "  store ptr null, ptr %iter_handle_slot" + index + "\n";
         body += "  %iter_clean" + index + " = load ptr, ptr "
                 "%iter_value_slot" + index + "\n";
         body += "  call void %release_value(ptr %iter_clean" + index + ")\n";
@@ -3117,7 +3133,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         {"call_spread_ex", 100}, {"slot_store", 101},
         {"param_store", 102}, {"compound_op", 103},
         {"increment_op", 104}, {"check_result", 105},
-        {"set_location", 106},
+        {"set_location", 106}, {"gc_safepoint", 107},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";
