@@ -1,0 +1,47 @@
+#ifndef SKI_SCALAR_CONTRACT_H
+#define SKI_SCALAR_CONTRACT_H
+
+#include <cstdint>
+
+struct value_t;
+
+namespace ski {
+namespace scalar {
+
+/*
+ * Shared exact-scalar computation contract for VM / JIT / Native AOT.
+ *
+ * The `try_*` functions are pure, unboxed, and return false when the
+ * operation would raise a runtime error (overflow, division/modulo by zero,
+ * invalid shift count, unsupported operator/code) or does not apply to the
+ * given scalar kinds.  They never report diagnostics and never allocate.
+ *
+ * The `apply_*` functions are the corresponding owning slow paths: they
+ * return a new boxed value on success, or nullptr after reporting the same
+ * diagnostics as the reference `apply_binary_value` / `apply_unary_negate`
+ * paths.
+ */
+
+bool int_binary(char op, long long lhs, long long rhs, long long &out);
+bool float_binary(char op, double lhs, double rhs, double &out);
+bool int_negate(long long value, long long &out);
+bool float_negate(double value, double &out);
+bool increment_int(long long value, int delta, long long &out);
+bool increment_float(double value, int delta, double &out);
+
+/* Compare codes match do_compare(): 1 >, 2 <, 3 !=, 4 ==, 5 >=, 6 <=. */
+bool compare_int(int code, long long lhs, long long rhs, bool &out);
+bool compare_float(int code, double lhs, double rhs, bool &out);
+bool compare_bool(int code, bool lhs, bool rhs, bool &out);
+bool truthy_int(long long value);
+bool truthy_float(double value);
+
+value_t *apply_int_binary(char op, long long lhs, long long rhs);
+value_t *apply_float_binary(char op, double lhs, double rhs);
+value_t *apply_int_negate(long long value);
+value_t *apply_float_negate(double value);
+
+} // namespace scalar
+} // namespace ski
+
+#endif

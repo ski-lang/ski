@@ -1,5 +1,7 @@
 #include "native_provider.h"
 
+#include "scalar_contract.h"
+
 #include "pattern.h"
 
 #include "frame_values.h"
@@ -186,6 +188,21 @@ long long bool_value(void *value) {
     if (!value || ((struct value_t *)value)->type != T_bool)
         return 0;
     return ((struct bool_value_t *)value)->value ? 1 : 0;
+}
+
+void *scalar_int_binary_op(long long op, long long lhs, long long rhs) {
+    return ski::scalar::apply_int_binary((char)op, lhs, rhs);
+}
+
+void *scalar_float_binary_op(long long op, double lhs, double rhs) {
+    return ski::scalar::apply_float_binary((char)op, lhs, rhs);
+}
+
+void *scalar_int_unary_op(long long op, long long value) {
+    if (op == '-')
+        return ski::scalar::apply_int_negate(value);
+    yyerror("unsupported unary scalar operator");
+    return nullptr;
 }
 
 void *binary_op(long long op, void *left, void *right) {
@@ -2823,6 +2840,9 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.value_kind = &value_kind;
     helpers.float_value = &float_value;
     helpers.bool_value = &bool_value;
+    helpers.scalar_int_binary = &scalar_int_binary_op;
+    helpers.scalar_float_binary = &scalar_float_binary_op;
+    helpers.scalar_int_unary = &scalar_int_unary_op;
 }
 
 

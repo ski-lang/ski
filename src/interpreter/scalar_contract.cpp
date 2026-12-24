@@ -1,0 +1,207 @@
+#include "scalar_contract.h"
+
+#include "symbol.h"
+#include "valuetype.h"
+
+#include <climits>
+#include <cmath>
+
+namespace ski {
+namespace scalar {
+
+bool int_binary(char op, long long lhs, long long rhs, long long &out) {
+    const __int128 x = lhs;
+    const __int128 y = rhs;
+    switch (op) {
+        case '+':
+        case '-':
+        case '*': {
+            __int128 result = 0;
+            if (op == '+')
+                result = x + y;
+            else if (op == '-')
+                result = x - y;
+            else
+                result = x * y;
+            if (result < LLONG_MIN || result > LLONG_MAX)
+                return false;
+            out = (long long)result;
+            return true;
+        }
+        case '/':
+            if (rhs == 0 || (lhs == LLONG_MIN && rhs == -1))
+                return false;
+            out = lhs / rhs;
+            return true;
+        case '%':
+            if (rhs == 0)
+                return false;
+            out = rhs == -1 ? 0 : lhs % rhs;
+            return true;
+        case '&':
+            out = lhs & rhs;
+            return true;
+        case '|':
+            out = lhs | rhs;
+            return true;
+        case '^':
+            out = lhs ^ rhs;
+            return true;
+        case 's':
+            if (rhs < 0 || rhs >= 64)
+                return false;
+            out = (long long)((unsigned long long)lhs << rhs);
+            return true;
+        case 'r':
+            if (rhs < 0 || rhs >= 64)
+                return false;
+            out = lhs >> rhs;
+            return true;
+        case 'z':
+            if (rhs < 0 || rhs >= 64)
+                return false;
+            out = (long long)((unsigned long long)lhs >> rhs);
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool float_binary(char op, double lhs, double rhs, double &out) {
+    switch (op) {
+        case '+':
+            out = lhs + rhs;
+            return true;
+        case '-':
+            out = lhs - rhs;
+            return true;
+        case '*':
+            out = lhs * rhs;
+            return true;
+        case '/':
+            if (rhs == 0.0)
+                return false;
+            out = lhs / rhs;
+            return true;
+        case '%':
+            if (rhs == 0.0)
+                return false;
+            out = std::fmod(lhs, rhs);
+            return true;
+        default:
+            return false;
+    }
+}
+
+bool int_negate(long long value, long long &out) {
+    if (value == LLONG_MIN)
+        return false;
+    out = -value;
+    return true;
+}
+
+bool float_negate(double value, double &out) {
+    out = -value;
+    return true;
+}
+
+bool increment_int(long long value, int delta, long long &out) {
+    return int_binary(delta >= 0 ? '+' : '-', value,
+                      delta >= 0 ? (long long)delta : -(long long)delta, out);
+}
+
+bool increment_float(double value, int delta, double &out) {
+    out = value + (double)delta;
+    return true;
+}
+
+bool compare_int(int code, long long lhs, long long rhs, bool &out) {
+    switch (code) {
+        case 1: out = lhs > rhs; return true;
+        case 2: out = lhs < rhs; return true;
+        case 3: out = lhs != rhs; return true;
+        case 4: out = lhs == rhs; return true;
+        case 5: out = lhs >= rhs; return true;
+        case 6: out = lhs <= rhs; return true;
+        default: return false;
+    }
+}
+
+bool compare_float(int code, double lhs, double rhs, bool &out) {
+    if (code < 1 || code > 6)
+        return false;
+    if (std::isnan(lhs) || std::isnan(rhs)) {
+        out = code == 3;
+        return true;
+    }
+    switch (code) {
+        case 1: out = lhs > rhs; return true;
+        case 2: out = lhs < rhs; return true;
+        case 3: out = lhs != rhs; return true;
+        case 4: out = lhs == rhs; return true;
+        case 5: out = lhs >= rhs; return true;
+        case 6: out = lhs <= rhs; return true;
+        default: return false;
+    }
+}
+
+bool compare_bool(int code, bool lhs, bool rhs, bool &out) {
+    if (code == 3) {
+        out = lhs != rhs;
+        return true;
+    }
+    if (code == 4) {
+        out = lhs == rhs;
+        return true;
+    }
+    return false;
+}
+
+bool truthy_int(long long value) { return value != 0; }
+
+bool truthy_float(double value) { return value != 0.0; }
+
+value_t *apply_int_binary(char op, long long lhs, long long rhs) {
+    long long result = 0;
+    if (int_binary(op, lhs, rhs, result))
+        return newintval(result);
+    if ((op == '/' || op == '%') && rhs == 0)
+        yyerror(op == '/' ? "division by zero" : "modulo by zero");
+    else if ((op == 's' || op == 'r' || op == 'z') &&
+             (rhs < 0 || rhs >= 64))
+        yyerror("shift count %lld out of range", rhs);
+    else if (op == '+' || op == '-' || op == '*' || op == '/' ||
+             op == '%')
+        yyerror("integer overflow");
+    else
+        yyerror("unsupported compound assignment operator");
+    return nullptr;
+}
+
+value_t *apply_float_binary(char op, double lhs, double rhs) {
+    double result = 0.0;
+    if (float_binary(op, lhs, rhs, result))
+        return newfloatval(result);
+    if ((op == '/' || op == '%') && rhs == 0.0)
+        yyerror(op == '/' ? "division by zero" : "modulo by zero");
+    else
+        yyerror("unsupported compound assignment operator");
+    return nullptr;
+}
+
+value_t *apply_int_negate(long long value) {
+    long long result = 0;
+    if (int_negate(value, result))
+        return newintval(result);
+    yyerror("integer overflow");
+    return nullptr;
+}
+
+value_t *apply_float_negate(double value) {
+    double result = 0.0;
+    float_negate(value, result);
+    return newfloatval(result);
+}
+
+} // namespace scalar
+} // namespace ski

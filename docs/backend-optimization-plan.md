@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-24）：U1 `ScalarPlan` 元数据与 U3 AOT 标量快路径 MVP 已落地；U0/U2/U4–U8 继续推进 |
+| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约与 U3 AOT 标量快路径 MVP 已落地；U4–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -345,26 +345,41 @@ CI 策略：
 
 ### 2026-12-24 首轮落地
 
+- **U0 首轮完成（完整矩阵待补）**
+  - 新增 `benchmarks/scalar_loop_bench.ski`（整数循环 / 算术 / 取模 / 复合赋值）；
+  - 新增 `benchmarks/compiler_state_bench.ski`（编译器类状态机、分支、移位、位掩码 / hash）；
+  - 新增 `benchmarks/reference/scalar_ref.c` 作为同等负载的 C `-O3` 对照；
+  - 新增 `tools/bench_backends.py`：采集 VM / JIT / Native AOT 稳态耗时、校验三后端结果一致、可选 C 对照，支持 `--json` / `--check`；
+  - 首轮基线（Linux x86-64 Release / 本机，`--repeats 2 --c-reference`，脚本内整数 ms 计时）：
+
+    | 负载 | VM (ms) | JIT (ms) | AOT (ms) | C -O3 (ms) |
+    | --- | ---: | ---: | ---: | ---: |
+    | `scalar_loop_bench` | 594 | 57 | 5 | 5.21 |
+    | `compiler_state_bench` | 1190.5 | 133.5 | 1 | 1.68 |
+
+    注：AOT 数值接近脚本整数毫秒计时粒度，仅用于量级参考；启动时间 / RSS / 完整调用与容器矩阵待后续补齐。
 - **U1 部分完成**
   - `bytecode.h` 增加 `ScalarKind` / `ScalarParamInfo` / `ScalarSlotInfo` / `ScalarOpInfo` / `ScalarPlan`；
   - `bytecode.cpp` 增加保守 `build_scalar_plan()`，覆盖标量参数 / 槽位 / 运算 / 比较 / 分支 / 循环资格分析；
   - 编译器在 `finalize_proto()` 生成计划，并从显式标量类型与字面量推断槽位种子；
   - `proto_codec` 完成计划序列化 / 反序列化与合法性检查，`kPayloadVersion`、`kProtoAbiVersion` 递增；`proto_fingerprint` 纳入计划；
   - `proto_codec_test` 增加计划 round-trip 断言。
-- **U2 部分完成**
-  - AOT helper 表 append-only 增加 `value_kind` / `float_value` / `bool_value`（`kSkiAotHelpersVersion = 61`）；
-  - AOT 标量慢路径复用现有 `binary_op` / `unary_op` 语义入口；共享标量契约模块与完整边界 fuzz 仍待完成。
+- **U2 核心完成（随机 fuzz / 统计待补）**
+  - 新增 `src/interpreter/scalar_contract.{h,cpp}`，提供共享无 boxing 的 `int` / `float` / `bool` 运算、比较、truthy、negate、increment 快路原语和 owning `apply_*` 慢路径；
+  - 契约语义对齐 `apply_binary_value` / `apply_unary_negate` / `apply_increment` / `do_compare`，覆盖溢出、除零 / 取模、移位范围、NaN、±Inf、-0.0 等边界；
+  - AOT helper 表 append-only 增加 `scalar_int_binary` / `scalar_float_binary` / `scalar_int_unary`（`kSkiAotHelpersVersion = 62`）；AOT 标量慢路径改为直接调用该共享契约，不再自行装箱操作数再调用通用 `binary_op`；
+  - 新增 `tests/test_scalar_contract.cpp`，对全部 int / float 运算、比较、负号、自增自减与边界值与参考实现做差分；已接入 CTest core。
 - **U3 MVP 已落地**
   - 新增 `aot_scalar_lower.{h,cpp}`，对 eligible 函数生成 guarded unboxed scalar native entry：
     - 参数 kind guard，失败调用 generic native entry（仍无 VM 回退）；
     - 槽位 / 参数 / 栈临时值 `i64` / `double` 表示，`int` / `float` / `bool` 运算与比较直接生成 LLVM IR；
-    - 溢出、除零 / 取模、非法移位等慢路径回退共享 runtime helper，保持语义；
+    - 溢出、除零 / 取模、非法移位等慢路径回退共享标量契约，保持语义；
     - 入口 / 出口保留 `value_t*` 边界；
   - `aot_lower.cpp` 在计划 eligible 时生成 generic + specialized 两个 native 函数，`SKI_SCALAR_FASTPATH=0` / `SKI_AOT_SCALAR_FASTPATH=0` 可回退 generic lowering；
   - `aot_probe_test` 增加标量算术、移位、浮点、循环 / 溢出边界验证；当前 `work(300)` 微基准从通用 native 路径约 50 µs/call 降到标量路径约 0.4 µs/call（同机单次观测，仅作方向参考）。
 - **待办**
-  - U0：补齐编译器类负载基准与 C / Rust 对照基线；
-  - U2：抽共享标量契约模块、边界 / 错误消息 / NaN / 负零完整 fuzz 与性能统计；
+  - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
+  - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
   - U4：AOT `handler` / `defer` / 闭包 / `char` / `byte` 等覆盖评估；
   - U5：JIT 读取同一 `ScalarPlan` 做受限快路径；
   - U6：VM 专用快路径；

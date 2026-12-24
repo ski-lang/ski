@@ -312,14 +312,20 @@ class scalar_lowerer {
                           const std::string &cont_label) {
         label_line(slow_label);
         set_location(loc);
-        const std::string boxed_l = box(lhs_kind, lhs);
-        const std::string boxed_r = box(rhs_kind, rhs);
         const std::string result = fresh("bres");
-        line(result + " = call ptr %h_binary_op(i64 " +
-             std::to_string((int)(unsigned char)op) + ", ptr " + boxed_l +
-             ", ptr " + boxed_r + ")");
-        line("call void %h_release_value(ptr " + boxed_l + ")");
-        line("call void %h_release_value(ptr " + boxed_r + ")");
+        const std::string op_value =
+            std::to_string((int)(unsigned char)op);
+        if (result_kind == ScalarKind::Float) {
+            const std::string left = to_double(lhs_kind, lhs);
+            const std::string right = to_double(rhs_kind, rhs);
+            line(result + " = call ptr %h_scalar_float_binary(i64 " +
+                 op_value + ", double " + left + ", double " + right + ")");
+        } else if (result_kind == ScalarKind::Int) {
+            line(result + " = call ptr %h_scalar_int_binary(i64 " +
+                 op_value + ", i64 " + lhs + ", i64 " + rhs + ")");
+        } else {
+            return false;
+        }
         const std::string failed = fresh("bfail");
         line(failed + " = icmp eq ptr " + result + ", null");
         const std::string fail_label = label("Lbfail");
@@ -529,10 +535,9 @@ class scalar_lowerer {
         line("br label %" + cont);
         label_line(slow);
         set_location(loc);
-        const std::string boxed = box(ScalarKind::Int, operand);
         const std::string result = fresh("negbox");
-        line(result + " = call ptr %h_unary_op(i64 45, ptr " + boxed + ")");
-        line("call void %h_release_value(ptr " + boxed + ")");
+        line(result + " = call ptr %h_scalar_int_unary(i64 45, i64 " +
+             operand + ")");
         const std::string failed = fresh("negfail");
         line(failed + " = icmp eq ptr " + result + ", null");
         const std::string fail_label = label("Lnegfail");
@@ -555,13 +560,15 @@ class scalar_lowerer {
         header_ += "entry:\n";
         target_ = &header_;
         const char *helper_names[] = {
-            "make_int", "int_value", "binary_op", "release_value",
-            "unary_op", "make_float", "make_bool", "set_location",
-            "value_kind", "float_value", "bool_value",
+            "make_int", "int_value", "release_value", "make_float",
+            "make_bool", "set_location", "value_kind", "float_value",
+            "bool_value", "scalar_int_binary", "scalar_float_binary",
+            "scalar_int_unary",
         };
-        const int helper_indices[] = {1, 2, 3, 4, 6, 9, 10, 106, 111, 112, 113};
+        const int helper_indices[] = {1, 2, 4, 9, 10, 106, 111, 112, 113,
+                                      114, 115, 116};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 113; ++i)
+        for (int i = 0; i < 116; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;

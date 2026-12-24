@@ -1,0 +1,32 @@
+import std;
+
+/* Approximation of a lexer/type-checker hot loop: scalar state machine,
+ * branches, shifts, bit masks and integer hashing. */
+func scan_tokens(n: int): int {
+  let state: int = 0;
+  let hash: int = 5381;
+  let i: int = 0;
+  while (i < n) {
+    let kind: int = i & 15;
+    if kind == 0 {
+      state = 1;
+    } else if kind < 4 {
+      state = ((state * 33) + kind) & 0xFFFF;
+    } else if kind < 8 {
+      state = (state ^ (kind << 2)) & 0xFFFF;
+    } else {
+      state = (state + (kind >> 1) + 1) & 0xFFFF;
+    }
+    hash = ((hash * 33) ^ state) & 0x0FFFFFFF;
+    i += 1;
+  }
+  return hash;
+}
+
+scan_tokens(1000);
+scan_tokens(1000);
+let started = std.time.monotonic_ms();
+let result = scan_tokens(2000000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

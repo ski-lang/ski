@@ -145,9 +145,14 @@ struct ski_aot_helpers {
     long long (*value_kind)(void *);
     double (*float_value)(void *);
     long long (*bool_value)(void *);
+    /* Shared scalar-contract slow paths.  Return an owned boxed value, or
+     * nullptr after reporting a runtime error. */
+    void *(*scalar_int_binary)(long long, long long, long long);
+    void *(*scalar_float_binary)(long long, double, double);
+    void *(*scalar_int_unary)(long long, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 61;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 62;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

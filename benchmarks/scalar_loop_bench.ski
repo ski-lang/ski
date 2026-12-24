@@ -1,0 +1,21 @@
+import std;
+
+func scalar_work(n: int): int {
+  let sum: int = 0;
+  let acc: int = 1;
+  let i: int = 0;
+  while (i < n) {
+    sum += i;
+    acc = ((acc * 3) + 7) % 1000003;
+    i += 1;
+  }
+  return sum + acc;
+}
+
+scalar_work(1000);
+scalar_work(1000);
+let started = std.time.monotonic_ms();
+let result = scalar_work(2000000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

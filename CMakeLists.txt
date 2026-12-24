@@ -556,6 +556,7 @@ target_link_libraries(ski_bytecode PUBLIC ski_runtime)
 # dependencies so the VM executor can link them independently.
 add_library(ski_value_runtime STATIC
   src/interpreter/value_runtime.cpp
+  src/interpreter/scalar_contract.cpp
   src/runtime/builtin_methods.cpp
   src/interpreter/scopestack.cpp
   src/interpreter/eval_context.cpp
@@ -2050,6 +2051,16 @@ if(BUILD_TESTING)
     LABELS "core"
     ENVIRONMENT "SKI_VM=1"
   )
+
+  add_executable(scalar_contract_test
+    tests/test_scalar_contract.cpp
+  )
+  target_link_libraries(scalar_contract_test PRIVATE ski_interpreter)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(scalar_contract_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME scalar_contract_test COMMAND scalar_contract_test)
+  set_tests_properties(scalar_contract_test PROPERTIES LABELS "core")
 
   find_package(Python3 COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
