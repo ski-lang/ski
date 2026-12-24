@@ -1,6 +1,6 @@
-# SkiScript（Ski）
+# Ski 语言
 
-**SkiScript（Ski）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`（含可选 LLVM 原生 AOT）。
+**Ski 语言（The Ski Programming Language）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`（含可选 LLVM 原生 AOT）。
 
 > `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单，`.skim` 是应用镜像：默认是跨平台可移植的字节码镜像，`--level=native` 可生成嵌入本机原生代码的 native 镜像。
 
