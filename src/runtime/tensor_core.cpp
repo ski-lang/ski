@@ -1831,6 +1831,24 @@ bool tensor_math_unary(const tensor_storage_ptr &src,
     if (!dst)
         return false;
     const std::size_t count = src->count();
+    if (src->is_contiguous() &&
+        (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
+        if (src->dtype == TENSOR_F32) {
+            const float *in = reinterpret_cast<const float *>(
+                src->host_bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
+            tensor_simd_math_unary_f32(in, target, count,
+                                       static_cast<int>(op));
+        } else {
+            const double *in = reinterpret_cast<const double *>(
+                src->host_bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
+            tensor_simd_math_unary_f64(in, target, count,
+                                       static_cast<int>(op));
+        }
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         if (integer) {
             std::int64_t value = 0;
@@ -1911,6 +1929,28 @@ bool tensor_math_binary(const tensor_storage_ptr &a,
     if (!dst)
         return false;
     const std::size_t count = a->count();
+    if (a->is_contiguous() && b->is_contiguous() &&
+        (a->dtype == TENSOR_F32 || a->dtype == TENSOR_F64)) {
+        if (a->dtype == TENSOR_F32) {
+            const float *left = reinterpret_cast<const float *>(
+                a->host_bytes() + a->offset);
+            const float *right = reinterpret_cast<const float *>(
+                b->host_bytes() + b->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
+            tensor_simd_math_binary_f32(left, right, target, count,
+                                        static_cast<int>(op));
+        } else {
+            const double *left = reinterpret_cast<const double *>(
+                a->host_bytes() + a->offset);
+            const double *right = reinterpret_cast<const double *>(
+                b->host_bytes() + b->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
+            tensor_simd_math_binary_f64(left, right, target, count,
+                                        static_cast<int>(op));
+        }
+        *out = std::move(dst);
+        return true;
+    }
     for (std::size_t i = 0; i < count; ++i) {
         if (integer) {
             std::int64_t left = 0;

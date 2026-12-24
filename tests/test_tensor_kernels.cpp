@@ -1710,6 +1710,237 @@ bool check_unary_kernels() {
     return true;
 }
 
+tensor_storage_ptr make_tensor(tensor_dtype dtype,
+                               const std::vector<std::size_t> &shape,
+                               const std::vector<double> &values);
+
+bool close_math_value(double actual, double expected, double relative) {
+    if (std::isnan(actual) || std::isnan(expected))
+        return std::isnan(actual) && std::isnan(expected);
+    if (std::isinf(actual) || std::isinf(expected))
+        return actual == expected;
+    if (actual == expected)
+        return true;
+    return std::fabs(actual - expected) <=
+           relative * (1.0 + std::fabs(expected));
+}
+
+bool check_t2_kernels() {
+    const std::size_t sizes[] = {0, 1, 3, 4, 7, 8, 9, 15, 16, 17, 33, 37};
+    const double unary_base[] = {
+        -2.5,      -1.5,      -0.5,      -0.0,      0.5,
+        1.5,       2.5,       3.0,       8.0,       16.0,
+        100.0,     -3.25,     7.0,       -7.0,      0.25,
+        0.75,      -0.75,     4.0,       1.0,       2.0,
+        -1.0,      -2.0,      0.1,       -0.1,      3.141592653589793,
+        1e-3,      1e3,       0.49999997, -0.49999997, 9.0,
+        25.0,      36.0,      1024.0,    -1024.0,   std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+    };
+    const double binary_left[] = {
+        -7.0,     7.0,      2.5,      -2.5,     0.5,
+        1.5,      -1.5,     8.0,      -8.0,     0.0,
+        3.0,      -3.0,     100.0,    -100.0,   0.25,
+        std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        std::numeric_limits<double>::quiet_NaN(),
+        4.0,      -4.0,     1.0,      2.0,      5.0,
+        6.0,      7.0,      8.0,      9.0,      10.0,
+        11.0,     12.0,     13.0,     14.0,     15.0,
+        16.0,     17.0,     18.0,     19.0,
+    };
+    const double binary_right[] = {
+        3.0,      3.0,      1.5,      -1.5,     2.0,
+        -2.0,     0.5,      3.0,      3.0,      3.0,
+        2.0,      -2.0,     7.0,      7.0,      0.75,
+        2.0,      2.0,      2.0,      2.5,      -2.5,
+        0.5,      0.5,      2.0,      2.0,      2.0,
+        2.0,      2.0,      2.0,      2.0,      2.0,
+        2.0,      2.0,      2.0,      2.0,      2.0,
+        2.0,      2.0,      2.0,
+    };
+    const tensor_math_unary_op unary_ops[] = {
+        TENSOR_MATH_FLOOR, TENSOR_MATH_CEIL, TENSOR_MATH_ROUND,
+        TENSOR_MATH_TRUNC, TENSOR_MATH_SIGN, TENSOR_MATH_RECIPROCAL,
+        TENSOR_MATH_RSQRT, TENSOR_MATH_EXP2, TENSOR_MATH_LOG2,
+        TENSOR_MATH_LOG10,
+    };
+    const tensor_math_binary_op binary_ops[] = {
+        TENSOR_MATH_MINIMUM, TENSOR_MATH_MAXIMUM, TENSOR_MATH_FMOD,
+        TENSOR_MATH_REMAINDER,
+    };
+    auto unary_tolerance = [](tensor_math_unary_op op, bool is_f32) {
+        if (op == TENSOR_MATH_FLOOR || op == TENSOR_MATH_CEIL ||
+            op == TENSOR_MATH_ROUND || op == TENSOR_MATH_TRUNC ||
+            op == TENSOR_MATH_SIGN)
+            return 0.0;
+        return is_f32 ? 1e-6 : 1e-13;
+    };
+    for (const char *level : {"scalar", "avx2"}) {
+        set_simd_level(level);
+        for (std::size_t count : sizes) {
+            std::vector<float> in32(count);
+            std::vector<double> in64(count);
+            std::vector<float> bin32(count);
+            std::vector<double> bin64(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                in32[i] = static_cast<float>(unary_base[i % 37]);
+                in64[i] = unary_base[i % 37];
+                bin32[i] = static_cast<float>(binary_left[i % 37]);
+                bin64[i] = binary_left[i % 37];
+            }
+            std::vector<float> other32(count);
+            std::vector<double> other64(count);
+            for (std::size_t i = 0; i < count; ++i) {
+                other32[i] = static_cast<float>(binary_right[i % 37]);
+                other64[i] = binary_right[i % 37];
+            }
+            auto compare = [&](auto &&get_scalar, auto &&get_simd,
+                               double tolerance, const char *kind,
+                               std::size_t op) {
+                for (std::size_t i = 0; i < count; ++i) {
+                    const double expected =
+                        static_cast<double>(get_scalar(i));
+                    const double actual =
+                        static_cast<double>(get_simd(i));
+                    if (!close_math_value(actual, expected, tolerance)) {
+                        std::fprintf(
+                            stderr,
+                            "t2 mismatch kind=%s op=%zu count=%zu level=%s "
+                            "i=%zu expected=%.17g actual=%.17g\n",
+                            kind, op, count, level, i, expected, actual);
+                        return false;
+                    }
+                }
+                return true;
+            };
+            for (tensor_math_unary_op op : unary_ops) {
+                std::vector<float> scalar32(count);
+                std::vector<float> simd32(count);
+                std::vector<double> scalar64(count);
+                std::vector<double> simd64(count);
+                set_simd_level("scalar");
+                tensor_simd_math_unary_f32(in32.data(), scalar32.data(),
+                                           count, static_cast<int>(op));
+                tensor_simd_math_unary_f64(in64.data(), scalar64.data(),
+                                           count, static_cast<int>(op));
+                set_simd_level(level);
+                tensor_simd_math_unary_f32(in32.data(), simd32.data(),
+                                           count, static_cast<int>(op));
+                tensor_simd_math_unary_f64(in64.data(), simd64.data(),
+                                           count, static_cast<int>(op));
+                const double tol = unary_tolerance(op, true);
+                if (!compare([&](std::size_t i) { return scalar32[i]; },
+                             [&](std::size_t i) { return simd32[i]; }, tol,
+                             "unary32", static_cast<std::size_t>(op)) ||
+                    !compare(
+                        [&](std::size_t i) { return scalar64[i]; },
+                        [&](std::size_t i) { return simd64[i]; },
+                        unary_tolerance(op, false), "unary64",
+                        static_cast<std::size_t>(op))) {
+                    clear_simd_level();
+                    return false;
+                }
+            }
+            for (tensor_math_binary_op op : binary_ops) {
+                std::vector<float> scalar32(count);
+                std::vector<float> simd32(count);
+                std::vector<double> scalar64(count);
+                std::vector<double> simd64(count);
+                set_simd_level("scalar");
+                tensor_simd_math_binary_f32(
+                    bin32.data(), other32.data(), scalar32.data(), count,
+                    static_cast<int>(op));
+                tensor_simd_math_binary_f64(
+                    bin64.data(), other64.data(), scalar64.data(), count,
+                    static_cast<int>(op));
+                set_simd_level(level);
+                tensor_simd_math_binary_f32(
+                    bin32.data(), other32.data(), simd32.data(), count,
+                    static_cast<int>(op));
+                tensor_simd_math_binary_f64(
+                    bin64.data(), other64.data(), simd64.data(), count,
+                    static_cast<int>(op));
+                if (!compare([&](std::size_t i) { return scalar32[i]; },
+                             [&](std::size_t i) { return simd32[i]; }, 0.0,
+                             "binary32", static_cast<std::size_t>(op)) ||
+                    !compare(
+                        [&](std::size_t i) { return scalar64[i]; },
+                        [&](std::size_t i) { return simd64[i]; }, 0.0,
+                        "binary64", static_cast<std::size_t>(op))) {
+                    clear_simd_level();
+                    return false;
+                }
+            }
+        }
+
+        /* Storage integration: contiguous f32/f64 use the SIMD wrapper;
+         * non-contiguous views keep the scalar path with identical results. */
+        tensor_error error;
+        tensor_storage_ptr base =
+            make_tensor(TENSOR_F64, {2, 3},
+                        {0.5, 1.5, 2.5, 3.5, 4.5, 5.5});
+        if (!base) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr rounded;
+        if (!tensor_math_unary(base, TENSOR_MATH_ROUND, &rounded, &error)) {
+            clear_simd_level();
+            return false;
+        }
+        const double expected_rounded[] = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0};
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (tensor_read_double(*rounded, i) != expected_rounded[i]) {
+                clear_simd_level();
+                return false;
+            }
+        }
+        tensor_storage_ptr transposed = tensor_transpose_view(base, &error);
+        if (!transposed) {
+            clear_simd_level();
+            return false;
+        }
+        tensor_storage_ptr floored;
+        if (!tensor_math_unary(transposed, TENSOR_MATH_FLOOR, &floored,
+                               &error)) {
+            clear_simd_level();
+            return false;
+        }
+        const double expected_floor[] = {0.0, 3.0, 1.0, 4.0, 2.0, 5.0};
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (tensor_read_double(*floored, i) != expected_floor[i]) {
+                clear_simd_level();
+                return false;
+            }
+        }
+        tensor_storage_ptr base32 =
+            make_tensor(TENSOR_F32, {6},
+                        {0.5, 1.5, 2.5, 3.5, 4.5, 5.5});
+        tensor_storage_ptr other32 =
+            make_tensor(TENSOR_F32, {6},
+                        {1.0, 1.0, 1.0, 1.0, 1.0, 1.0});
+        tensor_storage_ptr maximum32;
+        if (!base32 || !other32 ||
+            !tensor_math_binary(base32, other32, TENSOR_MATH_MAXIMUM,
+                                &maximum32, &error) ||
+            maximum32->dtype != TENSOR_F32) {
+            clear_simd_level();
+            return false;
+        }
+        const double expected_maximum[] = {1.0, 1.5, 2.5, 3.5, 4.5, 5.5};
+        for (std::size_t i = 0; i < 6; ++i) {
+            if (tensor_read_double(*maximum32, i) != expected_maximum[i]) {
+                clear_simd_level();
+                return false;
+            }
+        }
+    }
+    clear_simd_level();
+    return true;
+}
+
 bool check_signed_reductions() {
     const std::size_t sizes[] = {0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 64,
                                  101};
@@ -2874,6 +3105,7 @@ int main() {
         {"depthwise_conv_kernels", check_depthwise_conv_kernels},
         {"integer_scale_kernels", check_integer_scale_kernels},
         {"unary_kernels", check_unary_kernels},
+        {"t2_math_kernels", check_t2_kernels},
         {"parallel_matmul", check_parallel_matmul},
         {"parallel_integer_matmul", check_parallel_integer_matmul},
         {"signed_reductions", check_signed_reductions},

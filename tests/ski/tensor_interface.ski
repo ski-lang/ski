@@ -179,6 +179,30 @@ check.test("tensor math extensions", func() {
     std.tensor.from_list([3.0, 3.0], std.tensor.DType.F64))),
     [-1.0, 1.0]);
 
+  let vals32 = std.tensor.from_list(
+    [-2.5, -1.5, -0.5, 0.5, 1.5, 2.5], std.tensor.DType.F32);
+  check.equal(std.tensor.to_list(std.tensor.floor(vals32)),
+              [-3.0, -2.0, -1.0, 0.0, 1.0, 2.0]);
+  check.equal(std.tensor.to_list(std.tensor.ceil(vals32)),
+              [-2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
+  check.equal(std.tensor.to_list(std.tensor.round(vals32)),
+              [-3.0, -2.0, -1.0, 1.0, 2.0, 3.0]);
+  check.equal(std.tensor.to_list(std.tensor.trunc(vals32)),
+              [-2.0, -1.0, 0.0, 0.0, 1.0, 2.0]);
+  let view32 = std.tensor.transpose(std.tensor.from_list(
+    [[0.5, 1.5, 2.5], [3.5, 4.5, 5.5]], std.tensor.DType.F32));
+  check.equal(std.tensor.to_list(std.tensor.floor(view32)),
+              [0.0, 3.0, 1.0, 4.0, 2.0, 5.0]);
+  check.is_true(std.tensor.all_close(
+    std.tensor.exp2(std.tensor.from_list([3.0, 0.0], std.tensor.DType.F32)),
+    std.tensor.from_list([8.0, 1.0], std.tensor.DType.F32)));
+  check.is_true(std.tensor.all_close(
+    std.tensor.log2(std.tensor.from_list([8.0, 1.0], std.tensor.DType.F32)),
+    std.tensor.from_list([3.0, 0.0], std.tensor.DType.F32)));
+  check.is_true(std.tensor.all_close(
+    std.tensor.log10(std.tensor.from_list([100.0, 1.0], std.tensor.DType.F32)),
+    std.tensor.from_list([2.0, 0.0], std.tensor.DType.F32)));
+
   check.equal(tensor_error_kind(func() {
     std.tensor.reciprocal(std.tensor.from_list([2], std.tensor.DType.I32));
   }), "tensor.unsupported_dtype");

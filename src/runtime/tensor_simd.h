@@ -59,6 +59,20 @@ void tensor_simd_clamp_f64(const double *a, double *out, std::size_t count,
                            bool has_min, double min_value,
                            bool has_max, double max_value);
 
+/* T2 elementwise math extensions.  `op` is tensor_math_unary_op or
+ * tensor_math_binary_op.  Exact rounding/sign/min/max kernels match the
+ * scalar reference; exp2/log2/log10 use polynomial approximations within
+ * the same documented relative error as exp/log.  fmod/remainder stay on the
+ * scalar path. */
+void tensor_simd_math_unary_f32(const float *a, float *out,
+                                std::size_t count, int op);
+void tensor_simd_math_unary_f64(const double *a, double *out,
+                                std::size_t count, int op);
+void tensor_simd_math_binary_f32(const float *a, const float *b, float *out,
+                                 std::size_t count, int op);
+void tensor_simd_math_binary_f64(const double *a, const double *b,
+                                 double *out, std::size_t count, int op);
+
 double tensor_simd_sum_f32(const float *a, std::size_t count);
 double tensor_simd_sum_f64(const double *a, std::size_t count);
 double tensor_simd_min_f32(const float *a, std::size_t count);

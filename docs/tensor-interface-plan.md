@@ -13,7 +13,9 @@
   统一返回 `u8` mask（0/1）；比较要求同 shape/dtype 且不支持 complex；
 - T2：`floor/ceil/round/trunc/sign`、`minimum/maximum`、`reciprocal/rsqrt/exp2/log2/log10`、
   `fmod/remainder` 已实现；round 为 half-away-from-zero，minimum/maximum 传播 NaN，
-  fmod/remainder/倒数类函数只接受浮点 dtype；
+  fmod/remainder/倒数类函数只接受浮点 dtype；连续 f32/f64 的
+  floor/ceil/round/trunc/sign、minimum/maximum、reciprocal/rsqrt/exp2/log2/log10
+  走 AVX2/NEON SIMD（非连续视图和其他 dtype 走标量参考），fmod/remainder 保持标量；
 - T4：`pad`（constant/reflect/replicate）、`flip`、`roll`、`tile`、`stack`、`unbind`
   已实现；前五者返回新 dense tensor，`unbind` 返回共享视图列表；
 - T3：`nonzero`、`masked_select`、`scatter/scatter_add/index_put`（flat 或坐标索引）、

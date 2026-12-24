@@ -1423,6 +1423,10 @@ Backend override：
   时结果传播 NaN；`fmod` 使用 C/C++ `fmod` 符号语义，`remainder` 使用 IEEE remainder，
   两者只接受浮点 dtype；除零按 IEEE/平台浮点结果（NaN/Inf）返回；
 - `reciprocal/rsqrt/exp2/log2/log10(t)` 只接受浮点 dtype，输出同 dtype；
+  连续 `f32/f64` 的取整/符号/最小最大以及 `reciprocal/rsqrt/exp2/log2/log10` 使用
+  SIMD 快路径（`SKI_SIMD_LEVEL=scalar` 或 `SKI_SIMD=OFF` 回退标量），非连续视图与
+  其他 dtype 走标量路径；`exp2/log2/log10` 与 `exp/log` 一样使用多项式近似
+  （f32 相对误差量级 `1e-6`，f64 `1e-13`），`fmod/remainder` 保持标量 libm 语义；
 - `pad(t, pads[, mode[, value]])`：`pads` 为每维一个非负 `[before, after]` pair，
   默认 `mode="constant"`、`value=0`；支持 `constant` / `reflect` / `replicate`；
   `reflect` 要求对应维 padding 小于维大小，`reflect/replicate` 对空维非零 padding
