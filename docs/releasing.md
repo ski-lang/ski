@@ -46,7 +46,17 @@ release job 汇总 artifacts、复制 `tools/install.sh`、生成 `SHA256SUMS`�
 
 ### Linux / macOS
 
-release 提供 `install.sh`：
+release 提供 `install.sh`；默认前缀为 `$HOME/.ski`，可用一条命令安装：
+
+```bash
+curl -fsSL https://github.com/ski-lang/ski/releases/latest/download/install.sh | sh
+
+# 传递安装参数时使用 sh -s --
+curl -fsSL https://github.com/ski-lang/ski/releases/latest/download/install.sh \
+  | sh -s -- --version 0.2.1 --prefix "$HOME/.ski" --no-modify-path
+```
+
+如需先检查脚本内容，也可以下载后执行：
 
 ```bash
 curl -fsSL -o install.sh \

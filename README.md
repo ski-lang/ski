@@ -24,14 +24,14 @@
 
 Windows 运行 release 中的 `ski-<version>-windows-x86_64-setup.exe`（安装到当前用户目录 `%LOCALAPPDATA%\ski-lang\Ski`，默认加入当前用户 PATH，可选创建开始菜单/桌面快捷方式，并提供卸载入口），绿色版使用 `.zip`。
 
-Linux / macOS 使用 release 压缩包与 `install.sh`，无需 root，默认安装到 `$HOME/.ski/versions/<version>`：
+Linux / macOS 使用一条命令安装，无需 root，默认前缀为 `$HOME/.ski`（版本目录 `$HOME/.ski/versions/<version>`，入口 `$HOME/.ski/bin/ski`）：
 
 ```bash
-curl -fsSL -o install.sh \
-  https://github.com/ski-lang/ski/releases/latest/download/install.sh
-sh install.sh
-# 可选：指定版本 / 安装目录 / 不修改 shell 配置
-sh install.sh --version 0.1.0 --prefix "$HOME/.ski" --no-modify-path
+curl -fsSL https://github.com/ski-lang/ski/releases/latest/download/install.sh | sh
+
+# 可选：指定版本 / 安装前缀 / 不修改 shell 配置
+curl -fsSL https://github.com/ski-lang/ski/releases/latest/download/install.sh \
+  | sh -s -- --version 0.2.1 --prefix "$HOME/.ski" --no-modify-path
 ```
 
 预编译发布矩阵：Linux x86_64、macOS arm64、Windows x86_64；其他 64 位平台请从源码构建。
