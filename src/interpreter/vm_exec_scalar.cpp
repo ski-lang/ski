@@ -535,9 +535,49 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         p.stack_depth.size() < p.code.size() ||
         plan.params.size() != p.nparams ||
         plan.slots.size() != p.slots.size() ||
-        plan.return_kind == SK::None || !direct_params_ || !direct_slots_) {
+        plan.return_kind == SK::None ||
+        !vm_param_pool_enabled() || !vm_slot_pool_enabled() ||
+        (p.nparams != 0 && !direct_params_) ||
+        (!p.slots.empty() && !direct_slots_)) {
         scalar_frame_ = false;
         return ScalarRunResult::ContinueGeneric;
+    }
+    if (scalar_has_self_calls_) {
+        /* A scalar self-recursive frame resolves the marked name/global
+         * bindings once at entry. Scalar ops cannot rebind globals, and
+         * recursive calls stay inside this scalar loop, so checking here is
+         * enough to preserve dynamic reassignment semantics; any mismatch
+         * falls back to the generic VM frame untouched. */
+        bool guard_ok = current_def_ && current_def_->code;
+        if (guard_ok) {
+            for (const Instr &ins : p.code) {
+                const Op op = static_cast<Op>(ins.op);
+                if (op != Op::LoadGlobal && op != Op::LoadName)
+                    continue;
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                    continue;
+                struct symbol *sym =
+                    op == Op::LoadGlobal ? global_symbol(ins.a, ins.b)
+                                         : cached_symbol(ins.b);
+                if (!sym || sym->is_uninitialized || !sym->val ||
+                    sym->val->type != T_func) {
+                    guard_ok = false;
+                    break;
+                }
+                struct func_value_t *fn =
+                    reinterpret_cast<struct func_value_t *>(sym->val);
+                if (!fn->def || !fn->def->code ||
+                    fn->def->code.get() != current_def_->code.get()) {
+                    guard_ok = false;
+                    break;
+                }
+            }
+        }
+        if (!guard_ok) {
+            scalar_frame_ = false;
+            scalar_has_self_calls_ = false;
+            return ScalarRunResult::ContinueGeneric;
+        }
     }
     scalar_params_.resize(p.nparams);
     scalar_slots_.assign(p.slots.size(), 0);
@@ -561,13 +601,46 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
     const size_t locs_size = p.locs.size();
     const bool gc_stress = gc_stress_enabled();
 
+    struct ScalarFrameData {
+        std::vector<uint64_t> params;
+        std::vector<uint64_t> slots;
+        std::vector<uint64_t> stack;
+    };
+    struct ScalarFrameSave {
+        size_t return_pc = 0;
+        size_t return_stack_index = 0;
+        ScalarFrameData data;
+    };
+    std::vector<ScalarFrameSave> scalar_call_stack;
+    scalar_call_stack.reserve(16);
+    std::vector<ScalarFrameData> scalar_free_frames;
+    scalar_free_frames.reserve(16);
+    std::vector<uint64_t> scalar_call_args(p.nparams);
+
+    auto unwind_nested_scalar_frames = [&]() {
+        while (!scalar_call_stack.empty()) {
+            if (diag_frames_ > 0) {
+                diag_pop_call();
+                --diag_frames_;
+            }
+            if (context_.vm_call_depth > 0)
+                --context_.vm_call_depth;
+            scalar_call_stack.pop_back();
+        }
+    };
     auto abort_now = [&]() -> ScalarRunResult {
+        unwind_nested_scalar_frames();
         outcome = abort_error();
         return ScalarRunResult::Finished;
     };
 
     while (true) {
         if (pc_ >= code_size) {
+            if (!scalar_call_stack.empty()) {
+                scalar_set_location(nullptr);
+                yyerror("internal scalar self-call fallthrough");
+                return abort_now();
+            }
             if (saved_states_.empty()) {
                 outcome = finish();
                 return ScalarRunResult::Finished;
@@ -607,6 +680,86 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             case Op::LoadNull:
                 stack[depth] = 0;
                 break;
+            case Op::LoadGlobal:
+            case Op::LoadName: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar self-call load mismatch");
+                    return abort_now();
+                }
+                stack[depth] = 0;
+                break;
+            }
+            case Op::Call: {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar call mismatch");
+                    return abort_now();
+                }
+                const uint32_t argc = ins.b;
+                if (argc != p.nparams ||
+                    depth < static_cast<int>(argc) + 1) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar self-call mismatch");
+                    return abort_now();
+                }
+                for (uint32_t i = 0; i < argc; ++i) {
+                    const int arg_depth =
+                        depth - static_cast<int>(argc) +
+                        static_cast<int>(i);
+                    scalar_call_args[i] = stack[arg_depth];
+                }
+                scalar_set_location(loc);
+                const int limit = vm_max_depth();
+                if (context_.vm_call_depth >= limit) {
+                    yyerror("maximum recursion depth (%d) exceeded", limit);
+                    return abort_now();
+                }
+                const function_code *code_def =
+                    current_def_ ? current_def_->code.get() : nullptr;
+                const char *frame_name =
+                    (code_def && !code_def->name.empty())
+                        ? code_def->name.c_str()
+                        : "<anonymous>";
+                const int frame_line =
+                    g_error_line > 0
+                        ? g_error_line
+                        : (code_def ? code_def->def_line : 0);
+                const int frame_column =
+                    g_error_line > 0
+                        ? g_error_column
+                        : (code_def ? code_def->def_column : 0);
+                const std::string *caller_source =
+                    diag_current_interned_source();
+
+                ScalarFrameSave save;
+                save.return_pc = pc_;
+                save.return_stack_index = static_cast<size_t>(
+                    depth - static_cast<int>(argc) - 1);
+                save.data.params = std::move(scalar_params_);
+                save.data.slots = std::move(scalar_slots_);
+                save.data.stack = std::move(scalar_stack_);
+                scalar_call_stack.push_back(std::move(save));
+
+                if (!scalar_free_frames.empty()) {
+                    ScalarFrameData child =
+                        std::move(scalar_free_frames.back());
+                    scalar_free_frames.pop_back();
+                    scalar_params_ = std::move(child.params);
+                    scalar_slots_ = std::move(child.slots);
+                    scalar_stack_ = std::move(child.stack);
+                }
+                scalar_params_.assign(scalar_call_args.begin(),
+                                      scalar_call_args.end());
+                scalar_slots_.assign(p.slots.size(), 0);
+                scalar_stack_.assign(p.max_stack > 0 ? p.max_stack : 1, 0);
+                pc_ = 0;
+                ++context_.vm_call_depth;
+                diag_push_call(frame_name, caller_source, frame_line,
+                               frame_column);
+                ++diag_frames_;
+                break;
+            }
             case Op::LoadConst: {
                 uint64_t bits = 0;
                 if (!scalar_constant_bits(p.consts[ins.b], info.result_kind,
@@ -820,6 +973,28 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 break;
             }
             case Op::Return: {
+                if (!scalar_call_stack.empty()) {
+                    const uint64_t result_bits = stack[depth - 1];
+                    if (diag_frames_ > 0) {
+                        diag_pop_call();
+                        --diag_frames_;
+                    }
+                    if (context_.vm_call_depth > 0)
+                        --context_.vm_call_depth;
+                    ScalarFrameSave save =
+                        std::move(scalar_call_stack.back());
+                    scalar_call_stack.pop_back();
+                    scalar_free_frames.push_back(
+                        ScalarFrameData{std::move(scalar_params_),
+                                        std::move(scalar_slots_),
+                                        std::move(scalar_stack_)});
+                    scalar_params_ = std::move(save.data.params);
+                    scalar_slots_ = std::move(save.data.slots);
+                    scalar_stack_ = std::move(save.data.stack);
+                    pc_ = save.return_pc;
+                    scalar_stack_[save.return_stack_index] = result_bits;
+                    break;
+                }
                 scalar_set_location(loc);
                 value_t *value =
                     scalar_box_value(info.lhs_kind, stack[depth - 1]);

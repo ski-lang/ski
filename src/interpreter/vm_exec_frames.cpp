@@ -49,6 +49,7 @@ void Executor::save_current_state(bool save_package, bool save_source){
 void Executor::restore_state(SavedVmState state){
     restore_vm_frame(make_frame_view(), std::move(state));
     scalar_frame_ = false;
+    scalar_has_self_calls_ = false;
 }
 
 void Executor::unwind_one_fast_frame(){

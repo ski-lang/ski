@@ -1113,6 +1113,7 @@ private:
     bool direct_params_ = false;
     bool direct_slots_ = false;
     bool scalar_frame_ = false;
+    bool scalar_has_self_calls_ = false;
     std::vector<uint64_t> scalar_params_;
     std::vector<uint64_t> scalar_slots_;
     std::vector<uint64_t> scalar_stack_;
@@ -1153,20 +1154,21 @@ private:
         const Proto &p = proto();
         scalar_frame_ =
             vm_scalar_fastpath_enabled() && !vm_trace_enabled() &&
-            !vm_stats_enabled && p.scalar_plan.eligible &&
+            !vm_stats_enabled && vm_param_pool_enabled() &&
+            vm_slot_pool_enabled() && p.scalar_plan.eligible &&
             p.scalar_plan.version == 1 &&
             p.scalar_plan.ops.size() == p.code.size() &&
             p.stack_depth.size() >= p.code.size() &&
             p.scalar_plan.params.size() == p.nparams &&
             p.scalar_plan.slots.size() == p.slots.size() &&
             p.scalar_plan.return_kind != ski::bc::ScalarKind::None &&
-            direct_params_ && direct_slots_;
+            (p.nparams == 0 || direct_params_) &&
+            (p.slots.empty() || direct_slots_);
+        scalar_has_self_calls_ = false;
         if (scalar_frame_) {
             for (const Instr &ins : p.code) {
                 if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
-                    /* U7 unboxed self-call ABI is AOT-only for now; keep the
-                     * VM on its generic reference path for those functions. */
-                    scalar_frame_ = false;
+                    scalar_has_self_calls_ = true;
                     break;
                 }
             }
