@@ -470,10 +470,14 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
         }
     }
 
+    int emitted_loc_line = -1;
+    int emitted_loc_column = -1;
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
         if (is_target) {
+            emitted_loc_line = -1;
+            emitted_loc_column = -1;
             /* A label starts a new block, so the previous one must be
              * terminated even when control simply falls through. */
             if (reachable) {
@@ -532,17 +536,16 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
             continue;
         }
         const ski::bc::Op op = (ski::bc::Op)instruction.op;
-        if (op == ski::bc::Op::Fail || op == ski::bc::Op::Pass ||
-            op == ski::bc::Op::RuntimeError || op == ski::bc::Op::Call ||
-            op == ski::bc::Op::TailCall || op == ski::bc::Op::CallMethod ||
-            op == ski::bc::Op::CallSpread) {
-            const ski::bc::SourceLoc loc =
-                pc < proto.locs.size() ? proto.locs[pc]
-                                       : ski::bc::SourceLoc{};
-            if (loc.line > 0)
-                body += "  call void %set_location(i64 " +
-                        std::to_string(loc.line) + ", i64 " +
-                        std::to_string(loc.column) + ")\n";
+        const ski::bc::SourceLoc loc =
+            pc < proto.locs.size() ? proto.locs[pc]
+                                   : ski::bc::SourceLoc{};
+        if (loc.line > 0 && (loc.line != emitted_loc_line ||
+                             loc.column != emitted_loc_column)) {
+            body += "  call void %set_location(i64 " +
+                    std::to_string(loc.line) + ", i64 " +
+                    std::to_string(loc.column) + ")\n";
+            emitted_loc_line = loc.line;
+            emitted_loc_column = loc.column;
         }
         switch (op) {
             case ski::bc::Op::Nop:
