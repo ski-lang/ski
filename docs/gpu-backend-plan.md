@@ -1,6 +1,6 @@
 # GPU 后端与统一 Tensor Backend 接口实现计划
 
-状态：**规划中；G0 接口骨架已实现（CPU-only）**。CPU 仍是默认且唯一的必需后端；GPU 为可选加速设备后端。
+状态：**规划中；G0/G0.5 接口骨架已实现（CPU-only）**。CPU 仍是默认且唯一的必需后端；GPU 为可选加速设备后端。
 本计划与 [`tensor-plan.md`](tensor-plan.md)、[`tensor-plugin-plan.md`](tensor-plugin-plan.md)、
 [`backends.md`](backends.md) 配套；落地后需同步修正后两者中“CUDA 走 op 插件 ABI”的旧描述。
 
@@ -11,7 +11,8 @@ device 作用域的 backend override、构造函数可选 `device` 参数；无 
 `tensor.device_unavailable` / `tensor.device_mismatch` / `tensor.invalid_device`。
 设备表示已泛化为 provider + index（不再在 storage/解析层硬编码 CUDA）；
 `backends/common/include/ski_device_backend.h` 定义所有 device backend 共用的
-纯 C ABI 骨架。CUDA 设备数据面与 kernel 从 G1 开始实现。
+纯 C ABI 骨架。CUDA 子项目骨架已可在 MSVC + CUDA Toolkit 下独立构建，
+设备数据面与 kernel 从 G1 开始实现。
 
 ## 1. 目标与原则
 
@@ -227,14 +228,14 @@ struct tensor_kernel_call {
 范围：
 
 - 设备字符串解析/规范化/校验：`"cpu"`、`"cuda"`、`"cuda:N"`；
-- `tensor_storage` 增加设备字段与 buffer 抽象，CPU 路径保持默认；
+- `tensor_storage` 增加设备字段（CPU 路径保持默认）；
 - 建立统一 backend provider 注册表、override 按 `(op, device, dtype)` 存储；
 - 实现查询 API：`devices()`、`device()`、`backend_providers()`、
   `resolve_backend()`；扩展 `set_backend/clear_backend/backend/backends` 支持
   `device` 选项并保留旧默认 `"cpu"`；
-- 现有 OpenBLAS 插件适配为 host provider `openblas`；
+- 现有 OpenBLAS 插件适配为 host provider；
 - 新增错误 kind 与参数校验；
-- CMake 增加 `SKI_ENABLE_CUDA`（默认 `OFF`）占位；
+- CUDA 子项目保持独立 MSVC+nvcc 构建，主构建不依赖 CUDA 工具链；
 - 文档更新：`docs/stdlib.md`、`docs/backends.md`、`docs/architecture.md`
   （如涉及）、`tools/check_docs_sync.py` 对应表。
 
@@ -271,8 +272,8 @@ struct tensor_kernel_call {
 
 范围：
 
-- 实现 CUDA device provider 骨架（`SKI_ENABLE_CUDA=ON` 时编译）；
-- device buffer 分配/释放、H2D/D2H 拷贝、pinned staging（同步语义）；
+- `backends/cuda` 子项目实现 device alloc/free、H2D/D2H 拷贝与 stream/synchronize；
+- `tensor_storage` buffer 抽象与 `bytes()` 访问收口（特殊 deleter/device buffer）；
 - `tensor.to_device` / `tensor.cpu` / `tensor.device` / `tensor.synchronize`；
 - `zeros` / `full` / `from_list` 支持 `device` 参数，GPU 上可直接分配；
 - 视图元数据操作留在 GPU；`contiguous` / `copy` 至少支持设备内拷贝；
@@ -292,7 +293,8 @@ struct tensor_kernel_call {
   主程序不 include CUDA 头文件、不静态链接 CUDA；
 - 修改：`tensor.h/.cpp` 及所有 `bytes()` 访问点、`value_ops.cpp`、
   `valuetype.cpp`、`thread_transfer_codec.cpp`、`builtins_tensor_storage.cpp`；
-- CMake：`SKI_ENABLE_CUDA`、`find_package(CUDAToolkit)`、条件 target；
+- 主构建增加加载配置/开关（如 `SKI_ENABLE_CUDA` / `SKI_CUDA_BACKEND_DLL`），不静态链接 CUDA；
+  `backends/cuda` 独立使用 MSVC+nvcc 与 `CUDAToolkit` 构建；
 - 测试：新增 `tests/ski/tensor_device.ski`、`tests/test_tensor_device.cpp`。
 
 验收：

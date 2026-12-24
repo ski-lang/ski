@@ -1,7 +1,6 @@
 # 可选计算后端
 
-状态：P4 已实现。默认构建只使用主程序内置的 CPU 实现；OpenBLAS/LAPACK
-和后续 CUDA 后端都是可选插件，不改变默认语义。
+状态：P4 已实现；G0/G0.5 的 tensor 设备查询与 provider 选择接口已实现，CUDA device backend 子项目骨架已建立（G1 起实现设备数据面/kernel）。默认构建只使用主程序内置的 CPU 实现；OpenBLAS 是可选 host-op 插件，CUDA 是可选 device backend，二者不改变默认语义。
 
 ## 默认语义
 
@@ -109,4 +108,5 @@ cmake -S backends/cuda -B build-cuda-backend -G "Visual Studio 18 2026" -A x64
 cmake --build build-cuda-backend --config Release
 ```
 
+配置时需让 `CUDAToolkit_ROOT` 或环境变量 `CUDA_PATH` 指向已安装的 Toolkit。
 当前子项目只包含通用 ABI 骨架，设备内存、传输与 kernel 在 G1 起实现。

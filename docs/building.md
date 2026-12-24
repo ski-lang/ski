@@ -193,6 +193,11 @@ cmake --build build
 Windows 下需要与当前 MSYS2 工具链前缀一致的 OpenBLAS（例如 UCRT64 构建使用
 UCRT64 包）。
 
+CUDA 后端不进入主构建，位于独立子项目 `backends/cuda/`，使用 MSVC + CUDA
+Toolkit 单独构建；CPU 构建不要求 CUDA 或 MSVC。构建命令、通用
+`ski_device_backend` ABI 与动态加载边界见 [`backends.md`](backends.md) 和
+[`../backends/cuda/README.md`](../backends/cuda/README.md)。
+
 Windows 还可选 `-DSKI_STATIC_CORE_DEPS=ON`：把必需的第三方库（libuv、PCRE2、
 zlib、Boost.Context）静态链接进 `ski` / `ski_standalone` / `ski_engine`；可选库
 （OpenSSL、nghttp2、libffi、SQLite、Brotli 等）仍动态链接，其余 DLL 由构建后

@@ -60,7 +60,7 @@ Windows ARM64 暂不支持预编译包，请从源码构建。
 - Ninja、GNU Make 或其他 CMake 生成器（任选其一；未指定 `-G` 时使用默认生成器）；
 - 支持 C++20 的编译器；
 - libuv、Boost.Context、PCRE2；
-- 可选：OpenSSL（TLS）、libffi >= 3.3（FFI）、zlib / Brotli / nghttp2（压缩与 HTTP/2）、SQLite / libpq / MariaDB Connector-C（`std.db`）、mimalloc（可选分配器，Windows/Linux）、Python 3（测试与工具）；
+- 可选：OpenBLAS（可选 host-op 插件）、MSVC + CUDA Toolkit（可选 `backends/cuda` 子项目）、OpenSSL（TLS）、libffi >= 3.3（FFI）、zlib / Brotli / nghttp2（压缩与 HTTP/2）、SQLite / libpq / MariaDB Connector-C（`std.db`）、mimalloc（可选分配器，Windows/Linux）、Python 3（测试与工具）；
 - llhttp、utf8proc 和 asmjit 已随仓库提供，不需要额外安装。
 
 Debian / Ubuntu 示例：
@@ -585,6 +585,10 @@ let folded = std.unicode.casefold("Straße");
 | [docs/bytecode.md](docs/bytecode.md) | 字节码 VM、指令和 AST 回退策略 |
 | [docs/ffi.md](docs/ffi.md) | FFI 契约、类型映射和示例 |
 | [docs/tensor-plugin-plan.md](docs/tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、生命周期和分阶段计划 |
+| [docs/backends.md](docs/backends.md) | 可选计算后端：OpenBLAS host-op 插件、CUDA/device backend 与 backend override |
+| [docs/gpu-backend-plan.md](docs/gpu-backend-plan.md) | GPU/device backend 统一接口、G0–G7 阶段计划与设备查询/传输边界 |
+| [docs/media-plan.md](docs/media-plan.md) | 图像/音频媒体处理架构边界与按需阶段计划（暂不执行） |
+| [docs/tensor-plan.md](docs/tensor-plan.md) | Tensor / Vector / Matrix 核心开发计划与里程碑记录 |
 | [docs/ml-inference-plan.md](docs/ml-inference-plan.md) | ML 推理数学、轻量层原型和训练/CUDA 边界 |
 | [docs/attention-fusion-plan.md](docs/attention-fusion-plan.md) | Attention 融合（flash 式分块）设计：API、数值契约、掩码、反向路线 |
 | [docs/lsp.md](docs/lsp.md) | LSP 协议、配置和编辑器接入 |
@@ -625,7 +629,7 @@ src/
                   valuetype.*、value_ops.*、dict.*、structtype.*、symbol.*、cycle.*、
                   serialization.*、typeinfo.*、json.*、format.*、encoding.*、unicode.*、
                   unicode_ident.*、stdio_stream.*、runtime_context.*、runtime_error.*、
-                  tensor.*、tensor_kernels.*、tensor_ops.*、tensor_simd.*、tensor_linalg.*、
+                  tensor.*、tensor_backend.*、tensor_kernels.*、tensor_ops.*、tensor_simd.*、tensor_linalg.*、
                   binding_registry.*、builtin_ids.h、ski_module.h
     data/        L1  提交到仓库的生成表：encoding_gb18030_data.inc、
                   encoding_gbk_validity.inc、unicode_ident_data.inc、
@@ -647,7 +651,9 @@ src/
     ffi/         L3  可选的 std.ffi：ffi.*、ffi_types.*、ffi_value.*、ffi_marshal.*、
                   ffi_callbacks.*、ffi_manifest.*、ffi_check.*、ffi_bindgen.*
   app/           L4  main.cpp（参数、入口、hook 装配）
-docs/            架构、编码、FFI、Unicode、字节码与 JIT 计划文档
+backends/         可选后端：common/include/ski_device_backend.h（通用 device backend C ABI）、
+                  openblas/（host-op 插件）、cuda/（独立 MSVC+nvcc 子项目）
+docs/            架构、编码、FFI、Unicode、字节码与各模块计划文档
 lib/std/         以 Ski 编写的标准库包（构建时嵌入）
 examples/         各类特性用法示例（当前：mysql/ native module / plugin ABI）
 tests/           自动化回归测试（test_ski.py + cases/ + ski/）

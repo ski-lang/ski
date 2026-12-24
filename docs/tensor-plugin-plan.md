@@ -30,14 +30,16 @@ Ski 用户代码
 host op registry
   名字解析、bound op、dispatch、生命周期
         ↓
-native tensor plugin
-  qr / svd / conv2d / vendor.blas.matmul / vendor.cuda.*
+native tensor plugin（host-op provider）
+  qr / svd / conv2d / vendor.blas.matmul
         ↓
-plugin 内部 kernel
-  scalar / AVX2 / OpenBLAS / CUDA
+plugin 内部 CPU kernel
+  scalar / AVX2 / OpenBLAS
 ```
 
 `std.linalg.qr` 绑定的是 op 名 `"qr"`，不是 `acme.tensor` 这个具体插件。
+CUDA / Metal / HIP 等 device backend 不走本插件 ABI，而是使用独立子项目与
+`backends/common/include/ski_device_backend.h`，见 [`gpu-backend-plan.md`](gpu-backend-plan.md)。
 
 ## 2. 核心契约
 

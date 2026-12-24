@@ -2,7 +2,7 @@
 
 长期分层与 API 边界见 [`linalg-ml-target.md`](linalg-ml-target.md)。本文件记录推理原语与参考层的现状；新的 NN 原语收口按目标文档 P3 执行。
 
-状态：**推理数学、轻量层与 P3 原语收口完成，当前为维护模式**。训练、CUDA、模型运行时属于按需独立阶段。
+状态：**推理数学、轻量层与 P3 原语收口完成，当前为维护模式**。训练、CUDA kernel、模型运行时属于按需独立阶段；tensor 侧通用 device/backend 查询接口已按 [`gpu-backend-plan.md`](gpu-backend-plan.md) 落地 G0/G0.5。
 
 ## 目标
 
@@ -17,7 +17,7 @@
 
 - autograd / 训练循环
 - optimizer / 分布式训练
-- CUDA / device / stream 抽象
+- CUDA kernel / stream 实现与模型运行时（通用 device/backend 接口规划见 [`gpu-backend-plan.md`](gpu-backend-plan.md)）
 - ONNX Runtime / llama.cpp 集成
 - 模型格式与加载
 - 完整 Transformer / LLM runtime
