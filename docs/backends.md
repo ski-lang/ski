@@ -70,7 +70,7 @@ std.tensor.set_backend("lstsq", "openblas.lstsq");
 
 ```ski
 let items = std.tensor.backends();
-// [{"op": "matmul", "dtype": null, "backend": "openblas.matmul"}]
+// [{"op": "matmul", "device": "cpu", "dtype": null, "backend": "openblas.matmul"}]
 ```
 
 清除：
@@ -89,6 +89,11 @@ std.tensor.clear_backend("matmul", {"dtype": std.tensor.DType.F32});
 
 ## CUDA
 
-CUDA / cuBLAS 属于后续独立插件，当前不进入默认构建，也不改变现有 API。
-插件应通过同一 tensor plugin ABI 注册 `cuda.matmul`、`cuda.solve` 等 op；
-是否启用由部署方显式加载和 `set_backend` 决定。
+CUDA / cuBLAS 是显式设备后端，不是可替换 CPU op 的插件：
+
+- `std.tensor.devices()` 查询当前可用设备，`device` 是 tensor 值的一部分；
+- 通过 `to_device(t, "cuda:0")` 或构造函数的 `device` 参数显式进入 GPU；
+- `set_backend` 仅在同一设备内替换实现，CPU host provider 不能绑定到 CUDA；
+- `backend_providers()` 报告 CUDA 是否构建/可用；未启用 CUDA 时设备列表只有
+  `"cpu"`，请求 `"cuda:0"` 返回 `tensor.device_unavailable`；
+- 当前默认构建不包含 CUDA，GPU 能力按 `docs/gpu-backend-plan.md` 分阶段接入。

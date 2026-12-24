@@ -1578,6 +1578,13 @@ static bool validate_legacy_builtin_args(
                functype == B_tensor_clear_backend ||
                functype == B_tensor_backend ||
                functype == B_tensor_backends ||
+               functype == B_tensor_device ||
+               functype == B_tensor_devices ||
+               functype == B_tensor_to_device ||
+               functype == B_tensor_cpu ||
+               functype == B_tensor_synchronize ||
+               functype == B_tensor_backend_providers ||
+               functype == B_tensor_resolve_backend ||
                functype == B_tensor_get_pair ||
                functype == B_tensor_set_pair ||
                functype == B_tensor_set_many ||
@@ -1836,6 +1843,13 @@ static struct value_t *call_builtin_legacy(
         functype == B_tensor_set_backend ||
         functype == B_tensor_clear_backend || functype == B_tensor_backend ||
         functype == B_tensor_backends ||
+        functype == B_tensor_device ||
+        functype == B_tensor_devices ||
+        functype == B_tensor_to_device ||
+        functype == B_tensor_cpu ||
+        functype == B_tensor_synchronize ||
+        functype == B_tensor_backend_providers ||
+        functype == B_tensor_resolve_backend ||
         functype == B_tensor_get_pair || functype == B_tensor_set_pair ||
         functype == B_tensor_set_many || functype == B_tensor_set_slice ||
         functype == B_tensor_set_slice_in_place ||

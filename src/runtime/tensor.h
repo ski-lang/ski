@@ -65,6 +65,23 @@ bool tensor_numel(const std::vector<std::size_t> &shape, std::size_t *out,
 bool tensor_strides(const std::vector<std::size_t> &shape, tensor_dtype dtype,
                     std::vector<std::size_t> *out, tensor_error *error);
 
+enum tensor_device_kind {
+    TENSOR_DEVICE_CPU = 0,
+    TENSOR_DEVICE_CUDA
+};
+
+/* Device placement is part of a tensor value.  `index == -1` is only used
+ * while parsing the backend-selector family name "cuda"; concrete devices
+ * always carry a non-negative index. */
+struct tensor_device_id {
+    tensor_device_kind kind = TENSOR_DEVICE_CPU;
+    int index = 0;
+};
+
+std::string tensor_device_name(const tensor_device_id &device);
+bool tensor_device_parse(const std::string &text, bool allow_family,
+                         tensor_device_id *out, tensor_error *error);
+
 struct tensor_storage {
     tensor_dtype dtype;
     std::vector<std::size_t> shape;
@@ -74,12 +91,14 @@ struct tensor_storage {
     /* uint64_t gives 8-byte alignment for every P1 dtype; element access uses
      * memcpy so view offsets do not need to be aligned. */
     std::shared_ptr<std::vector<std::uint64_t>> data;
+    tensor_device_id device;
 
     tensor_storage(tensor_dtype dtype_, std::vector<std::size_t> shape_);
     tensor_storage(tensor_dtype dtype_, std::vector<std::size_t> shape_,
                    std::vector<std::size_t> strides_, std::size_t offset_,
                    std::size_t nbytes_,
-                   std::shared_ptr<std::vector<std::uint64_t>> data_);
+                   std::shared_ptr<std::vector<std::uint64_t>> data_,
+                   const tensor_device_id &device_ = {});
 
     std::size_t rank() const { return shape.size(); }
     std::size_t count() const;
@@ -96,9 +115,9 @@ struct tensor_storage {
 
 using tensor_storage_ptr = std::shared_ptr<tensor_storage>;
 
-tensor_storage_ptr tensor_new_storage(tensor_dtype dtype,
-                                      const std::vector<std::size_t> &shape,
-                                      tensor_error *error);
+tensor_storage_ptr tensor_new_storage(
+    tensor_dtype dtype, const std::vector<std::size_t> &shape,
+    tensor_error *error, const tensor_device_id &device = {});
 /* `offset` is an absolute byte offset into the shared buffer. */
 tensor_storage_ptr tensor_make_view(
     const tensor_storage_ptr &base, std::vector<std::size_t> shape,

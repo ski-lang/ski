@@ -104,11 +104,21 @@ bool tensor_op_call(const std::string &name,
  * until the override is cleared. */
 bool tensor_op_backend_set(const std::string &op_name,
                            const std::string &dtype,
+                           const std::string &device,
                            tensor_bound_op_ptr backend, tensor_error *error);
 bool tensor_op_backend_clear(const std::string &op_name,
-                             const std::string &dtype);
+                             const std::string &dtype,
+                             const std::string &device = "cpu");
 tensor_bound_op_ptr tensor_op_backend_get(const std::string &op_name,
-                                          const std::string &dtype);
-std::vector<std::string> tensor_op_backend_names();
+                                          const std::string &dtype,
+                                          const std::string &device = "cpu");
+
+struct tensor_backend_override_info {
+    std::string op;
+    std::string device;
+    std::string dtype;
+    std::string backend;
+};
+std::vector<tensor_backend_override_info> tensor_op_backend_entries();
 
 #endif

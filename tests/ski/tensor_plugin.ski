@@ -25,6 +25,17 @@ check.test("tensor native plugin load and call", func() {
   check.equal(plugins[0]["name"], "test.tensor");
   check.equal(plugins[0]["op_count"], 1);
 
+  let provider_ok = false;
+  for (let provider in std.tensor.backend_providers()) {
+    if (provider["name"] == "test.tensor") {
+      provider_ok = provider["kind"] == "host" &&
+                    provider["registered"] == true &&
+                    provider["available"] == true &&
+                    std.list.contains(provider["ops"], "scale2") == 1;
+    }
+  }
+  check.is_true(provider_ok);
+
   let op = std.tensor.bind("test.scale2");
   check.equal(std.tensor.to_list(std.tensor.call_bound(op, [a])), [2.0, 4.0, 6.0]);
   check.equal((std.tensor.backends()).length(), 0);

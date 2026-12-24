@@ -202,6 +202,71 @@ bool tensor_strides(const std::vector<std::size_t> &shape, tensor_dtype dtype,
     return true;
 }
 
+std::string tensor_device_name(const tensor_device_id &device) {
+    if (device.kind == TENSOR_DEVICE_CPU)
+        return "cpu";
+    if (device.index < 0)
+        return "cuda";
+    return "cuda:" + std::to_string(device.index);
+}
+
+bool tensor_device_parse(const std::string &text, bool allow_family,
+                         tensor_device_id *out, tensor_error *error) {
+    if (text == "cpu") {
+        if (out)
+            *out = tensor_device_id{};
+        return true;
+    }
+    if (text == "cuda") {
+        if (!allow_family) {
+            fail(error, "tensor.invalid_device",
+                 "device must name a concrete device: cuda:N");
+            return false;
+        }
+        if (out) {
+            out->kind = TENSOR_DEVICE_CUDA;
+            out->index = -1;
+        }
+        return true;
+    }
+    const std::string prefix = "cuda:";
+    if (text.compare(0, prefix.size(), prefix) == 0) {
+        const std::string suffix = text.substr(prefix.size());
+        if (suffix.empty()) {
+            fail(error, "tensor.invalid_device",
+                 "invalid tensor device: " + text);
+            return false;
+        }
+        long long value = 0;
+        for (char ch : suffix) {
+            if (ch < '0' || ch > '9') {
+                fail(error, "tensor.invalid_device",
+                     "invalid tensor device: " + text);
+                return false;
+            }
+            const int digit = ch - '0';
+            if (value > (std::numeric_limits<int>::max() - digit) / 10) {
+                fail(error, "tensor.invalid_device",
+                     "tensor device index is out of range: " + text);
+                return false;
+            }
+            value = value * 10 + digit;
+        }
+        if (suffix.size() > 1 && suffix[0] == '0') {
+            fail(error, "tensor.invalid_device",
+                 "invalid tensor device: " + text);
+            return false;
+        }
+        if (out) {
+            out->kind = TENSOR_DEVICE_CUDA;
+            out->index = static_cast<int>(value);
+        }
+        return true;
+    }
+    fail(error, "tensor.invalid_device", "invalid tensor device: " + text);
+    return false;
+}
+
 tensor_storage::tensor_storage(tensor_dtype dtype_,
                                std::vector<std::size_t> shape_)
     : dtype(dtype_), shape(std::move(shape_)), offset(0), nbytes(0) {
@@ -223,9 +288,11 @@ tensor_storage::tensor_storage(tensor_dtype dtype_,
                                std::vector<std::size_t> shape_,
                                std::vector<std::size_t> strides_,
                                std::size_t offset_, std::size_t nbytes_,
-                               std::shared_ptr<std::vector<std::uint64_t>> data_)
+                               std::shared_ptr<std::vector<std::uint64_t>> data_,
+                               const tensor_device_id &device_)
     : dtype(dtype_), shape(std::move(shape_)), strides(std::move(strides_)),
-      offset(offset_), nbytes(nbytes_), data(std::move(data_)) {}
+      offset(offset_), nbytes(nbytes_), data(std::move(data_)),
+      device(device_) {}
 
 std::size_t tensor_storage::count() const {
     std::size_t result = 0;
@@ -273,12 +340,14 @@ bool tensor_storage::flat_byte_offset(std::size_t flat,
     return true;
 }
 
-tensor_storage_ptr tensor_new_storage(tensor_dtype dtype,
-                                      const std::vector<std::size_t> &shape,
-                                      tensor_error *error) {
+tensor_storage_ptr tensor_new_storage(
+    tensor_dtype dtype, const std::vector<std::size_t> &shape,
+    tensor_error *error, const tensor_device_id &device) {
     if (!tensor_strides(shape, dtype, nullptr, error))
         return nullptr;
-    return std::make_shared<tensor_storage>(dtype, shape);
+    auto storage = std::make_shared<tensor_storage>(dtype, shape);
+    storage->device = device;
+    return storage;
 }
 
 tensor_storage_ptr tensor_make_view(
@@ -323,7 +392,7 @@ tensor_storage_ptr tensor_make_view(
 
     return std::make_shared<tensor_storage>(
         base->dtype, std::move(shape), std::move(strides), offset, base->nbytes,
-        base->data);
+        base->data, base->device);
 }
 
 tensor_storage_ptr tensor_contiguous_copy(const tensor_storage_ptr &src,
@@ -332,7 +401,8 @@ tensor_storage_ptr tensor_contiguous_copy(const tensor_storage_ptr &src,
         fail(error, "tensor.shape", "cannot copy an empty tensor");
         return nullptr;
     }
-    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(src->dtype, src->shape, error, src->device);
     if (!dst)
         return nullptr;
     const std::size_t itemsize = src->itemsize();
@@ -356,7 +426,8 @@ tensor_storage_ptr tensor_astype_copy(const tensor_storage_ptr &src,
         fail(error, "tensor.shape", "cannot convert an empty tensor");
         return nullptr;
     }
-    tensor_storage_ptr dst = tensor_new_storage(dtype, src->shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(dtype, src->shape, error, src->device);
     if (!dst)
         return nullptr;
     const bool source_is_int =
@@ -536,7 +607,8 @@ tensor_storage_ptr tensor_slice_reverse_copy(
         stop > start ? (stop - start + step - 1) / step : 0;
     std::vector<std::size_t> shape = base->shape;
     shape[dim] = count;
-    tensor_storage_ptr dst = tensor_new_storage(base->dtype, shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(base->dtype, shape, error, base->device);
     if (!dst)
         return nullptr;
     const std::size_t itemsize = base->itemsize();
@@ -1017,7 +1089,8 @@ bool tensor_from_parts(const tensor_storage_ptr &real,
     }
     const tensor_dtype dtype =
         real->dtype == TENSOR_F32 ? TENSOR_C64 : TENSOR_C128;
-    tensor_storage_ptr dst = tensor_new_storage(dtype, real->shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(dtype, real->shape, error, real->device);
     if (!dst)
         return false;
     const std::size_t count = real->count();
@@ -1067,7 +1140,8 @@ bool tensor_real_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     tensor_dtype dtype = src->dtype;
     if (dtype == TENSOR_C64) dtype = TENSOR_F32;
     if (dtype == TENSOR_C128) dtype = TENSOR_F64;
-    tensor_storage_ptr dst = tensor_new_storage(dtype, src->shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(dtype, src->shape, error, src->device);
     if (!dst)
         return false;
     const std::size_t count = src->count();
@@ -1120,7 +1194,8 @@ bool tensor_imag_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     if (dtype == TENSOR_C128) dtype = TENSOR_F64;
     if (dtype != TENSOR_F32 && dtype != TENSOR_F64)
         dtype = TENSOR_F64;
-    tensor_storage_ptr dst = tensor_new_storage(dtype, src->shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(dtype, src->shape, error, src->device);
     if (!dst)
         return false;
     const std::size_t count = src->count();
@@ -1172,7 +1247,8 @@ bool tensor_conj(const tensor_storage_ptr &src, tensor_storage_ptr *out,
         *out = std::move(copy);
         return true;
     }
-    tensor_storage_ptr dst = tensor_new_storage(src->dtype, src->shape, error);
+    tensor_storage_ptr dst =
+        tensor_new_storage(src->dtype, src->shape, error, src->device);
     if (!dst)
         return false;
     const std::size_t count = src->count();

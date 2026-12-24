@@ -985,9 +985,14 @@ std.console.write_line(str(std.tensor.to_list(col2))); // [9.0, 5.0]
 API：
 
 ```text
-tensor.zeros(shape, dtype = std.tensor.DType.F64)        -> tensor
-tensor.full(shape, value, dtype = std.tensor.DType.F64)  -> tensor
-tensor.from_list(values, dtype = std.tensor.DType.F64)   -> tensor
+tensor.zeros(shape, dtype = std.tensor.DType.F64, device = "cpu")        -> tensor
+tensor.full(shape, value, dtype = std.tensor.DType.F64, device = "cpu")  -> tensor
+tensor.from_list(values, dtype = std.tensor.DType.F64, device = "cpu")   -> tensor
+tensor.device(t)                          -> string
+tensor.devices()                          -> list[string]
+tensor.to_device(t, device)               -> tensor
+tensor.cpu(t)                             -> tensor
+tensor.synchronize(t)                     -> null
 tensor.copy(t)                            -> tensor
 
 tensor.shape(t)                           -> list[int]
@@ -1099,6 +1104,8 @@ tensor.set_backend(op, backend[, options]) -> string
 tensor.clear_backend(op[, options])       -> bool
 tensor.backend(op[, options])             -> string | null
 tensor.backends()                         -> list[dict]
+tensor.backend_providers()                -> list[dict]
+tensor.resolve_backend(op[, options])     -> string | null
 ```
 
 规则：
@@ -1339,13 +1346,29 @@ Bound op：
 Backend override：
 
 - `tensor.set_backend("matmul", "openblas.matmul")` 把核心 op 切换到插件实现；
-- `set_backend("matmul", "openblas.matmul_f32", {"dtype": std.tensor.DType.F32})` 可注册 dtype 专用 backend；未匹配时回退到通用 backend；
+- `options` 支持 `{"dtype": std.tensor.DType.F32}` 和 `{"device": "cpu"}`；
+  省略 `device` 默认 `"cpu"`；设备族 `"cuda"` 只匹配该族，精确设备优先于族；
+- `set_backend("matmul", "openblas.matmul_f32", {"dtype": std.tensor.DType.F32})` 可注册
+  dtype 专用 backend；未匹配时回退到通用 backend；
 - 设置 backend 会持有 bound op，插件在 `clear_backend` 前不能卸载；
-- `tensor.backend("matmul")` 返回通用 backend 名，`tensor.backend("matmul", {"dtype": std.tensor.DType.F32})` 返回按 dtype 解析后的 backend；
+- `tensor.backend("matmul")` 返回通用 backend 名，`tensor.backend("matmul", {"dtype": std.tensor.DType.F32})`
+  返回按 dtype 解析后的 backend；`{"device": ...}` 按设备作用域查询；
 - `tensor.backends()` 返回当前所有 backend override，每项形如
-  `{"op": ..., "dtype": ..., "backend": ...}`；`dtype` 为 `null` 表示通用
-  override，否则是 `std.tensor.DType`；
-- `tensor.clear_backend("matmul")` 释放通用 backend；`clear_backend("matmul", {"dtype": std.tensor.DType.F32})` 释放对应 dtype 专用 backend；
+  `{"op": ..., "device": "cpu", "dtype": ..., "backend": ...}`；`dtype` 为 `null`
+  表示通用 override，否则是 `std.tensor.DType`；
+- `tensor.clear_backend("matmul")` 释放通用 CPU backend；
+  `clear_backend("matmul", {"dtype": ...})` 释放对应 dtype 专用 backend；
+  `{"device": ...}` 可释放指定设备作用域的 override；
+- `tensor.backend_providers()` 返回已知后端提供者：
+  `{name, kind, registered, available, reason, devices, ops}`；`kind` 为 `"host"`
+  或 `"device"`；未启用 CUDA 时保留 `cuda` 条目但 `registered` / `available` 为
+  `false`；
+- `tensor.resolve_backend(op[, options])` 查询最终生效实现 id（如 `"native.matmul"`
+  或 override 的 op 名）；设备合法但当前不可用或无对应实现时返回 `null`；
+- `tensor.device(t)` 返回 tensor 所在设备；`tensor.devices()` 返回当前可用设备列表，
+  始终包含 `"cpu"`；`to_device` / `cpu` 显式传输，`synchronize` 等待设备完成；
+  当前仅支持 CPU，非 CPU 设备报 `tensor.device_unavailable`，非法设备名报
+  `tensor.invalid_device`；跨设备覆盖或操作报 `tensor.device_mismatch`；
 - 当前开放 `matmul`、`solve`、`inverse`、`det` 覆盖；`solve` 覆盖同时作用于
   `linalg.solve` / `linalg.solve_vector`；OpenBLAS 参考插件提供
   `openblas.solve` / `openblas.inverse` / `openblas.det`（f64）和 `*_f32`
@@ -1353,7 +1376,7 @@ Backend override：
 - `set_backend("qr" | "svd" | "cholesky" | "lstsq" | "eigh" | "eigvals" |
   "eig" | "complex_*", backend[, options])` 同样可以覆盖 `std.linalg`
   的分解入口；未设置时保持“插件同名 op 优先，否则原生 fallback”的默认语义；
-- 后端只改变实现选择，不改变 API、shape、dtype 或错误 kind；默认构建不加载任何
+- 后端只改变实现选择，不改变 API、shape、dtype、设备或错误 kind；默认构建不加载任何
   可选后端。
 
 错误 kind：
@@ -1379,6 +1402,11 @@ Backend override：
 | `tensor.plugin_busy` | 仍有 bound op、active call 或 pending async |
 | `tensor.plugin_unloading` | 插件正在卸载 |
 | `tensor.abi_mismatch` | tensor 插件 ABI 版本或描述符不匹配 |
+| `tensor.invalid_device` | 设备字符串格式非法（如未知前缀、负索引或前导零） |
+| `tensor.device_unavailable` | 请求设备未启用/不存在，例如无 CUDA 构建访问 `cuda:0` |
+| `tensor.device_mismatch` | 操作数设备不一致，或 backend 不支持目标设备 |
+| `tensor.op_unsupported` | 当前 `(op, device, dtype)` 无可用 kernel |
+| `tensor.device_error` | 设备运行时执行、拷贝或同步失败 |
 
 ### std.linalg
 
@@ -7711,6 +7739,13 @@ std.tensor.set_backend
 std.tensor.clear_backend
 std.tensor.backend
 std.tensor.backends
+std.tensor.backend_providers
+std.tensor.resolve_backend
+std.tensor.device
+std.tensor.devices
+std.tensor.to_device
+std.tensor.cpu
+std.tensor.synchronize
 
 std.console.write
 std.console.write_line

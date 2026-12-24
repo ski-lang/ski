@@ -138,6 +138,15 @@ const char *tensor_builtin_name(int functype) {
         case B_tensor_clear_backend: return "std.tensor.clear_backend";
         case B_tensor_backend: return "std.tensor.backend";
         case B_tensor_backends: return "std.tensor.backends";
+        case B_tensor_device: return "std.tensor.device";
+        case B_tensor_devices: return "std.tensor.devices";
+        case B_tensor_to_device: return "std.tensor.to_device";
+        case B_tensor_cpu: return "std.tensor.cpu";
+        case B_tensor_synchronize: return "std.tensor.synchronize";
+        case B_tensor_backend_providers:
+            return "std.tensor.backend_providers";
+        case B_tensor_resolve_backend:
+            return "std.tensor.resolve_backend";
         default: return "tensor function";
     }
 }
@@ -149,6 +158,10 @@ struct value_t *call_tensor_builtin(
         return call_tensor_storage_builtin(functype, args);
     if (functype == B_tensor_dtype_name ||
         functype == B_tensor_dtype_from_string)
+        return call_tensor_storage_builtin(functype, args);
+    if (functype == B_tensor_device || functype == B_tensor_devices ||
+        functype == B_tensor_to_device || functype == B_tensor_cpu ||
+        functype == B_tensor_synchronize)
         return call_tensor_storage_builtin(functype, args);
     if (functype == B_tensor_get_pair || functype == B_tensor_set_pair ||
         functype == B_tensor_set_many || functype == B_tensor_set_slice ||
@@ -191,7 +204,9 @@ struct value_t *call_tensor_builtin(
         functype == B_tensor_call_bound || functype == B_tensor_op_close ||
         functype == B_tensor_set_backend ||
         functype == B_tensor_clear_backend || functype == B_tensor_backend ||
-        functype == B_tensor_backends)
+        functype == B_tensor_backends ||
+        functype == B_tensor_backend_providers ||
+        functype == B_tensor_resolve_backend)
         return call_tensor_ops_builtin(functype, args);
     yyerror("unknown built-in function %d", functype);
     return NULL;

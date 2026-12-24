@@ -37,6 +37,7 @@ def _find_plugin(stem):
 
 def run_cases():
     run_ski("tensor.ski")
+    run_ski("tensor_backend.ski")
     check(
         "tensor in-place methods require a writable receiver",
         "import std;\n"

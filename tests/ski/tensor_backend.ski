@@ -1,0 +1,127 @@
+import std;
+import std.tensor;
+import std.test as check;
+
+func tensor_error_kind(thunk) {
+  let result = std.result.capture(thunk);
+  if (std.result.is_ok(result)) {
+    return "";
+  }
+  return std.error.kind(std.result.error(result));
+}
+
+func find_provider(name) {
+  let providers = std.tensor.backend_providers();
+  for (let item in providers) {
+    if (item["name"] == name) {
+      return item;
+    }
+  }
+  return null;
+}
+
+check.test("tensor device interface on cpu-only build", func() {
+  check.equal(std.tensor.devices(), ["cpu"]);
+
+  let t = std.tensor.zeros([2, 2]);
+  check.equal(std.tensor.device(t), "cpu");
+  check.equal(std.tensor.device(std.tensor.zeros([1], std.tensor.DType.F32, "cpu")),
+              "cpu");
+  check.equal(std.tensor.to_list(
+                std.tensor.full([2], 3.5, std.tensor.DType.F64, "cpu")),
+              [3.5, 3.5]);
+  check.equal(std.tensor.to_list(
+                std.tensor.from_list([1, 2], std.tensor.DType.I32, "cpu")),
+              [1, 2]);
+
+  let moved = std.tensor.to_device(t, "cpu");
+  check.equal(std.tensor.to_list(moved), [0.0, 0.0, 0.0, 0.0]);
+  check.equal(std.tensor.device(std.tensor.cpu(t)), "cpu");
+  check.equal(std.tensor.synchronize(t), null);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.to_device(t, "cuda:0");
+  }), "tensor.device_unavailable");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.to_device(t, "cuda");
+  }), "tensor.device_unavailable");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.zeros([1], std.tensor.DType.F64, "cuda:0");
+  }), "tensor.device_unavailable");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.to_device(t, "gpu");
+  }), "tensor.invalid_device");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.to_device(t, "cuda:-1");
+  }), "tensor.invalid_device");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.to_device(t, "cuda:01");
+  }), "tensor.invalid_device");
+  check.equal(tensor_error_kind(func() {
+    std.tensor.zeros([1], std.tensor.DType.F64, "not-a-device");
+  }), "tensor.invalid_device");
+});
+
+check.test("tensor backend provider queries", func() {
+  let native = find_provider("native");
+  check.is_false(native == null);
+  check.equal(native["kind"], "host");
+  check.is_true(native["registered"]);
+  check.is_true(native["available"]);
+  check.equal(native["reason"], null);
+  check.equal(native["devices"], ["cpu"]);
+  check.equal(std.list.contains(native["ops"], "matmul"), 1);
+
+  let cuda = find_provider("cuda");
+  check.is_false(cuda == null);
+  check.equal(cuda["kind"], "device");
+  check.is_false(cuda["registered"]);
+  check.is_false(cuda["available"]);
+  check.contains(cuda["reason"], "SKI_ENABLE_CUDA");
+  check.equal(cuda["devices"], []);
+  check.equal(cuda["ops"], []);
+});
+
+check.test("tensor resolve backend and device-scoped overrides", func() {
+  check.equal(std.tensor.resolve_backend("matmul"), "native.matmul");
+  check.equal(std.tensor.resolve_backend("matmul", {"device": "cpu"}),
+              "native.matmul");
+  check.equal(std.tensor.resolve_backend("matmul",
+              {"device": "cuda:0"}), null);
+  check.equal(std.tensor.resolve_backend("not_an_op",
+              {"device": "cpu"}), null);
+  check.equal(tensor_error_kind(func() {
+    std.tensor.resolve_backend("matmul", {"device": "gpu"});
+  }), "tensor.invalid_device");
+
+  check.equal(std.tensor.set_backend("matmul", "copy",
+              {"device": "cpu", "dtype": std.tensor.DType.F32}), "copy");
+  check.equal(std.tensor.backend("matmul",
+              {"device": "cpu", "dtype": std.tensor.DType.F32}), "copy");
+  check.equal(std.tensor.backend("matmul", {"device": "cpu"}), null);
+  check.equal(std.tensor.resolve_backend("matmul",
+              {"device": "cpu", "dtype": std.tensor.DType.F32}), "copy");
+  check.equal(std.tensor.resolve_backend("matmul",
+              {"device": "cpu", "dtype": std.tensor.DType.F64}),
+              "native.matmul");
+
+  let overrides = std.tensor.backends();
+  check.equal((overrides).length(), 1);
+  check.equal(overrides[0]["op"], "matmul");
+  check.equal(overrides[0]["device"], "cpu");
+  check.equal(overrides[0]["dtype"], std.tensor.DType.F32);
+  check.equal(overrides[0]["backend"], "copy");
+
+  check.is_true(std.tensor.clear_backend("matmul",
+              {"device": "cpu", "dtype": std.tensor.DType.F32}));
+  check.equal((std.tensor.backends()).length(), 0);
+
+  check.equal(tensor_error_kind(func() {
+    std.tensor.set_backend("matmul", "copy", {"device": "cuda:0"});
+  }), "tensor.device_mismatch");
+  check.equal(std.tensor.set_backend("matmul", "copy"), "copy");
+  check.equal(std.tensor.backends()[0]["device"], "cpu");
+  check.is_true(std.tensor.clear_backend("matmul"));
+});
+
+std.sys.exit(check.finish());

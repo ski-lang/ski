@@ -1,8 +1,15 @@
 # GPU 后端与统一 Tensor Backend 接口实现计划
 
-状态：**规划中**。CPU 仍是默认且唯一的必需后端；GPU 为可选加速设备后端。
+状态：**规划中；G0 接口骨架已实现（CPU-only）**。CPU 仍是默认且唯一的必需后端；GPU 为可选加速设备后端。
 本计划与 [`tensor-plan.md`](tensor-plan.md)、[`tensor-plugin-plan.md`](tensor-plugin-plan.md)、
 [`backends.md`](backends.md) 配套；落地后需同步修正后两者中“CUDA 走 op 插件 ABI”的旧描述。
+
+实施状态（2026-12-24）：G0 的公开查询/选择接口已落地：`device` / `devices` /
+`to_device` / `cpu` / `synchronize`、`backend_providers` / `resolve_backend`、
+device 作用域的 backend override、构造函数可选 `device` 参数；无 CUDA 构建下
+`devices()` 返回 `["cpu"]`，CUDA provider 报告不可用，跨设备操作返回
+`tensor.device_unavailable` / `tensor.device_mismatch` / `tensor.invalid_device`。
+CUDA 设备数据面与 kernel 从 G1 开始实现。
 
 ## 1. 目标与原则
 

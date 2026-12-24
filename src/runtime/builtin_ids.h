@@ -862,7 +862,15 @@ enum bifs {
     B_linalg_complex_inverse,
     B_linalg_complex_det,
     B_linalg_complex_eig,
-    B_linalg_complex_eigvals
+    B_linalg_complex_eigvals,
+    /* Appended unified tensor device/backend query entry points. */
+    B_tensor_device,
+    B_tensor_devices,
+    B_tensor_to_device,
+    B_tensor_cpu,
+    B_tensor_synchronize,
+    B_tensor_backend_providers,
+    B_tensor_resolve_backend
 };
 
 #endif

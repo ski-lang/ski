@@ -711,15 +711,15 @@ const TypeNode *builtin_function_type(int functype) {
                 type_container(TYPE_PAIR, {real(), real()}));
         case B_tensor_zeros:
             return poly_builtin(
-                {poly_list(integer()), tensor_dtype_type()}, tensor_type(),
-                1);
+                {poly_list(integer()), tensor_dtype_type(), text()},
+                tensor_type(), 2);
         case B_tensor_full:
             return poly_builtin(
-                {poly_list(integer()), num(), tensor_dtype_type()},
-                tensor_type(), 1);
+                {poly_list(integer()), num(), tensor_dtype_type(), text()},
+                tensor_type(), 2);
         case B_tensor_from_list:
-            return poly_builtin({any_type(), tensor_dtype_type()},
-                                tensor_type(), 1);
+            return poly_builtin(
+                {any_type(), tensor_dtype_type(), text()}, tensor_type(), 2);
         case B_tensor_copy:
             return builtin_sig({tensor_type()}, tensor_type());
         case B_tensor_shape:
@@ -1003,6 +1003,21 @@ const TypeNode *builtin_function_type(int functype) {
             return poly_builtin({text(), any_type()}, any_type(), 1);
         case B_tensor_backends:
             return builtin_sig({}, poly_list(poly_dict(text(), text())));
+        case B_tensor_device:
+            return builtin_sig({tensor_type()}, text());
+        case B_tensor_devices:
+            return builtin_sig({}, poly_list(text()));
+        case B_tensor_to_device:
+            return builtin_sig({tensor_type(), text()}, tensor_type());
+        case B_tensor_cpu:
+            return builtin_sig({tensor_type()}, tensor_type());
+        case B_tensor_synchronize:
+            return builtin_sig({tensor_type()}, null_type());
+        case B_tensor_backend_providers:
+            return builtin_sig({}, poly_list(any_type()));
+        case B_tensor_resolve_backend:
+            return poly_builtin({text(), any_type()},
+                                type_nullable(text()), 1);
         case B_linalg_det:
             return builtin_sig({tensor_type()}, num());
         case B_linalg_solve:

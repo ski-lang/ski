@@ -10,6 +10,7 @@ struct tensor_plugin_info {
     std::string name;
     std::string path;
     std::size_t op_count = 0;
+    std::vector<std::string> op_names;
 };
 
 /* Load a native tensor plugin and register its ops.  The plugin name comes

@@ -1,4 +1,5 @@
 #include "builtins_tensor_internal.h"
+#include "tensor_backend.h"
 
 using namespace tensor_builtin;
 
@@ -465,6 +466,62 @@ bool optional_dtype(const std::vector<struct value_t *> &args,
     return dtype_arg(args[index], dtype, error);
 }
 
+bool resolve_available_device(const char *text, tensor_device_id &device,
+                              tensor_error &error) {
+    if (!text) {
+        error.set("tensor.invalid_device", "device must be a string");
+        return false;
+    }
+    tensor_device_id parsed;
+    if (!tensor_device_parse(text, true, &parsed, &error))
+        return false;
+    if (parsed.kind == TENSOR_DEVICE_CUDA && parsed.index < 0) {
+        const std::vector<std::string> available = tensor_available_devices();
+        bool found = false;
+        for (const std::string &name : available) {
+            tensor_device_id candidate;
+            tensor_error ignored;
+            if (!tensor_device_parse(name, false, &candidate, &ignored))
+                continue;
+            if (candidate.kind == TENSOR_DEVICE_CUDA) {
+                parsed = candidate;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            error.set("tensor.device_unavailable",
+                      "no available CUDA device (built without "
+                      "SKI_ENABLE_CUDA)");
+            return false;
+        }
+    }
+    std::string reason;
+    bool available = false;
+    tensor_device_is_available(parsed, &available, &reason);
+    if (!available) {
+        error.set("tensor.device_unavailable",
+                  "tensor device " + tensor_device_name(parsed) +
+                      " is unavailable" +
+                      (reason.empty() ? std::string() : ": " + reason));
+        return false;
+    }
+    device = parsed;
+    return true;
+}
+
+bool optional_device(const std::vector<struct value_t *> &args,
+                     std::size_t index, tensor_device_id &device,
+                     tensor_error &error) {
+    device = tensor_device_id{};
+    if (args.size() <= index)
+        return true;
+    if (!args[index] || args[index]->type != T_string)
+        return false;
+    return resolve_available_device(
+        ((struct string_value_t *)args[index])->value, device, error);
+}
+
 } // namespace
 
 namespace {
@@ -564,7 +621,7 @@ struct value_t *call_tensor_storage_builtin(
     tensor_error error;
     switch (functype) {
         case B_tensor_zeros: {
-            if (!check_arity_range(functype, args.size(), 1, 2))
+            if (!check_arity_range(functype, args.size(), 1, 3))
                 return NULL;
             std::vector<std::size_t> shape;
             if (!shape_arg(args[0], shape, error))
@@ -572,11 +629,19 @@ struct value_t *call_tensor_storage_builtin(
             tensor_dtype dtype = TENSOR_F64;
             if (!optional_dtype(args, 1, dtype, error))
                 return raise_tensor_error(error);
+            tensor_device_id device;
+            if (args.size() > 2 && args[2] &&
+                args[2]->type != T_string) {
+                yyerror("%s expects device to be a string", tensor_builtin_name(functype));
+                return NULL;
+            }
+            if (!optional_device(args, 2, device, error))
+                return raise_tensor_error(error);
             return tensor_from_storage(
-                tensor_new_storage(dtype, shape, &error), error);
+                tensor_new_storage(dtype, shape, &error, device), error);
         }
         case B_tensor_full: {
-            if (!check_arity_range(functype, args.size(), 2, 3))
+            if (!check_arity_range(functype, args.size(), 2, 4))
                 return NULL;
             std::vector<std::size_t> shape;
             if (!shape_arg(args[0], shape, error))
@@ -589,8 +654,16 @@ struct value_t *call_tensor_storage_builtin(
             tensor_dtype dtype = TENSOR_F64;
             if (!optional_dtype(args, 2, dtype, error))
                 return raise_tensor_error(error);
+            tensor_device_id device;
+            if (args.size() > 3 && args[3] &&
+                args[3]->type != T_string) {
+                yyerror("%s expects device to be a string", tensor_builtin_name(functype));
+                return NULL;
+            }
+            if (!optional_device(args, 3, device, error))
+                return raise_tensor_error(error);
             tensor_storage_ptr storage =
-                tensor_new_storage(dtype, shape, &error);
+                tensor_new_storage(dtype, shape, &error, device);
             if (!storage)
                 return raise_tensor_error(error);
             for (std::size_t i = 0; i < storage->count(); ++i) {
@@ -600,7 +673,7 @@ struct value_t *call_tensor_storage_builtin(
             return newtensorval(std::move(storage));
         }
         case B_tensor_from_list: {
-            if (!check_arity_range(functype, args.size(), 1, 2))
+            if (!check_arity_range(functype, args.size(), 1, 3))
                 return NULL;
             if (!args[0] || args[0]->type != T_list) {
                 yyerror("%s expects a list, got %s",
@@ -610,12 +683,20 @@ struct value_t *call_tensor_storage_builtin(
             tensor_dtype dtype = TENSOR_F64;
             if (!optional_dtype(args, 1, dtype, error))
                 return raise_tensor_error(error);
+            tensor_device_id device;
+            if (args.size() > 2 && args[2] &&
+                args[2]->type != T_string) {
+                yyerror("%s expects device to be a string", tensor_builtin_name(functype));
+                return NULL;
+            }
+            if (!optional_device(args, 2, device, error))
+                return raise_tensor_error(error);
             std::vector<std::size_t> shape;
             std::vector<struct value_t *> values;
             if (!flatten_list(args[0], 0, shape, values, error))
                 return raise_tensor_error(error);
             tensor_storage_ptr storage =
-                tensor_new_storage(dtype, shape, &error);
+                tensor_new_storage(dtype, shape, &error, device);
             if (!storage)
                 return raise_tensor_error(error);
             for (std::size_t i = 0; i < values.size(); ++i) {
@@ -623,6 +704,79 @@ struct value_t *call_tensor_storage_builtin(
                     return raise_tensor_error(error);
             }
             return newtensorval(std::move(storage));
+        }
+        case B_tensor_device: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            const tensor_storage_ptr &storage = tensor_storage_of(value);
+            tensor_device_id device =
+                storage ? storage->device : tensor_device_id{};
+            return newstrval(tensor_device_name(device).c_str());
+        }
+        case B_tensor_devices: {
+            if (!check_arity(functype, args.size(), 0))
+                return NULL;
+            struct list_value_t *list = newlistval();
+            for (const std::string &name : tensor_available_devices())
+                list->payload->items.push_back(newstrval(name.c_str()));
+            return (struct value_t *)list;
+        }
+        case B_tensor_to_device: {
+            if (!check_arity(functype, args.size(), 2))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            if (!args[1] || args[1]->type != T_string) {
+                yyerror("%s expects a device string", tensor_builtin_name(functype));
+                return NULL;
+            }
+            const tensor_storage_ptr &storage = tensor_storage_of(value);
+            if (!storage) {
+                error.set("tensor.shape", "cannot transfer an empty tensor");
+                return raise_tensor_error(error);
+            }
+            tensor_device_id device;
+            if (!resolve_available_device(
+                    ((struct string_value_t *)args[1])->value, device, error))
+                return raise_tensor_error(error);
+            if (tensor_device_name(storage->device) !=
+                tensor_device_name(device)) {
+                error.set("tensor.device_unavailable",
+                          "transfer to " + tensor_device_name(device) +
+                              " is not implemented");
+                return raise_tensor_error(error);
+            }
+            return newtensorval(storage);
+        }
+        case B_tensor_cpu: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            const tensor_storage_ptr &storage = tensor_storage_of(value);
+            if (!storage) {
+                error.set("tensor.shape", "cannot transfer an empty tensor");
+                return raise_tensor_error(error);
+            }
+            if (storage->device.kind != TENSOR_DEVICE_CPU) {
+                error.set("tensor.device_unavailable",
+                          "transfer to cpu is not implemented");
+                return raise_tensor_error(error);
+            }
+            return newtensorval(storage);
+        }
+        case B_tensor_synchronize: {
+            if (!check_arity(functype, args.size(), 1))
+                return NULL;
+            struct tensor_value_t *value = require_tensor(functype, args[0]);
+            if (!value)
+                return NULL;
+            return newnull();
         }
         case B_tensor_copy: {
             if (!check_arity(functype, args.size(), 1))

@@ -2,6 +2,7 @@
 #include "builtin_enum.h"
 #include "native_policy.h"
 #include "platform.h"
+#include "tensor_backend.h"
 #include "tensor_op.h"
 #include "tensor_plugin.h"
 
@@ -233,8 +234,14 @@ bool parse_tensor_op_options(int functype, struct value_t *value,
     return true;
 }
 
-bool parse_backend_dtype(int functype, struct value_t *value,
-                         std::string &dtype) {
+struct backend_options {
+    std::string dtype;
+    std::string device = "cpu";
+    tensor_device_id device_id{};
+};
+
+bool parse_backend_options(int functype, struct value_t *value,
+                           backend_options &options, tensor_error &error) {
     if (!value)
         return true;
     if (value->type != T_dict) {
@@ -249,27 +256,62 @@ bool parse_backend_dtype(int functype, struct value_t *value,
             return false;
         }
         const char *key = ((struct string_value_t *)entry.first)->value;
-        if (std::strcmp(key, "dtype") != 0) {
+        if (std::strcmp(key, "dtype") == 0) {
+            if (!entry.second) {
+                yyerror("%s: option dtype expects std.tensor.DType",
+                        tensor_builtin_name(functype));
+                return false;
+            }
+            tensor_error dtype_error;
+            tensor_dtype parsed_dtype = TENSOR_F64;
+            if (!tensor_dtype_enum_arg(entry.second, parsed_dtype,
+                                       dtype_error)) {
+                yyerror("%s: %s", tensor_builtin_name(functype),
+                        dtype_error.message.c_str());
+                return false;
+            }
+            options.dtype = tensor_dtype_name(parsed_dtype);
+        } else if (std::strcmp(key, "device") == 0) {
+            if (!entry.second || entry.second->type != T_string) {
+                yyerror("%s: option device expects a string",
+                        tensor_builtin_name(functype));
+                return false;
+            }
+            tensor_device_id parsed;
+            if (!tensor_device_parse(
+                    ((struct string_value_t *)entry.second)->value, true,
+                    &parsed, &error))
+                return false;
+            options.device_id = parsed;
+            options.device = tensor_device_name(parsed);
+        } else {
             yyerror("%s: unknown option %s", tensor_builtin_name(functype),
                     key);
             return false;
         }
-        if (!entry.second) {
-            yyerror("%s: option dtype expects std.tensor.DType",
-                    tensor_builtin_name(functype));
-            return false;
-        }
-        tensor_error dtype_error;
-        tensor_dtype parsed_dtype = TENSOR_F64;
-        if (!tensor_dtype_enum_arg(entry.second, parsed_dtype,
-                                   dtype_error)) {
-            yyerror("%s: %s", tensor_builtin_name(functype),
-                    dtype_error.message.c_str());
-            return false;
-        }
-        dtype = tensor_dtype_name(parsed_dtype);
     }
     return true;
+}
+
+struct value_t *backend_option_result(bool ok, tensor_error &error) {
+    if (ok)
+        return NULL;
+    if (error.failed())
+        return raise_tensor_error(error);
+    return NULL;
+}
+
+struct value_t *backend_dtype_value(const std::string &dtype) {
+    if (dtype.empty())
+        return newnull();
+    std::string variant;
+    variant.reserve(dtype.size());
+    for (char ch : dtype)
+        variant.push_back(
+            (char)std::toupper((unsigned char)ch));
+    value_t *value = builtin_enum_value("std.tensor", "DType",
+                                        variant.c_str());
+    return value ? value : newnull();
 }
 
 struct value_t *wrap_tensor_op_outputs(
@@ -779,15 +821,21 @@ struct value_t *call_tensor_ops_builtin(
                 tensor_string_arg(functype, args[1], "backend");
             if (!op_name || !backend_name)
                 return NULL;
-            std::string dtype;
-            if (args.size() == 3 &&
-                !parse_backend_dtype(functype, args[2], dtype))
-                return NULL;
+            backend_options options;
+            tensor_error option_error;
+            if (!parse_backend_options(functype,
+                                       args.size() == 3 ? args[2] : NULL,
+                                       options, option_error))
+                return backend_option_result(false, option_error);
             tensor_bound_op_ptr bound = tensor_op_bind(backend_name, &error);
             if (!bound)
                 return raise_tensor_error(error);
-            if (!tensor_op_backend_set(op_name, dtype, std::move(bound),
-                                       &error))
+            if (!tensor_backend_validate_device(backend_name,
+                                                options.device_id, &error))
+                return raise_tensor_error(error);
+            const std::string device = tensor_device_name(options.device_id);
+            if (!tensor_op_backend_set(op_name, options.dtype, device,
+                                       std::move(bound), &error))
                 return raise_tensor_error(error);
             return newstrval(backend_name);
         }
@@ -798,11 +846,14 @@ struct value_t *call_tensor_ops_builtin(
                 tensor_string_arg(functype, args[0], "op name");
             if (!op_name)
                 return NULL;
-            std::string dtype;
-            if (args.size() == 2 &&
-                !parse_backend_dtype(functype, args[1], dtype))
-                return NULL;
-            return newboolval(tensor_op_backend_clear(op_name, dtype));
+            backend_options options;
+            tensor_error option_error;
+            if (!parse_backend_options(functype,
+                                       args.size() == 2 ? args[1] : NULL,
+                                       options, option_error))
+                return backend_option_result(false, option_error);
+            return newboolval(tensor_op_backend_clear(
+                op_name, options.dtype, options.device));
         }
         case B_tensor_backend: {
             if (!check_arity_range(functype, args.size(), 1, 2))
@@ -811,12 +862,14 @@ struct value_t *call_tensor_ops_builtin(
                 tensor_string_arg(functype, args[0], "op name");
             if (!op_name)
                 return NULL;
-            std::string dtype;
-            if (args.size() == 2 &&
-                !parse_backend_dtype(functype, args[1], dtype))
-                return NULL;
-            tensor_bound_op_ptr bound =
-                tensor_op_backend_get(op_name, dtype);
+            backend_options options;
+            tensor_error option_error;
+            if (!parse_backend_options(functype,
+                                       args.size() == 2 ? args[1] : NULL,
+                                       options, option_error))
+                return backend_option_result(false, option_error);
+            tensor_bound_op_ptr bound = tensor_op_backend_get(
+                op_name, options.dtype, options.device);
             if (!bound)
                 return newnull();
             return newstrval(bound->desc.name.c_str());
@@ -825,40 +878,85 @@ struct value_t *call_tensor_ops_builtin(
             if (!check_arity(functype, args.size(), 0))
                 return NULL;
             struct list_value_t *list = newlistval();
-            for (const std::string &entry : tensor_op_backend_names()) {
-                std::string op_name = entry;
-                std::string dtype;
-                const std::size_t at = entry.find('@');
-                if (at != std::string::npos) {
-                    op_name = entry.substr(0, at);
-                    dtype = entry.substr(at + 1);
-                }
-                tensor_bound_op_ptr bound =
-                    tensor_op_backend_get(op_name, dtype);
+            for (const tensor_backend_override_info &entry :
+                 tensor_op_backend_entries()) {
                 struct dict_value_t *item = newdictval();
                 dict_append_item(item, newstrval("op"),
-                                 newstrval(op_name.c_str()));
-                value_t *dtype_value = nullptr;
-                if (dtype.empty()) {
-                    dtype_value = newnull();
-                } else {
-                    std::string variant;
-                    variant.reserve(dtype.size());
-                    for (char ch : dtype)
-                        variant.push_back((char)std::toupper(
-                            (unsigned char)ch));
-                    dtype_value = builtin_enum_value(
-                        "std.tensor", "DType", variant.c_str());
-                    if (!dtype_value)
-                        dtype_value = newnull();
-                }
-                dict_append_item(item, newstrval("dtype"), dtype_value);
-                dict_append_item(
-                    item, newstrval("backend"),
-                    newstrval(bound ? bound->desc.name.c_str() : ""));
+                                 newstrval(entry.op.c_str()));
+                dict_append_item(item, newstrval("device"),
+                                 newstrval(entry.device.c_str()));
+                dict_append_item(item, newstrval("dtype"),
+                                 backend_dtype_value(entry.dtype));
+                dict_append_item(item, newstrval("backend"),
+                                 newstrval(entry.backend.c_str()));
                 list->payload->items.push_back((struct value_t *)item);
             }
             return (struct value_t *)list;
+        }
+        case B_tensor_backend_providers: {
+            if (!check_arity(functype, args.size(), 0))
+                return NULL;
+            struct list_value_t *list = newlistval();
+            for (const tensor_backend_info &info :
+                 tensor_backend_providers()) {
+                struct dict_value_t *item = newdictval();
+                dict_append_item(item, newstrval("name"),
+                                 newstrval(info.name.c_str()));
+                dict_append_item(item, newstrval("kind"),
+                                 newstrval(info.kind.c_str()));
+                dict_append_item(item, newstrval("registered"),
+                                 newboolval(info.registered));
+                dict_append_item(item, newstrval("available"),
+                                 newboolval(info.available));
+                dict_append_item(
+                    item, newstrval("reason"),
+                    info.reason.empty() ? newnull()
+                                        : newstrval(info.reason.c_str()));
+                struct list_value_t *devices = newlistval();
+                for (const std::string &device : info.devices)
+                    devices->payload->items.push_back(
+                        newstrval(device.c_str()));
+                dict_append_item(item, newstrval("devices"),
+                                 (struct value_t *)devices);
+                struct list_value_t *ops = newlistval();
+                for (const std::string &op : info.ops)
+                    ops->payload->items.push_back(newstrval(op.c_str()));
+                dict_append_item(item, newstrval("ops"),
+                                 (struct value_t *)ops);
+                list->payload->items.push_back((struct value_t *)item);
+            }
+            return (struct value_t *)list;
+        }
+        case B_tensor_resolve_backend: {
+            if (!check_arity_range(functype, args.size(), 1, 2))
+                return NULL;
+            const char *op_name =
+                tensor_string_arg(functype, args[0], "op name");
+            if (!op_name)
+                return NULL;
+            if (!*op_name) {
+                error.set("tensor.op_invalid",
+                          "backend op name must not be empty");
+                return raise_tensor_error(error);
+            }
+            backend_options options;
+            tensor_error option_error;
+            if (!parse_backend_options(functype,
+                                       args.size() == 2 ? args[1] : NULL,
+                                       options, option_error))
+                return backend_option_result(false, option_error);
+            if (options.device_id.kind != TENSOR_DEVICE_CPU)
+                return newnull();
+            tensor_bound_op_ptr bound = tensor_op_backend_get(
+                op_name, options.dtype, options.device);
+            if (bound)
+                return newstrval(bound->desc.name.c_str());
+            if (options.device_id.index < 0)
+                return newnull();
+            if (!tensor_native_backend_supports(op_name))
+                return newnull();
+            const std::string impl = "native." + std::string(op_name);
+            return newstrval(impl.c_str());
         }
         default:
             yyerror("unknown built-in function %d", functype);

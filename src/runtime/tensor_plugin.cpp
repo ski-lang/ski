@@ -528,6 +528,7 @@ std::vector<tensor_plugin_info> tensor_plugin_list() {
         info.name = entry.second->name;
         info.path = entry.second->path;
         info.op_count = entry.second->op_names.size();
+        info.op_names = entry.second->op_names;
         result.push_back(std::move(info));
     }
     return result;
