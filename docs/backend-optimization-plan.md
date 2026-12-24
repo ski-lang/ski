@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP 与 U4.1–U4.3 已落地；U4.4/U4.5 与 U5–U8 继续推进 |
+| 状态 | 进行中（2026-12-24）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP 与 U4.1–U4.4 已落地；U4.5 与 U5–U8 继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -392,10 +392,14 @@ CI 策略：
   - `aot_scalar_lower` 支持 `char` / `byte` 参数 guard/unbox、槽位、常量、box/unbox、比较、`char` truthy、`byte` 算术/位运算/移位/取反/自增自减，慢路径统一走共享契约；
   - `proto_codec` 的计划 kind 校验扩展到 `Char`/`Byte`，round-trip 测试覆盖新类型；
   - 测试补充 `char_lt`、`byte_add`、`byte_mix`、`byte_shift`、`byte_neg`、`byte_not`、`char_not`、`byte_cmp`，以及 `defer` / `handler` / `closure` 函数必须不获得 `ScalarPlan`、继续走 generic native fallback 的边界测试。
+- **U4.4 已落地**
+  - 新增 `benchmarks/lexer_byte_bench.ski`（byte 环绕状态机、`byte` 比较 / 复合赋值 / 位掩码）与 C 对照实现；
+  - 长跑 AOT / C 对照（本机 `--backends aot,c --repeats 2 --c-reference`）：`lexer_byte_bench` AOT 15 ms vs C 9.70 ms（约 1.55×），说明 `byte` 路径仍有掩码/慢路开销，后续可针对词法热路径继续优化；
+  - 测试进一步确认 `char` / `byte` scalar plan 与 generic 边界。
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；
   - U2：补充随机差分 fuzz、错误消息与 NaN / 负零更多组合、`SKI_SCALAR_STATS` 性能统计；
-  - U4.4/U4.5：增加词法/字符基准、进一步评估控制流融合与 scalar→scalar 直接调用快路径；
+  - U4.5：进一步评估 scalar→scalar 直接调用快路径与剩余控制流融合；
   - U5：JIT 读取同一 `ScalarPlan` 做受限快路径；
   - U6：VM 专用快路径；
   - U7：未装箱内部调用 ABI；

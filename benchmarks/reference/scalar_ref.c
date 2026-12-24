@@ -37,6 +37,25 @@ static long long scan_tokens(long long n) {
     return hash;
 }
 
+static long long lexer_byte(long long n, unsigned char one,
+                            unsigned char split) {
+    long long state = 0;
+    long long count = 0;
+    unsigned int b = split;
+    while (count < n) {
+        if (b < split) {
+            state = ((state * 3) + 1) & 0xFFFF;
+        } else if (b == split) {
+            state = (state ^ 0x5A) & 0xFFFF;
+        } else {
+            state = (state + 7) & 0xFFFF;
+        }
+        b = (b + one) & 0xFFu;
+        count += 1;
+    }
+    return state;
+}
+
 static long long elapsed_ns(struct timespec start, struct timespec end) {
     return (long long)(end.tv_sec - start.tv_sec) * 1000000000LL +
            (long long)(end.tv_nsec - start.tv_nsec);
@@ -66,6 +85,14 @@ int main(int argc, char **argv) {
         scan = scan_tokens(n);
     clock_gettime(CLOCK_MONOTONIC, &end);
     printf("compiler_state_bench result=%lld ns=%lld\n", scan,
+           elapsed_ns(start, end));
+
+    long long lexer = 0;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (int r = 0; r < rounds; ++r)
+        lexer = lexer_byte(n, 1, 128);
+    clock_gettime(CLOCK_MONOTONIC, &end);
+    printf("lexer_byte_bench result=%lld ns=%lld\n", lexer,
            elapsed_ns(start, end));
     return 0;
 }

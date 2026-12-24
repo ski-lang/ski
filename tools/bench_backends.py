@@ -24,8 +24,13 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BENCHMARKS = [
     "scalar_loop_bench",
     "compiler_state_bench",
+    "lexer_byte_bench",
 ]
-C_REFERENCE_BENCHMARKS = {"scalar_loop_bench", "compiler_state_bench"}
+C_REFERENCE_BENCHMARKS = {
+    "scalar_loop_bench",
+    "compiler_state_bench",
+    "lexer_byte_bench",
+}
 MARKER = "SKI_BENCH_MS="
 
 

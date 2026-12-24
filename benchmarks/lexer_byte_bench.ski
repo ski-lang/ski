@@ -1,0 +1,33 @@
+import std;
+
+/* Lexer-like state machine over a wrapping byte stream. */
+func scan_bytes(n: int, one: byte, split: byte): int {
+  let state: int = 0;
+  let count: int = 0;
+  let b: byte = split;
+  while (count < n) {
+    if b < split {
+      state = ((state * 3) + 1) & 0xFFFF;
+    } else if b == split {
+      state = (state ^ 0x5A) & 0xFFFF;
+    } else {
+      state = (state + 7) & 0xFFFF;
+    }
+    b += one;
+    count += 1;
+  }
+  return state;
+}
+
+scan_bytes(1000, byte(1), byte(128));
+scan_bytes(1000, byte(1), byte(128));
+let result: int = 0;
+let round: int = 0;
+let started = std.time.monotonic_ms();
+while round < 8 {
+  result = scan_bytes(2000000, byte(1), byte(128));
+  round += 1;
+}
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));
