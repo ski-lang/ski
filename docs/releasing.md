@@ -58,16 +58,16 @@ sh install.sh
   versions/<version>/
     bin/
       ski
-      ski_standalone
-      ski_native_aot_runtime
+      ski_bytecode_runtime
+      ski_native_runtime
     lib/ski/...
     share/doc/ski/...
   bin/
     ski -> ../versions/<version>/bin/ski
 ```
 
-Release 包包含 `ski` 与两个 CLI-free runtime（`ski_standalone`、
-`ski_native_aot_runtime`）；`ski image pack` 默认从同目录选择匹配的 runtime，
+Release 包包含 `ski` 与两个 CLI-free runtime（`ski_bytecode_runtime`、
+`ski_native_runtime`）；`ski image pack` 默认从同目录选择匹配的 runtime，
 无需用户手动拷贝。
 
 `install.sh` 行为：

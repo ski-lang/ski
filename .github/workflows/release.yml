@@ -54,7 +54,7 @@ jobs:
             -DSKI_VERSION="$version" \
             -DSKI_ENABLE_SQLITE=ON
           cmake --build build --parallel --target \
-            ski ski_standalone ski_native_aot_runtime
+            ski ski_bytecode_runtime ski_native_runtime
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-linux-x86_64.tar.gz"
@@ -64,7 +64,7 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
           test -n "$binary"
-          for runtime in ski_standalone ski_native_aot_runtime; do
+          for runtime in ski_bytecode_runtime ski_native_runtime; do
             test -x "$(dirname "$binary")/$runtime"
           done
           ldd_output=$(ldd "$binary")
@@ -139,7 +139,7 @@ jobs:
             -DBISON_EXECUTABLE="$(brew --prefix bison)/bin/bison" \
             -DFLEX_EXECUTABLE="$(brew --prefix flex)/bin/flex"
           cmake --build build --parallel --target \
-            ski ski_standalone ski_native_aot_runtime
+            ski ski_bytecode_runtime ski_native_runtime
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-macos-arm64.tar.gz"
@@ -149,7 +149,7 @@ jobs:
           tar -xzf "$archive" -C "$smoke_dir"
           binary=$(find "$smoke_dir" -path '*/bin/ski' -type f | head -n 1)
           test -n "$binary"
-          for runtime in ski_standalone ski_native_aot_runtime; do
+          for runtime in ski_bytecode_runtime ski_native_runtime; do
             runtime_binary="$(dirname "$binary")/$runtime"
             test -x "$runtime_binary"
             codesign --verify --strict "$runtime_binary"
@@ -231,7 +231,7 @@ jobs:
             -DSKI_ENABLE_POSTGRES=OFF \
             -DSKI_ENABLE_SQLITE=ON
           cmake --build build --parallel --target \
-            ski ski_standalone ski_native_aot_runtime
+            ski ski_bytecode_runtime ski_native_runtime
           cpack --config build/CPackConfig.cmake -G ZIP
           cpack --config build/CPackConfig.cmake -G NSIS
 
@@ -254,7 +254,7 @@ jobs:
           )
           binary=$(find "$smoke_dir" -name ski.exe -type f | head -n 1)
           test -n "$binary"
-          for runtime in ski_standalone.exe ski_native_aot_runtime.exe; do
+          for runtime in ski_bytecode_runtime.exe ski_native_runtime.exe; do
             test -f "$(dirname "$binary")/$runtime"
           done
           "$binary" --version

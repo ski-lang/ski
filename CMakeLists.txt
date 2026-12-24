@@ -1185,21 +1185,21 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   # Proto / .skim runtime: runs compiled Proto images through the VM (and the
   # JIT when the main build has SKI_ENABLE_JIT=ON).  The source frontend is
   # compiled out with SKI_NO_SOURCE_FALLBACK.
-  add_executable(ski_standalone
+  add_executable(ski_bytecode_runtime
     src/app/standalone_main.cpp
     src/app/packed_image.cpp
   )
-  target_include_directories(ski_standalone PRIVATE
+  target_include_directories(ski_bytecode_runtime PRIVATE
     ${SKI_RUNTIME_TARGET_INCLUDE_DIRS})
-  target_compile_definitions(ski_standalone PRIVATE
+  target_compile_definitions(ski_bytecode_runtime PRIVATE
     SKI_NO_SOURCE_FALLBACK=1)
-  add_library(ski_standalone_objects OBJECT
+  add_library(ski_bytecode_runtime_objects OBJECT
     ${SKI_EXEC_HOST_SOURCES}
     ${SKI_STANDALONE_TYPECHECK_SOURCES}
   )
-  target_include_directories(ski_standalone_objects PRIVATE
+  target_include_directories(ski_bytecode_runtime_objects PRIVATE
     ${SKI_INTERPRETER_INCLUDE_DIRS})
-  target_link_libraries(ski_standalone_objects PRIVATE
+  target_link_libraries(ski_bytecode_runtime_objects PRIVATE
     ski_vm
     ski_bytecode
     ski_value_runtime
@@ -1207,13 +1207,13 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ${SKI_LIBUV_TARGET}
     Boost::context
   )
-  target_compile_definitions(ski_standalone_objects PRIVATE
+  target_compile_definitions(ski_bytecode_runtime_objects PRIVATE
     SKI_NO_SOURCE_FALLBACK=1)
-  set_target_properties(ski_standalone_objects PROPERTIES
+  set_target_properties(ski_bytecode_runtime_objects PROPERTIES
     POSITION_INDEPENDENT_CODE ON)
-  target_sources(ski_standalone PRIVATE
-    $<TARGET_OBJECTS:ski_standalone_objects>)
-  target_link_libraries(ski_standalone PRIVATE
+  target_sources(ski_bytecode_runtime PRIVATE
+    $<TARGET_OBJECTS:ski_bytecode_runtime_objects>)
+  target_link_libraries(ski_bytecode_runtime PRIVATE
     ski_builtins
     ski_vm
     ski_bytecode
@@ -1223,28 +1223,28 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     Boost::context
   )
   if(ZLIB_FOUND)
-    target_link_libraries(ski_standalone PRIVATE ZLIB::ZLIB)
+    target_link_libraries(ski_bytecode_runtime PRIVATE ZLIB::ZLIB)
   endif()
 
   # Native-AOT runtime: no VM interpreter and no JIT even when the build has
   # them enabled for the CLI/proto runtime.  Its entry loop requires a native
   # provider and refuses VM execution for image entry Protos.
-  add_executable(ski_native_aot_runtime
+  add_executable(ski_native_runtime
     src/app/standalone_main.cpp
     src/app/packed_image.cpp
   )
-  target_include_directories(ski_native_aot_runtime PRIVATE
+  target_include_directories(ski_native_runtime PRIVATE
     ${SKI_RUNTIME_TARGET_INCLUDE_DIRS})
-  target_compile_definitions(ski_native_aot_runtime PRIVATE
+  target_compile_definitions(ski_native_runtime PRIVATE
     SKI_NO_SOURCE_FALLBACK=1
     SKI_NATIVE_AOT_RUNTIME=1)
-  add_library(ski_native_aot_runtime_objects OBJECT
+  add_library(ski_native_runtime_objects OBJECT
     ${SKI_EXEC_HOST_SOURCES}
     ${SKI_STANDALONE_TYPECHECK_SOURCES}
   )
-  target_include_directories(ski_native_aot_runtime_objects PRIVATE
+  target_include_directories(ski_native_runtime_objects PRIVATE
     ${SKI_INTERPRETER_INCLUDE_DIRS})
-  target_link_libraries(ski_native_aot_runtime_objects PRIVATE
+  target_link_libraries(ski_native_runtime_objects PRIVATE
     ski_vm_support
     ski_bytecode
     ski_value_runtime
@@ -1252,14 +1252,14 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ${SKI_LIBUV_TARGET}
     Boost::context
   )
-  target_compile_definitions(ski_native_aot_runtime_objects PRIVATE
+  target_compile_definitions(ski_native_runtime_objects PRIVATE
     SKI_NO_SOURCE_FALLBACK=1
     SKI_NATIVE_AOT_RUNTIME=1)
-  set_target_properties(ski_native_aot_runtime_objects PROPERTIES
+  set_target_properties(ski_native_runtime_objects PROPERTIES
     POSITION_INDEPENDENT_CODE ON)
-  target_sources(ski_native_aot_runtime PRIVATE
-    $<TARGET_OBJECTS:ski_native_aot_runtime_objects>)
-  target_link_libraries(ski_native_aot_runtime PRIVATE
+  target_sources(ski_native_runtime PRIVATE
+    $<TARGET_OBJECTS:ski_native_runtime_objects>)
+  target_link_libraries(ski_native_runtime PRIVATE
     ski_builtins
     ski_vm_support
     ski_bytecode
@@ -1269,10 +1269,10 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     Boost::context
   )
   if(ZLIB_FOUND)
-    target_link_libraries(ski_native_aot_runtime PRIVATE ZLIB::ZLIB)
+    target_link_libraries(ski_native_runtime PRIVATE ZLIB::ZLIB)
   endif()
 
-  foreach(runtime_target IN ITEMS ski_standalone ski_native_aot_runtime)
+  foreach(runtime_target IN ITEMS ski_bytecode_runtime ski_native_runtime)
     install(TARGETS ${runtime_target}
             RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     if(UNIX)
@@ -1299,7 +1299,7 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
       target_link_libraries(${runtime_target} PRIVATE ${MIMALLOC_LIBRARY})
     endif()
   endforeach()
-  add_dependencies(${PROJECT_NAME} ski_standalone ski_native_aot_runtime)
+  add_dependencies(${PROJECT_NAME} ski_bytecode_runtime ski_native_runtime)
 
 # Embedded Ski standard-library packages.  Each .ski source is turned into
 # a C string at build time and imported in memory by package.cpp.
@@ -1691,7 +1691,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(${ski_target} PRIVATE -Wall -Wextra)
   endforeach()
   foreach(_runtime_objects IN ITEMS
-            ski_standalone_objects ski_native_aot_runtime_objects)
+            ski_bytecode_runtime_objects ski_native_runtime_objects)
     if(TARGET ${_runtime_objects})
       target_compile_options(${_runtime_objects} PRIVATE -Wall -Wextra)
     endif()
@@ -1702,14 +1702,14 @@ endif()
 # so they must see the same feature definitions (zlib, TLS, FFI, DB, ...) and
 # generated sources.  The native-AOT runtime intentionally drops the JIT
 # definitions even when the main build enables JIT.
-if(TARGET ski_standalone_objects OR TARGET ski_native_aot_runtime_objects)
+if(TARGET ski_bytecode_runtime_objects OR TARGET ski_native_runtime_objects)
   get_target_property(_ski_eh_definitions ski_exec_host COMPILE_DEFINITIONS)
-  if(TARGET ski_standalone_objects)
+  if(TARGET ski_bytecode_runtime_objects)
     if(_ski_eh_definitions)
-      target_compile_definitions(ski_standalone_objects PRIVATE
+      target_compile_definitions(ski_bytecode_runtime_objects PRIVATE
         ${_ski_eh_definitions})
     endif()
-    add_dependencies(ski_standalone_objects
+    add_dependencies(ski_bytecode_runtime_objects
       ski_generated_parser
       ski_embedded_sources
       ski_private_embedded_sources
@@ -1717,15 +1717,15 @@ if(TARGET ski_standalone_objects OR TARGET ski_native_aot_runtime_objects)
       ski_std_fingerprint
     )
   endif()
-  if(TARGET ski_native_aot_runtime_objects)
+  if(TARGET ski_native_runtime_objects)
     if(_ski_eh_definitions)
       set(_ski_native_runtime_definitions ${_ski_eh_definitions})
       list(REMOVE_ITEM _ski_native_runtime_definitions
         "SKI_ENABLE_JIT=1")
-      target_compile_definitions(ski_native_aot_runtime_objects PRIVATE
+      target_compile_definitions(ski_native_runtime_objects PRIVATE
         ${_ski_native_runtime_definitions})
     endif()
-    add_dependencies(ski_native_aot_runtime_objects
+    add_dependencies(ski_native_runtime_objects
       ski_generated_parser
       ski_embedded_sources
       ski_private_embedded_sources
@@ -2798,7 +2798,7 @@ if(UNIX)
     set(SKI_BUNDLE_DEPS_RPATH "$ORIGIN/../${SKI_RUNTIME_LIBDIR}")
   endif()
   install(CODE "
-    foreach(_ski_binary_name \"${PROJECT_NAME}\" ski_standalone ski_native_aot_runtime)
+    foreach(_ski_binary_name \"${PROJECT_NAME}\" ski_bytecode_runtime ski_native_runtime)
       execute_process(
         COMMAND bash \"${SKI_BUNDLE_DEPS_SCRIPT}\"
                 \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_BINDIR}/\${_ski_binary_name}\"
@@ -2821,8 +2821,8 @@ if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
   endif()
   # The post-build step resolves the non-system runtime DLLs next to the
   # executable; install the same set so the packaged tree runs standalone.
-  foreach(_ski_runtime_target ${PROJECT_NAME} ski_standalone
-                              ski_native_aot_runtime)
+  foreach(_ski_runtime_target ${PROJECT_NAME} ski_bytecode_runtime
+                              ski_native_runtime)
     install(CODE "
       execute_process(
         COMMAND \"${CMAKE_COMMAND}\"

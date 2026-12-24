@@ -518,10 +518,10 @@ int pack_image(const std::vector<std::string> &args,
             return std::string();
         };
         const char *preferred =
-            target_native ? "ski_native_aot_runtime" : "ski_standalone";
+            target_native ? "ski_native_runtime" : "ski_bytecode_runtime";
         executable = sibling(preferred);
         if (executable.empty() && !level_set && image_native)
-            executable = sibling("ski_standalone");
+            executable = sibling("ski_bytecode_runtime");
         if (executable.empty()) {
             if (level_set) {
                 std::fprintf(stderr,

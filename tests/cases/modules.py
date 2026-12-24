@@ -1345,7 +1345,7 @@ def run_cases():
         # packed images; exercise it explicitly when the build provides it.
         standalone = os.path.join(
             os.path.dirname(os.path.abspath(BIN)),
-            "ski_standalone" + exe_suffix)
+            "ski_bytecode_runtime" + exe_suffix)
         if os.path.exists(standalone):
             packed_standalone = os.path.join(isolated_bin, "app_standalone")
             proc = subprocess.run(
@@ -1386,7 +1386,7 @@ def run_cases():
 
         native_runtime = os.path.join(
             os.path.dirname(os.path.abspath(BIN)),
-            "ski_native_aot_runtime" + exe_suffix)
+            "ski_native_runtime" + exe_suffix)
         if os.path.exists(native_runtime) and all(
                 shutil.which(tool) for tool in ("opt", "llc")):
             native_entry = write(

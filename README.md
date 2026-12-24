@@ -202,7 +202,7 @@ Ski 的 AOT 交付物分为三种，不要把**镜像包**和**已打包的 stan
 `.skim` 镜像有两种级别，用户可见参数统一为 `--level=bytecode|native`：
 
 - **`bytecode`（默认）**：平台无关的 `.skim`，内部保存可移植字节码，由 VM 执行（运行时可选 JIT），不依赖 LLVM；
-- **`native`**：在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像中可 lowering 的字节码编译为原生 provider，并嵌入 `.skim`；`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码，受支持函数直接原生执行，未编译、不支持或校验失败的函数回退 VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物；`ski_native_aot_runtime` 运行时不会做 VM 回退。
+- **`native`**：在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像中可 lowering 的字节码编译为原生 provider，并嵌入 `.skim`；`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码，受支持函数直接原生执行，未编译、不支持或校验失败的函数回退 VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物；`ski_native_runtime` 运行时不会做 VM 回退。
 - **native 镜像自动平台标记**：`image build --level=native` 会在文件名 `-` `.skim` 之间插入规范平台标记 `<os>-<arch>`：`linux-x86_64`、`linux-arm64`、`windows-x86_64`、`windows-arm64`、`macos-x86_64`、`macos-arm64` 等（BSD 用具体系统名如 `freebsd-x86_64`）。例如 `ski image build app.ski -o app.skim --level=native` 在 Linux x86-64 上生成 `app-linux-x86_64.skim`；若指定文件名已经以当前平台标记结尾，则不重复追加。
 
 ```bash
@@ -226,11 +226,11 @@ ski image pack app.ski -o app_native --level=native
 ski image pack app_native-linux-x86_64.skim -o app_native
 ```
 
-> 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`；两个 runtime 与 `ski` 一同编译并安装到同一个 `bin/` 目录，随安装包一起发布。`ski pack` 是 `ski image pack` 的同义写法，命令语义和参数与 `ski image pack` 完全一致。打包 `.ski` 源文件时，`--level=bytecode` 使用 `ski_standalone` 并默认采用字节码级别，`--level=native` 自动调用 LLVM 生成 native provider 并选择 `ski_native_aot_runtime`；打包已有 `.skim` 时省略 `--level` 按镜像头自动选择宿主，显式 `--level=native` 要求镜像已带 native provider。`-o <目录>` 会创建同名目录，把打包后的可执行文件命名为 `<目录名>`（Windows 加 `.exe`），并默认把运行时所需的非系统动态库复制到同一目录；复制整个目录即可分发。未显式指定 `--runtime` 时优先复用当前可执行文件同目录的 runtime，`--runtime <path>` 仍可用于手动指定宿主。
+> 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`；两个 runtime 与 `ski` 一同编译并安装到同一个 `bin/` 目录，随安装包一起发布。`ski pack` 是 `ski image pack` 的同义写法，命令语义和参数与 `ski image pack` 完全一致。打包 `.ski` 源文件时，`--level=bytecode` 使用 `ski_bytecode_runtime` 并默认采用字节码级别，`--level=native` 自动调用 LLVM 生成 native provider 并选择 `ski_native_runtime`；打包已有 `.skim` 时省略 `--level` 按镜像头自动选择宿主，显式 `--level=native` 要求镜像已带 native provider。`-o <目录>` 会创建同名目录，把打包后的可执行文件命名为 `<目录名>`（Windows 加 `.exe`），并默认把运行时所需的非系统动态库复制到同一目录；复制整个目录即可分发。未显式指定 `--runtime` 时优先复用当前可执行文件同目录的 runtime，`--runtime <path>` 仍可用于手动指定宿主。
 
 - **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认字节码镜像只校验可移植字段，可跨平台生成和运行；
 - **native-AOT（A3）**：`--level=native` 已实现，原生 provider 随 `.skim` 嵌入并由运行时加载；`SKI_AOT_STRICT=report` 可报告运行时回退到 VM 的字节码函数，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和字节码镜像不依赖 LLVM；
-- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_standalone` 与 `ski_native_aot_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
+- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_bytecode_runtime` 与 `ski_native_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
 - **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；不冻结字节码 ABI，不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
 ## 标准库与工具链
 

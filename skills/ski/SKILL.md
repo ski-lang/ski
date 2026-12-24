@@ -371,7 +371,7 @@ println(str(total));          // 6
   - `--level=native` 构建时调用 `opt`、`llc`，将可 lowering 的字节码编成可重定位原生对象并作为 provider 嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）；`ski` 运行时内置对象加载与重定位，不依赖 `ld.lld` 等第三方链接器；运行时支持函数直接原生执行，未覆盖或校验失败的函数在字节码宿主中回退 VM；需要本机 LLVM 工具链，产物绑定目标平台 / ABI；
   - `image pack` 可直接接收 `.ski` 源文件并一步生成字节码版或 native 版 standalone；`-o` 是输出目录，目录内包含同名可执行文件和所需共享库；`--level=bytecode|native`，旧参数不再兼容；
   - `SKI_AOT_STRICT=report` 可报告 VM 回退，`tools/native_strict_scan.py` 做全语料扫描；
-  - `SKI_PROFILE=embed|app|full` 用于运行时裁剪；`ski_standalone` 与 `ski_native_aot_runtime` 与 `ski` 一同构建、一同安装，供 `ski image pack` 自动选择。
+  - `SKI_PROFILE=embed|app|full` 用于运行时裁剪；`ski_bytecode_runtime` 与 `ski_native_runtime` 与 `ski` 一同构建、一同安装，供 `ski image pack` 自动选择。
 
 ## 常见报错速查
 

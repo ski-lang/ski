@@ -28,10 +28,10 @@ JIT 使用仓库内置的 `third_party/asmjit`（固定 1.25.0，版本与来源
 可用 `-DSKI_ENABLE_JIT=ON` 显式开启。每次构建都会与 `ski` 一同构建并安装两个
 CLI-free runtime target（无需额外开关）：
 
-- `ski_standalone`：字节码版 standalone 的 CLI-free runtime 宿主，运行
+- `ski_bytecode_runtime`：字节码版 standalone 的 CLI-free runtime 宿主，运行
   `.skim` / 字节码镜像；随全局 `SKI_ENABLE_JIT` 决定是否带 JIT；如果镜像带
   native provider，可优先执行原生 entry，其余回退 VM；
-- `ski_native_aot_runtime`：native 版 standalone 的 CLI-free runtime 宿主，
+- `ski_native_runtime`：native 版 standalone 的 CLI-free runtime 宿主，
   运行 native 镜像；始终不链接 JIT（即使全局 `SKI_ENABLE_JIT=ON`），也不
   链接 VM interpreter（`ski_vm`）；要求镜像带 native provider 与 native
   entry，缺少原生实现时直接报错而不是回退 VM。
@@ -40,7 +40,7 @@ CLI-free runtime target（无需额外开关）：
 编译器、宏与 formatter 等前端，也不再把 `lib/std` 源码字符串编进二进制；
 std 脚本模块从镜像中的预编译字节码加载。共享的 host/config/stats/pattern
 等支撑代码放在 `ski_vm_support`，native runtime 只链接支撑层与 builtins，
-不链接 `ski_vm`。`ski`、`ski_standalone`、`ski_native_aot_runtime` 位于同一
+不链接 `ski_vm`。`ski`、`ski_bytecode_runtime`、`ski_native_runtime` 位于同一
 `bin/` 目录并一起进入安装包；镜像需要预编译好模块与字节码：
 
 ```bash
@@ -59,8 +59,8 @@ cmake -S . -B build-standalone-size -G Ninja \
   -DSKI_LTO=ON \
   -DSKI_ENABLE_JIT=ON
 cmake --build build-standalone-size --parallel --target \
-  ski ski_standalone ski_native_aot_runtime
-strip build-standalone-size/ski_standalone build-standalone-size/ski_native_aot_runtime
+  ski ski_bytecode_runtime ski_native_runtime
+strip build-standalone-size/ski_bytecode_runtime build-standalone-size/ski_native_runtime
 ```
 
 构建会启用 `SKI_LINK_GC`（`-ffunction-sections` / `-fdata-sections` +
@@ -68,7 +68,7 @@ strip build-standalone-size/ski_standalone build-standalone-size/ski_native_aot_
 
 ### AOT 三种产物：`.skim` 镜像包、字节码版 standalone、native 版 standalone
 
-AOT 交付物分为三种；`ski_standalone` / `ski_native_aot_runtime` 是**运行时
+AOT 交付物分为三种；`ski_bytecode_runtime` / `ski_native_runtime` 是**运行时
 宿主**，只有把 `.skim` 镜像追加到宿主并打包成目录后得到的 `image pack` 产物
 才是可直接分发的 standalone。级别名称统一为 `--level=bytecode|native`：
 
@@ -86,7 +86,7 @@ app.skim  （.skim 应用镜像包，不含 runtime）
 
 | | **`.skim` 镜像包** | **字节码版 standalone** | **native 版 standalone** |
 | --- | --- | --- | --- |
-| 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个目录：`<dir>/<dir>`（`ski_standalone` + 追加镜像）与同目录非系统共享库 | 单个目录：`<dir>/<dir>`（`ski_native_aot_runtime` + 追加镜像）与同目录非系统共享库 |
+| 产物形态 | 单个 `.skim` 文件，不含可执行 runtime | 单个目录：`<dir>/<dir>`（`ski_bytecode_runtime` + 追加镜像）与同目录非系统共享库 | 单个目录：`<dir>/<dir>`（`ski_native_runtime` + 追加镜像）与同目录非系统共享库 |
 | 生成方式 | `ski image build app.ski -o app.skim`（默认 `--level=bytecode`）；`--level=native` 生成带 native provider 的镜像，文件名自动插入 `-<os>-<arch>` 平台标记 | `ski image pack app.ski -o app_bytecode --level=bytecode`；或对已有镜像 `ski image pack app.skim -o app_bytecode` | `ski image pack app.ski -o app_native --level=native`；或对已有 native 镜像 `ski image pack app_native-<os>-<arch>.skim -o app_native` |
 | 运行方式 | `ski image run app.skim [args...]`（或由嵌入它的运行时加载）；不能独自执行 | 直接运行 `./app_bytecode/app_bytecode [args...]` | 直接运行 `./app_native/app_native [args...]` |
 | 内容 / 执行后端 | 入口与模块字节码、行表/可选源文本，以及可选的 native provider；**不含 runtime** | VM + 可选的 JIT（由构建时 `SKI_ENABLE_JIT` 决定）；执行字节码镜像；native provider 存在时先用它，其余回退 VM | 无 VM / JIT / 编译器前端；只原生执行 native provider 中的 entry/body；缺少 native provider、entry 或原生 body 时直接报错，不回退 VM |
@@ -110,11 +110,11 @@ app.skim  （.skim 应用镜像包，不含 runtime）
   扩展名前；若命名已以该后缀结尾则保持不重复。
 - **`image pack` 直接接收源码或镜像**：
   - 输入 `.ski` 时，默认按 `bytecode` 构建并打包；传 `--level=native` 会在
-    内部完成 native 镜像构建并选择 `ski_native_aot_runtime`，不需要先手动
+    内部完成 native 镜像构建并选择 `ski_native_runtime`，不需要先手动
     `image build`；
   - 输入 `.skim` 时，省略 `--level` 按镜像头自动选择宿主；显式
     `--level=native` 要求镜像已携带 native provider，否则在打包阶段报错；
-    `--level=bytecode` 使用 `ski_standalone`；
+    `--level=bytecode` 使用 `ski_bytecode_runtime`；
   - 显式指定 `--level` 而当前可执行文件旁找不到对应 runtime 时报错；
     未指定 `--level` 且找不到 sibling（同目录）runtime 时回退当前 `ski`。
   - `-o <目录>` 总是创建同名目录，把 packed 可执行文件命名为 `<目录名>`
@@ -128,7 +128,7 @@ app.skim  （.skim 应用镜像包，不含 runtime）
   宿主。
 - **`ski pack` 是 `ski image pack` 的别名**，命令语义和参数与
   `ski image pack` 完全一致。
-- `ski_standalone` / `ski_native_aot_runtime` 这两个 CLI-free runtime 与
+- `ski_bytecode_runtime` / `ski_native_runtime` 这两个 CLI-free runtime 与
   `ski` 一同构建、一同安装；体积优先构建可加
   `-DSKI_STANDALONE_MIN_SIZE=ON` 和 `-DSKI_LTO=ON`。
 普通完整构建仍可单独指定 `-DSKI_ENABLE_JIT=ON/OFF`：
@@ -305,7 +305,7 @@ Toolkit 单独构建；CPU 构建不要求 CUDA 或 MSVC。构建命令、通用
 [`../backends/cuda/README.md`](../backends/cuda/README.md)。
 
 Windows 还可选 `-DSKI_STATIC_CORE_DEPS=ON`：把必需的第三方库（libuv、PCRE2、
-zlib、Boost.Context）静态链接进 `ski` / `ski_standalone` / `ski_engine`；可选库
+zlib、Boost.Context）静态链接进 `ski` / `ski_bytecode_runtime` / `ski_engine`；可选库
 （OpenSSL、nghttp2、libffi、SQLite、Brotli 等）仍动态链接，其余 DLL 由构建后
 的复制步骤放到可执行文件旁。
 

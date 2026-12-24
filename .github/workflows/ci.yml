@@ -494,7 +494,7 @@ jobs:
       - name: Build
         run: |
           cmake --build build --parallel --target \
-            ski ski_standalone ski_native_aot_runtime
+            ski ski_bytecode_runtime ski_native_runtime
 
       - name: Runtime targets smoke test
         run: |
@@ -504,27 +504,27 @@ jobs:
           build/ski image build /tmp/hello.ski -o /tmp/hello_native.skim --level=native
           test -f /tmp/hello_native-linux-x86_64.skim
           build/ski image pack /tmp/hello.skim -o /tmp/hello_app \
-            --runtime build/ski_standalone
+            --runtime build/ski_bytecode_runtime
           build/ski image pack /tmp/hello_native-linux-x86_64.skim \
-            -o /tmp/hello_native_app --runtime build/ski_native_aot_runtime
+            -o /tmp/hello_native_app --runtime build/ski_native_runtime
           cd /tmp
           test "$(./hello_app/hello_app)" = "standalone-ok"
           test "$(./hello_native_app/hello_native_app)" = "standalone-ok"
 
       - name: Size and startup baseline
         run: |
-          ls -l build/ski build/ski_standalone build/ski_native_aot_runtime \
+          ls -l build/ski build/ski_bytecode_runtime build/ski_native_runtime \
             /tmp/hello_app/hello_app /tmp/hello_native_app/hello_native_app
-          if ! nm -C build/ski_standalone | grep -q 'ski::jit::'; then
+          if ! nm -C build/ski_bytecode_runtime | grep -q 'ski::jit::'; then
             echo "proto runtime unexpectedly has no JIT symbols" >&2
             exit 1
           fi
-          if nm -C build/ski_native_aot_runtime |
+          if nm -C build/ski_native_runtime |
               grep -qE 'ski::jit::|asmjit::'; then
             echo "native-AOT runtime unexpectedly contains JIT symbols" >&2
             exit 1
           fi
-          for runtime in build/ski_standalone build/ski_native_aot_runtime; do
+          for runtime in build/ski_bytecode_runtime build/ski_native_runtime; do
             if nm -C "$runtime" |
                 grep -qE ' yyparse$| yylex$|user_macros|ski::formatter|ski_compile_statement'; then
               echo "$runtime unexpectedly contains compiler frontend symbols" >&2

@@ -39,9 +39,9 @@
 namespace {
 
 #ifdef SKI_NATIVE_AOT_RUNTIME
-constexpr const char *kRuntimeName = "ski_native_aot_runtime";
+constexpr const char *kRuntimeName = "ski_native_runtime";
 #else
-constexpr const char *kRuntimeName = "ski_standalone";
+constexpr const char *kRuntimeName = "ski_bytecode_runtime";
 #endif
 
 struct startup_profile_guard {
