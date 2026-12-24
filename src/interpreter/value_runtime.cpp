@@ -1370,6 +1370,10 @@ static bool assign_builtin_slice_in_place(value_t *container, value_t *bounds,
         }
         ensure_unique_list(list);
         if (slice.step == 1) {
+            /* versioned_item_list stores raw pointers: erase/insert only move
+             * pointers, so release the replaced slice elements explicitly. */
+            for (long long i = slice.start; i < slice.stop; ++i)
+                freeval(list->payload->items[(std::size_t)i]);
             list->payload->items.erase(
                 list->payload->items.begin() + slice.start,
                 list->payload->items.begin() + slice.stop);
