@@ -3,15 +3,16 @@
 SkiScript（Ski）的 VS Code 扩展：
 
 - `.ski` 文件识别；
-- TextMate 语法高亮（关键字、类型、内置函数、`std.*`、struct/enum、字符串、数字、注释）；
-- 常用结构片段（`main`、`fn`、`lambda`、`doblock`、`if`、`forin`、`match`、`struct`、`impl`、`enum` 等）；
+- TextMate 语法高亮（关键字含 `launch` / `await` / `macro`、类型含 `tensor` / `ref` / `weak`、`std.*`、struct/enum/proto、字符串、数字与运算符）；
+- 常用结构片段（`main`、`fn`、`lambda`、`doblock`、`if`、`forin`、`match`、`struct`、`impl`、`enum`、`tensor`、`launch` / `taskscope`、`package`、`importpkg`、`onerror` 等）；
 - 括号自动闭合、`//` 注释、简单缩进规则；
 - 通过 `vscode-languageclient` 自动启动 `ski lsp --stdio`，提供诊断、补全、悬停提示、跳转定义、文档符号与格式化；
 - `Ski: Run Current File` 在终端运行当前文件；
 - `Ski: Open REPL` 打开 `ski -i`；
 - `Ski: Format Document` 调用语言服务器格式化当前文件（也可用 `Shift+Alt+F` 或 `editor.formatOnSave`）。
 
-语言服务器只做静态分析，不会执行被编辑的 Ski 程序。
+语言服务器只做静态分析，不会执行被编辑的 Ski 程序。`.skim` 应用镜像的构建 / 检查 /
+运行使用 `ski image` / `ski pack` CLI，不作为文本语言关联到编辑器。
 
 ## 安装
 

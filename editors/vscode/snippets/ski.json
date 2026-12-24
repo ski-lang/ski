@@ -143,12 +143,58 @@
     ],
     "description": "Enum declaration"
   },
+  "Ski package": {
+    "prefix": "package",
+    "body": [
+      "package ${1:name} {",
+      "\t$0",
+      "}"
+    ],
+    "description": "Package block"
+  },
+  "Ski tensor": {
+    "prefix": "tensor",
+    "body": [
+      "import std;",
+      "import std.tensor;",
+      "",
+      "let ${1:t} = std.tensor.from_list(${2:[1.0, 2.0]});",
+      "$0"
+    ],
+    "description": "Import std.tensor and create a tensor"
+  },
+  "Ski launch task": {
+    "prefix": "launch",
+    "body": [
+      "let ${1:task} = launch ${2:work}(${3});",
+      "let ${4:value} = $1.wait();"
+    ],
+    "description": "Start a fiber task and wait for its result"
+  },
+  "Ski task scope": {
+    "prefix": "taskscope",
+    "body": [
+      "let ${1:result} = std.task.scope(func() {",
+      "\tlet ${2:a} = launch ${3:work}();",
+      "\tlet ${4:b} = launch ${5:work}();",
+      "\treturn $2.wait() + $4.wait();",
+      "});"
+    ],
+    "description": "Structured task scope with two child tasks"
+  },
+  "Ski import package": {
+    "prefix": "importpkg",
+    "body": [
+      "import \"${1:module/path}\" as ${2:name};"
+    ],
+    "description": "Import a third-party module package"
+  },
   "Ski on error": {
     "prefix": "onerror",
     "body": [
       "${1:expression} on error(${2:e}) {",
       "\tprintln(str($2));",
-      "\trecover ${3:null};",
+      "\tstd.error.recover!(${3:null});",
       "}"
     ],
     "description": "Catch an error and recover"

@@ -3,7 +3,7 @@
 SkiScript（Ski）的 Vim/Neovim 支持：
 
 - `.ski` 文件类型识别；
-- 语法高亮（关键字、类型、内置函数、`std.*`、字符串、数字、注释、声明）；
+- 语法高亮（关键字含 `launch` / `await` / `macro`、类型含 `tensor` / `ref` / `weak`、`std.*`、字符串、数字、注释、声明与运算符）；
 - `//` 注释格式和 `commentstring`；
 - 基于大括号的缩进；
 - `:SkiRun` 运行当前文件（先保存未保存的修改）；
@@ -11,7 +11,8 @@ SkiScript（Ski）的 Vim/Neovim 支持：
 - Neovim 0.5+ 可通过内置 `vim.lsp` 启动 `ski lsp --stdio`，获得诊断、补全、悬停、跳转定义、文档符号和格式化；
 - Vim 可通过 coc.nvim 或 vim-lsp 接入同一个语言服务器。
 
-语言服务器只做静态分析，不会执行被编辑的 Ski 程序。
+语言服务器只做静态分析，不会执行被编辑的 Ski 程序。`.skim` 应用镜像的构建 / 检查 /
+运行使用 `ski image` / `ski pack` CLI，不作为文本语言关联到编辑器。
 
 ## 安装
 
@@ -62,7 +63,13 @@ ln -s /path/to/ski/editors/vim ~/.vim/pack/ski/start/ski
 
 ```vim
 let g:ski_executable = '/path/to/ski/build/ski'
+let g:ski_typecheck = 'strict'
+let g:ski_package_paths = ['./packages']
 ```
+
+`g:ski_typecheck` 会以 `--typecheck=...` 传给语言服务器，`g:ski_package_paths` 每项以 `-I`
+传入；也可以直接在 `require('ski.lsp').setup({...})` 中传 `typecheck` / `package_paths`
+或自行提供完整 `cmd`。
 
 ### Neovim 内置 LSP
 

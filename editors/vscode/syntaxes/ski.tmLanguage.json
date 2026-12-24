@@ -65,18 +65,16 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(impl)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)\\s+(for)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
-          "captures": {
-            "1": { "name": "storage.type.ski" },
-            "2": { "name": "entity.name.type.ski" },
-            "3": { "name": "keyword.other.ski" },
-            "4": { "name": "entity.name.type.ski" }
-          }
-        },
-        {
           "match": "\\b(func)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
           "captures": {
             "1": { "name": "storage.type.function.ski" },
+            "2": { "name": "entity.name.function.ski" }
+          }
+        },
+        {
+          "match": "\\b((?:postfix\\s+)?macro)\\s+([\\p{L}_][\\p{L}\\p{N}_]*)",
+          "captures": {
+            "1": { "name": "storage.type.ski" },
             "2": { "name": "entity.name.function.ski" }
           }
         },
@@ -177,11 +175,11 @@
       "patterns": [
         {
           "name": "keyword.control.ski",
-          "match": "\\b(?:if|else|while|do|for|switch|case|default|match|return|break|continue|goto|fail|on|error|recover|pass|yield|defer|launch|wait)\\b"
+          "match": "\\b(?:if|else|while|do|for|switch|case|default|match|return|break|continue|goto|fail|on|error|recover|pass|yield|defer|launch|await|wait)\\b"
         },
         {
           "name": "keyword.other.ski",
-          "match": "\\b(?:let|const|func|struct|impl|proto|enum|extern|package|import|include|export|as|is|in)\\b"
+          "match": "\\b(?:let|const|func|struct|impl|proto|enum|extern|package|import|include|export|as|is|in|macro)\\b"
         },
         {
           "name": "variable.language.ski",
@@ -205,7 +203,7 @@
       "patterns": [
         {
           "name": "storage.type.primitive.ski",
-          "match": "\\b(?:any|int|float|number|bool|string|char|byte|bytes|list|dict|deque|heap|set|function|builtin|callable|userdata|result|error|task|generator|socket|listener|websocket|stream|pair|tuple|union)\\b"
+          "match": "\\b(?:any|int|float|number|bool|string|char|byte|bytes|list|dict|deque|heap|set|function|builtin|callable|userdata|result|error|task|generator|socket|listener|websocket|stream|pair|tuple|union|ref|weak|tensor|file)\\b"
         }
       ]
     },
@@ -213,7 +211,7 @@
       "patterns": [
         {
           "name": "support.function.builtin.ski",
-          "match": "\\b(?:len|range|print|println|input|str|kind_of|type_name|type_package|type_module_name|type_source)\\b"
+          "match": "\\b(?:print|println|input|str|int|float|bool|byte|char|list|dict)\\b"
         }
       ]
     },
@@ -241,7 +239,7 @@
       "patterns": [
         {
           "name": "keyword.operator.ski",
-          "match": "\\|>|==|!=|<>|<=|>=|&&|\\|\\||\\+\\+|--|\\+=|-=|\\*=|/=|%=|<<|>>|->|=>|\\.\\.\\.?|\\?\\?|##"
+          "match": "\\|>|\\*\\*=|>>>=|>>>|<<=|>>=|\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|\\+\\+|--|\\*\\*|==|!=|<>|<=|>=|&&|\\|\\||->|=>|\\.\\.\\.?|\\?\\.|\\?\\?|##"
         },
         {
           "name": "keyword.operator.arithmetic.ski",

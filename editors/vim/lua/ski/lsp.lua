@@ -40,9 +40,26 @@ function M.setup(opts)
       end
 
       local executable = vim.g.ski_executable or 'ski'
+      local cmd = opts.cmd
+      if not cmd then
+        cmd = { executable, 'lsp', '--stdio' }
+        local package_paths = opts.package_paths or vim.g.ski_package_paths or {}
+        if type(package_paths) == 'table' then
+          for _, entry in ipairs(package_paths) do
+            if entry and entry ~= '' then
+              table.insert(cmd, '-I')
+              table.insert(cmd, tostring(entry))
+            end
+          end
+        end
+        local typecheck = opts.typecheck or vim.g.ski_typecheck
+        if typecheck and typecheck ~= '' then
+          table.insert(cmd, '--typecheck=' .. tostring(typecheck))
+        end
+      end
       local config = {
         name = opts.name or 'ski',
-        cmd = opts.cmd or { executable, 'lsp', '--stdio' },
+        cmd = cmd,
         root_dir = root_dir,
       }
       if opts.on_attach then

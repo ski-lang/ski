@@ -33,6 +33,8 @@ syntax match skiFloat '\<\.[0-9][0-9_]*\([eE][+-]\?[0-9_]\+\)\?'
 " builtin match wins when both start at the same position.
 syntax match skiFunctionDef '\<func\s\+\zs\h\w*'
 syntax match skiTypeDef '\<\(struct\|enum\|proto\|impl\|package\|extern\)\s\+\zs\h\w*'
+syntax match skiMacroDef '\<\%(postfix\s\+\)\?macro\s\+\zs\h\w*'
+syntax keyword skiDeclaration postfix
 syntax match skiStructInit '\<\u\w*\ze\s*{'
 syntax match skiFunction '\<\h\w*\ze\s*('
 syntax match skiMethod '\.\h\w*\ze\s*('
@@ -51,7 +53,7 @@ syntax match skiEnumVariant '\.\zs\u\w*'
 " `on` / `error`, `as` / `ref` / `weak` / `is`, and `launch` / `wait` / `await`
 " are contextual keywords, highlighted here for readability only; they remain
 " usable as identifiers outside their keyword slots.
-syntax keyword skiKeyword let const func yield defer launch wait
+syntax keyword skiKeyword let const func yield defer launch await wait macro
 syntax keyword skiKeyword in is as
 syntax keyword skiConditional if else switch case default match
 syntax keyword skiRepeat while do for
@@ -69,17 +71,16 @@ syntax match skiLabel '^\s*\h\w*\ze\s*:'
 syntax keyword skiType any int float number bool string char byte bytes
 syntax keyword skiType list dict deque heap set function builtin callable
 syntax keyword skiType userdata result error task generator socket listener
-syntax keyword skiType websocket stream pair tuple union
+syntax keyword skiType websocket stream pair tuple union ref weak tensor file
 
 " Builtins ------------------------------------------------------------------
-syntax keyword skiBuiltin len range print println input str kind_of type_name
-      \ type_package type_module_name type_source
+syntax keyword skiBuiltin print println input str int float bool byte char list dict
 
 " Placeholders ---------------------------------------------------------------
 syntax match skiPlaceholder '\$[1-9]\|\$'
 
 " Operators ------------------------------------------------------------------
-syntax match skiOperator '|>\|==\|!=\|<>\|<=\|>=\|&&\|||\|++\|--\|+=\|-=\|\*=\|/=\|%=\|<<\|>>\|->\|=>\|\.\.\.\?'
+syntax match skiOperator '|>\|>>>=\|>>>\|>>=\|<<=\|\*\*=\|\*\*\|==\|!=\|<>\|<=\|>=\|&&\|||\|++\|--\|+=\|-=\|\*=\|/=\|%=\|&=\||=\|\^=\|->\|=>\|\.\.\.\=\|?\.\|??\|##'
 syntax match skiOperator '[+\-*/%&|^~!<>=]'
 
 " Comments -------------------------------------------------------------------
@@ -109,6 +110,7 @@ highlight def link skiStdNamespace Identifier
 highlight def link skiStdModule Identifier
 highlight def link skiTypeDef Structure
 highlight def link skiFunctionDef Function
+highlight def link skiMacroDef Function
 highlight def link skiStructInit Type
 highlight def link skiFunction Function
 highlight def link skiMethod Function

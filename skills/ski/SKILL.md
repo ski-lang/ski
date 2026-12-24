@@ -1,13 +1,23 @@
 ---
 name: Ski
-description: Write and run Ski (.ski) programs. Use when creating, editing, reviewing, or debugging Ski scripts and examples, especially newline-sensitive control flow, for-in loops, match expressions, structs, enums, and error handling.
+description: Write, run, and package Ski (.ski) programs. Use when creating, editing, reviewing, or debugging Ski scripts and examples, especially newline-sensitive control flow, for-in loops, match expressions, structs, enums, error handling, tensor/vectorized math, fiber/task concurrency, modules/packages, and .skim AOT images.
 ---
 
 # Ski
 
-Ski 是一个动态类型脚本语言，源文件使用 `.ski` 后缀。本 skill 只覆盖
-**写 Ski 程序**；完整语法见仓库的 `SYNTAX.md`，标准库函数见
-`docs/stdlib.md`。
+Ski 是一门渐进类型、值语义的脚本语言，源文件使用 `.ski` 后缀。本 skill 聚焦
+**写 Ski 程序与运行/打包**；完整语法见仓库的 `SYNTAX.md`，标准库函数见
+`docs/stdlib.md`，路线与未来计划见 `docs/roadmap.md`。
+
+快速定位：
+
+| 任务 | 入口 | 重点 |
+|---|---|---|
+| 语法 / 类型 / 模式匹配 | `SYNTAX.md`、`docs/tutorial.md` | 值语义与 COW、约束与泛型、`match` / `struct` / `enum` |
+| 向量化 Tensor / 线代 | `std.tensor`、`std.linalg`、`std.matrix` | dtype 枚举、视图与 COW、mask、SIMD、可选后端 |
+| Fiber / 并发 | `launch` / `await`、`std.task`、`std.thread`、`std.server` | `*_async` 必须在 fiber 中调用，Channel 端点对 |
+| 模块 / 包 / 扩展 | `package`、`module.ski`、`ski.mod` | `std` 默认可见，第三方包用 `import "path" as name` |
+| AOT / `.skim` | `ski image build / inspect / verify / run`、`ski pack` | 当前是 Proto/字节码应用镜像，不是原生机器码 AOT |
 
 ## 先跑再交付
 
@@ -210,6 +220,11 @@ std.console.write_line("n=" + str(42));
 `+` 用于数值加法、字符串/char 拼接和 list 拼接。数字、bool、list 等和
 string 混合拼接时先套 `str()`，否则报 `cannot add string and int`。
 
+- `string` 是原生 UTF-8 文本值（不可变），`length()` / 下标按 UTF-8 码点计数，`s[0]`
+  返回 `char`；需要字节操作时用 `bytes`；
+- 字符串比较 / 拼接不会自动归一化；Unicode 归一化与大小写折叠显式调用
+  `std.unicode.normalize` / `is_normalized` / `casefold`。
+
 ### 9. dict 缺 key 会直接报错
 
 ```ski
@@ -248,6 +263,98 @@ std.console.write_line(str(n));
 - handler 必须以 `recover`、`pass` 或 `fail` 结尾；
 - `std.error.recover!(expr);` 的值成为整个 `on error` 表达式的值。
 
+## 向量化 Tensor
+
+`tensor` 是内建 COW 类型，必须显式 `import std.tensor;` 使用 API（`std` 默认根可见不代表其子模块无需导入）：
+
+```ski
+import std;
+import std.tensor;
+
+let a = std.tensor.from_list([1, 2, 3, 4], std.tensor.DType.I32);
+let mask = std.tensor.gt(
+  a, std.tensor.full([4], 2, std.tensor.DType.I32));
+println(str(std.tensor.to_list(std.tensor.masked_select(a, mask)))); // [3, 4]
+```
+
+- dtype 用枚举 `std.tensor.DType.*`：`F32` / `F64` / `I8` / `I16` / `I32` / `I64` /
+  `U8` / `U16` / `U32` / `F16` / `BF16` / `C64` / `C128`；默认 `F64`；
+- `tensor` 本身不支持下标语法；读取/修改用 `std.tensor.get` / `set` / `to_list` 等函数；
+- `slice` / `transpose` 返回共享视图，`reshape` 仅支持连续或去掉长度 1 轴，否则报
+  `tensor.not_contiguous`；`contiguous()` / `astype()` 显式复制；任何写入返回新 tensor（COW）；
+- 常用入口：`zeros` / `full` / `from_list` / `from_raw_bytes`、`add/sub/mul/div/matmul`、
+  `sum/mean/min/max/argmax/argmin`；T0–T5 通用接口包括 `from_raw_bytes/to_raw_bytes`、
+  `eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite`、`masked_select`、
+  `where`、`nonzero`、`scatter/index_put`、`unique/searchsorted`、`pad/flip/roll/tile/stack/unbind`；
+- 连续 `f32/f64` 的逐元素数学、比较/逻辑与 `any/all/count_nonzero` 走 AVX2/NEON SIMD；
+  `SKI_SIMD_LEVEL=scalar` 或 `SKI_SIMD=OFF` 可强制标量参考；非连续视图和其他 dtype 走标量；
+- `std.linalg` / `std.matrix` 提供 Vector / Matrix 包装和线性代数算法；矩阵计算可用
+  `std.tensor.matmul`，可选 OpenBLAS 插件用 `std.tensor.set_backend("matmul", "openblas.matmul", {"dtype": std.tensor.DType.F64})`
+  按 dtype 限定覆盖，不要用泛型覆盖误伤复数/整型；
+- 查具体函数和行为：`grep -n 'std\\.tensor\\.' docs/stdlib.md | head`。
+
+## Fiber 与并发
+
+```ski
+import std;
+
+func work(n) {
+  std.task.sleep(10).wait();
+  return n * 2;
+}
+
+let t = launch work(21);
+println(str(t.wait()));       // 42
+
+let total = std.task.scope(func() {
+  let a = launch work(1);
+  let b = launch work(2);
+  return a.wait() + b.wait();
+});
+println(str(total));          // 6
+```
+
+- `launch f()` 启动 task，返回 `task[T]`；`t.wait()` / `std.task.wait!(t)` 等待；
+- `await f()` 等价于 `std.task.wait!(launch f())`；`await` 后必须是调用表达式，
+  对已有 task 用 `t.wait()`；`launch f().wait()` 因后缀优先级启动的是 `f().wait()`；
+- `std.task.scope(fn)` 等待所有未 detach 的子任务并传播错误；顶层 `launch` 默认 detached；
+- `std.thread.Channel` 返回有方向端点对（有界/无界/rendezvous lane，`select` / `broadcast`）；
+  跨线程仅传 data-only 值，不共享可变值；共享带锁单元用 `std.thread.mutex`（`lock!` / `lock_as!` / guard）；
+- `*_async` 是普通函数，返回同步版本的值类型；只能在 fiber 内通过 `launch` / `await` 调用，
+  fiber 外直接调用报 `async.requires_fiber`；HTTP/IO 等调用见 `docs/stdlib.md`；
+- 服务端 `std.server.new` 的 `model` 用 `std.server.Model.Fiber` / `Threads` / `Processes`；
+  `protocol` 保持字符串以支持自定义协议；`std.http.server` 是 HTTP 兼容入口。
+
+## 模块、包与 AOT `.skim`
+
+- 文件包：`package name { ... }`（文件名 `name.ski`），`export` 控制公共可见性；
+  入口脚本包固定为 `main`，可省略；`include` 只展开声明；
+- 模块：`module.ski` 清单声明公共导出并支持内部包；第三方包：
+
+  ```bash
+  ski mod init
+  ski get module/path@version
+  ski mod verify
+  ski mod tidy
+  ```
+
+  依赖记录在 `ski.mod` / `ski.sum`，按 MVS 解析并用缓存/锁校验；`/vN` 支持不兼容
+  major 并存；`std` 是语言级默认根，其他包用 `import "package/path" as name;`；
+- 原生扩展：`std.ffi` 提供 libffi 绑定；tensor 插件通过 `ski_tensor_plugin`；
+  CUDA/Metal 等 device backend 通过 `ski_device_backend`；
+- AOT / 应用包（`.skim` 为 Proto/字节码应用镜像，不是原生机器码）：
+
+  ```bash
+  ski image build app.ski -o app.skim
+  ski image inspect app.skim
+  ski image verify app.skim
+  ski image run app.skim
+  ski pack app.ski -o app
+  ```
+
+  `.skim` 可跨平台生成/运行；`.skibc` 字节码缓存按平台隔离；A0/A1 已实现，
+  A2/A3 原生 AOT 按需；`SKI_PROFILE=embed|app|full` 用于运行时裁剪。
+
 ## 常见报错速查
 
 | 现象 | 原因 / 修复 |
@@ -261,6 +368,10 @@ std.console.write_line(str(n));
 | `runtime error: match: no arm matched` | match 未穷尽且没有 `default` |
 | `runtime error: cannot assign to constant` | 给 `const` 重新赋值 |
 | `runtime error: symbol not found X` | 名字拼错；`std.*` 默认可见；迁到 `examples` 的包（如 `lru`、`fsm`、`graph`、`auth`）仍需显式 import |
+| `tensor.dtype_mismatch` / `tensor.shape_mismatch` | 运算前检查两 tensor 是否同 dtype / 同 shape |
+| `tensor.rank` / `tensor.index` / `tensor.not_contiguous` | 检查 rank / 索引范围；reshape 需连续或去掉长度 1 轴 |
+| `async.requires_fiber` | `*_async` 只能在 fiber 内用 `launch` / `await` 调用 |
+| `cannot assign to ...` / `requires a writable variable` | 从左值赋值，或把结果赋回变量/字段/下标；`ref` 目标用 `std.ref.set` |
 
 ## 查标准库，不要猜
 
@@ -303,4 +414,8 @@ grep -n 'std\.iter' docs/stdlib.md SYNTAX.md
 - [ ] for-in 没写 `let`，双变量 for-in 只用于 dict；
 - [ ] 字符串拼接里的非字符串都套了 `str()`；
 - [ ] dict 可疑 key 用了 `std.dict.get` / `std.dict.has`；
+- [ ] Tensor 代码显式导入了 `std.tensor`，dtype 使用 `std.tensor.DType.*` 且输入 shape 一致；
+- [ ] 异步/并发代码在 fiber 内用 `launch` / `await`，没有把 `*_async` 当同步函数在顶层裸调；
+- [ ] 包/模块路径、入口包名和 `ski.mod` 依赖关系明确；
 - [ ] 用到的 `std.*` 函数在 `docs/stdlib.md` 中存在；`std` 默认可见，其他包已显式导入。
+- [ ] 需要 AOT/应用包时用 `ski image build` / `ski image run`，没有把 `.skim` 当作原生机器码可执行文件。

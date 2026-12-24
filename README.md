@@ -11,6 +11,7 @@
 | 能力 | 你会得到什么 |
 | --- | --- |
 | **渐进类型与值语义** | 不写类型也能运行；可选类型标注、union / intersection、模式收窄、泛型约束、`proto` 与静态检查。容器默认 COW 值语义，`ref` / `weak` 显式表达共享与可变性 |
+| **原生 UTF-8 与 Unicode** | `string` 是原生 UTF-8 文本值（不可变、按码点索引/计数），`bytes` 是原始二进制；标识符 NFC quick-check、Unicode 16.0.0，显式 NFC / NFD / NFKC / NFKD 与 casefold |
 | **向量化 Tensor** | 内建 `tensor` 值类型：dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端与通用 T0–T5 接口 |
 | **Fiber 脚本运行时** | task / `launch` / `std.task.scope`、generator fiber、Channel 端点对、线程 / worker / process、`*_async`，以及 fiber / threads / processes 服务模型 |
 | **可扩展模块与包** | `module.ski` 模块、值语义包、第三方 `ski.mod` / `ski.sum` 依赖管理、`std.ffi`、tensor 扩展 op 插件与 device backend C ABI |
@@ -104,6 +105,14 @@ let copy = xs;              // 值语义 / COW：读取共享，写入分离
 - **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由作用域标记 / 环回收器清理，不是移动式 tracing GC；线程之间通过 Channel / Message 传 data-only 值，共享带锁单元用 `std.thread.mutex`，跨进程用 `std.ipc`。
 
 完整规则见 [SYNTAX.md](SYNTAX.md) 与 [docs/tutorial.md](docs/tutorial.md)。
+
+### 原生 UTF-8 字符串与 Unicode
+
+- `string` 是**原生 UTF-8 文本值**：内部按 UTF-8 存储，不可变；`length()` 与下标按 UTF-8 码点计数，`s[i]` 返回 `char`，支持多字节字符与 emoji；字符串内不能保存任意字节，二进制数据使用 `bytes`（按字节下标并支持原地字节修改）；
+- `char` 表示 Unicode 标量值，可用 `int(char)` / `char(int)` 转换；字符串/字符与 `bytes` 之间通过 `std.bytes` / `std.encoding` 的显式转换处理；
+- **归一化是显式的**：字符串比较、拼接、下标和 `length()` 不会隐式归一化；需要时调用 `std.unicode.normalize(text, form)`（NFC / NFD / NFKC / NFKD）、`is_normalized` 与 `casefold`；
+- 使用 vendored `utf8proc`（Unicode 16.0.0），无需系统 ICU；Unicode 标识符使用 NFC quick-check，避免视觉上相同但码位不同的名字混淆；
+- 源文件默认 UTF-8；带 BOM 时自动识别 UTF-8 / UTF-16 / UTF-32 并转码，无 BOM 时可用 `--encoding` 指定 GBK / GB18030 等编码；详见 [`docs/unicode.md`](docs/unicode.md) 与 [`docs/encoding.md`](docs/encoding.md)。
 
 ## 向量化 Tensor
 
