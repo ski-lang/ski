@@ -412,15 +412,17 @@ CI 策略：
 - **U5 部分落地（JIT 共享标量契约/二元快路径）**
   - JIT 新增 `ski_jit_scalar_binary` helper，x86-64 / AArch64 的标量二元 opcode 在 `ScalarPlan` eligible 时把 `lhs_kind / rhs_kind / result_kind` 打包传入 helper，避免通用 `apply_binary_value` 动态分派，失败时仍回退 generic；
   - `ski_jit_binary`、`ski_jit_compare`（CmpJump）、`ski_jit_compare_value`（Cmp*）、`ski_jit_neg` 接入 `scalar_contract` 的 int/float/byte/char/bool 快路；`ski_jit_neg` 的整数溢出仍走既有错误路径；
-  - 当前 JIT 仍是 boxed frame + 逐 opcode helper 结构，基准提升尚有限（本机 `--backends jit,aot,c --repeats 2 --c-reference`）：
+  - 进一步把 JIT x86-64 / AArch64 的整数 `Mul` / 位运算 / 移位纳入 inline int fast path（保留溢出与移位范围检查），避免通过 helper 分配/回退；
+  - JIT slot helper 对精确标量槽位（int/float/char/byte）增加快速存储 / compound / incdec 路径，复用共享标量契约并跳过不必要的类型约束/re-match；`DefineSlot` / `StoreSlot` 的精确标量值直接走无 coercion 快路；
+  - 当前 JIT 仍是 boxed frame + 逐 opcode helper 结构，基准（本机 `--backends jit,aot,c --repeats 2 --c-reference`）：
 
     | 负载 | JIT (ms) | AOT (ms) | C -O3 (ms) |
     | --- | ---: | ---: | ---: |
-    | `scalar_loop_bench` | 445 | 43.5 | 39.47 |
-    | `compiler_state_bench` | 1181.5 | 16.5 | 12.25 |
-    | `lexer_byte_bench` | 1704 | 8.5 | 9.01 |
+    | `scalar_loop_bench` | 325 | 43.0 | 38.97 |
+    | `compiler_state_bench` | 605 | 17.0 | 15.47 |
+    | `lexer_byte_bench` | 1407.5 | 8.5 | 10.22 |
 
-    因此下一步 JIT 的主要收益仍需要未装箱帧/寄存器化（而不是仅优化 helper 内部），当前保留了 `ScalarPlan` 作为后续特化输入；
+    相对上一轮 JIT 在 `compiler_state_bench` 约快 1.9×、`scalar_loop_bench` 约快 1.4×、`lexer_byte_bench` 约快 1.2×；下一步 JIT 的主要收益仍需要未装箱帧/寄存器化（而不是仅优化 helper 内部），当前保留了 `ScalarPlan` 作为后续特化输入；
   - `jit_smoke`、`jit_differential`（43 例）、`aot_probe`、`scalar_contract` 全部通过。
 - **待办**
   - U0：补齐启动时间 / RSS / 调用与容器完整基线，完善 C / Rust 对照规范；

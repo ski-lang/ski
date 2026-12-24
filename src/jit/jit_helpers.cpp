@@ -533,6 +533,20 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_slot(value_t *value, int line,
     return jit_dup_int_or_value(value);
 }
 
+static SKI_JIT_ALWAYS_INLINE bool jit_exact_scalar_slot_type(
+    const struct type_constraint &type, const value_t *value) {
+    if (!value || type.nullable || type.arity != 0 || type.detail != nullptr)
+        return false;
+    switch (type.kind) {
+        case TYPE_INT: return value->type == T_int;
+        case TYPE_FLOAT: return value->type == T_float;
+        case TYPE_BOOL: return value->type == T_bool;
+        case TYPE_CHAR: return value->type == T_char;
+        case TYPE_BYTE: return value->type == T_byte;
+        default: return false;
+    }
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *desc,
                                           value_t *value, value_t **dest,
                                           int line, int column) {
@@ -541,6 +555,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_slot(const ski::bc::SlotDesc *de
         jit_free_value(value);
         yyerror("invalid bytecode slot");
         return nullptr;
+    }
+    if (desc->type.kind != TYPE_ANY &&
+        jit_exact_scalar_slot_type(desc->type, value)) {
+        if (desc->is_const)
+            value_mark_readonly(value);
+        jit_free_value(*dest);
+        *dest = value;
+        return newnull();
     }
     if (desc->type.kind == TYPE_ANY) {
         value = coerce_store_unconstrained(value, *dest);
@@ -605,6 +627,12 @@ static value_t *store_slot_impl(const ski::bc::SlotDesc *desc,
                 return duplicate ? jit_dup_int_or_value(value) : newnull();
             }
         }
+    }
+    if (desc->type.kind != TYPE_ANY &&
+        jit_exact_scalar_slot_type(desc->type, value)) {
+        jit_free_value(*dest);
+        *dest = value;
+        return duplicate ? jit_dup_int_or_value(value) : newnull();
     }
     if (desc->type.kind == TYPE_ANY) {
         value = coerce_store_unconstrained(value, *dest);
@@ -862,6 +890,35 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_slot(
         jit_free_value(value);
         return nullptr;
     }
+    const bool fast_scalar_slot =
+        desc->type.kind == TYPE_ANY ||
+        (desc->type.kind == TYPE_INT || desc->type.kind == TYPE_FLOAT ||
+         desc->type.kind == TYPE_CHAR || desc->type.kind == TYPE_BYTE);
+    if (fast_scalar_slot) {
+        bool handled = false;
+        const bool old_byte = (*dest)->type == T_byte;
+        value_t *fast = jit_try_scalar_binary(
+            *dest, value, op_char, 0, 0, 0, handled);
+        if (handled) {
+            if (fast && old_byte && fast->type == T_int) {
+                const long long n = ((const int_value_t *)fast)->value;
+                jit_free_value(fast);
+                fast = newbyteval((unsigned int)n & 0xFFu);
+            }
+            if (!fast) {
+                jit_free_value(value);
+                return nullptr;
+            }
+            if (desc->type.kind == TYPE_ANY ||
+                jit_exact_scalar_slot_type(desc->type, fast)) {
+                jit_free_value(value);
+                jit_free_value(*dest);
+                *dest = fast;
+                return jit_dup_int_or_value(fast);
+            }
+            jit_free_value(fast);
+        }
+    }
     value_t *result =
         binary_assign ? apply_binary_value(op_char, *dest, value)
                       : apply_compound_value(op_char, *dest, value);
@@ -907,12 +964,34 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_slot(
         yyerror("cannot assign to constant %s", desc->name.c_str());
         return nullptr;
     }
-    value_t *result = apply_increment(*dest, delta);
+    value_t *result = nullptr;
+    if ((*dest)->type == T_int) {
+        long long out = 0;
+        if (ski::scalar::increment_int(
+                ((const int_value_t *)*dest)->value, delta, out)) {
+            result = newintval_fast(out);
+        } else {
+            result = apply_increment(*dest, delta);
+        }
+    } else if ((*dest)->type == T_float) {
+        double out = 0.0;
+        ski::scalar::increment_float(
+            ((const float_value_t *)*dest)->value, delta, out);
+        result = newfloatval(out);
+    } else if ((*dest)->type == T_byte) {
+        const unsigned int out =
+            (((const byte_value_t *)*dest)->value + (unsigned int)delta) &
+            0xFFu;
+        result = newbyteval(out);
+    } else {
+        result = apply_increment(*dest, delta);
+    }
     if (!result)
         return nullptr;
     if (desc->type.kind != TYPE_ANY &&
         desc->type.kind != TYPE_INT && desc->type.kind != TYPE_BYTE &&
-        desc->type.kind != TYPE_FLOAT) {
+        desc->type.kind != TYPE_FLOAT &&
+        desc->type.kind != TYPE_CHAR) {
         if (!validate_type_constraint(&desc->type)) {
             jit_free_value(result);
             return nullptr;

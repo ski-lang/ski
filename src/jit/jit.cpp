@@ -7353,7 +7353,10 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 const uint64_t binary_fn =
                     scalar_info ? fn_address(&ski_jit_scalar_binary)
                                 : fn_address(&ski_jit_binary);
-                const bool int_fast_path = op == '+' || op == '-';
+                const bool int_fast_path =
+                    op == '+' || op == '-' || op == '*' || op == '&' ||
+                    op == '|' || op == '^' || op == 's' || op == 'r' ||
+                    op == 'z';
                 asmjit::Label slow_binary;
                 asmjit::Label binary_done;
                 if (int_fast_path) {
@@ -7382,20 +7385,35 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                               asmjit::x86::rdi,
                               static_cast<int>(
                                   offsetof(int_value_t, value))));
+                    const auto rhs_value = asmjit::x86::qword_ptr(
+                        asmjit::x86::rsi,
+                        static_cast<int>(offsetof(int_value_t, value)));
                     if (op == '+') {
-                        a.add(asmjit::x86::rax,
-                              asmjit::x86::qword_ptr(
-                                  asmjit::x86::rsi,
-                                  static_cast<int>(
-                                      offsetof(int_value_t, value))));
+                        a.add(asmjit::x86::rax, rhs_value);
+                        a.jo(slow_binary);
+                    } else if (op == '-') {
+                        a.sub(asmjit::x86::rax, rhs_value);
+                        a.jo(slow_binary);
+                    } else if (op == '*') {
+                        a.imul(asmjit::x86::rax, rhs_value);
+                        a.jo(slow_binary);
+                    } else if (op == '&') {
+                        a.and_(asmjit::x86::rax, rhs_value);
+                    } else if (op == '|') {
+                        a.or_(asmjit::x86::rax, rhs_value);
+                    } else if (op == '^') {
+                        a.xor_(asmjit::x86::rax, rhs_value);
                     } else {
-                        a.sub(asmjit::x86::rax,
-                              asmjit::x86::qword_ptr(
-                                  asmjit::x86::rsi,
-                                  static_cast<int>(
-                                      offsetof(int_value_t, value))));
+                        a.mov(asmjit::x86::rcx, rhs_value);
+                        a.cmp(asmjit::x86::rcx, asmjit::imm(64));
+                        a.jae(slow_binary);
+                        if (op == 's')
+                            a.shl(asmjit::x86::rax, asmjit::x86::cl);
+                        else if (op == 'r')
+                            a.sar(asmjit::x86::rax, asmjit::x86::cl);
+                        else
+                            a.shr(asmjit::x86::rax, asmjit::x86::cl);
                     }
-                    a.jo(slow_binary);
 
                     const asmjit::Label try_right = a.new_label();
                     const asmjit::Label left_ready = a.new_label();
@@ -13068,7 +13086,11 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                 const uint64_t binary_fn =
                     scalar_info ? fn_address(&ski_jit_scalar_binary)
                                 : fn_address(&ski_jit_binary);
-                if (op == '+' || op == '-') {
+                const bool int_fast_path =
+                    op == '+' || op == '-' || op == '*' || op == '&' ||
+                    op == '|' || op == '^' || op == 's' || op == 'r' ||
+                    op == 'z';
+                if (int_fast_path) {
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label done = a.new_label();
                     value_load(x9, left_depth);
@@ -13085,11 +13107,34 @@ JitCode *compile(const ski::bc::Proto &proto, bool top_level,
                                              offsetof(int_value_t, value))));
                     a.ldr(x13, ptr(x11, static_cast<int>(
                                               offsetof(int_value_t, value))));
-                    if (op == '+')
+                    if (op == '+') {
                         a.adds(x14, x12, x13);
-                    else
+                        a.b(CondCode::kVS, slow);
+                    } else if (op == '-') {
                         a.subs(x14, x12, x13);
-                    a.b(CondCode::kVS, slow);
+                        a.b(CondCode::kVS, slow);
+                    } else if (op == '*') {
+                        a.mul(x14, x12, x13);
+                        a.smulh(x15, x12, x13);
+                        a.asr(x16, x14, asmjit::imm(63));
+                        a.cmp(x15, x16);
+                        a.b(CondCode::kNE, slow);
+                    } else if (op == '&') {
+                        a.and_(x14, x12, x13);
+                    } else if (op == '|') {
+                        a.orr(x14, x12, x13);
+                    } else if (op == '^') {
+                        a.eor(x14, x12, x13);
+                    } else {
+                        a.cmp(x13, asmjit::imm(64));
+                        a.b(CondCode::kHS, slow);
+                        if (op == 's')
+                            a.lsl(x14, x12, x13);
+                        else if (op == 'r')
+                            a.asr(x14, x12, x13);
+                        else
+                            a.lsr(x14, x12, x13);
+                    }
                     const asmjit::Label try_right = a.new_label();
                     const asmjit::Label left_ready = a.new_label();
                     const asmjit::Label alloc_new = a.new_label();
