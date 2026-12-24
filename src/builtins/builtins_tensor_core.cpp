@@ -150,7 +150,7 @@ bool read_int_element(const tensor_storage &storage, std::size_t index,
     std::size_t offset = 0;
     if (!storage.flat_byte_offset(index, &offset))
         return false;
-    const unsigned char *p = storage.bytes() + offset;
+    const unsigned char *p = storage.host_bytes() + offset;
     switch (storage.dtype) {
         case TENSOR_I8: {
             std::int8_t value = 0;

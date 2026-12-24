@@ -94,11 +94,17 @@ src/runtime/ski_tensor_plugin.h
 - 错误通过结构化 `kind` / `message` 返回，异常不得跨 C ABI；
 - ABI 带 `abi_version` / `size`，只追加字段。
 
-插件描述符：
+- 插件描述符：
 
 ```c
 const ski_tensor_plugin *ski_tensor_plugin_descriptor(void);
 ```
+
+- 视图描述：`ski_tensor_view`（`backends/common/include/ski_tensor_view.h`）是借用、
+  不拥有 storage 的纯 C 结构；`ski_tensor_api` 末尾追加 `view()` 回调，旧插件通过
+  `api->size` 判断字段是否存在，布局保持向后兼容。设备 buffer 的视图不提供 host
+  可访问位，需显式同步/传输后才可读 host 内存。编译使用插件头文件时 include 路径
+  同时包含 `src/runtime` 与 `backends/common/include`。
 
 插件在 `init` 中接收 host API 和注册函数，在 `fini` 中释放自己的资源。
 

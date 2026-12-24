@@ -1,6 +1,6 @@
 # Tensor 通用接口补全计划（规划中，暂不执行）
 
-状态：**T0/T1/T2/T3/T4 已实现（2026-12-24）；T5/T6 暂不执行**。
+状态：**T0/T1/T2/T3/T4/T5 已实现（2026-12-24）；T6 暂不执行**。
 本计划补齐后续媒体、图形学、`std.mesh` 与 GPU/device backend 都能复用的 **tensor 通用低层接口**。
 `resize`、FFT/STFT、颜色转换、mesh 拓扑、BVH 等具体算法继续留在对应 std 包或第三方插件中，
 不向 tensor 核心堆积业务算法。
@@ -19,7 +19,14 @@
 - T3：`nonzero`、`masked_select`、`scatter/scatter_add/index_put`（flat 或坐标索引）、
   `unique`、`searchsorted`、`any/all/prod/count_nonzero` 已实现；`nonzero` 返回
   `[N, rank]` i64 坐标（rank 0 为 `[N, 0]`），索引重复按输入顺序处理；
-- T5 / T6 仍未实现，保持规划状态。
+- T5：`tensor_storage` 改用 `tensor_buffer`（nbytes、device、owner、readonly、
+  host/device 指针）替代直接的 `shared_ptr<vector<uint64_t>>`；host-only 访问统一经
+  `host_bytes()`/`host_writable()`，设备 buffer 不隐式同步；新增跨插件/后端
+  `ski_tensor_view` 纯 C 描述（dtype/rank/shape/strides/offset/nbytes/provider/
+  device_index/flags/data/buffer_handle），`ski_tensor_api` 追加向后兼容的 `view()`
+  （`api->size` 保护），host 观察操作对非 host storage 返回 `tensor.device_unavailable`；
+  CPU 构建无法分配设备 buffer，G1 接入实际设备同步与 kernel；
+- T6 仍未实现，保持规划状态。
 
 相关文档：
 
@@ -228,7 +235,7 @@ tensor.unbind(t, dim = 0) -> list[tensor]
 - COW/视图写入不污染输入；
 - 与 `nn.pad2d` 现有实现的一致性测试（等价参数范围）。
 
-### T5：storage buffer 抽象与跨插件 tensor view C ABI（G1 前置，内部接口）
+### T5：storage buffer 抽象与跨插件 tensor view C ABI（G1 前置，内部接口，已实现）
 
 这个阶段主要服务 GPU G1，但对媒体大 buffer 和 native plugin 也有价值：
 
@@ -290,6 +297,11 @@ T6 async/stream ─────────────> GPU G6
 
 ## 7. 当前状态
 
-- 仅形成规划文档；
-- 未新增 tensor builtin、未修改 dtype、未注册新 API、未改变插件 ABI；
-- 各阶段开始前需先冻结对应 API 签名、错误 kind、dtype 矩阵和测试用例。
+- T0–T5 已实现；T6（异步/stream 公开接口）仍为规划项，随 GPU G6 推进；
+- T5 的 `ski_tensor_view` 与 `ski_device_backend.h` 位于
+  `backends/common/include/`，`tensor_view_from_storage` 从 CPU/设备 storage 生成
+  借用视图；`tensor_buffer` 的 owner/shared_ptr deleter 负责释放，插件卸载 busy
+  计数与既有 `ski_tensor_plugin` 生命周期规则一致；
+- 设备 buffer 分配、同步/传输与设备 kernel 仍按 [`gpu-backend-plan.md`](gpu-backend-plan.md)
+  从 G1 开始实现；在无设备构建中访问设备 storage 的 host 字节返回
+  `tensor.device_unavailable`，不静默分配或回退 CPU。

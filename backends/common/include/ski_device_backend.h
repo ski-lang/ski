@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ski_tensor_view.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif

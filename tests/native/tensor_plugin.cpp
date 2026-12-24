@@ -46,6 +46,46 @@ ski_tensor_status scale2(const ski_tensor_api *api,
         return fail(error, "tensor.op_invalid", "scale2 received null data");
     }
 
+    if (api->size < offsetof(ski_tensor_api, view) + sizeof(api->view) ||
+        !api->view) {
+        api->release(out);
+        return fail(error, "tensor.abi_mismatch",
+                    "tensor plugin ABI does not expose view()");
+    }
+    ski_tensor_view input_view{};
+    ski_tensor_view output_view{};
+    ski_tensor_error view_error{nullptr, nullptr};
+    if (!api->view(inputs[0], &input_view, &view_error)) {
+        api->release(out);
+        return fail(error, view_error.kind ? view_error.kind : "tensor.error",
+                    view_error.message ? view_error.message
+                                       : "cannot view input tensor");
+    }
+    if (!api->view(out, &output_view, &view_error)) {
+        api->release(out);
+        return fail(error, view_error.kind ? view_error.kind : "tensor.error",
+                    view_error.message ? view_error.message
+                                       : "cannot view output tensor");
+    }
+    if (input_view.abi_version != SKI_TENSOR_VIEW_ABI_VERSION ||
+        input_view.struct_size != sizeof(ski_tensor_view) ||
+        input_view.dtype != SKI_TENSOR_F64 || input_view.rank != rank ||
+        (input_view.flags & SKI_TENSOR_VIEW_FLAG_HOST_ACCESSIBLE) == 0 ||
+        input_view.data != source || output_view.data != target) {
+        api->release(out);
+        return fail(error, "tensor.op_invalid",
+                    "scale2 received an inconsistent tensor view");
+    }
+    for (std::size_t i = 0; i < rank; ++i) {
+        if (input_view.shape[i] != static_cast<uint64_t>(shape[i]) ||
+            input_view.strides[i] !=
+                static_cast<uint64_t>(api->strides(inputs[0])[i])) {
+            api->release(out);
+            return fail(error, "tensor.op_invalid",
+                        "scale2 tensor view metadata mismatch");
+        }
+    }
+
     std::size_t count = 1;
     for (std::size_t i = 0; i < rank; ++i)
         count *= static_cast<std::size_t>(shape[i]);

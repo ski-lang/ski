@@ -291,7 +291,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             }
             std::string raw;
             if (bytes != 0)
-                raw.assign(reinterpret_cast<const char *>(storage->bytes()),
+                raw.assign(reinterpret_cast<const char *>(storage->host_bytes()),
                            bytes);
             out.str(raw);
             return true;
@@ -554,7 +554,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 return false;
             }
             if (expected != 0)
-                std::memcpy(storage->bytes(), raw.data(), expected);
+                std::memcpy(storage->host_bytes(), raw.data(), expected);
             value = value_owner(newtensorval(std::move(storage)));
             return true;
         }

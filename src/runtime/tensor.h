@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "float16.h"
+#include "ski_tensor_view.h"
 
 /* Runtime tensor storage.  This header is intentionally independent of the
  * interpreter and builtin layers: a tensor is a plain value with a shared,
@@ -82,32 +83,69 @@ std::string tensor_device_name(const tensor_device_id &device);
 bool tensor_device_parse(const std::string &text, bool allow_family,
                          tensor_device_id *out, tensor_error *error);
 
+/* Shared tensor storage buffer.  CPU buffers own a host allocation through
+ * `owner`; future device buffers carry an opaque device allocation in
+ * `device_memory`.  `bytes()` never synchronizes device memory. */
+struct tensor_buffer {
+    std::size_t nbytes = 0;
+    tensor_device_id device;
+    bool readonly = false;
+    std::shared_ptr<void> owner;
+    unsigned char *host_memory = nullptr;
+    void *device_memory = nullptr;
+
+    bool host_accessible() const;
+    bool writable() const { return host_accessible() && !readonly; }
+    const unsigned char *host_data() const;
+    unsigned char *host_data();
+    void *opaque_data() const;
+
+    static std::shared_ptr<tensor_buffer> allocate(
+        std::size_t nbytes, const tensor_device_id &device,
+        tensor_error *error);
+    static std::shared_ptr<tensor_buffer> wrap_host(
+        std::size_t nbytes, const tensor_device_id &device,
+        std::shared_ptr<void> owner, unsigned char *host_memory,
+        bool readonly, tensor_error *error);
+    static std::shared_ptr<tensor_buffer> wrap_device(
+        std::size_t nbytes, const tensor_device_id &device,
+        std::shared_ptr<void> owner, void *device_memory, bool readonly,
+        tensor_error *error);
+};
+
 struct tensor_storage {
     tensor_dtype dtype;
     std::vector<std::size_t> shape;
     std::vector<std::size_t> strides; /* element strides, row-major */
-    std::size_t offset;               /* byte offset into `data` */
-    std::size_t nbytes;               /* logical byte extent of `data` */
-    /* uint64_t gives 8-byte alignment for every P1 dtype; element access uses
-     * memcpy so view offsets do not need to be aligned. */
-    std::shared_ptr<std::vector<std::uint64_t>> data;
+    std::size_t offset;               /* byte offset into `buffer` */
+    std::size_t nbytes;               /* logical byte extent of `buffer` */
+    std::shared_ptr<tensor_buffer> buffer;
     tensor_device_id device;
 
     tensor_storage(tensor_dtype dtype_, std::vector<std::size_t> shape_);
     tensor_storage(tensor_dtype dtype_, std::vector<std::size_t> shape_,
                    std::vector<std::size_t> strides_, std::size_t offset_,
                    std::size_t nbytes_,
-                   std::shared_ptr<std::vector<std::uint64_t>> data_,
+                   std::shared_ptr<tensor_buffer> buffer_,
                    const tensor_device_id &device_ = {});
 
     std::size_t rank() const { return shape.size(); }
     std::size_t count() const;
     std::size_t itemsize() const { return tensor_dtype_size(dtype); }
     bool is_contiguous() const;
+    bool host_accessible() const {
+        return buffer && buffer->host_accessible();
+    }
+    bool host_writable() const {
+        return buffer && buffer->writable();
+    }
     bool empty() const { return count() == 0; }
 
-    const unsigned char *bytes() const;
-    unsigned char *bytes();
+    /* Host-only byte accessors.  They return nullptr for non-host buffers
+     * and never synchronize device memory.  Host-observation entry points
+     * must transfer/synchronize first (or report `tensor.device_unavailable`). */
+    const unsigned char *host_bytes() const;
+    unsigned char *host_bytes();
 
     /* Logical row-major index -> byte offset in the shared buffer. */
     bool flat_byte_offset(std::size_t flat, std::size_t *out) const;
@@ -572,6 +610,11 @@ bool tensor_reduce_extra(const tensor_storage_ptr &src,
                          tensor_extra_reduce_op op, int dim, bool keepdim,
                          tensor_number *scalar_out, tensor_storage_ptr *out,
                          tensor_error *error);
+
+/* Fills a borrowed C ABI tensor view from a storage.  The view does not own
+ * storage/buffer and remains valid only while the source storage lives. */
+bool tensor_view_from_storage(const tensor_storage &storage,
+                              ski_tensor_view *view, tensor_error *error);
 
 /* Deterministic seeding for the per-thread tensor RNG. */
 void tensor_rng_seed(std::uint64_t seed);

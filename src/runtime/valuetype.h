@@ -322,18 +322,18 @@ struct bytes_value_t {
 
 /* Tensor values share one immutable storage payload.  Every write first
  * detaches into a fresh dense buffer, so aliased values never observe it. */
-struct tensor_buffer {
+struct tensor_storage_ref {
     tensor_storage_ptr storage;
 
-    tensor_buffer() = default;
-    explicit tensor_buffer(tensor_storage_ptr data);
+    tensor_storage_ref() = default;
+    explicit tensor_storage_ref(tensor_storage_ptr data);
     const tensor_storage_ptr &read() const;
     tensor_storage_ptr detach(tensor_error *error) const;
 };
 
 struct tensor_value_t {
     enum val_type type;
-    tensor_buffer value;
+    tensor_storage_ref value;
     bool readonly = false;
 };
 

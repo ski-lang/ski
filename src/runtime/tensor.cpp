@@ -210,6 +210,102 @@ std::string tensor_device_name(const tensor_device_id &device) {
     return device.provider + ":" + std::to_string(device.index);
 }
 
+bool tensor_buffer::host_accessible() const {
+    return tensor_device_is_cpu(device) &&
+           (host_memory != nullptr || nbytes == 0);
+}
+
+const unsigned char *tensor_buffer::host_data() const {
+    return host_accessible() ? host_memory : nullptr;
+}
+
+unsigned char *tensor_buffer::host_data() {
+    return host_accessible() ? host_memory : nullptr;
+}
+
+void *tensor_buffer::opaque_data() const {
+    return host_accessible() ? const_cast<unsigned char *>(host_data())
+                             : device_memory;
+}
+
+std::shared_ptr<tensor_buffer> tensor_buffer::allocate(
+    std::size_t nbytes, const tensor_device_id &device,
+    tensor_error *error) {
+    if (!tensor_device_is_cpu(device)) {
+        if (error) {
+            error->set("tensor.device_unavailable",
+                       "device buffer allocation is not available in this "
+                       "build");
+        }
+        return nullptr;
+    }
+    auto buffer = std::make_shared<tensor_buffer>();
+    buffer->nbytes = nbytes;
+    buffer->device = device;
+    const std::size_t words = nbytes / 8 + (nbytes % 8 != 0 ? 1 : 0);
+    auto storage = std::make_shared<std::vector<std::uint64_t>>(words, 0);
+    buffer->host_memory =
+        reinterpret_cast<unsigned char *>(storage->data());
+    buffer->owner = storage;
+    return buffer;
+}
+
+std::shared_ptr<tensor_buffer> tensor_buffer::wrap_host(
+    std::size_t nbytes, const tensor_device_id &device,
+    std::shared_ptr<void> owner, unsigned char *host_memory, bool readonly,
+    tensor_error *error) {
+    if (!owner) {
+        fail(error, "tensor.invalid_value",
+             "tensor buffer owner must not be empty");
+        return nullptr;
+    }
+    if (nbytes > 0 && !host_memory) {
+        fail(error, "tensor.invalid_value",
+             "host tensor buffer pointer must not be null");
+        return nullptr;
+    }
+    if (!tensor_device_is_cpu(device)) {
+        fail(error, "tensor.invalid_device",
+             "wrap_host requires the cpu device");
+        return nullptr;
+    }
+    auto buffer = std::make_shared<tensor_buffer>();
+    buffer->nbytes = nbytes;
+    buffer->device = device;
+    buffer->readonly = readonly;
+    buffer->owner = std::move(owner);
+    buffer->host_memory = host_memory;
+    return buffer;
+}
+
+std::shared_ptr<tensor_buffer> tensor_buffer::wrap_device(
+    std::size_t nbytes, const tensor_device_id &device,
+    std::shared_ptr<void> owner, void *device_memory, bool readonly,
+    tensor_error *error) {
+    if (!owner) {
+        fail(error, "tensor.invalid_value",
+             "tensor buffer owner must not be empty");
+        return nullptr;
+    }
+    if (tensor_device_is_cpu(device)) {
+        fail(error, "tensor.invalid_device",
+             "wrap_device requires a non-cpu device");
+        return nullptr;
+    }
+    if (nbytes > 0 && !device_memory) {
+        fail(error, "tensor.invalid_value",
+             "device tensor buffer pointer must not be null");
+        return nullptr;
+    }
+    auto buffer = std::make_shared<tensor_buffer>();
+    buffer->nbytes = nbytes;
+    buffer->device = device;
+    buffer->readonly = readonly;
+    buffer->owner = std::move(owner);
+    buffer->device_memory = device_memory;
+    return buffer;
+}
+
 tensor_storage::tensor_storage(tensor_dtype dtype_,
                                std::vector<std::size_t> shape_)
     : dtype(dtype_), shape(std::move(shape_)), offset(0), nbytes(0) {
@@ -223,18 +319,18 @@ tensor_storage::tensor_storage(tensor_dtype dtype_,
         return;
     if (mul_overflow(count, itemsize(), &nbytes))
         return;
-    const std::size_t words = nbytes / 8 + (nbytes % 8 != 0 ? 1 : 0);
-    data = std::make_shared<std::vector<std::uint64_t>>(words, 0);
+    buffer = tensor_buffer::allocate(nbytes, tensor_device_id{}, nullptr);
+    device = tensor_device_id{};
 }
 
 tensor_storage::tensor_storage(tensor_dtype dtype_,
                                std::vector<std::size_t> shape_,
                                std::vector<std::size_t> strides_,
                                std::size_t offset_, std::size_t nbytes_,
-                               std::shared_ptr<std::vector<std::uint64_t>> data_,
+                               std::shared_ptr<tensor_buffer> buffer_,
                                const tensor_device_id &device_)
     : dtype(dtype_), shape(std::move(shape_)), strides(std::move(strides_)),
-      offset(offset_), nbytes(nbytes_), data(std::move(data_)),
+      offset(offset_), nbytes(nbytes_), buffer(std::move(buffer_)),
       device(device_) {}
 
 std::size_t tensor_storage::count() const {
@@ -254,13 +350,12 @@ bool tensor_storage::is_contiguous() const {
     return strides == dense;
 }
 
-const unsigned char *tensor_storage::bytes() const {
-    return data ? reinterpret_cast<const unsigned char *>(data->data())
-                : nullptr;
+const unsigned char *tensor_storage::host_bytes() const {
+    return buffer ? buffer->host_data() : nullptr;
 }
 
-unsigned char *tensor_storage::bytes() {
-    return data ? reinterpret_cast<unsigned char *>(data->data()) : nullptr;
+unsigned char *tensor_storage::host_bytes() {
+    return buffer ? buffer->host_data() : nullptr;
 }
 
 bool tensor_storage::flat_byte_offset(std::size_t flat,
@@ -288,6 +383,11 @@ tensor_storage_ptr tensor_new_storage(
     tensor_error *error, const tensor_device_id &device) {
     if (!tensor_strides(shape, dtype, nullptr, error))
         return nullptr;
+    if (!tensor_device_is_cpu(device)) {
+        fail(error, "tensor.device_unavailable",
+             "device buffer allocation is not available in this build");
+        return nullptr;
+    }
     auto storage = std::make_shared<tensor_storage>(dtype, shape);
     storage->device = device;
     return storage;
@@ -335,7 +435,7 @@ tensor_storage_ptr tensor_make_view(
 
     return std::make_shared<tensor_storage>(
         base->dtype, std::move(shape), std::move(strides), offset, base->nbytes,
-        base->data, base->device);
+        base->buffer, base->device);
 }
 
 tensor_storage_ptr tensor_contiguous_copy(const tensor_storage_ptr &src,
@@ -356,7 +456,7 @@ tensor_storage_ptr tensor_contiguous_copy(const tensor_storage_ptr &src,
             fail(error, "tensor.index", "invalid tensor index during copy");
             return nullptr;
         }
-        std::memcpy(dst->bytes() + i * itemsize, src->bytes() + from,
+        std::memcpy(dst->host_bytes() + i * itemsize, src->host_bytes() + from,
                     itemsize);
     }
     return dst;
@@ -416,30 +516,30 @@ tensor_storage_ptr tensor_astype_copy(const tensor_storage_ptr &src,
             std::int64_t value = 0;
             if (src->dtype == TENSOR_I8) {
                 std::int8_t narrow = 0;
-                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                std::memcpy(&narrow, src->host_bytes() + from, sizeof(narrow));
                 value = narrow;
             } else if (src->dtype == TENSOR_U8) {
                 std::uint8_t narrow = 0;
-                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                std::memcpy(&narrow, src->host_bytes() + from, sizeof(narrow));
                 value = narrow;
             } else if (src->dtype == TENSOR_U16) {
                 std::uint16_t narrow = 0;
-                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                std::memcpy(&narrow, src->host_bytes() + from, sizeof(narrow));
                 value = narrow;
             } else if (src->dtype == TENSOR_U32) {
                 std::uint32_t narrow = 0;
-                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                std::memcpy(&narrow, src->host_bytes() + from, sizeof(narrow));
                 value = narrow;
             } else if (src->dtype == TENSOR_I16) {
                 std::int16_t narrow = 0;
-                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                std::memcpy(&narrow, src->host_bytes() + from, sizeof(narrow));
                 value = narrow;
             } else if (src->dtype == TENSOR_I32) {
                 std::int32_t narrow = 0;
-                std::memcpy(&narrow, src->bytes() + from, sizeof(narrow));
+                std::memcpy(&narrow, src->host_bytes() + from, sizeof(narrow));
                 value = narrow;
             } else {
-                std::memcpy(&value, src->bytes() + from, sizeof(value));
+                std::memcpy(&value, src->host_bytes() + from, sizeof(value));
             }
             bool ok = target_is_int
                           ? tensor_write_int64(*dst, i, value, error)
@@ -569,8 +669,8 @@ tensor_storage_ptr tensor_slice_reverse_copy(
             fail(error, "tensor.index", "invalid tensor element index");
             return nullptr;
         }
-        std::memcpy(dst->bytes() + flat * itemsize,
-                    base->bytes() + source_byte, itemsize);
+        std::memcpy(dst->host_bytes() + flat * itemsize,
+                    base->host_bytes() + source_byte, itemsize);
         for (std::size_t d = shape.size(); d-- > 0;) {
             if (++coordinate[d] < shape[d])
                 break;
@@ -642,10 +742,12 @@ tensor_storage_ptr tensor_reshape_view(
 }
 
 double tensor_read_double(const tensor_storage &storage, std::size_t flat) {
+    if (!storage.host_accessible())
+        return 0.0;
     std::size_t byte_offset = 0;
     if (!storage.flat_byte_offset(flat, &byte_offset))
         return 0.0;
-    const unsigned char *p = storage.bytes() + byte_offset;
+    const unsigned char *p = storage.host_bytes() + byte_offset;
     switch (storage.dtype) {
         case TENSOR_F32: {
             float value = 0.0f;
@@ -718,10 +820,12 @@ double tensor_read_double(const tensor_storage &storage, std::size_t flat) {
 
 bool tensor_read_pair(const tensor_storage &storage, std::size_t flat,
                       double *real, double *imag) {
+    if (!storage.host_accessible())
+        return false;
     std::size_t byte_offset = 0;
     if (!storage.flat_byte_offset(flat, &byte_offset))
         return false;
-    const unsigned char *p = storage.bytes() + byte_offset;
+    const unsigned char *p = storage.host_bytes() + byte_offset;
     switch (storage.dtype) {
         case TENSOR_C64: {
             float pair[2] = {0.0f, 0.0f};
@@ -747,12 +851,17 @@ bool tensor_read_pair(const tensor_storage &storage, std::size_t flat,
 
 bool tensor_write_double(tensor_storage &storage, std::size_t flat,
                          double value, tensor_error *error) {
+    if (!storage.host_accessible()) {
+        fail(error, "tensor.device_unavailable",
+             "tensor data is not host-accessible; transfer to cpu first");
+        return false;
+    }
     std::size_t byte_offset = 0;
     if (!storage.flat_byte_offset(flat, &byte_offset)) {
         fail(error, "tensor.index", "tensor index out of range");
         return false;
     }
-    unsigned char *p = storage.bytes() + byte_offset;
+    unsigned char *p = storage.host_bytes() + byte_offset;
     switch (storage.dtype) {
         case TENSOR_F32: {
             float converted = static_cast<float>(value);
@@ -868,12 +977,17 @@ bool tensor_write_double(tensor_storage &storage, std::size_t flat,
 
 bool tensor_write_pair(tensor_storage &storage, std::size_t flat, double real,
                        double imag, tensor_error *error) {
+    if (!storage.host_accessible()) {
+        fail(error, "tensor.device_unavailable",
+             "tensor data is not host-accessible; transfer to cpu first");
+        return false;
+    }
     std::size_t byte_offset = 0;
     if (!storage.flat_byte_offset(flat, &byte_offset)) {
         fail(error, "tensor.index", "tensor index out of range");
         return false;
     }
-    unsigned char *p = storage.bytes() + byte_offset;
+    unsigned char *p = storage.host_bytes() + byte_offset;
     if (storage.dtype == TENSOR_C64) {
         float pair[2] = {static_cast<float>(real), static_cast<float>(imag)};
         std::memcpy(p, pair, sizeof(pair));
@@ -903,12 +1017,17 @@ bool tensor_write_pair(tensor_storage &storage, std::size_t flat, double real,
 
 bool tensor_write_int64(tensor_storage &storage, std::size_t flat,
                         std::int64_t value, tensor_error *error) {
+    if (!storage.host_accessible()) {
+        fail(error, "tensor.device_unavailable",
+             "tensor data is not host-accessible; transfer to cpu first");
+        return false;
+    }
     std::size_t byte_offset = 0;
     if (!storage.flat_byte_offset(flat, &byte_offset)) {
         fail(error, "tensor.index", "tensor index out of range");
         return false;
     }
-    unsigned char *p = storage.bytes() + byte_offset;
+    unsigned char *p = storage.host_bytes() + byte_offset;
     switch (storage.dtype) {
         case TENSOR_I8: {
             if (value < std::numeric_limits<std::int8_t>::min() ||
@@ -1040,17 +1159,17 @@ bool tensor_from_parts(const tensor_storage_ptr &real,
     if (real->is_contiguous() && imag->is_contiguous()) {
         if (dtype == TENSOR_C64) {
             const float *rp = reinterpret_cast<const float *>(
-                real->bytes() + real->offset);
+                real->host_bytes() + real->offset);
             const float *ip = reinterpret_cast<const float *>(
-                imag->bytes() + imag->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                imag->host_bytes() + imag->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             tensor_simd_from_parts_c64(rp, ip, target, count);
         } else {
             const double *rp = reinterpret_cast<const double *>(
-                real->bytes() + real->offset);
+                real->host_bytes() + real->offset);
             const double *ip = reinterpret_cast<const double *>(
-                imag->bytes() + imag->offset);
-            double *target = reinterpret_cast<double *>(dst->bytes());
+                imag->host_bytes() + imag->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
             tensor_simd_from_parts_c128(rp, ip, target, count);
         }
         *out = std::move(dst);
@@ -1091,22 +1210,22 @@ bool tensor_real_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     if (src->is_contiguous()) {
         if (src->dtype == TENSOR_C64) {
             const float *in = reinterpret_cast<const float *>(
-                src->bytes() + src->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             tensor_simd_real_part_c64(in, target, count);
             *out = std::move(dst);
             return true;
         }
         if (src->dtype == TENSOR_C128) {
             const double *in = reinterpret_cast<const double *>(
-                src->bytes() + src->offset);
-            double *target = reinterpret_cast<double *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
             tensor_simd_real_part_c128(in, target, count);
             *out = std::move(dst);
             return true;
         }
         if (dst->dtype == src->dtype) {
-            std::memcpy(dst->bytes(), src->bytes() + src->offset,
+            std::memcpy(dst->host_bytes(), src->host_bytes() + src->offset,
                         count * src->itemsize());
             *out = std::move(dst);
             return true;
@@ -1145,21 +1264,21 @@ bool tensor_imag_part(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     if (src->is_contiguous()) {
         if (src->dtype == TENSOR_C64) {
             const float *in = reinterpret_cast<const float *>(
-                src->bytes() + src->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             tensor_simd_imag_part_c64(in, target, count);
             *out = std::move(dst);
             return true;
         }
         if (src->dtype == TENSOR_C128) {
             const double *in = reinterpret_cast<const double *>(
-                src->bytes() + src->offset);
-            double *target = reinterpret_cast<double *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
             tensor_simd_imag_part_c128(in, target, count);
             *out = std::move(dst);
             return true;
         }
-        std::memset(dst->bytes(), 0, dst->nbytes);
+        std::memset(dst->host_bytes(), 0, dst->nbytes);
         *out = std::move(dst);
         return true;
     }
@@ -1198,15 +1317,15 @@ bool tensor_conj(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     if (src->is_contiguous()) {
         if (src->dtype == TENSOR_C64) {
             const float *in = reinterpret_cast<const float *>(
-                src->bytes() + src->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             tensor_simd_conj_c64(in, target, count);
             *out = std::move(dst);
             return true;
         }
         const double *in = reinterpret_cast<const double *>(
-            src->bytes() + src->offset);
-        double *target = reinterpret_cast<double *>(dst->bytes());
+            src->host_bytes() + src->offset);
+        double *target = reinterpret_cast<double *>(dst->host_bytes());
         tensor_simd_conj_c128(in, target, count);
         *out = std::move(dst);
         return true;
@@ -1228,14 +1347,16 @@ bool tensor_conj(const tensor_storage_ptr &src, tensor_storage_ptr *out,
 bool tensor_equal(const tensor_storage &a, const tensor_storage &b) {
     if (a.dtype != b.dtype || a.shape != b.shape)
         return false;
+    if (!a.host_accessible() || !b.host_accessible())
+        return false;
     const std::size_t count = a.count();
     for (std::size_t i = 0; i < count; ++i) {
         std::size_t left = 0;
         std::size_t right = 0;
         if (!a.flat_byte_offset(i, &left) || !b.flat_byte_offset(i, &right))
             return false;
-        const unsigned char *p = a.bytes() + left;
-        const unsigned char *q = b.bytes() + right;
+        const unsigned char *p = a.host_bytes() + left;
+        const unsigned char *q = b.host_bytes() + right;
         switch (a.dtype) {
             case TENSOR_F32: {
                 float x = 0.0f;
@@ -1363,6 +1484,8 @@ bool tensor_all_close(const tensor_storage &a, const tensor_storage &b,
                       double rtol, double atol) {
     if (a.dtype != b.dtype || a.shape != b.shape)
         return false;
+    if (!a.host_accessible() || !b.host_accessible())
+        return false;
     if (is_integer_dtype(a.dtype))
         return tensor_equal(a, b);
     const std::size_t count = a.count();
@@ -1407,4 +1530,49 @@ std::string tensor_to_string(const tensor_storage &storage) {
     }
     out += "]>";
     return out;
+}
+
+bool tensor_view_from_storage(const tensor_storage &storage,
+                              ski_tensor_view *view, tensor_error *error) {
+    static_assert(SKI_TENSOR_VIEW_MAX_RANK == kMaxTensorRank,
+                  "tensor view rank limit must match tensor rank limit");
+    if (!view) {
+        fail(error, "tensor.invalid_value", "tensor view output is required");
+        return false;
+    }
+    if (!storage.buffer) {
+        fail(error, "tensor.shape", "tensor storage has no buffer");
+        return false;
+    }
+    if (storage.rank() > SKI_TENSOR_VIEW_MAX_RANK) {
+        fail(error, "tensor.rank", "tensor rank exceeds view ABI limit");
+        return false;
+    }
+    std::memset(view, 0, sizeof(*view));
+    view->abi_version = SKI_TENSOR_VIEW_ABI_VERSION;
+    view->struct_size = static_cast<std::uint32_t>(sizeof(ski_tensor_view));
+    view->dtype = static_cast<std::uint32_t>(storage.dtype);
+    view->rank = static_cast<std::uint32_t>(storage.rank());
+    for (std::size_t d = 0; d < storage.rank(); ++d) {
+        view->shape[d] = static_cast<std::uint64_t>(storage.shape[d]);
+        view->strides[d] = static_cast<std::uint64_t>(storage.strides[d]);
+    }
+    view->offset = static_cast<std::uint64_t>(storage.offset);
+    view->nbytes = static_cast<std::uint64_t>(storage.nbytes);
+    view->provider = storage.device.provider.c_str();
+    view->device_index = static_cast<std::int32_t>(storage.device.index);
+    std::uint32_t flags = 0;
+    if (storage.buffer->readonly)
+        flags |= SKI_TENSOR_VIEW_FLAG_READONLY;
+    if (storage.buffer->host_accessible())
+        flags |= SKI_TENSOR_VIEW_FLAG_HOST_ACCESSIBLE;
+    if (storage.is_contiguous())
+        flags |= SKI_TENSOR_VIEW_FLAG_CONTIGUOUS;
+    if (tensor_dtype_is_complex(storage.dtype))
+        flags |= SKI_TENSOR_VIEW_FLAG_COMPLEX;
+    view->flags = flags;
+    view->data = storage.buffer->opaque_data();
+    view->buffer_handle =
+        const_cast<tensor_buffer *>(storage.buffer.get());
+    return true;
 }

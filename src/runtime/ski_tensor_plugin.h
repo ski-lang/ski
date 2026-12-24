@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ski_tensor_view.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -85,6 +87,13 @@ typedef struct ski_tensor_api {
 
     void (*set_error)(ski_tensor_error *error, const char *kind,
                       const char *message);
+
+    /* Appended in a backward-compatible way (guarded by `api->size`): fills a
+     * borrowed ski_tensor_view describing the input/output storage.  Returns
+     * false and populates `error` on failure.  The view does not own storage
+     * and is valid only while the handle lives. */
+    bool (*view)(const ski_tensor *tensor, ski_tensor_view *out,
+                 ski_tensor_error *error);
 } ski_tensor_api;
 
 typedef enum ski_tensor_op_flags {

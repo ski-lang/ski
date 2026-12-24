@@ -125,11 +125,15 @@ const std::int64_t *api_strides(const ski_tensor *tensor) {
 }
 
 const void *api_data(const ski_tensor *tensor) {
-    return tensor && tensor->storage ? tensor->storage->bytes() : nullptr;
+    return tensor && tensor->storage && tensor->storage->host_accessible()
+               ? tensor->storage->host_bytes()
+               : nullptr;
 }
 
 void *api_mutable_data(ski_tensor *tensor) {
-    return tensor && tensor->storage ? tensor->storage->bytes() : nullptr;
+    return tensor && tensor->storage && tensor->storage->host_writable()
+               ? tensor->storage->host_bytes()
+               : nullptr;
 }
 
 /* Keep host-generated error strings alive long enough for plugins to read
@@ -143,6 +147,26 @@ void api_set_error(ski_tensor_error *error, const char *kind,
         return;
     error->kind = kind;
     error->message = message;
+}
+
+bool api_view(const ski_tensor *tensor, ski_tensor_view *out,
+              ski_tensor_error *error) {
+    if (!tensor || !tensor->storage) {
+        api_error_kind = "tensor.op_invalid";
+        api_error_message = "tensor handle has no storage";
+        api_set_error(error, api_error_kind.c_str(),
+                      api_error_message.c_str());
+        return false;
+    }
+    tensor_error failure;
+    if (!tensor_view_from_storage(*tensor->storage, out, &failure)) {
+        api_error_kind = failure.failed() ? failure.kind : "tensor.error";
+        api_error_message = failure.message;
+        api_set_error(error, api_error_kind.c_str(),
+                      api_error_message.c_str());
+        return false;
+    }
+    return true;
 }
 
 ski_tensor *api_create(int dtype, std::size_t rank,
@@ -216,6 +240,7 @@ ski_tensor_api make_api() {
     api.retain = api_retain;
     api.release = api_release;
     api.set_error = api_set_error;
+    api.view = api_view;
     return api;
 }
 

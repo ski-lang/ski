@@ -12,7 +12,11 @@ device 作用域的 backend override、构造函数可选 `device` 参数；无 
 设备表示已泛化为 provider + index（不再在 storage/解析层硬编码 CUDA）；
 `backends/common/include/ski_device_backend.h` 定义所有 device backend 共用的
 纯 C ABI 骨架。CUDA 子项目骨架已可在 MSVC + CUDA Toolkit 下独立构建，
-设备数据面与 kernel 从 G1 开始实现。
+设备数据面与 kernel 从 G1 开始实现。T5 内部前置已落地：`tensor_storage` 改用
+`tensor_buffer`（device/nbytes/owner/readonly），host-only 访问收口到
+`host_bytes()`/`host_writable()`；`backends/common/include/ski_tensor_view.h`
+定义 `ski_tensor_view`，并由 `ski_tensor_api.view()` 提供借用视图，设备 buffer
+不隐式同步。
 
 ## 1. 目标与原则
 

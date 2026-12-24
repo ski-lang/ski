@@ -13,6 +13,7 @@ add_library(ski_openblas_plugin SHARED
   openblas_plugin.cpp)
 target_include_directories(ski_openblas_plugin PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/../../src/runtime
+  ${CMAKE_CURRENT_SOURCE_DIR}/../common/include
   ${OPENBLAS_INCLUDE_DIR}
 )
 target_link_libraries(ski_openblas_plugin PRIVATE

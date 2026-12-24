@@ -269,18 +269,18 @@ bool tensor_diag(const tensor_storage_ptr &vector, tensor_storage_ptr *out,
             std::int64_t value = 0;
             if (vector->dtype == TENSOR_I8) {
                 std::int8_t narrow = 0;
-                std::memcpy(&narrow, vector->bytes() + offset, sizeof(narrow));
+                std::memcpy(&narrow, vector->host_bytes() + offset, sizeof(narrow));
                 value = narrow;
             } else if (vector->dtype == TENSOR_I16) {
                 std::int16_t narrow = 0;
-                std::memcpy(&narrow, vector->bytes() + offset, sizeof(narrow));
+                std::memcpy(&narrow, vector->host_bytes() + offset, sizeof(narrow));
                 value = narrow;
             } else if (vector->dtype == TENSOR_I32) {
                 std::int32_t narrow = 0;
-                std::memcpy(&narrow, vector->bytes() + offset, sizeof(narrow));
+                std::memcpy(&narrow, vector->host_bytes() + offset, sizeof(narrow));
                 value = narrow;
             } else {
-                std::memcpy(&value, vector->bytes() + offset, sizeof(value));
+                std::memcpy(&value, vector->host_bytes() + offset, sizeof(value));
             }
             if (!tensor_write_int64(*result, i * n + i, value, error))
                 return false;

@@ -65,10 +65,12 @@ bool checked_mul_i64(std::int64_t a, std::int64_t b, std::int64_t *out) {
 
 bool read_int64(const tensor_storage &storage, std::size_t flat,
                 std::int64_t *out) {
+    if (!storage.host_accessible())
+        return false;
     std::size_t byte_offset = 0;
     if (!storage.flat_byte_offset(flat, &byte_offset))
         return false;
-    const unsigned char *p = storage.bytes() + byte_offset;
+    const unsigned char *p = storage.host_bytes() + byte_offset;
     switch (storage.dtype) {
         case TENSOR_I8: {
             std::int8_t value = 0;
@@ -310,8 +312,8 @@ bool tensor_reduce_axis(const tensor_storage_ptr &src, tensor_axis_op op,
         if (inner == 1) {
             if (src->dtype == TENSOR_F64) {
                 const double *in = reinterpret_cast<const double *>(
-                    src->bytes() + src->offset);
-                double *target = reinterpret_cast<double *>(dst->bytes());
+                    src->host_bytes() + src->offset);
+                double *target = reinterpret_cast<double *>(dst->host_bytes());
                 for (std::size_t o = 0; o < outer; ++o) {
                     const double *base = in + o * axis;
                     if (op == TENSOR_AXIS_SUM)
@@ -326,8 +328,8 @@ bool tensor_reduce_axis(const tensor_storage_ptr &src, tensor_axis_op op,
                 }
             } else {
                 const float *in = reinterpret_cast<const float *>(
-                    src->bytes() + src->offset);
-                float *target = reinterpret_cast<float *>(dst->bytes());
+                    src->host_bytes() + src->offset);
+                float *target = reinterpret_cast<float *>(dst->host_bytes());
                 for (std::size_t o = 0; o < outer; ++o) {
                     const float *base = in + o * axis;
                     if (op == TENSOR_AXIS_SUM)
@@ -350,13 +352,13 @@ bool tensor_reduce_axis(const tensor_storage_ptr &src, tensor_axis_op op,
         }
         if (src->dtype == TENSOR_F32) {
             reduce_axis_contiguous(
-                reinterpret_cast<const float *>(src->bytes() + src->offset),
-                reinterpret_cast<float *>(dst->bytes()), outer, axis, inner,
+                reinterpret_cast<const float *>(src->host_bytes() + src->offset),
+                reinterpret_cast<float *>(dst->host_bytes()), outer, axis, inner,
                 op);
         } else {
             reduce_axis_contiguous(
-                reinterpret_cast<const double *>(src->bytes() + src->offset),
-                reinterpret_cast<double *>(dst->bytes()), outer, axis, inner,
+                reinterpret_cast<const double *>(src->host_bytes() + src->offset),
+                reinterpret_cast<double *>(dst->host_bytes()), outer, axis, inner,
                 op);
         }
         *out = std::move(dst);
@@ -705,7 +707,7 @@ bool tensor_take(const tensor_storage_ptr &src,
             fail(error, "tensor.index", "invalid take index");
             return false;
         }
-        std::memcpy(dst->bytes() + i * itemsize, src->bytes() + from, itemsize);
+        std::memcpy(dst->host_bytes() + i * itemsize, src->host_bytes() + from, itemsize);
     }
     *out = std::move(dst);
     return true;
@@ -716,6 +718,11 @@ bool tensor_read_at(const tensor_storage_ptr &src,
                     double *imag, tensor_error *error) {
     if (!src) {
         fail(error, "tensor.shape", "cannot index an empty tensor");
+        return false;
+    }
+    if (!src->host_accessible()) {
+        fail(error, "tensor.device_unavailable",
+             "tensor data is not host-accessible; transfer to cpu first");
         return false;
     }
     if (indices.size() != src->rank()) {
@@ -773,14 +780,14 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
         };
         if (src->dtype == TENSOR_C64) {
             const float *in = reinterpret_cast<const float *>(
-                src->bytes() + src->offset);
+                src->host_bytes() + src->offset);
             if (out_dtype == TENSOR_F64) {
-                double *target = reinterpret_cast<double *>(dst->bytes());
+                double *target = reinterpret_cast<double *>(dst->host_bytes());
                 for (std::size_t i = 0; i < count; ++i)
                     target[i] = std::abs(
                         std::complex<double>(in[2 * i], in[2 * i + 1]));
             } else {
-                float *target = reinterpret_cast<float *>(dst->bytes());
+                float *target = reinterpret_cast<float *>(dst->host_bytes());
                 for (std::size_t i = 0; i < count; ++i) {
                     std::complex<double> result = apply(
                         std::complex<double>(in[2 * i], in[2 * i + 1]));
@@ -790,14 +797,14 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
             }
         } else {
             const double *in = reinterpret_cast<const double *>(
-                src->bytes() + src->offset);
+                src->host_bytes() + src->offset);
             if (out_dtype == TENSOR_F64 && op == TENSOR_UNARY_ABS) {
-                double *target = reinterpret_cast<double *>(dst->bytes());
+                double *target = reinterpret_cast<double *>(dst->host_bytes());
                 for (std::size_t i = 0; i < count; ++i)
                     target[i] = std::abs(
                         std::complex<double>(in[2 * i], in[2 * i + 1]));
             } else {
-                double *target = reinterpret_cast<double *>(dst->bytes());
+                double *target = reinterpret_cast<double *>(dst->host_bytes());
                 for (std::size_t i = 0; i < count; ++i) {
                     std::complex<double> result = apply(
                         std::complex<double>(in[2 * i], in[2 * i + 1]));
@@ -815,8 +822,8 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
         (src->dtype == TENSOR_F32 || src->dtype == TENSOR_F64)) {
         if (src->dtype == TENSOR_F32) {
             const float *in = reinterpret_cast<const float *>(
-                src->bytes() + src->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             if (op == TENSOR_UNARY_ABS || op == TENSOR_UNARY_SQRT) {
                 tensor_simd_unary_f32(in, target, count, (int)op);
             } else if (op == TENSOR_UNARY_EXP) {
@@ -832,8 +839,8 @@ bool tensor_unary(const tensor_storage_ptr &src, tensor_unary_op op,
             }
         } else {
             const double *in = reinterpret_cast<const double *>(
-                src->bytes() + src->offset);
-            double *target = reinterpret_cast<double *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
             if (op == TENSOR_UNARY_ABS || op == TENSOR_UNARY_SQRT) {
                 tensor_simd_unary_f64(in, target, count, (int)op);
             } else if (op == TENSOR_UNARY_EXP) {
@@ -931,10 +938,10 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
         if (a->is_contiguous() && b->is_contiguous()) {
             if (a->dtype == TENSOR_C64) {
                 const float *base = reinterpret_cast<const float *>(
-                    a->bytes() + a->offset);
+                    a->host_bytes() + a->offset);
                 const float *exponent = reinterpret_cast<const float *>(
-                    b->bytes() + b->offset);
-                float *target = reinterpret_cast<float *>(dst->bytes());
+                    b->host_bytes() + b->offset);
+                float *target = reinterpret_cast<float *>(dst->host_bytes());
                 for (std::size_t i = 0; i < count; ++i) {
                     std::complex<double> result = std::pow(
                         std::complex<double>(base[2 * i], base[2 * i + 1]),
@@ -945,10 +952,10 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
                 }
             } else {
                 const double *base = reinterpret_cast<const double *>(
-                    a->bytes() + a->offset);
+                    a->host_bytes() + a->offset);
                 const double *exponent = reinterpret_cast<const double *>(
-                    b->bytes() + b->offset);
-                double *target = reinterpret_cast<double *>(dst->bytes());
+                    b->host_bytes() + b->offset);
+                double *target = reinterpret_cast<double *>(dst->host_bytes());
                 for (std::size_t i = 0; i < count; ++i) {
                     std::complex<double> result = std::pow(
                         std::complex<double>(base[2 * i], base[2 * i + 1]),
@@ -1020,10 +1027,10 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
     if (a->is_contiguous() && b->is_contiguous() &&
         a->dtype == TENSOR_F32) {
         const float *lhs = reinterpret_cast<const float *>(
-            a->bytes() + a->offset);
+            a->host_bytes() + a->offset);
         const float *rhs = reinterpret_cast<const float *>(
-            b->bytes() + b->offset);
-        float *target = reinterpret_cast<float *>(dst->bytes());
+            b->host_bytes() + b->offset);
+        float *target = reinterpret_cast<float *>(dst->host_bytes());
         for (std::size_t i = 0; i < count; ++i)
             target[i] = (float)std::pow((double)lhs[i], (double)rhs[i]);
         *out = std::move(dst);
@@ -1032,10 +1039,10 @@ bool tensor_pow(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
     if (a->is_contiguous() && b->is_contiguous() &&
         a->dtype == TENSOR_F64) {
         const double *lhs = reinterpret_cast<const double *>(
-            a->bytes() + a->offset);
+            a->host_bytes() + a->offset);
         const double *rhs = reinterpret_cast<const double *>(
-            b->bytes() + b->offset);
-        double *target = reinterpret_cast<double *>(dst->bytes());
+            b->host_bytes() + b->offset);
+        double *target = reinterpret_cast<double *>(dst->host_bytes());
         for (std::size_t i = 0; i < count; ++i)
             target[i] = std::pow(lhs[i], rhs[i]);
         *out = std::move(dst);
@@ -1079,19 +1086,19 @@ bool tensor_atan2(const tensor_storage_ptr &y, const tensor_storage_ptr &x,
     if (y->is_contiguous() && x->is_contiguous()) {
         if (y->dtype == TENSOR_F32) {
             const float *yy = reinterpret_cast<const float *>(
-                y->bytes() + y->offset);
+                y->host_bytes() + y->offset);
             const float *xx = reinterpret_cast<const float *>(
-                x->bytes() + x->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                x->host_bytes() + x->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             for (std::size_t i = 0; i < count; ++i)
                 target[i] = static_cast<float>(
                     std::atan2((double)yy[i], (double)xx[i]));
         } else {
             const double *yy = reinterpret_cast<const double *>(
-                y->bytes() + y->offset);
+                y->host_bytes() + y->offset);
             const double *xx = reinterpret_cast<const double *>(
-                x->bytes() + x->offset);
-            double *target = reinterpret_cast<double *>(dst->bytes());
+                x->host_bytes() + x->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
             for (std::size_t i = 0; i < count; ++i)
                 target[i] = std::atan2(yy[i], xx[i]);
         }
@@ -1141,12 +1148,12 @@ bool tensor_where(const tensor_storage_ptr &cond, const tensor_storage_ptr &a,
         b->is_contiguous() && a->dtype == TENSOR_F32 &&
         cond->dtype == TENSOR_F32) {
         const float *condition = reinterpret_cast<const float *>(
-            cond->bytes() + cond->offset);
+            cond->host_bytes() + cond->offset);
         const float *left = reinterpret_cast<const float *>(
-            a->bytes() + a->offset);
+            a->host_bytes() + a->offset);
         const float *right = reinterpret_cast<const float *>(
-            b->bytes() + b->offset);
-        float *target = reinterpret_cast<float *>(dst->bytes());
+            b->host_bytes() + b->offset);
+        float *target = reinterpret_cast<float *>(dst->host_bytes());
         for (std::size_t i = 0; i < cond->count(); ++i)
             target[i] = condition[i] != 0.0f ? left[i] : right[i];
         *out = std::move(dst);
@@ -1156,12 +1163,12 @@ bool tensor_where(const tensor_storage_ptr &cond, const tensor_storage_ptr &a,
         b->is_contiguous() && a->dtype == TENSOR_F64 &&
         cond->dtype == TENSOR_F64) {
         const double *condition = reinterpret_cast<const double *>(
-            cond->bytes() + cond->offset);
+            cond->host_bytes() + cond->offset);
         const double *left = reinterpret_cast<const double *>(
-            a->bytes() + a->offset);
+            a->host_bytes() + a->offset);
         const double *right = reinterpret_cast<const double *>(
-            b->bytes() + b->offset);
-        double *target = reinterpret_cast<double *>(dst->bytes());
+            b->host_bytes() + b->offset);
+        double *target = reinterpret_cast<double *>(dst->host_bytes());
         for (std::size_t i = 0; i < cond->count(); ++i)
             target[i] = condition[i] != 0.0 ? left[i] : right[i];
         *out = std::move(dst);
@@ -1213,15 +1220,15 @@ bool tensor_clamp(const tensor_storage_ptr &src, bool has_min, double min_value,
         const std::size_t count = src->count();
         if (src->dtype == TENSOR_F32) {
             const float *in = reinterpret_cast<const float *>(
-                src->bytes() + src->offset);
-            float *target = reinterpret_cast<float *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            float *target = reinterpret_cast<float *>(dst->host_bytes());
             tensor_simd_clamp_f32(in, target, count, has_min,
                                   (float)min_value, has_max,
                                   (float)max_value);
         } else {
             const double *in = reinterpret_cast<const double *>(
-                src->bytes() + src->offset);
-            double *target = reinterpret_cast<double *>(dst->bytes());
+                src->host_bytes() + src->offset);
+            double *target = reinterpret_cast<double *>(dst->host_bytes());
             tensor_simd_clamp_f64(in, target, count, has_min, min_value,
                                   has_max, max_value);
         }
@@ -1443,6 +1450,12 @@ bool tensor_to_bytes(const tensor_storage_ptr &src, std::string *out,
                                    : tensor_contiguous_copy(src, error);
     if (!dense)
         return false;
+    if (!dense->host_accessible()) {
+        fail(error, "tensor.device_unavailable",
+             "tensor.to_bytes requires host-accessible storage; "
+             "synchronize or transfer to cpu first");
+        return false;
+    }
     const std::size_t payload = dense->count() * dense->itemsize();
     std::string buffer;
     buffer.reserve(24 + src->rank() * 8 + payload);
@@ -1457,7 +1470,7 @@ bool tensor_to_bytes(const tensor_storage_ptr &src, std::string *out,
         append_le<std::uint64_t>(&buffer,
                                  static_cast<std::uint64_t>(extent));
     if (payload != 0)
-        buffer.append(reinterpret_cast<const char *>(dense->bytes() +
+        buffer.append(reinterpret_cast<const char *>(dense->host_bytes() +
                                                      dense->offset),
                       payload);
     *out = std::move(buffer);
@@ -1526,7 +1539,7 @@ bool tensor_from_bytes(const std::string &data, tensor_storage_ptr *out,
     if (!dst)
         return false;
     if (payload != 0)
-        std::memcpy(dst->bytes(), data.data() + pos, payload);
+        std::memcpy(dst->host_bytes(), data.data() + pos, payload);
     *out = std::move(dst);
     return true;
 }
@@ -1542,6 +1555,12 @@ bool tensor_to_raw_bytes(const tensor_storage_ptr &src, std::string *out,
                                    : tensor_contiguous_copy(src, error);
     if (!dense)
         return false;
+    if (!dense->host_accessible()) {
+        fail(error, "tensor.device_unavailable",
+             "tensor.to_raw_bytes requires host-accessible storage; "
+             "synchronize or transfer to cpu first");
+        return false;
+    }
     const std::size_t payload = dense->count() * dense->itemsize();
     if (!out) {
         fail(error, "tensor.invalid_value", "output byte buffer is required");
@@ -1551,7 +1570,7 @@ bool tensor_to_raw_bytes(const tensor_storage_ptr &src, std::string *out,
         out->clear();
         return true;
     }
-    out->assign(reinterpret_cast<const char *>(dense->bytes() + dense->offset),
+    out->assign(reinterpret_cast<const char *>(dense->host_bytes() + dense->offset),
                 payload);
     return true;
 }
@@ -1584,7 +1603,7 @@ bool tensor_from_raw_bytes(const std::string &data,
     if (!dst)
         return false;
     if (payload != 0)
-        std::memcpy(dst->bytes(), data.data(), payload);
+        std::memcpy(dst->host_bytes(), data.data(), payload);
     *out = std::move(dst);
     return true;
 }
@@ -1661,7 +1680,7 @@ bool tensor_compare(const tensor_storage_ptr &a, const tensor_storage_ptr &b,
     tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, a->shape, error);
     if (!dst)
         return false;
-    unsigned char *target = dst->bytes();
+    unsigned char *target = dst->host_bytes();
     const std::size_t count = a->count();
     for (std::size_t i = 0; i < count; ++i) {
         bool result = false;
@@ -1698,7 +1717,7 @@ bool tensor_logical_binary(const tensor_storage_ptr &a,
     tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, a->shape, error);
     if (!dst)
         return false;
-    unsigned char *target = dst->bytes();
+    unsigned char *target = dst->host_bytes();
     const std::size_t count = a->count();
     for (std::size_t i = 0; i < count; ++i) {
         bool left = false;
@@ -1731,7 +1750,7 @@ bool tensor_logical_not(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, src->shape, error);
     if (!dst)
         return false;
-    unsigned char *target = dst->bytes();
+    unsigned char *target = dst->host_bytes();
     const std::size_t count = src->count();
     for (std::size_t i = 0; i < count; ++i) {
         bool value = false;
@@ -1759,7 +1778,7 @@ bool tensor_fp_check(const tensor_storage_ptr &src, tensor_fp_check_op op,
     tensor_storage_ptr dst = tensor_new_storage(TENSOR_U8, src->shape, error);
     if (!dst)
         return false;
-    unsigned char *target = dst->bytes();
+    unsigned char *target = dst->host_bytes();
     const std::size_t count = src->count();
     const bool floating = is_float_dtype(src->dtype);
     for (std::size_t i = 0; i < count; ++i) {
@@ -1944,8 +1963,8 @@ bool copy_raw_element(const tensor_storage &src, std::size_t src_flat,
         return false;
     }
     const std::size_t itemsize = src.itemsize();
-    std::memcpy(dst.bytes() + dst_flat * itemsize,
-                src.bytes() + src_offset, itemsize);
+    std::memcpy(dst.host_bytes() + dst_flat * itemsize,
+                src.host_bytes() + src_offset, itemsize);
     return true;
 }
 
@@ -2499,8 +2518,8 @@ bool tensor_index_put(const tensor_storage_ptr &base,
                      "invalid index_put value index");
                 return false;
             }
-            std::memcpy(dst->bytes() + target * itemsize,
-                        values->bytes() + from, itemsize);
+            std::memcpy(dst->host_bytes() + target * itemsize,
+                        values->host_bytes() + from, itemsize);
             continue;
         }
         if (is_integer_dtype(base->dtype)) {
@@ -2581,8 +2600,8 @@ bool tensor_unique(const tensor_storage_ptr &src, tensor_storage_ptr *out,
     const std::size_t itemsize = src->itemsize();
     for (std::size_t i = 0; i < keep.size(); ++i) {
         const std::size_t from = keep[i];
-        std::memcpy(dst->bytes() + i * itemsize,
-                    sorted->bytes() + from * itemsize, itemsize);
+        std::memcpy(dst->host_bytes() + i * itemsize,
+                    sorted->host_bytes() + from * itemsize, itemsize);
     }
     *out = std::move(dst);
     return true;
@@ -2702,10 +2721,10 @@ bool reduce_extra_axis(const tensor_storage &src,
     }
     switch (op) {
         case TENSOR_EXTRA_ANY:
-            dst.bytes()[dst_flat] = any_truth ? 1u : 0u;
+            dst.host_bytes()[dst_flat] = any_truth ? 1u : 0u;
             return true;
         case TENSOR_EXTRA_ALL:
-            dst.bytes()[dst_flat] = all_truth ? 1u : 0u;
+            dst.host_bytes()[dst_flat] = all_truth ? 1u : 0u;
             return true;
         case TENSOR_EXTRA_COUNT_NONZERO:
             return tensor_write_int64(dst, dst_flat, count, error);

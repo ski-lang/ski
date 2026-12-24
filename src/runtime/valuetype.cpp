@@ -372,22 +372,22 @@ struct value_t *newbytesval(std::string data) {
     return (struct value_t *)v;
 }
 
-tensor_buffer::tensor_buffer(tensor_storage_ptr data)
+tensor_storage_ref::tensor_storage_ref(tensor_storage_ptr data)
     : storage(std::move(data)) {}
 
-const tensor_storage_ptr &tensor_buffer::read() const {
+const tensor_storage_ptr &tensor_storage_ref::read() const {
     static const tensor_storage_ptr empty;
     return storage ? storage : empty;
 }
 
-tensor_storage_ptr tensor_buffer::detach(tensor_error *error) const {
+tensor_storage_ptr tensor_storage_ref::detach(tensor_error *error) const {
     return tensor_contiguous_copy(read(), error);
 }
 
 struct value_t *newtensorval(tensor_storage_ptr data) {
     struct tensor_value_t *v = new tensor_value_t;
     v->type = T_tensor;
-    v->value = tensor_buffer(std::move(data));
+    v->value = tensor_storage_ref(std::move(data));
     return (struct value_t *)v;
 }
 

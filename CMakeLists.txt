@@ -496,6 +496,7 @@ endif()
 target_include_directories(ski_runtime PUBLIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
   ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  ${CMAKE_CURRENT_SOURCE_DIR}/backends/common/include
   ${CMAKE_CURRENT_BINARY_DIR}
 )
 target_include_directories(ski_runtime PRIVATE
@@ -1848,6 +1849,22 @@ if(BUILD_TESTING)
   add_test(NAME tensor_kernel_test COMMAND tensor_kernel_test)
   set_tests_properties(tensor_kernel_test PROPERTIES LABELS "core")
 
+  add_executable(tensor_view_abi_test
+    tests/test_tensor_view_abi.cpp
+    tests/test_tensor_view_abi_c.c
+  )
+  target_link_libraries(tensor_view_abi_test PRIVATE ski_runtime)
+  target_include_directories(tensor_view_abi_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/backends/common/include
+  )
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(tensor_view_abi_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME tensor_view_abi_test COMMAND tensor_view_abi_test)
+  set_tests_properties(tensor_view_abi_test PROPERTIES LABELS "core")
+
   add_executable(engine_c_api_test
     tests/test_engine_c_api.cpp
     tests/test_engine_c_header.c
@@ -1895,6 +1912,7 @@ if(BUILD_TESTING)
     add_library(ski_tensor_plugin SHARED tests/native/tensor_plugin.cpp)
     target_include_directories(ski_tensor_plugin PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+      ${CMAKE_CURRENT_SOURCE_DIR}/backends/common/include
     )
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
       target_compile_options(ski_tensor_plugin PRIVATE -Wall -Wextra)

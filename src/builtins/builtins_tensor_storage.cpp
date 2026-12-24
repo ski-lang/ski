@@ -154,7 +154,7 @@ bool read_tensor_integer(const tensor_storage &storage, std::size_t index,
     std::size_t offset = 0;
     if (!storage.flat_byte_offset(index, &offset))
         return false;
-    const unsigned char *p = storage.bytes() + offset;
+    const unsigned char *p = storage.host_bytes() + offset;
     switch (storage.dtype) {
         case TENSOR_I8: {
             std::int8_t value = 0;
@@ -387,7 +387,7 @@ struct value_t *number_at(const tensor_storage &storage, std::size_t index) {
     std::size_t offset = 0;
     if (!storage.flat_byte_offset(index, &offset))
         return newfloatval(0.0);
-    const unsigned char *p = storage.bytes() + offset;
+    const unsigned char *p = storage.host_bytes() + offset;
     switch (storage.dtype) {
         case TENSOR_F32: {
             float value = 0.0f;
@@ -592,7 +592,8 @@ value_t *set_slice_value(const std::vector<value_t *> &args,
     }
     tensor_storage_ptr storage;
     if (in_place && source.use_count() <= 2 &&
-        source->data.use_count() == 1 && source->offset == 0 &&
+        source->buffer && source->buffer.use_count() == 1 &&
+        source->buffer->writable() && source->offset == 0 &&
         source->is_contiguous()) {
         storage = source;
     } else {
