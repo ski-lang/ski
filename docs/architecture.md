@@ -71,6 +71,26 @@ server 门面 / metrics / cache / kv / rpc / nn
 
 `graph` / `lru` / `fsm` / `auth` / `route` / `web` 已迁到 `extras`，不属于 `std`。
 
+### 2.1.1 媒体扩展预留（未实现）
+
+图像/音频能力按“tensor 之上的可选 compute 层”预留，不把媒体值类型或 codec 依赖放进核心：
+
+```text
+std.image / std.audio        未来 script 包装层 + 媒体元数据
+std.tensor                   保持纯数值 COW 值类型
+std._image / std._audio      可选 native 媒体 kernel（按需 feature gate）
+backends/codecs              可选媒体 codec 插件（未来，当前不创建）
+```
+
+- `std.image` / `std.audio` 属于 compute/script 层，未来通过 `lib/std/image.ski` /
+  `lib/std/audio.ski` 提供；当前**未注册**，不在 `lib/std/modules.ski` 中；
+- 编解码（PNG/JPEG/WebP、WAV/FLAC/MP3/Opus 等）只通过可选插件/FFI 提供，不进入核心默认依赖；
+- 媒体专用热点（resize、color、FFT/STFT、媒体卷积）先用现有 tensor 运算实现参考，再按需
+  下沉 native kernel；GPU 加速统一遵守 device backend 接口；
+- 裸像素/PCM buffer 导入属于 tensor 通用能力（规划中的 `from_raw_bytes` / `to_raw_bytes`），
+  与当前 `SKTN` 容器格式的 `from_bytes` / `to_bytes` 区分；
+- 完整阶段、布局和验收边界见 [`media-plan.md`](media-plan.md)；当前不排期、不执行。
+
 依赖方向：
 
 ```text
@@ -184,6 +204,8 @@ fast path。
 - `std.db` 的 SQLite / PostgreSQL / MySQL / MariaDB 驱动分别依赖 sqlite3 / libpq / MariaDB Connector/C（或 libmysqlclient）；驱动通过 `db_internal.h` 的 C++ 接口静态链接，不跨越 native module ABI。
 - `std.cache` 是 `lib/std/cache.ski` 内嵌包，基于 `std.net` / `std.tls` 实现 RESP2，不引入额外 native 依赖。
 - `std.kv` 是 `lib/std/kv.ski` 内嵌包，默认复用 `std.db` 的 SQLite 后端；LevelDB / RocksDB 目录后端仅保留为未来能力。
+- `backends/openblas/` 是可选 host-op 插件（同主工具链构建）；`backends/cuda/` 是独立 MSVC+CUDA 子项目，通过 `backends/common/include/ski_device_backend.h` 的纯 C ABI 动态加载；未来媒体 codec 按同样可选插件原则放在 `backends/codecs/`，当前不创建。
+- 图像/音频未来分别由 `lib/std/image.ski`、`lib/std/audio.ski` 的 script 包装层承载，当前未注册、不进入默认构建；边界见 [`media-plan.md`](media-plan.md)。
 
 ## 5. 关键接口
 

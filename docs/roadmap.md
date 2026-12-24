@@ -454,6 +454,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 - 不做模型 zoo、tokenizer 或默认模型格式运行时；这些属于用户包或可选插件。
 - 不在默认构建引入 CUDA / GPU 后端；保持 CPU fallback + 可选插件。
 - `std.nn` 只做 forward-only 参考层，不内置参数初始化、反向传播或训练状态。
+- 图像/音频处理不进入核心 tensor 值域或默认依赖：`std.image` / `std.audio`、裸像素/PCM buffer、codec 插件与 FFT/STFT 等按需实现，当前只保留 [`media-plan.md`](media-plan.md) 的架构边界与阶段设计。
 
 ---
 
@@ -523,6 +524,7 @@ K3 能力边界 / 资源限制     更长，且独立于 K1
 | [`wrapper-slice-step-plan.md`](wrapper-slice-step-plan.md) | Wrapper 切片 step / strided view 实现计划 |
 | [`wrapper-indexing.md`](wrapper-indexing.md) | Wrapper 下标语义与协议规范 |
 | [`data-loader-plan.md`](data-loader-plan.md) | DataLoader 与训练编排按需计划（未实现） |
+| [`media-plan.md`](media-plan.md) | 图像/音频媒体层、裸 buffer、FFT/STFT 与 codec 插件的按需计划（暂不执行） |
 | [`tensor-plan.md`](tensor-plan.md) | Tensor / Vector / Matrix 的按需开发计划、里程碑与验收标准 |
 | [`linalg-plan.md`](linalg-plan.md) | 原生 LU、det、solve、inverse 的契约、dtype、错误 kind、测试矩阵，以及基础矩阵库 B1–B7 API 收尾 |
 | [`tensor-plugin-plan.md`](tensor-plugin-plan.md) | Tensor 扩展 op、native 插件 ABI、backend override 和 unload 生命周期 |
