@@ -5,12 +5,19 @@
 
 #include "bytecode.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 using ski::bc::Instr;
 using ski::bc::Op;
@@ -22,6 +29,22 @@ using ski::transfer_codec::reader;
 using ski::transfer_codec::writer;
 
 namespace {
+
+std::string unique_temp_suffix() {
+    /* Scratch directories must stay isolated when test binaries run under
+     * parallel CTest jobs. */
+    static std::atomic<unsigned long long> counter{0};
+#ifdef _WIN32
+    const long long process_id = (long long)_getpid();
+#else
+    const long long process_id = (long long)getpid();
+#endif
+    const auto stamp = std::chrono::steady_clock::now()
+                           .time_since_epoch()
+                           .count();
+    return std::to_string(process_id) + "-" + std::to_string(stamp) + "-" +
+           std::to_string(counter.fetch_add(1));
+}
 
 std::shared_ptr<Proto> make_child(const char *name) {
     auto proto = std::make_shared<Proto>();
@@ -185,7 +208,8 @@ bool run_store_file() {
     if (!encode_artifact(header, sections, artifact, error))
         return fail("file artifact encode failed", error);
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "ski_proto_store_test";
+        std::filesystem::temp_directory_path() /
+        ("ski_proto_store_test_" + unique_temp_suffix());
     std::filesystem::remove_all(directory);
     const std::string path = (directory / "entry.skibc").string();
     if (!write_artifact(path, artifact, error))
@@ -309,7 +333,8 @@ bool run_image() {
 bool run_hermetic() {
     using namespace ski::bc::store;
     const std::filesystem::path directory =
-        std::filesystem::temp_directory_path() / "ski_image_hermetic_test";
+        std::filesystem::temp_directory_path() /
+        ("ski_image_hermetic_test_" + unique_temp_suffix());
     std::filesystem::remove_all(directory);
     std::filesystem::create_directories(directory);
     {

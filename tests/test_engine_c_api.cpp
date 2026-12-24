@@ -1,5 +1,6 @@
 #include "ski_engine.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -7,6 +8,11 @@
 #include <fstream>
 #include <string>
 #include <thread>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -28,8 +34,18 @@ bool int_value(ski_value *value, int64_t expected) {
 }
 
 std::string write_script(const std::string &source) {
+    /* Unique per process/call so the AST and VM CTest targets can run in
+     * parallel without replacing each other's temporary entry script. */
+    static std::atomic<unsigned long long> script_counter{0};
+#ifdef _WIN32
+    const long long process_id = (long long)_getpid();
+#else
+    const long long process_id = (long long)getpid();
+#endif
     const std::filesystem::path path =
-        std::filesystem::temp_directory_path() / "ski_engine_api_test.ski";
+        std::filesystem::temp_directory_path() /
+        ("ski_engine_api_test_" + std::to_string(process_id) + "_" +
+         std::to_string(script_counter.fetch_add(1)) + ".ski");
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out << source;
     return path.string();
