@@ -3449,6 +3449,8 @@ namespace {
 
 thread_local std::vector<std::string> *g_statement_record = nullptr;
 thread_local int g_statement_record_suspend = 0;
+
+#ifndef SKI_NO_SOURCE_FALLBACK
 thread_local std::unordered_map<const struct ast *, std::size_t>
     g_statement_positions;
 
@@ -3541,14 +3543,15 @@ void rerecord_statement(struct ast *statement) {
     if (encode_statement_proto(*proto, encoded))
         (*g_statement_record)[found->second] = std::move(encoded);
 }
+#endif
 
 } // namespace
 
 void ski_vm_begin_statement_record(std::vector<std::string> &records) {
     records.clear();
     g_statement_record = &records;
-    g_statement_positions.clear();
 #ifndef SKI_NO_SOURCE_FALLBACK
+    g_statement_positions.clear();
     ski::typecheck::set_statement_recheck_hook(&rerecord_statement);
 #endif
 }
@@ -3556,8 +3559,8 @@ void ski_vm_begin_statement_record(std::vector<std::string> &records) {
 void ski_vm_end_statement_record() {
 #ifndef SKI_NO_SOURCE_FALLBACK
     ski::typecheck::set_statement_recheck_hook(nullptr);
-#endif
     g_statement_positions.clear();
+#endif
     g_statement_record = nullptr;
 }
 
@@ -3702,10 +3705,12 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     }
     if (vm_stats_enabled)
         ++vm_stats.statements_compiled;
+#ifndef SKI_NO_SOURCE_FALLBACK
     if (record_statement_proto(*proto) && statement &&
         statement->nodetype == 'Z' && g_statement_record &&
         g_statement_record_suspend == 0)
         g_statement_positions[statement] = g_statement_record->size() - 1;
+#endif
     if (statement && statement->nodetype == 'K') {
         if (ski::bc::store::cache_slot *slot =
                 ski::bc::store::active_cache_slot()) {
