@@ -39,8 +39,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cstdio>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -2000,6 +2002,24 @@ bool worker_send_error(FILE *worker_out, std::uint32_t request_id,
     return worker_write_all(worker_out, frame);
 }
 
+bool worker_parse_budget_env(const char *name, std::uint64_t &limit,
+                             std::string &error) {
+    limit = 0;
+    std::string value;
+    if (!platform_get_env(name, value) || value.empty())
+        return true;
+    errno = 0;
+    char *end = nullptr;
+    const unsigned long long parsed =
+        std::strtoull(value.c_str(), &end, 10);
+    if (errno != 0 || !end || *end != '\0' || value[0] == '-') {
+        error = std::string("invalid native worker budget env ") + name;
+        return false;
+    }
+    limit = static_cast<std::uint64_t>(parsed);
+    return true;
+}
+
 struct native_worker_context {
     FILE *worker_out = nullptr;
     std::mutex out_mutex;
@@ -2010,6 +2030,53 @@ struct native_worker_context {
     std::size_t active = 0;
     std::unordered_map<std::uint32_t, std::shared_ptr<exec_cancel_token>>
         cancellations;
+
+    /* Cumulative worker budgets (0 = unlimited). */
+    std::uint64_t max_requests = 0;
+    std::uint64_t max_input_bytes = 0;
+    std::uint64_t max_output_bytes = 0;
+    std::uint64_t max_handles = 0;
+    std::uint64_t used_requests = 0;
+    std::uint64_t used_input_bytes = 0;
+    std::uint64_t used_handles = 0;
+    std::uint64_t used_output_bytes = 0;
+    std::mutex output_budget_mutex;
+
+    static bool budget_exceeded(std::uint64_t used, std::uint64_t add,
+                                std::uint64_t limit) {
+        return limit != 0 &&
+               (used > limit || add > limit - used);
+    }
+
+    bool reserve_input_budget(std::size_t bytes, std::size_t handles,
+                              std::string &error) {
+        if (max_requests != 0 && used_requests >= max_requests) {
+            error = "native worker request budget exceeded";
+            return false;
+        }
+        if (budget_exceeded(used_input_bytes, bytes, max_input_bytes)) {
+            error = "native worker input byte budget exceeded";
+            return false;
+        }
+        if (budget_exceeded(used_handles, handles, max_handles)) {
+            error = "native worker handle budget exceeded";
+            return false;
+        }
+        ++used_requests;
+        used_input_bytes += bytes;
+        used_handles += handles;
+        return true;
+    }
+
+    bool account_output(std::size_t bytes, std::string &error) {
+        std::lock_guard<std::mutex> lock(output_budget_mutex);
+        if (budget_exceeded(used_output_bytes, bytes, max_output_bytes)) {
+            error = "native worker output byte budget exceeded";
+            return false;
+        }
+        used_output_bytes += bytes;
+        return true;
+    }
 
     bool write_frame(const std::string &frame) {
         std::lock_guard<std::mutex> lock(out_mutex);
@@ -2212,6 +2279,11 @@ void native_worker_execute_invoke(
                                 ski::ipc::ErrorCode::RuntimeError, error);
             return;
         }
+        if (!context->account_output(result_frame.size(), error)) {
+            context->send_error(request_id,
+                                ski::ipc::ErrorCode::BudgetExceeded, error);
+            return;
+        }
         context->write_frame(result_frame);
     } catch (const std::exception &exception) {
         context->send_error(request_id,
@@ -2304,6 +2376,17 @@ bool thread_native_worker_run(std::string &error) {
 
     auto context = std::make_shared<native_worker_context>();
     context->worker_out = worker_out;
+    if (!worker_parse_budget_env("SKI_IPC_WORKER_MAX_REQUESTS",
+                                 context->max_requests, error) ||
+        !worker_parse_budget_env("SKI_IPC_WORKER_MAX_INPUT_BYTES",
+                                 context->max_input_bytes, error) ||
+        !worker_parse_budget_env("SKI_IPC_WORKER_MAX_OUTPUT_BYTES",
+                                 context->max_output_bytes, error) ||
+        !worker_parse_budget_env("SKI_IPC_WORKER_MAX_HANDLES",
+                                 context->max_handles, error)) {
+        cleanup_streams();
+        return false;
+    }
     const native_ipc_thread_env worker_env =
         ski_vm_capture_native_ipc_env();
     bool draining = false;
@@ -2356,6 +2439,14 @@ bool thread_native_worker_run(std::string &error) {
                             ski::ipc::ErrorCode::HandleUnsupported, error);
                         break;
                     }
+                }
+                if (!context->reserve_input_budget(
+                        frame.size(), handle_fds.size(), error)) {
+                    capability_close_handles(handle_fds);
+                    context->send_error(request_id,
+                                        ski::ipc::ErrorCode::BudgetExceeded,
+                                        error);
+                    break;
                 }
                 auto cancel_token =
                     std::make_shared<exec_cancel_token>();

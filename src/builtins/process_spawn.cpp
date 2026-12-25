@@ -1783,15 +1783,22 @@ value_t *worker_decode_response_frame(const std::string &frame,
         ski::ipc::ErrorMessage message;
         if (!ski::ipc::decode_error(frame, message, error))
             return nullptr;
-        if (message.code == ski::ipc::ErrorCode::Canceled) {
+        if (message.code == ski::ipc::ErrorCode::Canceled ||
+            message.code == ski::ipc::ErrorCode::BudgetExceeded) {
+            const bool canceled =
+                message.code == ski::ipc::ErrorCode::Canceled;
+            const std::string default_message =
+                canceled ? "request canceled"
+                         : "native worker budget exceeded";
             value_t *envelope = (value_t *)newdictval();
             dict_append_item((dict_value_t *)envelope, newstrval("ok"),
                              newboolval(false));
-            dict_append_item((dict_value_t *)envelope, newstrval("error"),
-                             newerrorval("canceled",
-                                         message.message.empty()
-                                             ? "request canceled"
-                                             : message.message.c_str()));
+            dict_append_item(
+                (dict_value_t *)envelope, newstrval("error"),
+                newerrorval(canceled ? "canceled" : "budget_exceeded",
+                            message.message.empty()
+                                ? default_message.c_str()
+                                : message.message.c_str()));
             return envelope;
         }
         error = message.message.empty() ? "native worker reported an error"

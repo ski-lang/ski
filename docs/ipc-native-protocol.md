@@ -13,10 +13,10 @@
 | 名称 | 含义 | 状态 |
 | --- | --- | --- |
 | **SKNP Native Entry Protocol** | 带 native provider 的 native entry 传输：`SKNP` 帧、`EntryDescriptor`、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR`，按 `provider_index + code_id` 定位 native entry；不携带 Proto、字节码或源码 | 目标协议 |
-| **SKPR Bytecode Entry Transport** | 无 native provider 的 bytecode 镜像、`ski_bytecode_runtime` 与迁移期开发 CLI 使用的兼容路径：外层 `SKPR` 请求 + `STTH` thread-transfer Proto payload + `--run-entry` | 兼容路径（deprecated） |
+| **SKPR Bytecode Entry Transport** | 无 native provider 的 bytecode 镜像、`ski_bytecode_runtime` 与默认开发 CLI 使用的 bytecode 传输路径：外层 `SKPR` 请求 + `STTH` thread-transfer Proto payload + `--run-entry` | 正式 bytecode 路径（长期支持） |
 | **STTH** | `SKPR Bytecode Entry Transport` 内部承载 thread-transfer 数据的 Proto 编码（类型表、函数 Proto、captures/defaults/pattern、globals/modules） | 兼容格式 |
 
-“legacy”“兼容路径”“迁移期”只描述状态，不作为协议主名称；旧文档中的 “source fallback”“legacy Proto IPC”统一对应 **SKPR Bytecode Entry Transport**；旧环境变量 `SKI_IPC_PROTO_FALLBACK` 保留为 `SKI_IPC_BYTECODE_FALLBACK` 的兼容别名。
+“兼容”只描述它与 SKNP 的分工，不表示废弃：`--level=bytecode` 镜像与 `ski_bytecode_runtime` 必须长期正常支持 SKPR Bytecode Entry Transport。旧文档中的 “source fallback”“legacy Proto IPC”统一对应 **SKPR Bytecode Entry Transport**；旧环境变量 `SKI_IPC_PROTO_FALLBACK` 保留为 `SKI_IPC_BYTECODE_FALLBACK` 的兼容别名。后续清理只允许移除重复的兼容胶水、旧命名和死代码，不得移除 bytecode 模式功能。
 
 ## 1. 现状与问题
 
@@ -323,7 +323,7 @@ INVOKE {
 - `std.ipc`：为长驻流增加 `Protocol.Native`（或 `native` body 封装）；`Jsonl`/`Hybrid` 继续服务纯数据/HTTP 风格 RPC。native provider 路径下 `std.process.run_entry/spawn_entry/run_function/spawn_function` 使用 SKNP Native Entry Protocol；`std.entry.encode` 生成 native entry descriptor（无字节码）。无 native provider 时使用 SKPR Bytecode Entry Transport；其 v1/v2 请求不会混入 SKNP 帧流。
 - 迁移策略与兼容性：
   - `SKNP` major=1 是唯一跨进程入口格式；不做自动降到字节码协议；如果两端版本/能力不匹配，报错并要求同时升级运行时/镜像。
-  - 旧的 `std.entry.encode`/`--run-entry` 路径可在迁移期保留为显式开发诊断模式，但必须不参与 native runtime、不作为默认、并在文档/测试中标记 deprecated；最终移除。
+  - `std.entry.encode`/`--run-entry` 是 SKPR Bytecode Entry Transport 的正式 bytecode 入口，必须在 `--level=bytecode` 镜像、`ski_bytecode_runtime` 与默认开发 CLI 中长期可用；它不参与 `ski_native_runtime`。后续只清理过渡期重复胶水和旧命名，不删除 bytecode 功能。
   - 纯解释脚本开发场景的跨进程函数调用改为：`ski image build --level=native` 后运行/传递镜像，或使用数据-only IPC；不再暗中传 Proto。
   - 版本递增点：`image` 格式、`kSkiAotEntryTableVersion`、`kSkiAotHelpersVersion`（若新增 helper）、`ipc` 协议版本、`thread-transfer` 相关 codec 版本；任何布局变更必须覆盖对应 round-trip/fuzz/镜像测试。
 
@@ -333,11 +333,11 @@ INVOKE {
 - **解析安全**：所有长度/计数先于分配校验；溢出检查；递归深度、值数量、闭包捕获、类型/字段/变体、模块/全局、provider 数分别限额；拒绝循环引用/非法的引用索引；CRC/摘要校验失败直接断开。
 - **执行安全**：native entry 只按 manifest code_id 绑定，拒绝任意 symbol 名/地址；函数签名、闭包捕获数量、类型兼容性在调用前检查；类型注册采用临时作用域回滚，失败不污染全局类型表。
 - **能力句柄**：句柄传递必须经 OS 机制并校验 kind；没有 capability 支持时拒绝，不退化为裸指针/整数 fd。
-- **资源**：沿用 `SKI_EXEC_BUDGET_MS` / 中断检查 / fiber 栈 / GC stress 等机制；协议层增加每帧、每请求、每 worker 的累计字节/值/时间预算，超出返回 `budget_exceeded`。
+- **资源**：沿用 `SKI_EXEC_BUDGET_MS` / 中断检查 / fiber 栈 / GC stress 等机制；协议层单帧受 `Limits` 的 meta/body/values/handles/types/globals/modules/captures 上限约束。worker 进程另支持累计预算环境变量：`SKI_IPC_WORKER_MAX_REQUESTS`、`SKI_IPC_WORKER_MAX_INPUT_BYTES`、`SKI_IPC_WORKER_MAX_OUTPUT_BYTES`、`SKI_IPC_WORKER_MAX_HANDLES`（正整数值，未设置或 0 表示不限制）。累计请求数/输入帧字节/接收句柄数在调度前检查，结果帧输出字节在写出前检查；超限返回 `ERROR(BudgetExceeded)`，父端脚本侧映射为 `{ok:false, error: budget_exceeded}`。
 
 ## 7. 验收与测试计划
 
-1. **协议编解码单测/fuzz**：magic/版本/flags、截断、超限、尾随字节、CRC 错误、恶意 count/offset、嵌套深度、无效 code_id/type/handle；`fuzz/fuzz_thread_transfer.cpp` 拆分出新协议入口。
+1. **协议编解码单测/fuzz**：magic/版本/flags、截断、超限、尾随字节、CRC 错误、恶意 count/offset、嵌套深度、无效 code_id/type/handle；已新增 `fuzz/fuzz_sknp.cpp`（编译目标 `fuzz_sknp`，启用 `SKI_BUILD_FUZZERS` 时构建），覆盖 SKNP 帧及 HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/EntryDescriptor 解码器；`fuzz/fuzz_thread_transfer.cpp` 继续覆盖 STTH/Message 旧路径。
 2. **Native AOT 跨进程烟测**：`ski image build --level=native` 构建含闭包、默认参数、pattern、类型方法和字段默认、全局/模块依赖的程序；`std.process.run_entry` / `spawn_entry` / `run_function` / `spawn_function` 在 `ski_native_runtime` 子进程通过；断言子进程 `PROTO`/字节码解码符号未命中，且不存在 VM fallback。
 3. **拒绝路径**：父进程无 provider、子进程缺对应 code_id、`provider_id`/`artifact_sha256`/平台/helper version 不匹配、类型方法缺失、捕获布局不匹配、handle 不支持——全部稳定报错且不执行任何代码。
 4. **语义差分**：VM/JIT/AOT 在测试矩阵中比较输出、错误类型/行列/调用栈、闭包捕获、默认参数求值顺序、pattern 失败诊断、类型方法/默认值、模块/全局快照、GC 压力、overflows/NaN/byte/char/float 边界。
@@ -373,6 +373,8 @@ INVOKE {
     - **多路复用与真实 CANCEL**：常驻 worker 每个 `INVOKE` 在独立线程执行，协议输出加锁；主循环在请求执行期间仍处理 `PING`、`CANCEL`、后续 `INVOKE` 与 `DRAIN`。每请求独立 `exec_cancel_token` 接入 VM/AST/JIT/AOT `gc_safepoint` 及阻塞 I/O/sleep 检查；取消返回 `ERROR(canceled)`，VM 侧同时映射为 `{ok:false,error:canceled}`。父端新增 `worker_submit` / `worker_result` / `worker_cancel` / `worker_drain`，`worker_call` 保持阻塞便捷语义；`worker_result` 按 `request_id` 取帧并缓存乱序响应。
     - **AOT safepoint helper 升级**：`gc_safepoint` 返回取消/预算状态，生成代码在循环回边分支到现有失败/清理路径；`kSkiAotHelpersVersion` 升至 68。
     - **Capability 句柄带外传递（POSIX + Windows）**：native worker 增加私有句柄侧通道（POSIX 为继承 fd 3 的 Unix socketpair，Windows 为命名管道 + `DuplicateHandle` 到子进程）；`INVOKE` 携带句柄 kind/绑定名，父端把 `std.fs.open` 文件与 `std.process.spawn_command` 管道描述符带外传给子进程，接收端构造 `capability` stream userdata，按 kind 校验并在关闭/释放时释放内核句柄。`HELLO_ACK` 仅在侧通道可用时协商 `handle_pass`；未协商或传输不支持时返回 `handle_unsupported`。`tests/native_ipc.py` 覆盖一次性 `run_entry` 与常驻 `worker_call` 文件句柄传递、`kind`/关闭语义、非 OS 句柄拒绝以及直连 worker 未协商拒绝。
+    - **Worker 累计预算审计**：worker 增加请求数/输入字节/输出字节/句柄累计预算环境变量，超限返回 `BudgetExceeded`；父端把 `canceled` 与 `budget_exceeded` 协议错误映射为结构化结果，`tests/native_ipc.py` 直连 worker 回归覆盖请求数与输出字节预算。
+    - **SKNP fuzz 入口**：新增 `fuzz/fuzz_sknp.cpp` 与 CMake 目标 `fuzz_sknp`，同一输入依次喂给 SKNP 帧与所有消息解码器。
     - **Native runtime 裁剪**：`SKI_NATIVE_AOT_RUNTIME` 构建中编译掉 SKPR/STTH bytecode entry 编解码与 statement cache Proto 写入，保留 native manifest/metadata 路径；SKPR/STTH serializer 不进入 native runtime。
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖/错误结果场景、`run_entry`/`spawn_entry`/`run_function`/`spawn_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
@@ -382,8 +384,8 @@ INVOKE {
   - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
   - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
-  - N3 收尾：默认关闭 SKPR Bytecode Entry Transport 兼容路径（当前严格模式开关已实现，默认 CLI 仍为开发兼容）；补齐多 provider 支持。
-  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 SKPR/STTH serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义、父端多路复用 API 与 POSIX/Windows capability 句柄带外传递已落地；bytecode runtime 已恢复 SKPR Bytecode Entry Transport 兼容路径；继续补齐预算审计，最终废弃并移除 SKPR 路径。
+  - N3 收尾：保持 SKPR Bytecode Entry Transport 对 `--level=bytecode` 镜像与 `ski_bytecode_runtime` 长期可用；native provider 模式默认走 SKNP；严格开关只用于显式拒绝，不作为删除 bytecode 功能的前置步骤。
+  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 SKPR/STTH serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义、父端多路复用 API 与 POSIX/Windows capability 句柄带外传递已落地；bytecode runtime 已恢复 SKPR Bytecode Entry Transport 并长期支持 bytecode 模式；继续补齐性能/体积基线与 ProviderTypeRef manifest 收尾，只清理重复兼容代码，不移除 bytecode 传输功能。
 
 ## 10. 关键决策摘要
 

@@ -1078,6 +1078,12 @@ if(SKI_BUILD_FUZZERS)
   set_target_properties(fuzz_thread_transfer PROPERTIES
     LINK_FLAGS "-fsanitize=fuzzer"
   )
+
+  add_executable(fuzz_sknp fuzz/fuzz_sknp.cpp)
+  target_link_libraries(fuzz_sknp PRIVATE ski_interpreter)
+  set_target_properties(fuzz_sknp PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
 endif()
 
 add_executable(${PROJECT_NAME}

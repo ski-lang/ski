@@ -96,7 +96,7 @@ app.skim  （.skim 应用镜像包，不含 runtime）
 
 补充说明：
 
-- **跨进程入口协议**：带 native provider 的镜像/运行模式使用 **SKNP Native Entry Protocol**（按 `provider_index + code_id` 解析 native entry）；无 native provider 的字节码镜像、`ski_bytecode_runtime` 与迁移期开发 CLI 使用 **SKPR Bytecode Entry Transport**（`SKPR` request + `STTH` Proto payload + `--run-entry`）。`ski_native_runtime` 只支持 SKNP；`SKI_IPC_NATIVE_ONLY=1` / `SKI_IPC_STRICT_NATIVE=1` / `SKI_IPC_BYTECODE_FALLBACK=0`（旧别名 `SKI_IPC_PROTO_FALLBACK=0`）可禁用 SKPR 兼容路径。
+- **跨进程入口协议**：带 native provider 的镜像/运行模式使用 **SKNP Native Entry Protocol**（按 `provider_index + code_id` 解析 native entry）；无 native provider 的字节码镜像、`ski_bytecode_runtime` 与默认开发 CLI 长期使用 **SKPR Bytecode Entry Transport**（`SKPR` request + `STTH` Proto payload + `--run-entry`）。`ski_native_runtime` 只支持 SKNP；`SKI_IPC_NATIVE_ONLY=1` / `SKI_IPC_STRICT_NATIVE=1` / `SKI_IPC_BYTECODE_FALLBACK=0`（旧别名 `SKI_IPC_PROTO_FALLBACK=0`）可显式禁用 SKPR 路径，但未来清理不得删除 bytecode 传输功能。
 - **级别取值**：只接受 `--level=bytecode|native`，默认 `bytecode`；
   `--level=proto`、`--level=native-aot`、`--native` 等旧参数不再兼容调用。
 - **默认 vs native 镜像**：`--level=bytecode` 是默认值，镜像不含 native

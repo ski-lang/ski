@@ -605,6 +605,110 @@ def _run_direct_worker_test(binary, image):
             proc_cancel.kill()
             proc_cancel.wait()
 
+    # Cumulative worker budgets are enforced before execution / result write
+    # and surface as protocol ERROR(BudgetExceeded).
+    budget_env = dict(os.environ)
+    budget_env["SKI_IPC_WORKER_MAX_REQUESTS"] = "1"
+    budget_proc = subprocess.Popen(
+        [str(binary), "--ipc-native-worker"], cwd=temp,
+        env=budget_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE)
+    try:
+        budget_proc.stdin.write(hello)
+        budget_proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame_timeout(
+            budget_proc.stdout, 10, "budget worker HELLO_ACK")
+        if frame_type != 2 or request_id != 0:
+            failures.append(
+                f"budget-worker HELLO_ACK mismatch: {frame_type}/{request_id}")
+        else:
+            first_invoke = _frame(3, 31, _invoke_meta(
+                provider_index, code_id, upvalue_names, captures))
+            second_invoke = _frame(3, 32, _invoke_meta(
+                provider_index, code_id, upvalue_names, captures))
+            budget_proc.stdin.write(first_invoke)
+            budget_proc.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame_timeout(
+                budget_proc.stdout, 10, "budget worker first RESULT")
+            if frame_type != 4 or request_id != 31:
+                failures.append(
+                    f"budget-worker first INVOKE mismatch: "
+                    f"{frame_type}/{request_id}")
+            budget_proc.stdin.write(second_invoke)
+            budget_proc.stdin.flush()
+            frame_type, request_id, meta, _ = _read_frame_timeout(
+                budget_proc.stdout, 10, "budget worker over-budget ERROR")
+            code = (struct.unpack_from("<I", meta, 0)[0]
+                    if len(meta) >= 4 else None)
+            if frame_type != 5 or request_id != 32 or code != 3:
+                failures.append(
+                    f"budget-worker request budget mismatch: "
+                    f"{frame_type}/{request_id}/code={code}")
+            budget_proc.stdin.write(_frame(8, 33, b""))
+            budget_proc.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame_timeout(
+                budget_proc.stdout, 10, "budget worker SHUTDOWN")
+            if frame_type != 9 or request_id != 33:
+                failures.append(
+                    f"budget-worker SHUTDOWN mismatch: "
+                    f"{frame_type}/{request_id}")
+            budget_proc.stdin.close()
+            rc = budget_proc.wait(timeout=TIMEOUT)
+            if rc != 0:
+                failures.append(
+                    f"budget-worker exited with {rc}: "
+                    f"{budget_proc.stderr.read()!r}")
+    finally:
+        if budget_proc.poll() is None:
+            budget_proc.kill()
+            budget_proc.wait()
+
+    output_env = dict(os.environ)
+    output_env["SKI_IPC_WORKER_MAX_OUTPUT_BYTES"] = "1"
+    output_proc = subprocess.Popen(
+        [str(binary), "--ipc-native-worker"], cwd=temp,
+        env=output_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE)
+    try:
+        output_proc.stdin.write(hello)
+        output_proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame_timeout(
+            output_proc.stdout, 10, "output-budget HELLO_ACK")
+        if frame_type != 2 or request_id != 0:
+            failures.append(
+                f"output-budget HELLO_ACK mismatch: {frame_type}/{request_id}")
+        else:
+            output_proc.stdin.write(_frame(
+                3, 41, _invoke_meta(provider_index, code_id, upvalue_names,
+                                    captures)))
+            output_proc.stdin.flush()
+            frame_type, request_id, meta, _ = _read_frame_timeout(
+                output_proc.stdout, 10, "output-budget ERROR")
+            code = (struct.unpack_from("<I", meta, 0)[0]
+                    if len(meta) >= 4 else None)
+            if frame_type != 5 or request_id != 41 or code != 3:
+                failures.append(
+                    f"output-budget ERROR mismatch: "
+                    f"{frame_type}/{request_id}/code={code}")
+            output_proc.stdin.write(_frame(8, 42, b""))
+            output_proc.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame_timeout(
+                output_proc.stdout, 10, "output-budget SHUTDOWN")
+            if frame_type != 9 or request_id != 42:
+                failures.append(
+                    f"output-budget SHUTDOWN mismatch: "
+                    f"{frame_type}/{request_id}")
+            output_proc.stdin.close()
+            rc = output_proc.wait(timeout=TIMEOUT)
+            if rc != 0:
+                failures.append(
+                    f"output-budget exited with {rc}: "
+                    f"{output_proc.stderr.read()!r}")
+    finally:
+        if output_proc.poll() is None:
+            output_proc.kill()
+            output_proc.wait()
+
     # Multi-provider bundle: duplicate the same provider artifact and route
     # the entry through provider index 1.
     multi_hello = _frame(1, 0, _hello_meta(providers + providers))

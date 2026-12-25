@@ -5,7 +5,7 @@
 | 状态 | 已实现（类型表、预算与校验）；source 校验未实现 |
 | 关联 | [`stdlib.md`](stdlib.md)、[`bytecode.md`](bytecode.md)、[`aot-plan.md`](aot-plan.md)、[`architecture.md`](architecture.md) |
 
-本文描述 `Message` / Channel / entry 在运行时之间传输值的实现约束。跨进程 entry 在本文件描述的 `STTH` payload 外层使用 **SKPR Bytecode Entry Transport** 兼容路径；带 native provider 的路径使用 **SKNP Native Entry Protocol**（`code_id` + manifest），两者不混用。AOT 与部署形态见 [`aot-plan.md`](aot-plan.md)。
+本文描述 `Message` / Channel / entry 在运行时之间传输值的实现约束。跨进程 entry 在本文件描述的 `STTH` payload 外层使用 **SKPR Bytecode Entry Transport**（bytecode 镜像与 `ski_bytecode_runtime` 的长期支持路径）；带 native provider 的路径使用 **SKNP Native Entry Protocol**（`code_id` + manifest），两者不混用。AOT 与部署形态见 [`aot-plan.md`](aot-plan.md)。
 
 ## 1. 信任模型
 
