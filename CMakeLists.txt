@@ -2886,12 +2886,33 @@ endif()
 # Installation and packaging
 # ---------------------------------------------------------------------------
 include(GNUInstallDirs)
+if(POLICY CMP0087)
+  cmake_policy(SET CMP0087 NEW)
+endif()
 
 set(SKI_VERSION "0.1.0" CACHE STRING
     "Release version used by installers and package metadata")
 
 if(SKI_BUILD_SHARED_ENGINE)
   set_target_properties(ski_engine PROPERTIES VERSION ${SKI_VERSION})
+  if(APPLE)
+    set_target_properties(ski_engine PROPERTIES
+      BUILD_RPATH "@loader_path/ski"
+      INSTALL_RPATH "@loader_path/ski")
+  elseif(UNIX)
+    set_target_properties(ski_engine PROPERTIES
+      BUILD_RPATH "$ORIGIN/ski"
+      INSTALL_RPATH "$ORIGIN/ski")
+    # Bundled dependencies live in lib/ski and may depend on each other (for
+    # example libbrotlidec -> libbrotlicommon).  Legacy DT_RPATH is inherited
+    # by those transitive dependencies, unlike DT_RUNPATH.
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.13)
+      target_link_options(ski_engine PRIVATE "-Wl,--disable-new-dtags")
+    else()
+      set_property(TARGET ski_engine APPEND_STRING PROPERTY
+        LINK_FLAGS " -Wl,--disable-new-dtags")
+    endif()
+  endif()
 endif()
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
@@ -2955,6 +2976,25 @@ if(UNIX)
       endif()
     endforeach()
   ")
+  if(SKI_BUILD_SHARED_ENGINE)
+    if(APPLE)
+      set(SKI_ENGINE_BUNDLE_RPATH "@loader_path/ski")
+    else()
+      set(SKI_ENGINE_BUNDLE_RPATH "$ORIGIN/ski")
+    endif()
+    install(CODE "
+      execute_process(
+        COMMAND bash \"${SKI_BUNDLE_DEPS_SCRIPT}\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/$<TARGET_FILE_NAME:ski_engine>\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${SKI_RUNTIME_LIBDIR}\"
+                \"${SKI_ENGINE_BUNDLE_RPATH}\"
+        RESULT_VARIABLE _ski_engine_bundle_result)
+      if(NOT _ski_engine_bundle_result EQUAL 0)
+        message(FATAL_ERROR
+          \"bundling runtime dependencies failed for ski_engine: \${_ski_engine_bundle_result}\")
+      endif()
+    ")
+  endif()
 endif()
 
 if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
@@ -2965,8 +3005,12 @@ if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
   endif()
   # The post-build step resolves the non-system runtime DLLs next to the
   # executable; install the same set so the packaged tree runs standalone.
-  foreach(_ski_runtime_target ${PROJECT_NAME} ski_bytecode_runtime
-                              ski_native_runtime)
+  set(_ski_runtime_install_targets ${PROJECT_NAME} ski_bytecode_runtime
+                                   ski_native_runtime)
+  if(SKI_BUILD_SHARED_ENGINE)
+    list(APPEND _ski_runtime_install_targets ski_engine)
+  endif()
+  foreach(_ski_runtime_target IN LISTS _ski_runtime_install_targets)
     install(CODE "
       execute_process(
         COMMAND \"${CMAKE_COMMAND}\"

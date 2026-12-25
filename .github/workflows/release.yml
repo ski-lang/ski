@@ -52,9 +52,10 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON \
             -DSKI_VERSION="$version" \
-            -DSKI_ENABLE_SQLITE=ON
+            -DSKI_ENABLE_SQLITE=ON \
+            -DSKI_BUILD_SHARED_ENGINE=ON
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime
+            ski ski_bytecode_runtime ski_native_runtime ski_engine
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-linux-x86_64.tar.gz"
@@ -67,6 +68,11 @@ jobs:
           for runtime in ski_bytecode_runtime ski_native_runtime; do
             test -x "$(dirname "$binary")/$runtime"
           done
+          engine_lib=$(find "$smoke_dir" -path '*/lib/libski_engine.so*' -type f | head -n 1)
+          test -n "$engine_lib"
+          engine_header=$(find "$smoke_dir" -path '*/include/ski/ski_engine.h' -type f | head -n 1)
+          test -n "$engine_header"
+          package_root=$(cd "$(dirname "$binary")/.." && pwd)
           ldd_output=$(ldd "$binary")
           printf '%s\n' "$ldd_output"
           if printf '%s\n' "$ldd_output" | grep -q 'not found'; then
@@ -78,12 +84,28 @@ jobs:
             echo "unexpected external runtime dependency" >&2
             exit 1
           fi
+          engine_ldd=$(ldd "$engine_lib")
+          printf '%s\n' "$engine_ldd"
+          if printf '%s\n' "$engine_ldd" | grep -q 'not found'; then
+            exit 1
+          fi
+          if printf '%s\n' "$engine_ldd" \
+              | grep -vE '(linux-vdso|ld-linux|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|libutil\.so|libnsl\.so|libanl\.so)' \
+              | grep -v "$smoke_dir" | grep -q '=>'; then
+            echo "unexpected external embedded-engine dependency" >&2
+            exit 1
+          fi
           "$binary" --version
           printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
             > "$smoke_dir/smoke.ski"
           output=$("$binary" "$smoke_dir/smoke.ski")
           test "$output" = "3"
           "$binary" lint --typecheck=strict "$smoke_dir/smoke.ski"
+          cc -I "$package_root/include/ski" tests/engine_package_smoke.c \
+            -L "$package_root/lib" -Wl,-rpath,"$package_root/lib" \
+            -lski_engine -o "$smoke_dir/engine_package_smoke"
+          printf 'import std;\n1 + 2\n' > "$smoke_dir/engine_smoke.ski"
+          "$smoke_dir/engine_package_smoke" "$smoke_dir/engine_smoke.ski"
 
           mkdir -p dist
           cp "$archive" dist/
@@ -137,9 +159,10 @@ jobs:
             -DSKI_ENABLE_SQLITE=ON \
             -DCMAKE_PREFIX_PATH="$(brew --prefix)" \
             -DBISON_EXECUTABLE="$(brew --prefix bison)/bin/bison" \
-            -DFLEX_EXECUTABLE="$(brew --prefix flex)/bin/flex"
+            -DFLEX_EXECUTABLE="$(brew --prefix flex)/bin/flex" \
+            -DSKI_BUILD_SHARED_ENGINE=ON
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime
+            ski ski_bytecode_runtime ski_native_runtime ski_engine
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-macos-arm64.tar.gz"
@@ -154,6 +177,18 @@ jobs:
             test -x "$runtime_binary"
             codesign --verify --strict "$runtime_binary"
           done
+          engine_lib=$(find "$smoke_dir" -path '*/lib/libski_engine*.dylib' -type f | head -n 1)
+          test -n "$engine_lib"
+          test -e "$(dirname "$engine_lib")/libski_engine.dylib"
+          engine_header=$(find "$smoke_dir" -path '*/include/ski/ski_engine.h' -type f | head -n 1)
+          test -n "$engine_header"
+          package_root=$(cd "$(dirname "$binary")/.." && pwd)
+          test -n "$engine_header"
+          if otool -L "$engine_lib" | grep -E '/opt/homebrew|/usr/local'; then
+            echo "unexpected Homebrew dependency in ski_engine" >&2
+            exit 1
+          fi
+          codesign --verify --strict "$engine_lib"
           if otool -L "$binary" | grep -E '/opt/homebrew|/usr/local'; then
             echo "unexpected Homebrew dependency in ski" >&2
             exit 1
@@ -173,6 +208,11 @@ jobs:
           output=$("$binary" "$smoke_dir/smoke.ski")
           test "$output" = "3"
           "$binary" lint --typecheck=strict "$smoke_dir/smoke.ski"
+          cc -I "$package_root/include/ski" tests/engine_package_smoke.c \
+            -L "$package_root/lib" -Wl,-rpath,"$package_root/lib" \
+            -lski_engine -o "$smoke_dir/engine_package_smoke"
+          printf 'import std;\n1 + 2\n' > "$smoke_dir/engine_smoke.ski"
+          "$smoke_dir/engine_package_smoke" "$smoke_dir/engine_smoke.ski"
 
           mkdir -p dist
           cp "$archive" dist/
@@ -229,9 +269,10 @@ jobs:
             -DBUILD_TESTING=ON \
             -DSKI_VERSION="$version" \
             -DSKI_ENABLE_POSTGRES=OFF \
-            -DSKI_ENABLE_SQLITE=ON
+            -DSKI_ENABLE_SQLITE=ON \
+            -DSKI_BUILD_SHARED_ENGINE=ON
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime
+            ski ski_bytecode_runtime ski_native_runtime ski_engine
           build/ski.exe tests/fiber_teardown.ski
           cpack --config build/CPackConfig.cmake -G ZIP
           cpack --config build/CPackConfig.cmake -G NSIS
@@ -258,12 +299,25 @@ jobs:
           for runtime in ski_bytecode_runtime.exe ski_native_runtime.exe; do
             test -f "$(dirname "$binary")/$runtime"
           done
+          engine_dll=$(find "$smoke_dir" -name '*ski_engine.dll' -type f | head -n 1)
+          test -n "$engine_dll"
+          engine_import=$(find "$smoke_dir" -name '*ski_engine*.dll.a' -type f | head -n 1)
+          test -n "$engine_import"
+          engine_header=$(find "$smoke_dir" -path '*/include/ski/ski_engine.h' -type f | head -n 1)
+          test -n "$engine_header"
+          package_root=$(cd "$(dirname "$binary")/.." && pwd)
           "$binary" --version
           printf 'import std;\nstd.console.write_line(str(1 + 2));\n' \
             > "$smoke_dir/smoke.ski"
           output=$("$binary" "$smoke_dir/smoke.ski" | tr -d '\r')
           test "$output" = "3"
           "$binary" lint --typecheck=strict "$smoke_dir/smoke.ski"
+          gcc -DSKI_ENGINE_SHARED -I "$package_root/include/ski" \
+            tests/engine_package_smoke.c -L "$package_root/lib" \
+            -lski_engine -o "$smoke_dir/engine_package_smoke.exe"
+          printf 'import std;\n1 + 2\n' > "$smoke_dir/engine_smoke.ski"
+          PATH="$package_root/bin:$PATH" \
+            "$smoke_dir/engine_package_smoke.exe" "$smoke_dir/engine_smoke.ski"
 
           mkdir -p dist
           cp "$zip_file" dist/

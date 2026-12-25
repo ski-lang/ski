@@ -26,6 +26,10 @@ ski_engine        静态库（默认），依赖 ski_builtins
 - Windows：`libski_engine.dll` + 导入库 `libski_engine.dll.a`
 - macOS：`libski_engine.dylib`
 
+官方发布归档使用 `SKI_BUILD_SHARED_ENGINE=ON` 构建，包含上述嵌入式共享库、
+`include/ski/ski_engine.h` 以及其运行所需依赖；宿主程序可以直接链接或加载
+发布包内的嵌入式库。
+
 只导出 `ski_engine_*` C API（Linux 使用 version script，macOS 使用导出列表，
 Windows 使用 `dllexport`）。系统依赖（libuv、PCRE2、Boost.Context、zlib、
 OpenSSL（若启用 TLS）、libstdc++/libc）仍由目标系统提供。

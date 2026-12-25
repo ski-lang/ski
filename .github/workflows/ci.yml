@@ -492,12 +492,25 @@ jobs:
             -DBUILD_TESTING=ON \
             -DSKI_STANDALONE_MIN_SIZE=ON \
             -DSKI_ENABLE_JIT=ON \
-            -DSKI_ENABLE_SQLITE=ON
+            -DSKI_ENABLE_SQLITE=ON \
+            -DSKI_BUILD_SHARED_ENGINE=ON
 
       - name: Build
         run: |
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime
+            ski ski_bytecode_runtime ski_native_runtime ski_engine
+          test -f build/libski_engine.so
+
+      - name: Embedded engine smoke test
+        run: |
+          cmake --install build --prefix /tmp/ski-embed-install
+          cc -I /tmp/ski-embed-install/include/ski \
+            tests/engine_package_smoke.c \
+            -L /tmp/ski-embed-install/lib \
+            -Wl,-rpath,/tmp/ski-embed-install/lib \
+            -lski_engine -o /tmp/engine_package_smoke
+          printf 'import std;\n1 + 2\n' > /tmp/engine_smoke.ski
+          /tmp/engine_package_smoke /tmp/engine_smoke.ski
 
       - name: Runtime targets smoke test
         run: |

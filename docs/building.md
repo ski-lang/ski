@@ -522,6 +522,9 @@ cpack --config build/CPackConfig.cmake -G TGZ
 - macOS：`TGZ` 压缩包 + `tools/install.sh` 用户级安装，包内 `lib/ski` 自带
   Homebrew 依赖并改写为 `@rpath`；只发布 Apple Silicon `arm64` 包，Intel Mac
   用户从源码构建；后续可再增加签名 / 公证的 PKG。
+- 发布包还包含嵌入式引擎共享库与公开头文件（`lib/libski_engine.*`、
+  `include/ski/ski_engine.h`，Windows 为 `bin/libski_engine.dll` 与导入库），
+  以及其所需的本机依赖；宿主可直接链接发布包内的嵌入式引擎。
 
 推送 `v*` tag 会触发 `.github/workflows/release.yml`：在 Linux x86_64、
 macOS ARM64、Windows x86_64 上构建包并 smoke test Linux/macOS 压缩包与
