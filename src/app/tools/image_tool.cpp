@@ -822,12 +822,16 @@ int pack_image(const std::vector<std::string> &args,
 bool visit_native_proto(const ski::bc::Proto &proto,
                         ski::aot::native_module_builder &builder,
                         std::unordered_set<const ski::bc::Proto *> &seen,
-                        std::size_t &added, std::string &error) {
+                        std::size_t &added, std::string &error,
+                        const function_code *owner = nullptr) {
     if (!seen.insert(&proto).second)
         return true;
     std::uint64_t hash = 0;
     std::string lowering_error;
-    if (builder.add(proto, hash, lowering_error)) {
+    const bool registered =
+        owner ? builder.add_function(*owner, proto, hash, lowering_error)
+              : builder.add(proto, hash, lowering_error);
+    if (registered) {
         ++added;
     } else {
         if (std::getenv("SKI_AOT_DEBUG"))
@@ -853,7 +857,8 @@ bool visit_native_proto(const ski::bc::Proto &proto,
             const ski::bc::ProtoPtr nested =
                 ski_vm_cached_code_proto(constant.function);
             if (nested &&
-                !visit_native_proto(*nested, builder, seen, added, error))
+                !visit_native_proto(*nested, builder, seen, added, error,
+                                    constant.function.get()))
                 return false;
             for (const ski::bc::ProtoPtr &fallback :
                  ski_vm_default_protos(constant.function.get())) {
@@ -882,7 +887,9 @@ bool visit_native_proto(const ski::bc::Proto &proto,
         if (!code)
             return true;
         const ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
-        if (nested && !visit_native_proto(*nested, builder, seen, added, error))
+        if (nested &&
+            !visit_native_proto(*nested, builder, seen, added, error,
+                                code.get()))
             return false;
         for (const ski::bc::ProtoPtr &fallback :
              ski_vm_default_protos(code.get())) {

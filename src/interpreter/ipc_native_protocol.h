@@ -158,10 +158,24 @@ struct ProviderId {
 std::string code_id_hex(const CodeId &id);
 std::string provider_id_hex(const ProviderId &id);
 
-/* Domain-separated 128-bit code identity derived from the existing stable
- * Proto fingerprint.  A future manifest version may enrich the material;
- * the wire field is fixed at 16 bytes. */
+/* Function layout carried outside the Proto body: closure slots, parameter
+ * default thunks and parameter-pattern metadata.  It participates in the
+ * normalized semantic code identity so two bodies differing only in these
+ * layouts cannot share a code_id. */
+struct ProtoLayout {
+    std::vector<std::uint32_t> upvalue_slots;
+    std::vector<std::uint8_t> default_present;
+    std::vector<CodeId> default_ids;
+    bool has_pattern = false;
+    CodeId pattern_id{};
+    std::vector<std::uint32_t> pattern_roots;
+};
+
+/* Domain-separated 128-bit code identity derived from the normalized semantic
+ * Proto descriptor.  The wire field is fixed at 16 bytes. */
 CodeId code_id_from_proto(const ski::bc::Proto &proto);
+CodeId code_id_from_proto(const ski::bc::Proto &proto,
+                          const ProtoLayout &layout);
 ProviderId provider_id_from_bytes(std::string_view bytes);
 
 

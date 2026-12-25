@@ -37,6 +37,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -66,10 +67,16 @@ struct compiled_provider {
     std::string artifact_bytes;
 };
 
-void collect_test_protos(const ski::bc::Proto &proto,
-                         std::vector<ski::bc::ProtoPtr> &owners,
-                         std::vector<const ski::bc::Proto *> &out,
-                         std::unordered_set<const ski::bc::Proto *> &seen) {
+void collect_test_protos(
+    const ski::bc::Proto &proto,
+    std::vector<ski::bc::ProtoPtr> &owners,
+    std::vector<const ski::bc::Proto *> &out,
+    std::unordered_set<const ski::bc::Proto *> &seen,
+    std::unordered_map<const ski::bc::Proto *, const function_code *>
+        &code_owners,
+    const function_code *owner = nullptr) {
+    if (owner)
+        code_owners[&proto] = owner;
     if (!seen.insert(&proto).second)
         return;
     out.push_back(&proto);
@@ -84,14 +91,15 @@ void collect_test_protos(const ski::bc::Proto &proto,
         }
         if (nested) {
             owners.push_back(nested);
-            collect_test_protos(*nested, owners, out, seen);
+            collect_test_protos(*nested, owners, out, seen, code_owners,
+                                code.get());
         }
         for (const ski::bc::ProtoPtr &fallback :
              ski_vm_default_protos(code.get())) {
             if (!fallback)
                 continue;
             owners.push_back(fallback);
-            collect_test_protos(*fallback, owners, out, seen);
+            collect_test_protos(*fallback, owners, out, seen, code_owners);
         }
     };
     for (const ski::bc::Constant &constant : proto.consts) {
@@ -102,19 +110,21 @@ void collect_test_protos(const ski::bc::Proto &proto,
     for (const ski::bc::ProtoPtr &defer : proto.defer_protos) {
         if (defer) {
             owners.push_back(defer);
-            collect_test_protos(*defer, owners, out, seen);
+            collect_test_protos(*defer, owners, out, seen, code_owners);
         }
     }
     for (const ski::bc::PackageDesc &package : proto.packages) {
         if (package.body) {
             owners.push_back(package.body);
-            collect_test_protos(*package.body, owners, out, seen);
+            collect_test_protos(*package.body, owners, out, seen,
+                                code_owners);
         }
     }
     for (const ski::bc::PatternDesc &pattern : proto.patterns) {
         if (pattern.literal_expr) {
             owners.push_back(pattern.literal_expr);
-            collect_test_protos(*pattern.literal_expr, owners, out, seen);
+            collect_test_protos(*pattern.literal_expr, owners, out, seen,
+                                code_owners);
         }
     }
     for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
@@ -149,13 +159,21 @@ bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
     std::vector<ski::bc::ProtoPtr> owners;
     std::vector<const ski::bc::Proto *> expanded;
     std::unordered_set<const ski::bc::Proto *> seen;
+    std::unordered_map<const ski::bc::Proto *, const function_code *>
+        code_owners;
     for (const ski::bc::Proto *proto : protos) {
         if (proto)
-            collect_test_protos(*proto, owners, expanded, seen);
+            collect_test_protos(*proto, owners, expanded, seen,
+                                code_owners);
     }
     for (const ski::bc::Proto *proto : expanded) {
         std::uint64_t hash = 0;
-        if (!builder.add(*proto, hash, error))
+        auto owner = code_owners.find(proto);
+        const bool registered =
+            owner != code_owners.end() && owner->second
+                ? builder.add_function(*owner->second, *proto, hash, error)
+                : builder.add(*proto, hash, error);
+        if (!registered)
             return false;
         out.hashes.push_back(hash);
     }

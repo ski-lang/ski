@@ -364,6 +364,7 @@ bool build_simple_function(const ski::intrusive_ptr<function_def> &def,
     out->name = def->code->name;
     out->proto = std::move(copy);
     out->defaults = std::move(defaults);
+    out->upvalue_slots = def->code->upvalue_slots;
 
     std::vector<bool> used(out->proto->upvalues.size(), false);
     collect_used_upvalues(*out->proto, used);
@@ -2978,7 +2979,29 @@ bool encode_native_function_ref(
     if (function->proto->has_native_code_id) {
         id.bytes = function->proto->native_code_id;
     } else {
-        id = ski::ipc::code_id_from_proto(*function->proto);
+        ski::ipc::ProtoLayout layout;
+        layout.upvalue_slots = function->upvalue_slots;
+        const std::size_t param_count =
+            function->proto->nparams > 0
+                ? static_cast<std::size_t>(function->proto->nparams)
+                : 0u;
+        layout.default_present.assign(param_count, 0);
+        layout.default_ids.resize(param_count);
+        for (std::size_t i = 0;
+             i < function->defaults.size() && i < param_count; ++i) {
+            if (!function->defaults[i])
+                continue;
+            layout.default_present[i] = 1;
+            layout.default_ids[i] =
+                ski::ipc::code_id_from_proto(*function->defaults[i]);
+        }
+        if (function->pattern_proto) {
+            layout.has_pattern = true;
+            layout.pattern_id =
+                ski::ipc::code_id_from_proto(*function->pattern_proto);
+            layout.pattern_roots = function->pattern_roots;
+        }
+        id = ski::ipc::code_id_from_proto(*function->proto, layout);
     }
     if (!context.provider->find_code_at(context.provider_index, id)) {
         error = "function has no native entry in the active provider: " +

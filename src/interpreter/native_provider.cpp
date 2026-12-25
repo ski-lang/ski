@@ -26,6 +26,7 @@
 #include "control_runtime.h"
 #include "vm_eval.h"
 #include "value_runtime.h"
+#include "sha256.h"
 #include "vm.h"
 #include "vm_internal.h"
 #include "import_runtime.h"
@@ -66,330 +67,581 @@
 namespace ski {
 namespace aot {
 
-std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
-    std::uint64_t hash = 1469598103934665603ull;
-    auto mix = [&](std::uint64_t value) {
-        hash ^= value;
-        hash *= 1099511628211ull;
-    };
-    auto mix_text = [&](const std::string &text) {
-        for (unsigned char c : text)
-            mix(c);
-        mix(0xffu);
-    };
-    mix_text(proto.name);
-    mix_text(proto.package);
-    for (const ski::bc::Instr &instruction : proto.code) {
-        mix(instruction.op);
-        mix(instruction.flags);
-        mix(instruction.a);
-        mix(instruction.b);
-    }
-    for (const ski::bc::Constant &constant : proto.consts) {
-        mix((std::uint64_t)constant.kind);
-        switch (constant.kind) {
-            case ski::bc::ConstantKind::Value:
-                if (constant.value) {
-                    mix((std::uint64_t)constant.value->type);
-                    if (constant.value->type == T_int)
-                        mix((std::uint64_t)(
-                            (struct int_value_t *)constant.value.get())
-                                ->value);
-                    else
-                        mix_text(value_to_string(constant.value.get()));
-                }
-                break;
-            case ski::bc::ConstantKind::Name:
-                mix_text(constant.name);
-                break;
-            case ski::bc::ConstantKind::Type:
-                mix_text(constant.type && constant.type->display
-                             ? constant.type->display
-                             : "");
-                break;
-            case ski::bc::ConstantKind::Function:
-                mix_text(constant.function ? constant.function->name : "");
-                break;
-        }
-    }
-    mix(proto.nparams);
-    mix(proto.required_params);
-    mix(proto.variadic);
-    mix(proto.is_generator);
-    mix(proto.is_method);
-    mix(proto.inout_receiver);
-    for (const std::string &name : proto.param_names)
-        mix_text(name);
-    for (const std::string &name : proto.generic_params)
-        mix_text(name);
-    for (const ski::bc::CallDesc &call : proto.call_descs) {
-        mix(call.scalar_direct ? 1ull : 0ull);
-        mix(call.scalar_return_kind);
-        for (uint8_t kind : call.scalar_param_kinds)
-            mix(kind);
-    }
-    mix(proto.scalar_plan.version);
-    mix(proto.scalar_plan.eligible ? 1ull : 0ull);
-    mix((std::uint64_t)proto.scalar_plan.return_kind);
-    for (const ski::bc::ScalarParamInfo &param : proto.scalar_plan.params) {
-        mix(param.index);
-        mix((std::uint64_t)param.kind);
-    }
-    for (const ski::bc::ScalarSlotInfo &slot : proto.scalar_plan.slots) {
-        mix(slot.index);
-        mix((std::uint64_t)slot.kind);
-    }
-    for (const ski::bc::ScalarOpInfo &op : proto.scalar_plan.ops) {
-        mix(op.pc);
-        mix((std::uint64_t)op.lhs_kind);
-        mix((std::uint64_t)op.rhs_kind);
-        mix((std::uint64_t)op.result_kind);
-    }
-    auto mix_type = [&](const struct type_constraint *type) {
-        if (!type) {
-            mix(0);
-            return;
-        }
-        mix(1);
-        mix((std::uint64_t)type->kind);
-        mix(type->nullable ? 1ull : 0ull);
-        mix((std::uint64_t)type->arity);
-        mix_text(type->name ? std::string(type->name) : std::string());
-        mix_text(type->source ? std::string(type->source) : std::string());
-        mix_text(type->display ? std::string(type->display) : std::string());
-        mix(type->member_mask);
-        mix(type->exact_mask);
-    };
-    auto mix_type_args = [&](const std::vector<
-                             std::shared_ptr<const struct type_constraint>> &args) {
-        mix(args.size());
-        for (const auto &arg : args)
-            mix_type(arg.get());
-    };
-    auto mix_flags = [&](bool value) { mix(value ? 1ull : 0ull); };
+namespace {
 
-    mix_flags(proto.checks_return_type);
-    mix_flags(proto.param_patterns_bound);
-    mix_flags(proto.suppress_inout_capture);
-    mix_flags(proto.inout_self_unchanged);
-    mix_flags(proto.has_closures);
-    mix_flags(proto.uses_names);
-    mix_flags(proto.uses_params);
-    mix_flags(proto.uses_defers);
-    mix_flags(proto.uses_slots);
-    mix_flags(proto.uses_handlers);
-    mix_flags(proto.params_direct);
-    mix_flags(proto.slots_direct_safe);
-    mix_flags(proto.may_need_type_env);
-    mix_type(&proto.return_type);
-    for (const struct type_constraint &type : proto.param_types)
-        mix_type(&type);
-    for (const std::string &constraint : proto.generic_constraints)
-        mix_text(constraint);
-    for (const std::uint32_t pattern : proto.param_patterns)
-        mix(pattern);
+void semantic_bool(ski::transfer_codec::writer &out, bool value) {
+    out.u8(value ? 1 : 0);
+}
 
-    for (const ski::bc::ImportDesc &import : proto.imports) {
-        mix_text(import.path);
-        mix_text(import.alias);
-        mix_text(import.base);
-        mix(import.selections.size());
-        for (const ski::bc::ImportSelectionDesc &selection :
-             import.selections) {
-            mix_text(selection.name);
-            mix_text(selection.alias);
-            mix(selection.slot);
-        }
+void semantic_type(ski::transfer_codec::writer &out,
+                   const struct type_constraint *type) {
+    if (!type) {
+        out.u8(0);
+        return;
     }
-    for (const ski::bc::IterDesc &iter : proto.iters) {
-        mix_text(iter.key_name);
-        mix_text(iter.value_name);
-        mix_flags(iter.two_vars);
-        mix(iter.key_slot);
-        mix(iter.value_slot);
+    (void)ski::transfer_codec::write_type(out, type);
+}
+
+void semantic_value(ski::transfer_codec::writer &out,
+                    const struct value_t *value) {
+    out.u8(value ? 1 : 0);
+    if (!value)
+        return;
+    std::string error;
+    if (!ski::transfer_codec::write_value(out, value, 0, error)) {
+        out.str("!unencodable-value");
+        out.str(error);
+    }
+}
+
+void semantic_type_list(
+    ski::transfer_codec::writer &out,
+    const std::vector<std::shared_ptr<const struct type_constraint>> &types) {
+    out.u32(static_cast<std::uint32_t>(types.size()));
+    for (const auto &type : types)
+        semantic_type(out, type.get());
+}
+
+std::vector<std::uint8_t> semantic_upvalue_use(const ski::bc::Proto &proto) {
+    std::vector<std::uint8_t> used(proto.upvalues.size(), 0);
+    for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        switch (op) {
+            case ski::bc::Op::LoadUpvalue:
+            case ski::bc::Op::StoreUpvalue:
+            case ski::bc::Op::CompoundUpvalue:
+            case ski::bc::Op::IncDecUpvalue:
+                if (ins.b < used.size())
+                    used[ins.b] = 1;
+                break;
+            default:
+                break;
+        }
     }
     for (const ski::bc::IndexDesc &index : proto.index_ops) {
-        mix_text(index.base_name);
-        mix(index.fields.size());
-        for (bool field : index.fields)
-            mix_flags(field);
-        mix(index.slices.size());
-        for (bool slice : index.slices)
-            mix_flags(slice);
-        mix((std::uint64_t)index.base_kind);
-        mix(index.base_index);
-        mix(index.read_cache);
-        mix(index.const_key);
+        if (index.base_kind == ski::bc::IndexBaseKind::Upvalue &&
+            index.base_index < used.size())
+            used[index.base_index] = 1;
     }
-    for (const ski::bc::StoreBackDesc &place : proto.store_back_descs) {
-        mix(place.index_desc);
-        mix(place.index_slots.size());
-        for (std::uint32_t slot : place.index_slots)
-            mix(slot);
+    return used;
+}
+
+class ProtoSemanticEncoder {
+  public:
+    std::string describe(const ski::bc::Proto &proto,
+                         const ski::ipc::ProtoLayout *layout) {
+        ski::transfer_codec::writer out;
+        out.str("SKIPROTO");
+        out.u32(2u);
+        active_protos_.insert(&proto);
+        write_proto(out, proto, layout, 0);
+        active_protos_.erase(&proto);
+        return out.data;
     }
-    for (const ski::bc::ConstructDesc &construct : proto.constructs) {
-        mix_text(construct.source);
-        mix_text(construct.name);
-        mix_text(construct.variant);
-        mix_flags(construct.is_ref);
-        for (const std::string &field : construct.fields)
-            mix_text(field);
-        for (bool spread : construct.spread)
-            mix_flags(spread);
-        mix_type_args(construct.type_args);
+
+  private:
+    std::unordered_set<const function_code *> active_functions_;
+    std::unordered_set<const ski::bc::Proto *> active_protos_;
+
+    void write_layout(ski::transfer_codec::writer &out,
+                      const ski::ipc::ProtoLayout *layout) {
+        out.u8(layout ? 1 : 0);
+        if (!layout)
+            return;
+        out.u32(static_cast<std::uint32_t>(layout->upvalue_slots.size()));
+        for (std::uint32_t slot : layout->upvalue_slots)
+            out.u32(slot);
+        out.u32(static_cast<std::uint32_t>(layout->default_present.size()));
+        for (std::size_t i = 0; i < layout->default_present.size(); ++i) {
+            const bool present = layout->default_present[i] != 0;
+            out.u8(present ? 1 : 0);
+            if (!present)
+                continue;
+            ski::ipc::CodeId id;
+            if (i < layout->default_ids.size())
+                id = layout->default_ids[i];
+            out.data.append(reinterpret_cast<const char *>(id.bytes.data()),
+                            id.bytes.size());
+        }
+        semantic_bool(out, layout->has_pattern);
+        if (layout->has_pattern) {
+            out.data.append(
+                reinterpret_cast<const char *>(layout->pattern_id.bytes.data()),
+                layout->pattern_id.bytes.size());
+        }
+        out.u32(static_cast<std::uint32_t>(layout->pattern_roots.size()));
+        for (std::uint32_t root : layout->pattern_roots)
+            out.u32(root);
     }
-    for (const ski::bc::FieldOrEnumDesc &field : proto.field_or_enum) {
-        mix_text(field.source);
-        mix_text(field.base);
-        mix_text(field.field);
+
+    void write_proto_node(ski::transfer_codec::writer &out,
+                          const ski::bc::Proto &proto,
+                          const ski::ipc::ProtoLayout *layout, int depth) {
+        if (!depth || depth > 64) {
+            out.u8(0);
+            return;
+        }
+        if (active_protos_.count(&proto)) {
+            out.u8(2);
+            return;
+        }
+        out.u8(1);
+        active_protos_.insert(&proto);
+        write_proto(out, proto, layout, depth);
+        active_protos_.erase(&proto);
     }
-    for (const ski::bc::CallDesc &call : proto.call_descs) {
-        for (bool spread : call.spread)
-            mix_flags(spread);
-        mix_type_args(call.type_args);
-        mix_text(call.method_name);
-        mix_flags(call.method_write_back);
-        mix(call.static_args);
+
+    void write_nested_proto(ski::transfer_codec::writer &out,
+                            const std::shared_ptr<const ski::bc::Proto> &proto,
+                            int depth) {
+        out.u8(proto ? 1 : 0);
+        if (proto)
+            write_proto_node(out, *proto, nullptr, depth + 1);
     }
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
-        mix((std::uint64_t)pattern.kind);
-        mix_text(pattern.name);
-        mix_text(pattern.source);
-        mix_text(pattern.type_name);
-        mix_text(pattern.variant);
-        mix_type(&pattern.type);
-        mix((std::uint64_t)pattern.range_start);
-        mix((std::uint64_t)pattern.range_end);
-        if (pattern.literal_value) {
-            mix(1);
-            mix((std::uint64_t)pattern.literal_value->type);
-            mix_text(value_to_string(pattern.literal_value.get()));
+
+    void write_function_ref(ski::transfer_codec::writer &out,
+                            const std::shared_ptr<function_code> &code,
+                            int depth) {
+        out.u8(code ? 1 : 0);
+        if (!code)
+            return;
+        if (depth > 64 || active_functions_.count(code.get())) {
+            out.u8(2);
+            return;
+        }
+        active_functions_.insert(code.get());
+        const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+        if (body) {
+            out.u8(1);
+            ski::ipc::ProtoLayout layout;
+            capture_function_layout(*code, layout);
+            write_proto_node(out, *body, &layout, depth + 1);
         } else {
-            mix(0);
+            out.u8(0);
+            out.str(code->name);
+            out.u32(static_cast<std::uint32_t>(code->nparams));
+            out.u32(static_cast<std::uint32_t>(code->required_params));
+            semantic_bool(out, code->is_method);
+            semantic_bool(out, code->variadic);
+            semantic_bool(out, code->is_generator);
+            out.u32(static_cast<std::uint32_t>(code->upvalue_slots.size()));
+            for (std::uint32_t slot : code->upvalue_slots)
+                out.u32(slot);
+            ski::ipc::ProtoLayout layout;
+            capture_function_layout(*code, layout);
+            write_layout(out, &layout);
         }
-        if (pattern.literal_expr) {
-            mix(1);
-            mix(pattern.literal_expr->code.size());
-        } else {
-            mix(0);
-        }
-        for (std::uint32_t item : pattern.items)
-            mix(item);
-        mix(pattern.child);
-        for (const ski::bc::PatternFieldDesc &field : pattern.fields) {
-            mix_text(field.key);
-            mix_text(field.rest_name);
-            mix(field.pattern);
-            mix_flags(field.rest);
-        }
-        for (const ski::bc::PatternSlotDesc &slot : pattern.binding_slots) {
-            mix_text(slot.name);
-            mix(slot.slot);
-        }
-        mix_flags(pattern.is_dict);
-        mix_flags(pattern.qualified);
+        active_functions_.erase(code.get());
     }
-    for (const auto &arms : proto.match_arms) {
-        mix(arms.size());
-        for (const ski::bc::MatchArmDesc &arm : arms) {
-            mix(arm.pattern);
-            mix_flags(arm.has_guard);
+
+    void write_fields(
+        ski::transfer_codec::writer &out,
+        const std::vector<ski::bc::DeclFieldMeta> &fields, int depth) {
+        out.u32(static_cast<std::uint32_t>(fields.size()));
+        for (const ski::bc::DeclFieldMeta &field : fields) {
+            out.str(field.name);
+            semantic_type(out, &field.type);
+            semantic_bool(out, field.implicit_default);
+            semantic_bool(out, field.type_omitted);
+            write_function_ref(out, field.default_code, depth);
         }
     }
-    for (const ski::bc::SlotDesc &slot : proto.slots) {
-        mix_text(slot.name);
-        mix_type(&slot.type);
-        mix_flags(slot.is_const);
-    }
-    for (const ski::bc::DeclDesc &decl : proto.decls) {
-        mix_text(decl.name);
-        mix_type(&decl.type);
-        mix_flags(decl.exported);
-        mix_flags(decl.is_const);
-    }
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
-        mix_text(decl.source);
-        mix_text(decl.module);
-        mix_text(decl.name);
-        mix_flags(decl.exported);
-        for (const std::string &param : decl.generic_params)
-            mix_text(param);
-        for (const std::string &value : decl.generic_defaults)
-            mix_text(value);
-        for (const std::string &value : decl.generic_constraints)
-            mix_text(value);
-        for (const ski::bc::DeclFieldMeta &field : decl.fields) {
-            mix_text(field.name);
-            mix_type(&field.type);
-            mix_flags(field.implicit_default);
-            mix_flags(field.type_omitted);
+
+    void write_proto(ski::transfer_codec::writer &out,
+                     const ski::bc::Proto &proto,
+                     const ski::ipc::ProtoLayout *layout, int depth) {
+        out.str(proto.name);
+        out.str(proto.package);
+        out.u32(proto.version);
+        out.u8(proto.variadic ? 1 : 0);
+        out.u8(proto.is_generator ? 1 : 0);
+        out.u8(proto.is_method ? 1 : 0);
+        out.u8(proto.inout_receiver ? 1 : 0);
+        out.u8(proto.suppress_inout_capture ? 1 : 0);
+        out.u8(proto.inout_self_unchanged ? 1 : 0);
+        out.u8(proto.checks_return_type ? 1 : 0);
+        out.u8(proto.param_patterns_bound ? 1 : 0);
+        out.u8(proto.has_closures ? 1 : 0);
+        out.u8(proto.uses_names ? 1 : 0);
+        out.u8(proto.uses_params ? 1 : 0);
+        out.u8(proto.uses_defers ? 1 : 0);
+        out.u8(proto.uses_slots ? 1 : 0);
+        out.u8(proto.uses_handlers ? 1 : 0);
+        out.u8(proto.params_direct ? 1 : 0);
+        out.u8(proto.slots_direct_safe ? 1 : 0);
+        out.u8(proto.may_need_type_env ? 1 : 0);
+        out.u8(proto.fast_frame_blocked ? 1 : 0);
+        out.u8(proto.uses_block_scope_names ? 1 : 0);
+        out.u32(proto.nparams);
+        out.u32(proto.required_params);
+        out.u32(proto.nlocals);
+        out.u32(proto.max_stack);
+
+        out.u32(static_cast<std::uint32_t>(proto.code.size()));
+        for (const ski::bc::Instr &ins : proto.code) {
+            out.u8(ins.op);
+            out.u8(ins.flags);
+            out.u16(ins.a);
+            out.u32(ins.b);
         }
-    }
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
-        mix_text(decl.source);
-        mix_text(decl.module);
-        mix_text(decl.name);
-        mix_flags(decl.exported);
-        for (const std::string &param : decl.generic_params)
-            mix_text(param);
-        for (const std::string &value : decl.generic_defaults)
-            mix_text(value);
-        for (const std::string &value : decl.generic_constraints)
-            mix_text(value);
-        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
-            mix_text(variant.name);
-            for (const ski::bc::DeclFieldMeta &field : variant.fields) {
-                mix_text(field.name);
-                mix_type(&field.type);
-                mix_flags(field.implicit_default);
-                mix_flags(field.type_omitted);
+        out.u32(static_cast<std::uint32_t>(proto.consts.size()));
+        for (const ski::bc::Constant &constant : proto.consts) {
+            out.u8(static_cast<std::uint8_t>(constant.kind));
+            switch (constant.kind) {
+                case ski::bc::ConstantKind::Value:
+                    semantic_value(out, constant.value.get());
+                    break;
+                case ski::bc::ConstantKind::Name:
+                    out.str(constant.name);
+                    break;
+                case ski::bc::ConstantKind::Type:
+                    semantic_type(out, constant.type);
+                    break;
+                case ski::bc::ConstantKind::Function:
+                    write_function_ref(out, constant.function, depth);
+                    break;
+            }
+            semantic_type(out, constant.type);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.param_names.size()));
+        for (const std::string &name : proto.param_names)
+            out.str(name);
+        out.u32(static_cast<std::uint32_t>(proto.generic_params.size()));
+        for (const std::string &name : proto.generic_params)
+            out.str(name);
+        out.u32(static_cast<std::uint32_t>(proto.generic_constraints.size()));
+        for (const std::string &constraint : proto.generic_constraints)
+            out.str(constraint);
+        out.u32(static_cast<std::uint32_t>(proto.param_types.size()));
+        for (const struct type_constraint &type : proto.param_types)
+            semantic_type(out, &type);
+        semantic_type(out, &proto.return_type);
+        out.u32(static_cast<std::uint32_t>(proto.param_patterns.size()));
+        for (std::uint32_t root : proto.param_patterns)
+            out.u32(root);
+        const std::vector<std::uint8_t> used_upvalues =
+            semantic_upvalue_use(proto);
+        std::uint32_t used_upvalue_count = 0;
+        for (std::uint8_t used : used_upvalues)
+            used_upvalue_count += used ? 1u : 0u;
+        out.u32(used_upvalue_count);
+        for (std::size_t i = 0; i < used_upvalues.size(); ++i) {
+            if (!used_upvalues[i])
+                continue;
+            out.u32(static_cast<std::uint32_t>(i));
+            out.str(proto.upvalues[i]);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.slots.size()));
+        for (const ski::bc::SlotDesc &slot : proto.slots) {
+            out.str(slot.name);
+            semantic_type(out, &slot.type);
+            semantic_bool(out, slot.is_const);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.decls.size()));
+        for (const ski::bc::DeclDesc &decl : proto.decls) {
+            out.str(decl.name);
+            semantic_type(out, &decl.type);
+            semantic_bool(out, decl.exported);
+            semantic_bool(out, decl.is_const);
+        }
+        const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+        out.u32(plan.version);
+        semantic_bool(out, plan.eligible);
+        out.u8(static_cast<std::uint8_t>(plan.return_kind));
+        out.u32(static_cast<std::uint32_t>(plan.params.size()));
+        for (const ski::bc::ScalarParamInfo &param : plan.params) {
+            out.u32(param.index);
+            out.u8(static_cast<std::uint8_t>(param.kind));
+            semantic_bool(out, param.entry_guard_required);
+        }
+        out.u32(static_cast<std::uint32_t>(plan.slots.size()));
+        for (const ski::bc::ScalarSlotInfo &slot : plan.slots) {
+            out.u32(slot.index);
+            out.u8(static_cast<std::uint8_t>(slot.kind));
+            semantic_bool(out, slot.immutable);
+        }
+        out.u32(static_cast<std::uint32_t>(plan.ops.size()));
+        for (const ski::bc::ScalarOpInfo &op : plan.ops) {
+            out.u32(op.pc);
+            out.u8(static_cast<std::uint8_t>(op.lhs_kind));
+            out.u8(static_cast<std::uint8_t>(op.rhs_kind));
+            out.u8(static_cast<std::uint8_t>(op.result_kind));
+        }
+        out.u32(static_cast<std::uint32_t>(proto.imports.size()));
+        for (const ski::bc::ImportDesc &import : proto.imports) {
+            out.str(import.path);
+            out.str(import.alias);
+            out.str(import.base);
+            out.u32(static_cast<std::uint32_t>(import.selections.size()));
+            for (const ski::bc::ImportSelectionDesc &selection :
+                 import.selections) {
+                out.str(selection.name);
+                out.str(selection.alias);
+                out.u32(selection.slot);
             }
         }
-    }
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
-        mix_text(decl.source);
-        mix_text(decl.module);
-        mix_text(decl.name);
-        mix_flags(decl.exported);
-        for (const std::string &param : decl.generic_params)
-            mix_text(param);
-        for (const std::string &value : decl.generic_constraints)
-            mix_text(value);
-        for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
-            mix_text(method.name);
-            for (const ski::bc::ProtocolParamMeta &param : method.params) {
-                mix_text(param.name);
-                mix_type(&param.type);
-                mix_flags(param.variadic);
-                mix_flags(param.has_default);
-                mix_flags(param.inout_receiver);
-            }
-            mix_type(method.return_type.get());
+        out.u32(static_cast<std::uint32_t>(proto.iters.size()));
+        for (const ski::bc::IterDesc &iter : proto.iters) {
+            out.str(iter.key_name);
+            out.str(iter.value_name);
+            semantic_bool(out, iter.two_vars);
+            out.u32(iter.key_slot);
+            out.u32(iter.value_slot);
         }
+        out.u32(static_cast<std::uint32_t>(proto.index_ops.size()));
+        for (const ski::bc::IndexDesc &index : proto.index_ops) {
+            out.str(index.base_name);
+            out.u32(static_cast<std::uint32_t>(index.fields.size()));
+            for (bool field : index.fields)
+                semantic_bool(out, field);
+            out.u32(static_cast<std::uint32_t>(index.slices.size()));
+            for (bool slice : index.slices)
+                semantic_bool(out, slice);
+            out.u8(static_cast<std::uint8_t>(index.base_kind));
+            out.u32(index.base_index);
+            out.u32(index.read_cache);
+            out.u32(index.const_key);
+        }
+        out.u32(
+            static_cast<std::uint32_t>(proto.store_back_descs.size()));
+        for (const ski::bc::StoreBackDesc &place : proto.store_back_descs) {
+            out.u32(place.index_desc);
+            out.u32(static_cast<std::uint32_t>(place.index_slots.size()));
+            for (std::uint32_t slot : place.index_slots)
+                out.u32(slot);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.constructs.size()));
+        for (const ski::bc::ConstructDesc &construct : proto.constructs) {
+            out.str(construct.source);
+            out.str(construct.name);
+            out.str(construct.variant);
+            semantic_bool(out, construct.is_ref);
+            out.u32(static_cast<std::uint32_t>(construct.fields.size()));
+            for (const std::string &field : construct.fields)
+                out.str(field);
+            out.u32(static_cast<std::uint32_t>(construct.spread.size()));
+            for (bool spread : construct.spread)
+                semantic_bool(out, spread);
+            semantic_type_list(out, construct.type_args);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.field_or_enum.size()));
+        for (const ski::bc::FieldOrEnumDesc &field : proto.field_or_enum) {
+            out.str(field.source);
+            out.str(field.base);
+            out.str(field.field);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.call_descs.size()));
+        for (const ski::bc::CallDesc &call : proto.call_descs) {
+            out.u32(static_cast<std::uint32_t>(call.spread.size()));
+            for (bool spread : call.spread)
+                semantic_bool(out, spread);
+            semantic_type_list(out, call.type_args);
+            out.str(call.method_name);
+            semantic_bool(out, call.method_write_back);
+            out.u64(call.static_args);
+            semantic_bool(out, call.scalar_direct);
+            out.u8(call.scalar_return_kind);
+            out.u32(
+                static_cast<std::uint32_t>(call.scalar_param_kinds.size()));
+            for (std::uint8_t kind : call.scalar_param_kinds)
+                out.u8(kind);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.patterns.size()));
+        for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+            out.u8(static_cast<std::uint8_t>(pattern.kind));
+            out.str(pattern.name);
+            out.str(pattern.source);
+            out.str(pattern.type_name);
+            out.str(pattern.variant);
+            semantic_type(out, &pattern.type);
+            out.i64(pattern.range_start);
+            out.i64(pattern.range_end);
+            semantic_value(out, pattern.literal_value.get());
+            write_nested_proto(out, pattern.literal_expr, depth);
+            out.u32(static_cast<std::uint32_t>(pattern.items.size()));
+            for (std::uint32_t item : pattern.items)
+                out.u32(item);
+            out.u32(pattern.child);
+            out.u32(static_cast<std::uint32_t>(pattern.fields.size()));
+            for (const ski::bc::PatternFieldDesc &field : pattern.fields) {
+                out.str(field.key);
+                out.str(field.rest_name);
+                out.u32(field.pattern);
+                semantic_bool(out, field.rest);
+            }
+            out.u32(
+                static_cast<std::uint32_t>(pattern.binding_slots.size()));
+            for (const ski::bc::PatternSlotDesc &slot :
+                 pattern.binding_slots) {
+                out.str(slot.name);
+                out.u32(slot.slot);
+            }
+            semantic_bool(out, pattern.is_dict);
+            semantic_bool(out, pattern.qualified);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.match_arms.size()));
+        for (const auto &arms : proto.match_arms) {
+            out.u32(static_cast<std::uint32_t>(arms.size()));
+            for (const ski::bc::MatchArmDesc &arm : arms) {
+                out.u32(arm.pattern);
+                semantic_bool(out, arm.has_guard);
+            }
+        }
+        out.u32(static_cast<std::uint32_t>(proto.struct_decls.size()));
+        for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+            out.str(decl.source);
+            out.str(decl.module);
+            out.str(decl.name);
+            semantic_bool(out, decl.exported);
+            out.u32(static_cast<std::uint32_t>(decl.generic_params.size()));
+            for (const std::string &param : decl.generic_params)
+                out.str(param);
+            out.u32(static_cast<std::uint32_t>(decl.generic_defaults.size()));
+            for (const std::string &value : decl.generic_defaults)
+                out.str(value);
+            out.u32(
+                static_cast<std::uint32_t>(decl.generic_constraints.size()));
+            for (const std::string &value : decl.generic_constraints)
+                out.str(value);
+            write_fields(out, decl.fields, depth);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.enum_decls.size()));
+        for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+            out.str(decl.source);
+            out.str(decl.module);
+            out.str(decl.name);
+            semantic_bool(out, decl.exported);
+            out.u32(static_cast<std::uint32_t>(decl.generic_params.size()));
+            for (const std::string &param : decl.generic_params)
+                out.str(param);
+            out.u32(static_cast<std::uint32_t>(decl.generic_defaults.size()));
+            for (const std::string &value : decl.generic_defaults)
+                out.str(value);
+            out.u32(
+                static_cast<std::uint32_t>(decl.generic_constraints.size()));
+            for (const std::string &value : decl.generic_constraints)
+                out.str(value);
+            out.u32(static_cast<std::uint32_t>(decl.variants.size()));
+            for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+                out.str(variant.name);
+                write_fields(out, variant.fields, depth);
+            }
+        }
+        out.u32(static_cast<std::uint32_t>(proto.protocol_decls.size()));
+        for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+            out.str(decl.source);
+            out.str(decl.module);
+            out.str(decl.name);
+            semantic_bool(out, decl.exported);
+            out.u32(static_cast<std::uint32_t>(decl.generic_params.size()));
+            for (const std::string &param : decl.generic_params)
+                out.str(param);
+            out.u32(
+                static_cast<std::uint32_t>(decl.generic_constraints.size()));
+            for (const std::string &constraint : decl.generic_constraints)
+                out.str(constraint);
+            out.u32(static_cast<std::uint32_t>(decl.methods.size()));
+            for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
+                out.str(method.name);
+                out.u32(static_cast<std::uint32_t>(method.params.size()));
+                for (const ski::bc::ProtocolParamMeta &param :
+                     method.params) {
+                    out.str(param.name);
+                    semantic_type(out, &param.type);
+                    semantic_bool(out, param.variadic);
+                    semantic_bool(out, param.has_default);
+                    semantic_bool(out, param.inout_receiver);
+                }
+                semantic_type(out, method.return_type.get());
+                write_function_ref(out, method.code, depth);
+            }
+        }
+        out.u32(static_cast<std::uint32_t>(proto.impl_decls.size()));
+        for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+            out.str(decl.source);
+            out.str(decl.type_name);
+            out.str(decl.protocol_name);
+            semantic_bool(out, decl.has_protocol);
+            out.u32(static_cast<std::uint32_t>(decl.methods.size()));
+            for (const ski::bc::DeclMethodMeta &method : decl.methods) {
+                out.str(method.name);
+                write_function_ref(out, method.code, depth);
+            }
+        }
+        out.u32(static_cast<std::uint32_t>(proto.packages.size()));
+        for (const ski::bc::PackageDesc &package : proto.packages) {
+            out.str(package.name);
+            write_nested_proto(out, package.body, depth);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.defer_protos.size()));
+        for (const auto &defer : proto.defer_protos) {
+            out.u8(defer ? 1 : 0);
+            if (defer)
+                write_proto_node(out, *defer, nullptr, depth + 1);
+        }
+        out.u32(static_cast<std::uint32_t>(proto.defer_captures.size()));
+        for (const std::vector<ski::bc::DeferCapture> &captures :
+             proto.defer_captures) {
+            out.u32(static_cast<std::uint32_t>(captures.size()));
+            for (const ski::bc::DeferCapture &capture : captures) {
+                out.str(capture.name);
+                out.u8(static_cast<std::uint8_t>(capture.kind));
+                out.u32(capture.index);
+            }
+        }
+        write_layout(out, layout);
     }
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
-        mix_text(decl.source);
-        mix_text(decl.type_name);
-        mix_text(decl.protocol_name);
-        mix_flags(decl.has_protocol);
-        for (const ski::bc::DeclMethodMeta &method : decl.methods)
-            mix_text(method.name);
+};
+
+} // namespace
+
+bool capture_function_layout(const function_code &code,
+                             ski::ipc::ProtoLayout &out) {
+    out = ski::ipc::ProtoLayout{};
+    out.upvalue_slots = code.upvalue_slots;
+    const std::vector<ski::bc::ProtoPtr> defaults =
+        ski_vm_default_protos(&code);
+    const std::size_t param_count =
+        code.nparams > 0 ? static_cast<std::size_t>(code.nparams) : 0u;
+    out.default_present.assign(param_count, 0);
+    out.default_ids.resize(param_count);
+    for (std::size_t i = 0; i < defaults.size() && i < param_count; ++i) {
+        if (!defaults[i])
+            continue;
+        out.default_present[i] = 1;
+        out.default_ids[i] = ski::ipc::code_id_from_proto(*defaults[i]);
     }
-    for (const ski::bc::PackageDesc &package : proto.packages) {
-        mix_text(package.name);
-        mix_flags(package.body != nullptr);
+    ski::bc::ProtoPtr pattern;
+    std::vector<std::uint32_t> roots;
+    if (ski_vm_cached_param_pattern_proto(&code, pattern, roots) && pattern) {
+        out.has_pattern = true;
+        out.pattern_id = ski::ipc::code_id_from_proto(*pattern);
+        out.pattern_roots = std::move(roots);
     }
-    for (const auto &defer : proto.defer_protos) {
-        mix_flags(defer != nullptr);
-        if (defer)
-            mix(defer->code.size());
-    }
-    return hash;
+    return true;
+}
+
+std::string proto_semantic_descriptor(const ski::bc::Proto &proto,
+                                      const ski::ipc::ProtoLayout *layout) {
+    ProtoSemanticEncoder encoder;
+    return encoder.describe(proto, layout);
+}
+
+std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
+    const std::string bytes = proto_semantic_descriptor(proto);
+    const std::string digest = ski_sha256_bytes(
+        std::string("ski-proto-v2") + bytes);
+    std::uint64_t value = 0;
+    for (int i = 0; i < 8; ++i)
+        value |= static_cast<std::uint64_t>(
+                     static_cast<unsigned char>(digest[(size_t)i]))
+                 << (8 * i);
+    return value;
 }
 
 /* Resolve a Proto against the active provider.  Manifest-backed Protos carry
- * a provider-assigned code id and have no bytecode to hash; ordinary image
- * Protos keep the legacy fingerprint path for now. */
+ * a provider-assigned code id and have no bytecode to hash; ordinary source
+ * or image Protos resolve through the normalized semantic fingerprint. */
 static const ski_aot_entry *find_proto_entry(native_provider *provider,
                                              const ski::bc::Proto &proto) {
     if (!provider)

@@ -156,6 +156,26 @@ func cap_bad_probe() {
 }
 let cap_bad_tag = cap_bad_probe();
 std.console.write_line("CAPBAD=" + str(cap_bad_tag));
+func default_entry_one() {
+  func same(v: int = 1): int { return v * 10; }
+  func entry(ctx) { return same(); }
+  return entry;
+}
+func default_entry_two() {
+  func same(v: int = 2): int { return v * 10; }
+  func entry(ctx) { return same(); }
+  return entry;
+}
+let default_blob_one = std.entry.encode(default_entry_one());
+let default_blob_two = std.entry.encode(default_entry_two());
+let default_result_one = std.process.run_entry(
+  default_blob_one, std.thread.Message.from({}));
+let default_result_two = std.process.run_entry(
+  default_blob_two, std.thread.Message.from({}));
+std.console.write_line("DEFAULTS=" + str(default_result_one["ok"]) + ":" +
+                       str(default_result_one["value"]) + ":" +
+                       str(default_result_two["ok"]) + ":" +
+                       str(default_result_two["value"]));
 func noisy(ctx) {
   std.console.write_line("worker-stdout-noise");
   return {"v": 9};
@@ -178,6 +198,7 @@ EXPECTED = (("true:198:7\n" * 7) +
             "CAP=true:hello-cap:file:worker:hello-cap\n" +
             "CAPW=true:worker-cap:worker:worker-cap\n" +
             "true\nCAPBAD=1\n" +
+            "DEFAULTS=true:10:true:20\n" +
             "NOISY=true:9\n" + "false:false\n")
 TIMEOUT = 120
 

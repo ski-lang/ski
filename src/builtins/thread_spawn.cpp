@@ -685,6 +685,7 @@ struct thread_payload_builder {
             std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
         payload->proto = std::move(proto);
+        payload->upvalue_slots = def->code->upvalue_slots;
         copy_pattern_metadata(payload, def->code.get());
         if (!ski_vm_prepare_function_defaults(def, payload, prepare_error)) {
             error = std::string(what ? what : "function") + ": " +
@@ -837,7 +838,10 @@ struct thread_payload_builder {
         payload = std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
         payload->proto = std::move(proto);
+        payload->upvalue_slots = def->code->upvalue_slots;
         copy_pattern_metadata(payload, def->code.get());
+        if (!ski_vm_prepare_function_defaults(def, payload, error))
+            return false;
         functions.emplace(def.get(), payload);
         if (!fill_captures(payload, def))
             return false;

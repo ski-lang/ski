@@ -12,6 +12,10 @@
 #include <vector>
 
 namespace ski {
+namespace ipc {
+struct CodeId;
+struct ProtoLayout;
+}
 namespace aot {
 
 /*
@@ -24,6 +28,11 @@ class native_module_builder {
      * fingerprint even when an identical Proto was already added. */
     bool add(const ski::bc::Proto &proto, std::uint64_t &hash,
              std::string &error);
+    /* Lower a function_code-owned Proto with its closure/default/pattern
+     * layout included in the normalized semantic code identity. */
+    bool add_function(const function_code &code,
+                      const ski::bc::Proto &proto, std::uint64_t &hash,
+                      std::string &error);
     std::string text();
     std::size_t size() const { return entries_.size(); }
 
@@ -45,7 +54,11 @@ class native_module_builder {
         std::vector<std::uint8_t> upvalue_used;
         std::vector<std::string> global_names;
     };
-    void collect_metadata(const ski::bc::Proto &proto);
+    bool add_impl(const ski::bc::Proto &proto,
+                  const ski::ipc::ProtoLayout *layout, std::uint64_t &hash,
+                  std::string &error);
+    void collect_metadata(const ski::bc::Proto &proto,
+                          const ski::ipc::CodeId *identity = nullptr);
     void note_function_code(const std::shared_ptr<function_code> &code);
     std::vector<entry> entries_;
     std::string functions_;

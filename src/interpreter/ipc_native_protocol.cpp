@@ -1043,11 +1043,18 @@ std::string provider_id_hex(const ProviderId &id) {
 }
 
 CodeId code_id_from_proto(const ski::bc::Proto &proto) {
-    const std::uint64_t fingerprint = ski::aot::proto_fingerprint(proto);
-    std::string material = "ski-code-v1";
-    for (int shift = 0; shift < 64; shift += 8)
-        material.push_back(
-            static_cast<char>((fingerprint >> shift) & 0xFFu));
+    return code_id_from_proto(proto, ProtoLayout{});
+}
+
+CodeId code_id_from_proto(const ski::bc::Proto &proto,
+                          const ProtoLayout &layout) {
+    if (proto.has_native_code_id) {
+        CodeId id;
+        id.bytes = proto.native_code_id;
+        return id;
+    }
+    std::string material = "ski-code-v2";
+    material += ski::aot::proto_semantic_descriptor(proto, &layout);
     const std::string digest = ski_sha256_bytes(material);
     CodeId id;
     std::memcpy(id.bytes.data(), digest.data(), id.bytes.size());

@@ -3953,23 +3953,25 @@ void native_module_builder::note_function_code(
     const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
     if (!body)
         return;
-    const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(*body);
-    collect_metadata(*body);
+    ski::ipc::ProtoLayout layout;
+    capture_function_layout(*code, layout);
+    const ski::ipc::CodeId id =
+        ski::ipc::code_id_from_proto(*body, layout);
+    collect_metadata(*body, &id);
     function_meta meta;
-    meta.upvalue_slots = code->upvalue_slots;
+    meta.upvalue_slots = layout.upvalue_slots;
     meta.upvalue_used = proto_upvalue_use(*body);
     meta.global_names = proto_global_use(*body);
     const std::vector<ski::bc::ProtoPtr> defaults =
         ski_vm_default_protos(code.get());
-    meta.default_present.assign(defaults.size(), 0);
-    meta.default_ids.assign(defaults.size(), {});
+    meta.default_present = layout.default_present;
+    meta.default_ids.assign(layout.default_ids.size(), {});
     for (std::size_t i = 0; i < defaults.size(); ++i) {
         if (!defaults[i])
             continue;
         collect_metadata(*defaults[i]);
-        meta.default_present[i] = 1;
-        meta.default_ids[i] =
-            ski::ipc::code_id_from_proto(*defaults[i]).bytes;
+        if (i < layout.default_ids.size())
+            meta.default_ids[i] = layout.default_ids[i].bytes;
     }
     ski::bc::ProtoPtr pattern;
     std::vector<std::uint32_t> roots;
@@ -3977,15 +3979,17 @@ void native_module_builder::note_function_code(
         if (pattern) {
             collect_metadata(*pattern);
             meta.has_pattern = true;
-            meta.pattern_id = ski::ipc::code_id_from_proto(*pattern).bytes;
-            meta.pattern_roots = std::move(roots);
+            meta.pattern_id = layout.pattern_id.bytes;
+            meta.pattern_roots = layout.pattern_roots;
         }
     }
     function_meta_[metadata_key(id)] = std::move(meta);
 }
 
-void native_module_builder::collect_metadata(const ski::bc::Proto &proto) {
-    const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(proto);
+void native_module_builder::collect_metadata(
+    const ski::bc::Proto &proto, const ski::ipc::CodeId *identity) {
+    const ski::ipc::CodeId id =
+        identity ? *identity : ski::ipc::code_id_from_proto(proto);
     const std::string key = metadata_key(id);
     if (!metadata_protos_.count(key)) {
         metadata_protos_[key] = std::make_shared<ski::bc::Proto>(proto);
@@ -4031,15 +4035,33 @@ void native_module_builder::collect_metadata(const ski::bc::Proto &proto) {
 
 bool native_module_builder::add(const ski::bc::Proto &proto,
                                 std::uint64_t &hash, std::string &error) {
+    return add_impl(proto, nullptr, hash, error);
+}
+
+bool native_module_builder::add_function(const function_code &code,
+                                         const ski::bc::Proto &proto,
+                                         std::uint64_t &hash,
+                                         std::string &error) {
+    ski::ipc::ProtoLayout layout;
+    capture_function_layout(code, layout);
+    return add_impl(proto, &layout, hash, error);
+}
+
+bool native_module_builder::add_impl(
+    const ski::bc::Proto &proto, const ski::ipc::ProtoLayout *layout,
+    std::uint64_t &hash, std::string &error) {
     hash = proto_fingerprint(proto);
-    collect_metadata(proto);
+    const ski::ipc::CodeId identity =
+        layout ? ski::ipc::code_id_from_proto(proto, *layout)
+               : ski::ipc::code_id_from_proto(proto);
+    collect_metadata(proto, &identity);
     for (const entry &existing : entries_) {
-        if (existing.hash == hash)
+        if (existing.code_id == identity.bytes)
             return true;
     }
     entry item;
     item.hash = hash;
-    item.code_id = ski::ipc::code_id_from_proto(proto).bytes;
+    item.code_id = identity.bytes;
     item.symbol = "ski_native_" + std::to_string(entries_.size());
     item.name = proto.name.empty() ? item.symbol : proto.name;
     std::string function;
@@ -4079,7 +4101,10 @@ std::string native_module_builder::text() {
                 out.u8(0);
                 return true;
             }
-            const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(*body);
+            ski::ipc::ProtoLayout layout;
+            capture_function_layout(*code, layout);
+            const ski::ipc::CodeId id =
+                ski::ipc::code_id_from_proto(*body, layout);
             out.u8(1);
             out.data.append(
                 reinterpret_cast<const char *>(id.bytes.data()),
@@ -4119,7 +4144,9 @@ std::string native_module_builder::text() {
         const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
         if (!body)
             return false;
-        id = ski::ipc::code_id_from_proto(*body);
+        ski::ipc::ProtoLayout layout;
+        capture_function_layout(*code, layout);
+        id = ski::ipc::code_id_from_proto(*body, layout);
         return true;
     };
     auto make_manifest_field =

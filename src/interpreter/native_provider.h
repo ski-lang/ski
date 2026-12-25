@@ -14,9 +14,15 @@
 namespace ski {
 namespace aot {
 
-/* Stable structural fingerprint of a Proto, used to match a compiled native
- * entry at runtime. */
+/* Stable 64-bit fingerprint of the normalized semantic Proto descriptor,
+ * used to match a compiled native entry at runtime. */
 std::uint64_t proto_fingerprint(const ski::bc::Proto &proto);
+/* Normalized semantic byte stream shared by fingerprint and code_id. */
+std::string proto_semantic_descriptor(const ski::bc::Proto &proto,
+                                      const ski::ipc::ProtoLayout *layout = nullptr);
+/* Capture closure/default/pattern layout owned by a function_code. */
+bool capture_function_layout(const function_code &code,
+                             ski::ipc::ProtoLayout &out);
 
 class native_provider;
 
