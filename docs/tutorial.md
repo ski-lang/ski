@@ -2855,7 +2855,11 @@ print(value + same);
   `std.task.wait(t, ms)`；
 - `t.try_wait()` 返回 `result[T, error]`，可在不抛出的情况下检查结果；
 - `std.*_async` 是普通函数，返回同步版本的值类型；在 fiber 内直接调用，顶层用
-  `await` / `launch` 进入 fiber，fiber 外直接调用报 `async.requires_fiber`。
+  `await` / `launch` 进入 fiber，fiber 外直接调用报 `async.requires_fiber`；
+- 嵌入宿主和标准库遵循同一异步约定：需要结果或可能失败的接口用 `*_async`，通过
+  `await` / `launch` 调用；单向 fire-and-forget 投递接口用 `post_*`，直接调用立即
+  入队，不使用 `launch` / `await`，不返回完成结果；入队失败同步报错。`std.http.post_async`
+  中的 `post` 是 HTTP 方法名，仍按 `*_async` 等待。
 
 ### 线程、Channel 与并发
 

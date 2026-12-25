@@ -171,18 +171,95 @@ func main(host) {
 
 ## 异步
 
+嵌入宿主暴露给脚本的接口与标准库遵循同一套异步约定：
+
+| 脚本接口形式 | 脚本语义 | 使用方式 | `ski_host_function` 回调 |
+| --- | --- | --- | --- |
+| `*_async` | 可等待；完成后返回同步版本的值类型 | `await f_async(...)` 或 `launch f_async(...)` | `submit` |
+| `post_*` | 单向 fire-and-forget；立即入队，不等待执行或返回结果 | 直接调用，不加 `launch` / `await` | `call` |
+| 其他普通函数 | 同步返回 | 直接调用 | `call` |
+
+### 脚本侧约定
+
+- `*_async` 是普通函数接口，不把 `task` 作为其返回类型暴露给脚本；
+  需要 task 句柄时由调用方写 `launch f_async(...)`，立即等待时写 `await f_async(...)`。
+  标准库 `*_async` 在 fiber 外直接调用报 `async.requires_fiber`。
+  `std.http.post_async` 中的 `post` 是 HTTP 方法名，仍属于 `*_async` 可等待接口。
+- `post_*` 用于 UI 事件、命令投递等不需要结果的单向操作：
+
+  ```ski
+  host.ui.post_event({"type": "refresh"});          // fire-and-forget
+  host.ui.post_resize(width, height);               // fire-and-forget
+
+  let path = await host.ui.pick_file_async(filters); // 需要结果
+  ```
+
+  `post_*` 不创建 task，不使用 `launch` / `await`，不向脚本返回完成结果。
+  调用点把参数复制/转成宿主拥有的数据并入队后立即返回；入队失败（参数错误、
+  引擎已关闭、队列满等）同步报错。入队成功只表示宿主已接收，不代表操作已经执行，
+  执行期的失败不会回到脚本。需要结果、错误或背压确认时，改用对应的 `*_async` 接口。
+  同一 engine 到同一宿主队列的投递顺序保持 FIFO。
+- 纯计算或立即完成的宿主调用保持普通同步函数，不强制异步化。
+
+### 异步宿主回调
+
+```c
+static ski_value *host_ui_post_event(void *userdata, ski_engine *engine,
+                                     const ski_value *const *args,
+                                     size_t argc) {
+    /* 校验参数，复制为宿主数据并加入宿主队列；不得阻塞。
+     * 返回真正的 null 值表示投递成功。 */
+    return ski_engine_null(engine);
+}
+
+static int host_ui_pick_file_submit(void *userdata, ski_engine *engine,
+                                    const ski_value *const *args,
+                                    size_t argc, uint64_t task_id) {
+    /* 把工作和 task_id 交给宿主线程/线程池；稍后在任意线程调用：
+     * ski_engine_task_post(engine, task_id, result); */
+    return 1; /* 0 表示立即失败，使用 ski_engine_set_error 说明原因 */
+}
+
+ski_host_function functions[] = {
+    {"ui.post_event", userdata, NULL, host_ui_post_event, NULL},
+    {"ui.pick_file_async", userdata, NULL, NULL, host_ui_pick_file_submit},
+};
+```
+
+- `submit` 回调最后对应脚本侧的 `*_async` 接口：引擎创建 pending task，
+  把 `task_id` 交给回调，脚本调用该宿主函数时收到对应的 task 值；`await` / `launch`
+  中的调用会自动等待并解包该 task。宿主异步接口应按 `*_async` 命名，并通过
+  `launch` / `await` 使用。
+- `post_*` 宿主函数使用普通同步 `call` 回调：回调在 engine 线程执行，只负责校验、
+  复制和入队，不得等待实际工作完成。
+
+### task / completion API
+
 ```c
 uint64_t ski_engine_task_new(ski_engine *engine, ski_value **task);
 int ski_engine_task_post(ski_engine *engine, uint64_t task_id,
                          ski_value *result);
 ```
 
-- 异步回调拿到 `task_id`，脚本收到对应的 task 值；
-- 工作线程完成工作后调用 `ski_engine_task_post`（任意线程），结果被投递回
-  engine 线程，task 完成，等待的 fiber 恢复；
-- 宿主空闲时用 `ski_engine_run_pending(engine)` 处理投递的回调与就绪 fiber。
+- `ski_engine_task_new` 创建 pending task 并返回 `task_id`；通常由 `submit` 路径
+  内部使用，宿主也可用它创建独立任务。
+- 工作线程完成工作后调用 `ski_engine_task_post`（任意线程）；`result` 所有权转移给
+  engine，结果被投递回 engine 线程，task 完成，等待的 fiber 恢复。
+- 宿主空闲时在 engine 线程调用 `ski_engine_run_pending(engine)`，处理投递的回调
+  与就绪 fiber。
+- `ski_engine_post` / `ski_engine_cancel_post` 提供通用的 engine 回调投递与取消：
+  投递时复制 `callee` / 参数，回调在 engine 线程执行。它们与脚本侧 `post_*` 命名
+  约定无关，调用方保留 `callee` / 参数的原始所有权。
 
-`ski_engine_post` / `ski_engine_cancel_post` 提供同样的通用回调投递与取消。
+线程/生命周期约束：
+
+```text
+回调只在 engine 线程执行；Ski 值不跨线程访问
+工作线程只调用 ski_engine_task_post，等待 engine 线程恢复 fiber
+回调不得抛异常 / longjmp，不得重入 run_file，不得阻塞 engine
+宿主队列及其中的复制数据由宿主拥有并在关闭时释放
+engine 释放前宿主应停止投递；engine 释放后不得再访问其值或指针
+```
 
 ## 值所有权
 

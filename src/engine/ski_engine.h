@@ -157,6 +157,13 @@ SKI_ENGINE_API int ski_engine_dict_set(ski_engine *engine, ski_value *dict,
  * the call and the returned value is owned by the script.  Returning NULL
  * reports an error (see ski_engine_set_error).
  *
+ * Script-facing convention: interfaces that produce a result use the `*_async`
+ * suffix and are backed by `submit` (scripts use launch/await); one-way
+ * fire-and-forget interfaces use the `post_*` prefix and are backed by a
+ * synchronous `call` that copies arguments, enqueues work and returns
+ * immediately without creating a task.  `post_*` call failures are reported
+ * synchronously; failures after enqueue are not delivered to the script.
+ *
  * Asynchronous: the engine creates a pending task and passes its id to
  * `submit`; the script receives the task value.  The host completes it later
  * with ski_engine_task_post (from any thread).  Returning 0 from `submit`
@@ -207,6 +214,10 @@ SKI_ENGINE_API void ski_engine_set_error(ski_engine *engine,
  * queue copies `callee` / `args` when posting and releases them when the
  * callback runs or is cancelled.  `ski_engine_run_pending` drains queued
  * callbacks and ready fibers when the host is idle (engine thread).
+ *
+ * `ski_engine_post` / `ski_engine_cancel_post` are low-level engine callback
+ * delivery; they are distinct from the script-facing `post_*` convention,
+ * which is implemented by a synchronous host callback that only enqueues data.
  */
 /* Create a pending task value and return its id (0 on failure). */
 SKI_ENGINE_API uint64_t ski_engine_task_new(ski_engine *engine,
