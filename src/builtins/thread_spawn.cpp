@@ -1,6 +1,6 @@
 #include "thread_channel.h"
 #include "thread_channel_internal.h"
-#include "thread_mutex.h"
+#include "thread_locked.h"
 #include "thread_transfer_codec.h"
 
 #include "builtin_ids.h"
@@ -93,6 +93,18 @@ struct thread_state : std::enable_shared_from_this<thread_state> {
         result = nullptr;
     }
 };
+
+static bool prepare_message_methods(const std::shared_ptr<message_state> &state) {
+    if (!state)
+        return false;
+    struct value_t *payload = nullptr;
+    std::string error;
+    if (!decode_message_payload(state, payload, error))
+        return false;
+    bool ok = ski_vm_prepare_value_methods(payload);
+    freeval(payload);
+    return ok;
+}
 
 extern const struct native_type kThreadType;
 
@@ -1068,7 +1080,7 @@ void thread_entry_main(
     }
 
     eval_run_root_defers();
-    thread_mutex_cleanup();
+    thread_locked_cleanup();
     fiber_disable_generator_warnings();
 #ifdef SKI_ENABLE_FFI
     ffi::background_discard_owned();
@@ -1154,9 +1166,7 @@ struct value_t *thread_spawn_script(
         if (!get_message_state(injected, spawn_message))
             return nullptr;
     }
-    if (!ski_vm_prepare_value_methods(spawn_message->payload) ||
-        (spawn_message->handles &&
-         !ski_vm_prepare_value_methods(spawn_message->handles))) {
+    if (!prepare_message_methods(spawn_message)) {
         yyerror("std.thread.spawn_script: cannot prepare custom key methods");
         return nullptr;
     }
@@ -1229,9 +1239,7 @@ static struct value_t *thread_spawn_payload(
     exec_cancel_token *cancel_token = nullptr) {
     std::shared_ptr<message_state> message_payload;
     if (get_message_state(message, message_payload) &&
-        (!ski_vm_prepare_value_methods(message_payload->payload) ||
-         (message_payload->handles &&
-          !ski_vm_prepare_value_methods(message_payload->handles)))) {
+        !prepare_message_methods(message_payload)) {
         yyerror("%s: cannot prepare custom key methods", what);
         return nullptr;
     }
@@ -1460,17 +1468,13 @@ struct value_t *thread_spawn_source(
 struct value_t *message_with_handle(
     const std::shared_ptr<message_state> &source, const char *name,
     struct value_t *handle) {
-    struct value_t *handles = (struct value_t *)newdictval();
-    if (source->handles && source->handles->type == T_dict) {
-        for (const auto &entry :
-             ((struct dict_value_t *)source->handles)->payload->items) {
-            dict_append_item((struct dict_value_t *)handles,
-                             dupval(entry.first), dupval(entry.second));
-        }
-    }
-    dict_append_item((struct dict_value_t *)handles,
-                     newstrval(name), dupval(handle));
-    return make_message_owned(dupval(source->payload), handles);
+    message_handle_descriptor descriptor;
+    if (!source || !message_handle_descriptor_from_value(handle, descriptor))
+        return nullptr;
+    message_handles handles =
+        with_message_handle(source->handles, name, descriptor);
+    return new_message_from_snapshot(source->payload_snapshot,
+                                     std::move(handles));
 }
 
 std::shared_ptr<thread_state> thread_state_of(struct value_t *value) {
@@ -1795,11 +1799,12 @@ bool thread_run_entry_request(const std::string &request,
     for (thread_transfer_type &type : payload_types)
         decoded.types.push_back(std::move(type));
     struct value_t *payload = nullptr;
-    if (!ski_vm_deserialize_message_payload(payload_bytes, payload, error))
+    if (!decode_message_payload_snapshot(payload_bytes, payload, error))
         return false;
+    freeval(payload);
     std::shared_ptr<message_state> message_state = make_message_state();
-    message_state->payload = payload;
-    message_state->handles = (struct value_t *)newdictval();
+    message_state->payload_snapshot =
+        std::make_shared<const std::string>(std::move(payload_bytes));
     struct value_t *message = new_message_value(std::move(message_state));
     struct value_t *envelope = nullptr;
     bool ok = thread_entry_execute(std::move(decoded), message, envelope,
@@ -2237,12 +2242,33 @@ void native_worker_execute_invoke(
                                 error);
             return;
         }
-        std::shared_ptr<message_state> message_state =
-            make_message_state();
-        message_state->payload = payload;
-        message_state->handles = handles_dict;
+        message_payload_snapshot snapshot;
+        message_handles handles;
+        if (!encode_message_payload_snapshot(payload, snapshot, error)) {
+            freeval(payload);
+            freeval(handles_dict);
+            context->send_error(request_id, ski::ipc::ErrorCode::InvalidValue,
+                                error);
+            return;
+        }
+        if (!encode_message_handles(handles_dict, handles, error)) {
+            freeval(payload);
+            freeval(handles_dict);
+            context->send_error(request_id,
+                                ski::ipc::ErrorCode::HandleUnsupported,
+                                error);
+            return;
+        }
+        freeval(payload);
+        freeval(handles_dict);
         struct value_t *message =
-            new_message_value(std::move(message_state));
+            new_message_from_snapshot(std::move(snapshot),
+                                      std::move(handles));
+        if (!message) {
+            context->send_error(request_id, ski::ipc::ErrorCode::InvalidValue,
+                                "cannot build worker message");
+            return;
+        }
         thread_entry_decoded decoded;
         decoded.entry = std::move(entry);
         decoded.globals = std::move(globals);
@@ -2544,15 +2570,19 @@ struct value_t *thread_message_payload(struct value_t *message) {
     std::shared_ptr<message_state> state;
     if (!get_message_state(message, state))
         return nullptr;
-    return dupval(state->payload);
+    struct value_t *payload = nullptr;
+    std::string error;
+    if (!decode_message_payload(state, payload, error)) {
+        yyerror("%s", error.c_str());
+        return nullptr;
+    }
+    return payload;
 }
 
 struct value_t *thread_message_handles(struct value_t *message) {
     std::shared_ptr<message_state> state;
     if (!get_message_state(message, state))
         return nullptr;
-    if (!state->handles)
-        return (struct value_t *)newdictval();
-    return dupval(state->handles);
+    return materialize_message_handles(state->handles);
 }
 

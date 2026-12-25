@@ -79,6 +79,8 @@ const char *builtin_kind_name(enum type_constraint_kind kind) {
         case TYPE_INTERSECTION: return "intersection";
         case TYPE_TUPLE: return "tuple";
         case TYPE_TENSOR: return "tensor";
+        case TYPE_SHARED: return "Shared";
+        case TYPE_LOCKED: return "Locked";
         case TYPE_INVALID:
         default: return "invalid";
     }
@@ -743,6 +745,8 @@ int type_container_arity(enum type_constraint_kind kind) {
         case TYPE_TASK:
         case TYPE_REF:
         case TYPE_WEAK:
+        case TYPE_SHARED:
+        case TYPE_LOCKED:
             return 1;
         case TYPE_DICT:
         case TYPE_RESULT:

@@ -3165,28 +3165,40 @@ print(r["value"].payload["v"]);
   ```
 - `broadcast` 逐个阻塞发送；任一失败时抛错，已发送的不回滚。
 
-#### 线程互斥与 lock 宏
+#### 线程共享与 lock!
 
 ```text
-std.thread.mutex(value) -> Mutex
-mutex.lock(fn) -> new value
-mutex.lock_timeout(fn, timeout_ms) -> new value
-mutex.get() -> value
-mutex.set(value)
-mutex.acquire([timeout_ms]) -> guard
-guard.value / guard.set(v) / guard.release()
-mutex.wait(predicate[, timeout_ms]) -> bool
-mutex.notify()
-mutex.notify_all()
+std.thread.Shared(value) -> Shared[T]
+shared.get() -> T
+shared.load() -> T
 
-lock!(mutex) { ... }
-lock_as!(mutex, name) { ... }
+std.thread.Locked(value) -> Locked[T]
+locked.lock(fn) -> new value
+locked.lock_timeout(fn, timeout_ms) -> new value
+locked.get() -> value
+locked.set(value)
+locked.acquire([timeout_ms]) -> guard
+guard.value / guard.set(v) / guard.release()
+locked.wait(predicate[, timeout_ms]) -> bool
+locked.notify()
+locked.notify_all()
+
+lock!(locked) { ... }
+lock_as!(locked, name) { ... }
 ```
 
-`mutex` 是同一进程内跨线程共享的带锁单元，值 `T` 必须是 data-only 值（标量、bytes、struct、enum、容器）。句柄可放进 `std.thread.Message.from(payload, handles)` 的 handles 传给其他线程，或作为 upvalue 传入 `std.thread.spawn_function`。
+`Shared[T]` 是不可变的跨线程共享快照能力，无锁；`get()` / `load()` 每次解出一份新的私有
+data-only 副本。`Locked[T]` 是显式锁保护的共享 data-only 单元，同一进程内跨线程共享；
+两者均可放进 `std.thread.Message.from(payload, handles)` 的 handles 传给其他线程，或通过
+`spawn_function` 的 ctx.handles 使用。句柄在 handles 中保持强引用，发送方丢弃原值后仍然有效
+（Channel Endpoint 仍保持弱引用/失效语义）。旧 `std.thread.mutex` 已移除。
 
 ```ski
-let counter = std.thread.mutex(0);
+let shared = std.thread.Shared({"items": [1, 2]});
+let first = shared.get();
+let second = shared.load();
+
+let counter: Locked[int] = std.thread.Locked(0);
 
 lock!(counter) {
   counter = counter + 1;
@@ -3202,16 +3214,25 @@ guard.release();
 
 规则：
 
-- `lock(fn)` 在整个闭包执行期间持锁（包括闭包内的挂起）并把 `fn` 的返回值写回共享值；`lock_timeout(fn, ms)` 超时抛 `thread.mutex_timeout`；
-- `lock!(m) { ... }` 把锁内值绑定到 `m`，块结束/返回的值写回；`lock_as!(m, v) { ... }` 用于字段/下标或需要换名绑定；内置宏规范路径为 `std.sync.lock!` / `std.sync.lock_as!`；
+- `Shared[T]` 构造时对 data-only 值做一次不可变快照；`get()` / `load()` 返回互不共享
+  值的独立副本；源值或某个副本的后续修改不会影响共享快照和其他副本；
+- `Locked[T]` 的 `T` 必须是 data-only 值；构造、`set()` 与 `lock(fn)` 写回都会校验；
+- `lock(fn)` 在整个闭包执行期间持锁（包括闭包内的挂起）并把 `fn` 的返回值写回共享值；
+  `lock_timeout(fn, ms)` 超时报 `thread.mutex_timeout`；
+- `lock!(m) { ... }` 把锁内值绑定到 `m`，块结束/返回的值写回；`lock_as!(m, v) { ... }`
+  用于字段/下标或需要换名绑定；内置宏规范路径为 `std.sync.lock!` / `std.sync.lock_as!`；
 - 不可重入：同一 fiber/线程再次加锁（包括嵌套 `lock!` / guard）抛 `thread.mutex_reentrant`；
-- 锁内拿到的是 `T` 的副本，修改必须通过闭包返回值或 `guard.set(v)` 写回；`get()` 返回副本；`T` 为 struct/bytes 等值类型时同样只观测到写回后的结果；
-- fiber 竞争会 park 当前 fiber 而不阻塞线程；非 fiber 线程阻塞在条件变量上；没有死锁检测，多把锁应统一加锁顺序；
-- `wait(predicate[, timeout_ms])` 只能在持锁时调用：等待期间释放锁，重新获得锁后判断 `predicate`，满足返回 `true`，超时返回 `false`；
+- 锁内拿到的是 `T` 的副本，修改必须通过闭包返回值或 `guard.set(v)` 写回；`get()` 返回
+  副本；`T` 为 struct/bytes 等值时同样只观测到写回后的结果；
+- fiber 竞争会 park 当前 fiber 而不阻塞线程；非 fiber 线程阻塞在条件变量上；没有死锁检测，
+  多把锁应统一加锁顺序；
+- `wait(predicate[, timeout_ms])` 只能在持锁时调用：等待期间释放锁，重新获得锁后判断
+  `predicate`，满足返回 `true`，超时返回 `false`；
 - `set()` 不会自动唤醒等待者；改变 predicate 依赖状态后调用 `notify()` / `notify_all()`；
-- guard 未释放时销毁会自动解锁；常见写法是 `acquire()` 后 `defer guard.release()`；
-- `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），可用于 `[T Lockable]` 泛型约束；
-- `std.thread.mutex` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.shared_value` / `std.ipc.lock`。
+- guard 未释放时销毁会自动解锁；常见写法是 `acquire()` 加 `defer guard.release()`；
+- `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），
+  可用于 `[T Lockable]` 泛型约束；`Locked[T]` 运行时满足 `Lockable`；
+- `Locked[T]` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.shared_value` / `std.ipc.lock`。
 
 #### 跨进程共享与 std.ipc
 

@@ -1,0 +1,98 @@
+import std;
+import std.test as check;
+
+check.test("Message payload snapshots on construction", func() {
+  let source = {"x": 1, "items": [1, 2], "nested": {"v": 7}};
+  let msg = std.thread.Message.from(source);
+  source["x"] = 2;
+  source["items"][0] = 9;
+  source["nested"]["v"] = 8;
+  let payload = msg.payload;
+  check.equal(payload["x"], 1);
+  check.equal(payload["items"][0], 1);
+  check.equal(payload["nested"]["v"], 7);
+  payload["items"][0] = 99;
+  payload["nested"]["v"] = 42;
+  check.equal(msg.payload["items"][0], 1);
+  check.equal(msg.payload["nested"]["v"], 7);
+});
+
+check.test("Channel queue keeps immutable snapshots", func() {
+  let ends = std.thread.Channel(2);
+  let parent = ends[0];
+  let child = ends[1];
+  let msg = std.thread.Message.from(
+    {"x": 1, "items": [1, 2], "nested": {"v": 7}});
+  parent.send(msg);
+  let sender_view = msg.payload;
+  sender_view["x"] = 5;
+  sender_view["items"][0] = 8;
+  sender_view["nested"]["v"] = 9;
+  let first = child.recv();
+  let first_payload = first.payload;
+  check.equal(first_payload["x"], 1);
+  check.equal(first_payload["items"][0], 1);
+  check.equal(first_payload["nested"]["v"], 7);
+  first_payload["items"][0] = 44;
+  first_payload["nested"]["v"] = 55;
+  check.equal(msg.payload["items"][0], 1);
+  check.equal(msg.payload["nested"]["v"], 7);
+  check.is_false(child.try_recv()["ok"]);
+});
+
+check.test("Shared Message reaches multiple receivers independently", func() {
+  let a_ends = std.thread.Channel(1);
+  let b_ends = std.thread.Channel(1);
+  let msg = std.thread.Message.from({"items": [1, 2], "n": 9});
+  a_ends[0].send(msg);
+  b_ends[0].send(msg);
+  let a = a_ends[1].recv();
+  let b = b_ends[1].recv();
+  let ap = a.payload;
+  let bp = b.payload;
+  ap["items"][0] = 77;
+  bp["items"][1] = 88;
+  check.equal(a.payload["items"][0], 1);
+  check.equal(b.payload["items"][1], 2);
+  check.equal(msg.payload["items"][0], 1);
+  check.equal(msg.payload["items"][1], 2);
+});
+
+check.test("Large Message payload snapshot", func() {
+  let items = std.utils.range(0, 5000);
+  let msg = std.thread.Message.from({"items": items, "tail": 42});
+  items[0] = -1;
+  items[4999] = -2;
+  let payload = msg.payload;
+  check.equal(payload["items"][0], 0);
+  check.equal(payload["items"][4999], 4999);
+  check.equal(payload["tail"], 42);
+});
+
+struct SnapshotBox { n: int; label: string; }
+
+func mutate_worker(ctx) {
+  let payload = ctx.payload;
+  payload["items"][0] = 99;
+  payload["nested"]["v"] = 98;
+  payload["box"].n = 97;
+  return payload;
+}
+
+check.test("Cross-thread payload mutation stays private", func() {
+  let msg = std.thread.Message.from(
+    {"items": [1, 2], "nested": {"v": 7}, "box": SnapshotBox { n: 1, label: "a" }});
+  let t = std.thread.spawn_function(mutate_worker, msg);
+  let r = t.join();
+  check.is_true(r["ok"]);
+  check.equal(r["value"]["items"][0], 99);
+  check.equal(r["value"]["nested"]["v"], 98);
+  check.equal(r["value"]["box"].n, 97);
+  let parent = msg.payload;
+  check.equal(parent["items"][0], 1);
+  check.equal(parent["nested"]["v"], 7);
+  check.equal(parent["box"].n, 1);
+  check.equal(parent["box"].label, "a");
+});
+
+std.sys.exit(check.finish());

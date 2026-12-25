@@ -13,6 +13,18 @@
 - **Message payload 是数据**。只允许 data-only 值，但解码端仍按不可信输入处理：长度、计数、深度、类型都存在校验。
 - **语言层不是沙箱**。不可信代码的隔离必须来自操作系统（降权、namespace、seccomp、容器等）；Ski 只提供资源预算与能力裁剪。
 
+## 1.1 边界与快照
+
+- `Message.from(payload, handles)` 在构造时把 payload 序列化成不可变字节快照；Channel 队列只
+  保存该快照与线程中立的句柄描述符，每个接收方在自己的线程解码出独立的值图。发送方/接收方
+  后续修改互不可见，不需要跨线程可变 COW 或容器缓存标记。
+- handles 中 Channel/Endpoint 仍按弱能力 id 解析，原 endpoint 销毁后可报 `thread.handle_stale`；
+  `Shared[T]` / `Locked[T]` 描述符持有强引用，可独立于发送方存活。
+- `Shared[T].get()` / `load()` 从不可变快照解码新的私有副本，无锁；`Locked[T]` 保存 data-only
+  共享值并提供显式锁、guard、条件等待与 `Lockable`/`lock!` 语义。
+- heap 比较器以编译 Proto 随 payload 快照传输，解码端重建为接收线程私有函数值，避免共享
+  发送线程的作用域。
+
 ## 2. 可传输的值
 
 支持：
@@ -26,7 +38,7 @@
 
 - `ref` / `weak`（需要跨线程时用 `std.ref.snapshot()` 或 owner 线程协议）；
 - 闭包 / 裸函数值；
-- native handle / userdata。`Message.from(payload, handles)` 的 handles 单独传递 `std.thread.mutex`、Channel、Endpoint 等能力句柄。
+- native handle / userdata。`Message.from(payload, handles)` 的 handles 单独传递 `std.thread.Locked`、Channel、Endpoint 等能力句柄。
 
 容器出现环时拒绝传输。
 
@@ -94,7 +106,8 @@ payload 类型表由父进程运行时从 payload 值收集，包含类型形状
 ## 7. 验证
 
 - `tests/harness.py`（`io_scripts` 模块）：跨进程 struct、payload-only struct、泛型 struct、struct 方法、enum、字段数不匹配负向用例；
-- `tests/ski/thread_mutex.ski`：线程间泛型 struct 传输；
+- `tests/ski/thread_locked.ski`：线程间泛型 struct 传输；
+- `tests/ski/thread_shared.ski` / `tests/ski/thread_message_snapshot.ski`：Shared/Locked 句柄与 Message/Channel 快照隔离；
 - `fuzz/fuzz_thread_transfer.cpp`：同时覆盖 Message payload 与 entry blob 的反序列化；
 - 完整 `ctest`（AST 与 VM 两套）。
 

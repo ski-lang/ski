@@ -3033,7 +3033,7 @@ std.meta.implements("builtin", "Callable"); // true
 `Callable` 不是内置类型名，`callable` 不再作为类型使用。
 
 `Lockable` 是结构式协议：任何提供 `lock(self, fn)` 方法的 struct 都满足它，
-可用于 `lock!` 宏和 `[T Lockable]` 约束；`std.thread.mutex` 通过
+可用于 `lock!` 宏和 `[T Lockable]` 约束；`std.thread.Locked` 通过
 同名方法在运行时可用。
 
 安全规则：持有 mutex（`acquire()` 之后尚未 `release()`）时不允许跨越挂起点
@@ -8345,7 +8345,8 @@ std.worker.stats
 
 std.thread.Channel
 std.thread.Channel.unbounded
-std.thread.mutex
+std.thread.Shared
+std.thread.Locked
 std.thread.Message.from
 std.thread.pool
 std.thread.spawn_script
@@ -8371,7 +8372,8 @@ std.thread.broadcast
 
 - 支持标量、bytes、tensor、error / result、list / dict / set / deque / heap，
   以及 struct / enum（字段本身也必须 data-only）；
-- 不支持 ref / weak / 闭包 / native handle；需要共享可变状态时通过 handles
+- 不支持 ref / weak / 闭包 / native handle；需要共享不可变快照或可变状态时通过 handles
+  传 `std.thread.Shared` / `std.thread.Locked`、Channel 等句柄；
   传 `std.thread.mutex`、Channel 等句柄；
 - 跨进程 `Message.from(payload, handles)` 支持带外传递 OS capability：`std.fs.open` 打开的 `file` 与 `std.process.spawn_command` 返回的 process pipe（POSIX 经 `socketpair` + `SCM_RIGHTS`，Windows 经命名管道 + `DuplicateHandle`，每请求最多 64 个）；接收端 `ctx.handles[name]` 是 `capability` 值，可使用 `std.io` 流接口并读取 `.kind`（`file`/`pipe` 等）与 `.closed`，关闭或释放时关闭内核句柄。标准流与进程内 thread endpoint/mutex 句柄不能跨进程；
 - struct / enum 的类型必须能在接收方解析。进程入口会把 entry 和 Message
@@ -8392,23 +8394,27 @@ std.thread.broadcast
   发送 PING/PONG；`worker_shutdown` 发送 SHUTDOWN/SHUTDOWN_ACK、关闭 stdin 并
   等待子进程退出。`std.process.result` 不适用于常驻 worker。
 
-- `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
-- `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` /
-  `lock_timeout(fn, ms)` 独占执行并写回 `fn` 的返回值，`get()` 取副本，
+- `std.thread.Shared(value)` 创建不可变的跨线程共享快照能力（`Shared[T]`）：
+  `get()` / `load()` 各自解码并返回一份新的私有 data-only 值副本，不做锁；同一快照
+  可被多个线程并发读取而互不影响；`value` 必须是 data-only，`Shared` 自身可再包一层
+  复用同一状态；句柄通过 `Message.handles` 传递时强引用状态，不依赖发送方存活。
+- `std.thread.Locked(value)` 创建显式带锁的共享 data-only 单元（`Locked[T]`）：
+  `lock(fn)` / `lock_timeout(fn, ms)` 独占执行并写回 `fn` 的返回值，`get()` 取副本，
   `set(v)` 替换，`acquire([timeout_ms])` 返回 guard（`value` / `set(v)` /
   `release()`），`wait(predicate[, timeout_ms])` / `notify()` / `notify_all()`
-  提供条件等待。句柄可放在 `Message.from(payload, handles)` 的 handles 中
-  传给其他线程，接收端通过 `ctx.handles` 使用；
+  提供条件等待。句柄可通过 `Message.from(payload, handles)` 传给其他线程，接收端
+  通过 `ctx.handles` 使用；`Shared`/`Locked` 描述符持有强引用，发送方丢弃原值后
+  句柄仍有效（Endpoint 仍保持弱引用/失效语义）。
 
-`std.thread.mutex` 注意事项：
+`std.thread.Locked` 注意事项：
 
-- `T` 必须是 data-only 值：闭包、`ref` / `weak` 会在构造时被拒绝；需要共享
-  复杂对象时传句柄或使用 owner 线程协议；
+- `T` 必须是 data-only 值：闭包、`ref` / `weak` 会在构造、`set()` 和 `lock()` 写回时
+  被拒绝；需要共享复杂对象时通过 `Shared`、多个 data-only 字段或 owner 线程协议；
 - 锁内拿到的是 `T` 的副本：修改必须通过闭包返回值或 guard 的 `set(v)` 写回，
   只改副本不会生效；
 - 不可重入：同一 fiber task 或线程再次加锁（含嵌套 `lock!` / guard）报
   `thread.mutex_reentrant`；
-- 只在同一进程的线程之间共享，不支持跨进程；
+- 只在同一进程的线程之间共享，不支持跨进程（跨进程互斥使用 `std.ipc.mutex`）；
 - `lock(fn)` 在整个闭包执行期间持锁，包括闭包内的挂起（IO、`sleep`、
   `wait`）。临界区应短小，不要在锁内等待另一把可能反序的锁；
 - 没有死锁检测：多把锁需要全局一致的加锁顺序；

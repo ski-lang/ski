@@ -230,12 +230,16 @@ void fail_queued_pool_jobs(pool_state &pool) {
         if (!channel_take_queued_value(pool.jobs, job) || !job)
             break;
         std::shared_ptr<message_state> message;
-        if (get_message_state(job, message) && message->handles &&
-            message->handles->type == T_dict) {
+        message_handle_descriptor reply_descriptor;
+        if (get_message_state(job, message) &&
+            get_message_handle(message, "reply", reply_descriptor)) {
             struct value_t *reply_value =
-                dict_get_handle(message->handles, "reply");
+                materialize_message_handle(reply_descriptor);
             std::shared_ptr<thread_endpoint_state> reply;
-            if (get_endpoint_state(reply_value, reply))
+            bool resolved = reply_value &&
+                            get_endpoint_state(reply_value, reply);
+            freeval(reply_value);
+            if (resolved)
                 send_worker_error(reply, "thread.pool_failed",
                                   "all workers have exited");
         }
@@ -311,10 +315,8 @@ void worker_thread_main(
                 continue;
             }
             struct value_t *payload = nullptr;
-            std::unordered_set<const void *> visiting;
-            std::string copy_error;
-            payload = copy_data_value(message->payload, visiting, copy_error);
-            if (!payload) {
+            std::string decode_error;
+            if (!decode_message_payload(message, payload, decode_error)) {
                 std::lock_guard<std::mutex> lock(pool->mutex);
                 ++pool->failed;
                 freeval(job);
@@ -326,14 +328,19 @@ void worker_thread_main(
                 continue;
             }
 
-            struct value_t *reply_value =
-                dict_get_handle(message->handles, "reply");
+            message_handle_descriptor reply_descriptor;
+            struct value_t *reply_value = nullptr;
             std::shared_ptr<thread_endpoint_state> reply;
-            if (!get_endpoint_state(reply_value, reply)) {
+            if (!get_message_handle(message, "reply", reply_descriptor) ||
+                !(reply_value =
+                      materialize_message_handle(reply_descriptor)) ||
+                !get_endpoint_state(reply_value, reply)) {
+                freeval(reply_value);
                 freeval(payload);
                 freeval(job);
                 continue;
             }
+            freeval(reply_value);
 
             {
                 std::lock_guard<std::mutex> lock(pool->mutex);
@@ -515,34 +522,38 @@ bool pool_submit_raw(pool_state &pool, struct value_t *value,
     }
 
     std::shared_ptr<message_state> source;
-    struct value_t *payload = nullptr;
-    struct value_t *handles = (struct value_t *)newdictval();
-    std::unordered_set<const void *> visiting;
+    message_payload_snapshot snapshot;
+    message_handles handles;
 
     if (get_message_state(value, source)) {
-        payload = copy_data_value(source->payload, visiting, error);
-        freeval(handles);
-        handles = copy_handles_value(source->handles);
+        snapshot = source->payload_snapshot;
+        if (!snapshot) {
+            error = "invalid Message payload snapshot";
+            return false;
+        }
+        handles = source->handles;
     } else {
-        payload = copy_data_value(value, visiting, error);
-    }
-    if (!payload) {
-        freeval(handles);
-        return false;
+        if (!encode_message_payload_snapshot(value, snapshot, error))
+            return false;
+        handles = std::make_shared<message_handle_map>();
     }
 
     endpoint_link reply_link;
-    if (!make_endpoint_link(1, reply_link)) {
-        freeval(handles);
+    if (!make_endpoint_link(1, reply_link))
         return false;
-    }
+    message_handle_descriptor reply_descriptor;
+    reply_descriptor.kind = message_handle_kind::endpoint;
+    reply_descriptor.id = reply_link.child->id;
     std::shared_ptr<thread_endpoint_state> reply_peer = reply_link.child;
-    struct value_t *reply_value =
-        new_endpoint_value(std::move(reply_link.child));
-    dict_set_owned(handles, "reply", reply_value);
+    handles = with_message_handle(handles, "reply", reply_descriptor);
 
     auto canceled = std::make_shared<std::atomic<bool>>(false);
-    struct value_t *message = make_message_owned(payload, handles);
+    struct value_t *message =
+        new_message_from_snapshot(std::move(snapshot), std::move(handles));
+    if (!message) {
+        error = "cannot allocate thread job message";
+        return false;
+    }
     std::shared_ptr<message_state> message_state;
     if (get_message_state(message, message_state))
         message_state->canceled = canceled;
@@ -616,7 +627,12 @@ thread_future_status future_wait_raw(future_state &future,
         error = "invalid future reply";
         return thread_future_status::closed;
     }
-    payload = dupval(state->payload);
+    std::string decode_error;
+    if (!decode_message_payload(state, payload, decode_error)) {
+        freeval(message);
+        error = decode_error;
+        return thread_future_status::closed;
+    }
     freeval(message);
     return thread_future_status::ready;
 }
@@ -675,7 +691,13 @@ struct value_t *future_try_wait(struct future_state &future) {
     std::shared_ptr<message_state> state;
     if (!get_message_state(message, state))
         return raw;
-    struct value_t *payload = dupval(state->payload);
+    struct value_t *payload = nullptr;
+    std::string decode_error;
+    if (!decode_message_payload(state, payload, decode_error)) {
+        yyerror("thread future reply payload: %s", decode_error.c_str());
+        freeval(raw);
+        return nullptr;
+    }
     freeval(dict->payload->items[(size_t)value_index].second);
     dict->payload->items[(size_t)value_index].second = payload;
     return raw;

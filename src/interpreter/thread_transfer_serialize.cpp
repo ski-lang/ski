@@ -635,6 +635,20 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             }
             break;
         }
+        case T_heap: {
+            const struct heap_value_t *heap =
+                (const struct heap_value_t *)value;
+            if (heap->payload) {
+                std::vector<struct value_t *> items;
+                heap_items_level_order(heap->payload.get(), items);
+                for (const struct value_t *item : items) {
+                    if (!collect_value_types(item, types, order, depth + 1,
+                                             error, context))
+                        return false;
+                }
+            }
+            break;
+        }
         default:
             break;
     }

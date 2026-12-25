@@ -1,0 +1,103 @@
+import std;
+import std.test as check;
+
+check.test("Shared snapshot copy-out isolation", func() {
+  let source = {"items": [1, 2], "n": 7};
+  let s: Shared[dict] = std.thread.Shared(source);
+  check.is_true(s is Shared);
+  source["items"][0] = 99;
+  source["n"] = 8;
+  let a = s.get();
+  let b = s.load();
+  check.equal(a["items"][0], 1);
+  check.equal(a["n"], 7);
+  a["items"][0] = 42;
+  a["n"] = 9;
+  check.equal(b["items"][0], 1);
+  check.equal(b["n"], 7);
+  check.equal(s.get()["items"][0], 1);
+  check.equal(s.load()["n"], 7);
+});
+
+check.test("Shared rejects non-data values", func() {
+  struct Counter { n: int; }
+  check.error(func() {
+    std.thread.Shared(func() { return 1; });
+  }, "must be data-only");
+  check.error(func() {
+    std.thread.Shared(ref Counter { n: 1 });
+  }, "must be data-only");
+});
+
+check.test("Locked strong handle and data-only writes", func() {
+  let l: Locked[int] = std.thread.Locked(0);
+  check.is_true(l is Locked);
+  check.is_true(l is Lockable);
+  l.set(3);
+  check.equal(l.get(), 3);
+  let r = l.lock(func(v) { return v + 4; });
+  check.equal(r, 7);
+  check.equal(l.get(), 7);
+  let raw: any = l;
+  check.error(func() {
+    raw.set(func() { return 1; });
+  }, "must be data-only");
+  check.error(func() {
+    raw.lock(func(v) { return func() { return v; }; });
+  }, "must be data-only");
+  let g = l.acquire();
+  let graw: any = g;
+  check.error(func() {
+    graw.set(func() { return 1; });
+  }, "must be data-only");
+  g.release();
+  check.equal(l.get(), 7);
+});
+
+func shared_worker(ctx) {
+  let s = ctx.handles["s"];
+  let l = ctx.handles["l"];
+  let copy = s.get();
+  copy["items"][0] = 55;
+  l.lock(func(v) { return v + 1; });
+  return {"items": s.get()["items"][0], "v": l.get()};
+}
+
+check.test("Shared and Locked handles cross threads", func() {
+  let s = std.thread.Shared({"items": [1, 2]});
+  let l = std.thread.Locked(10);
+  let t = std.thread.spawn_function(
+    shared_worker, std.thread.Message.from({}, {"s": s, "l": l}));
+  let r = t.join();
+  check.is_true(r["ok"]);
+  check.equal(r["value"]["items"], 1);
+  check.equal(r["value"]["v"], 11);
+  check.equal(s.get()["items"][0], 1);
+  check.equal(l.get(), 11);
+});
+
+func make_lifecycle_message() {
+  let s = std.thread.Shared({"n": 41});
+  let l = std.thread.Locked(1);
+  return std.thread.Message.from({}, {"s": s, "l": l});
+}
+
+func lifecycle_worker(ctx) {
+  let s = ctx.handles["s"];
+  let l = ctx.handles["l"];
+  l.lock(func(v) { return v + 1; });
+  return {"n": s.load()["n"], "v": l.get()};
+}
+
+check.test("Message handles strongly retain Shared and Locked", func() {
+  let msg = make_lifecycle_message();
+  let t = std.thread.spawn_function(lifecycle_worker, msg);
+  let r = t.join();
+  check.is_true(r["ok"]);
+  check.equal(r["value"]["n"], 41);
+  check.equal(r["value"]["v"], 2);
+  check.equal(msg.handles["s"].load()["n"], 41);
+  check.equal(msg.handles["l"].get(), 2);
+});
+
+std.sys.exit(check.finish());

@@ -189,6 +189,8 @@ KeyContract key_contract_inner(const TypeNode *type,
         case TYPE_FILE:
         case TYPE_FS_WATCHER:
         case TYPE_TENSOR:
+        case TYPE_SHARED:
+        case TYPE_LOCKED:
         case TYPE_VOID:
         case TYPE_INVALID:
             return KeyContract::No;

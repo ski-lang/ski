@@ -8,10 +8,14 @@
 #include "tensor.h"
 #include "type_text_parser.h"
 #include "valuetype.h"
+#include "vm.h"
+#include "vm_internal.h"
 
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -180,6 +184,7 @@ enum class value_tag : uint8_t {
     Struct = 15,
     Enum = 16,
     Tensor = 17,
+    Heap = 18,
 };
 
 /* Generic instance of a transferred value: argument count plus one canonical
@@ -222,6 +227,192 @@ bool read_instance(
 
 bool write_value(writer &out, const struct value_t *value, int depth,
                  std::string &error);
+bool read_value(reader &in, value_owner &value, int depth,
+                std::string &error);
+
+bool write_heap_comparator(writer &out, const struct value_t *less,
+                           std::string &error) {
+    if (!less || less->type != T_func) {
+        error = "heap comparator must be a function";
+        return false;
+    }
+    const struct func_value_t *function = (const struct func_value_t *)less;
+    if (!function->def || !function->def->code) {
+        error = "heap comparator has no function code";
+        return false;
+    }
+    for (const ski::intrusive_ptr<upvalue_cell> &cell :
+         function->def->upvalues) {
+        if (cell) {
+            error = "heap comparator captures a closure";
+            return false;
+        }
+    }
+    ski::bc::ProtoPtr proto;
+    std::string prepare_error;
+    if (!ski_vm_prepare_thread_helper(less, proto, prepare_error)) {
+        error = prepare_error.empty() ? "cannot serialize heap comparator"
+                                      : prepare_error;
+        return false;
+    }
+    std::string proto_bytes;
+    if (!ski_vm_encode_proto_payload(*proto, proto_bytes, error))
+        return false;
+    out.str(function->def->code->name);
+    out.str(proto_bytes);
+    return true;
+}
+
+bool read_heap_comparator(reader &in, struct value_t *&less,
+                          std::string &error) {
+    less = nullptr;
+    std::string name;
+    std::string proto_bytes;
+    if (!in.str(name) || !in.str(proto_bytes)) {
+        error = in.error;
+        return false;
+    }
+    std::shared_ptr<ski::bc::Proto> proto;
+    if (!ski_vm_decode_proto_payload(proto_bytes, proto, error))
+        return false;
+    for (const std::string &upvalue : proto->upvalues) {
+        if (upvalue != "std") {
+            error = "heap comparator captures an unsupported upvalue";
+            return false;
+        }
+    }
+    std::shared_ptr<thread_transfer_function> function =
+        std::make_shared<thread_transfer_function>();
+    function->name = std::move(name);
+    function->proto = std::move(proto);
+    function->captures.assign(function->proto->upvalues.size(),
+                              thread_transfer_value());
+    thread_transfer_value value;
+    value.kind = thread_transfer_value::Kind::Function;
+    value.function = std::move(function);
+    std::shared_ptr<thread_transfer_context> context =
+        ski_vm_thread_transfer_context_create();
+    struct value_t *raw = nullptr;
+    if (!ski_vm_materialize_thread_value(context, value, raw, error))
+        return false;
+    less = raw;
+    return true;
+}
+
+bool read_heap_value(reader &in, value_owner &value, int depth,
+                     std::string &error) {
+    struct value_t *less = nullptr;
+    if (!read_heap_comparator(in, less, error)) {
+        freeval(less);
+        return false;
+    }
+    uint64_t logical_size = 0;
+    uint32_t node_count = 0;
+    uint32_t root_index = UINT32_MAX;
+    if (!in.u64(logical_size) || !in.count(node_count) ||
+        !in.u32(root_index)) {
+        freeval(less);
+        error = in.error;
+        return false;
+    }
+    if (node_count == 0) {
+        if (root_index != UINT32_MAX || logical_size != 0) {
+            freeval(less);
+            error = "invalid empty heap snapshot";
+            return false;
+        }
+    } else if (root_index >= node_count) {
+        freeval(less);
+        error = "heap snapshot root is out of range";
+        return false;
+    }
+    if (node_count > 0 && logical_size != (uint64_t)node_count) {
+        freeval(less);
+        error = "heap snapshot size mismatch";
+        return false;
+    }
+
+    struct heap_value_t *heap = newheapval(less);
+    value_owner heap_guard((struct value_t *)heap);
+    std::vector<std::shared_ptr<heap_node>> nodes;
+    nodes.reserve(node_count);
+    std::vector<uint32_t> left_links;
+    std::vector<uint32_t> right_links;
+    std::vector<uint32_t> ranks;
+    left_links.reserve(node_count);
+    right_links.reserve(node_count);
+    ranks.reserve(node_count);
+    for (uint32_t i = 0; i < node_count; ++i) {
+        value_owner item;
+        uint32_t rank = 0;
+        uint32_t left = UINT32_MAX;
+        uint32_t right = UINT32_MAX;
+        if (!read_value(in, item, depth + 1, error))
+            return false;
+        if (!in.u32(rank) || !in.u32(left) || !in.u32(right)) {
+            error = in.error;
+            return false;
+        }
+        if ((left != UINT32_MAX && left >= node_count) ||
+            (right != UINT32_MAX && right >= node_count)) {
+            error = "heap snapshot child index is out of range";
+            return false;
+        }
+        std::shared_ptr<heap_node> node = std::make_shared<heap_node>();
+        node->value = item.release();
+        node->rank = (int)rank;
+        nodes.push_back(std::move(node));
+        left_links.push_back(left);
+        right_links.push_back(right);
+        ranks.push_back(rank);
+    }
+
+    if (node_count > 0) {
+        std::vector<uint8_t> state(node_count, 0);
+        std::vector<std::pair<uint32_t, bool>> stack;
+        stack.emplace_back(root_index, false);
+        uint64_t reached = 0;
+        while (!stack.empty()) {
+            uint32_t index = stack.back().first;
+            bool exiting = stack.back().second;
+            stack.pop_back();
+            if (exiting) {
+                state[index] = 2;
+                continue;
+            }
+            if (state[index] == 1) {
+                error = "heap snapshot contains a cycle";
+                return false;
+            }
+            if (state[index] == 2)
+                continue;
+            state[index] = 1;
+            ++reached;
+            stack.emplace_back(index, true);
+            if (right_links[index] != UINT32_MAX)
+                stack.emplace_back(right_links[index], false);
+            if (left_links[index] != UINT32_MAX)
+                stack.emplace_back(left_links[index], false);
+        }
+        if (reached != node_count) {
+            error = "heap snapshot contains unreachable nodes";
+            return false;
+        }
+    }
+
+    for (uint32_t i = 0; i < node_count; ++i) {
+        nodes[i]->rank = (int)ranks[i];
+        if (left_links[i] != UINT32_MAX)
+            nodes[i]->left = nodes[left_links[i]];
+        if (right_links[i] != UINT32_MAX)
+            nodes[i]->right = nodes[right_links[i]];
+    }
+    heap->payload->root =
+        node_count ? nodes[root_index] : std::shared_ptr<heap_node>();
+    heap->payload->size = (std::size_t)logical_size;
+    value = std::move(heap_guard);
+    return true;
+}
 
 bool write_value_inner(writer &out, const struct value_t *value, int depth,
                        std::string &error) {
@@ -266,6 +457,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
         case T_bytes:
             out.u8((uint8_t)value_tag::Bytes);
             out.str(((const struct bytes_value_t *)value)->value.read());
+            out.u8(((const struct bytes_value_t *)value)->readonly ? 1 : 0);
             return true;
         case T_tensor: {
             const tensor_storage_ptr &source =
@@ -294,6 +486,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                 raw.assign(reinterpret_cast<const char *>(storage->host_bytes()),
                            bytes);
             out.str(raw);
+            out.u8(((const struct tensor_value_t *)value)->readonly ? 1 : 0);
             return true;
         }
         case T_error: {
@@ -326,7 +519,8 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             const struct list_value_t *list =
                 (const struct list_value_t *)value;
             out.u8((uint8_t)value_tag::List);
-            out.u8(list->payload->frozen ? 1 : 0);
+            out.u8((list->payload->frozen ? 1 : 0) |
+                   (list->readonly ? 2 : 0));
             out.u32((uint32_t)list->payload->items.size());
             for (const struct value_t *item : list->payload->items) {
                 if (!write_value(out, item, depth + 1, error))
@@ -338,7 +532,8 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             const struct dict_value_t *dict =
                 (const struct dict_value_t *)value;
             out.u8((uint8_t)value_tag::Dict);
-            out.u8(dict->payload->is_namespace ? 1 : 0);
+            out.u8((dict->payload->is_namespace ? 1 : 0) |
+                   (dict->readonly ? 2 : 0));
             out.u32((uint32_t)dict->payload->items.size());
             for (const auto &item : dict->payload->items) {
                 if (!write_value(out, item.first, depth + 1, error) ||
@@ -383,12 +578,69 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             out.u32((uint32_t)builtin->functype);
             return true;
         }
+        case T_heap: {
+            const struct heap_value_t *heap =
+                (const struct heap_value_t *)value;
+            if (!heap->payload) {
+                error = "invalid heap value";
+                return false;
+            }
+            out.u8((uint8_t)value_tag::Heap);
+            if (!write_heap_comparator(out, heap->payload->less, error))
+                return false;
+            out.u64((uint64_t)heap->payload->size);
+            std::vector<const heap_node *> order;
+            std::unordered_map<const heap_node *, uint32_t> ids;
+            if (heap->payload->root) {
+                ids.emplace(heap->payload->root.get(), 0);
+                order.push_back(heap->payload->root.get());
+            }
+            for (size_t i = 0; i < order.size(); ++i) {
+                const heap_node *node = order[i];
+                if (order.size() > kCodecMaxCount) {
+                    error = "heap snapshot has too many nodes";
+                    return false;
+                }
+                if (node->left) {
+                    auto inserted = ids.emplace(
+                        node->left.get(), (uint32_t)order.size());
+                    if (inserted.second)
+                        order.push_back(node->left.get());
+                }
+                if (node->right) {
+                    auto inserted = ids.emplace(
+                        node->right.get(), (uint32_t)order.size());
+                    if (inserted.second)
+                        order.push_back(node->right.get());
+                }
+            }
+            out.u32((uint32_t)order.size());
+            uint32_t root_index =
+                heap->payload->root ? ids[heap->payload->root.get()]
+                                    : UINT32_MAX;
+            out.u32(root_index);
+            for (const heap_node *node : order) {
+                if (!write_value(out, node->value, depth + 1, error))
+                    return false;
+                out.u32((uint32_t)node->rank);
+                uint32_t left = UINT32_MAX;
+                uint32_t right = UINT32_MAX;
+                if (node->left)
+                    left = ids[node->left.get()];
+                if (node->right)
+                    right = ids[node->right.get()];
+                out.u32(left);
+                out.u32(right);
+            }
+            return true;
+        }
         case T_struct: {
             const struct struct_value_t *structure =
                 (const struct struct_value_t *)value;
             out.u8((uint8_t)value_tag::Struct);
             out.str(structure->def ? structure->def->source : "");
             out.str(structure->def ? structure->def->name : "");
+            out.u8(structure->readonly ? 1 : 0);
             out.u32((uint32_t)structure->payload->fields.size());
             for (const struct value_t *field : structure->payload->fields) {
                 if (!write_value(out, field, depth + 1, error))
@@ -507,11 +759,14 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
         }
         case value_tag::Bytes: {
             std::string raw;
-            if (!in.str(raw)) {
+            uint8_t readonly = 0;
+            if (!in.str(raw) || !in.u8(readonly)) {
                 error = in.error;
                 return false;
             }
             value = value_owner(newbytesval(std::move(raw)));
+            if (readonly)
+                value_set_readonly(value.get(), true);
             return true;
         }
         case value_tag::Tensor: {
@@ -544,7 +799,8 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 return false;
             }
             std::string raw;
-            if (!in.str(raw)) {
+            uint8_t readonly = 0;
+            if (!in.str(raw) || !in.u8(readonly)) {
                 error = in.error;
                 return false;
             }
@@ -556,6 +812,8 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             if (expected != 0)
                 std::memcpy(storage->host_bytes(), raw.data(), expected);
             value = value_owner(newtensorval(std::move(storage)));
+            if (readonly)
+                value_set_readonly(value.get(), true);
             return true;
         }
         case value_tag::Error: {
@@ -609,15 +867,23 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             return true;
         }
         case value_tag::List: {
-            uint8_t frozen = 0;
+            uint8_t flags = 0;
             uint32_t count = 0;
-            if (!in.u8(frozen) || !in.count(count)) {
+            if (!in.u8(flags) || !in.count(count)) {
                 error = in.error;
                 return false;
             }
+            if (flags & ~3u) {
+                error = "invalid list payload flags";
+                return false;
+            }
+            const bool frozen = (flags & 1u) != 0;
+            const bool readonly = (flags & 2u) != 0;
             struct list_value_t *list =
                 frozen ? newtupleval() : newlistval();
             value = value_owner((struct value_t *)list);
+            if (readonly)
+                value_set_readonly(value.get(), true);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner item;
                 if (!read_value(in, item, depth + 1, error))
@@ -627,15 +893,21 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             return true;
         }
         case value_tag::Dict: {
-            uint8_t namespace_flag = 0;
+            uint8_t flags = 0;
             uint32_t count = 0;
-            if (!in.u8(namespace_flag) || !in.count(count)) {
+            if (!in.u8(flags) || !in.count(count)) {
                 error = in.error;
+                return false;
+            }
+            if (flags & ~3u) {
+                error = "invalid dict payload flags";
                 return false;
             }
             struct dict_value_t *dict = newdictval();
             value = value_owner((struct value_t *)dict);
-            dict->payload->is_namespace = namespace_flag != 0;
+            dict->payload->is_namespace = (flags & 1u) != 0;
+            if (flags & 2u)
+                value_set_readonly(value.get(), true);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner key;
                 value_owner item;
@@ -701,11 +973,15 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             value = value_owner(newbuiltinval((int)functype));
             return true;
         }
+        case value_tag::Heap:
+            return read_heap_value(in, value, depth, error);
         case value_tag::Struct: {
             std::string source;
             std::string name;
+            uint8_t readonly = 0;
             uint32_t count = 0;
-            if (!in.str(source) || !in.str(name) || !in.count(count)) {
+            if (!in.str(source) || !in.str(name) || !in.u8(readonly) ||
+                !in.count(count)) {
                 error = in.error;
                 return false;
             }
@@ -740,6 +1016,8 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 return false;
             }
             value = value_owner(newstructval(def, std::move(payload)));
+            if (readonly)
+                value_set_readonly(value.get(), true);
             if (!instance_args.empty())
                 ((struct struct_value_t *)value.get())->instance =
                     structtype_intern_instance(def,

@@ -83,6 +83,34 @@ const TypeNode *native_handle_field_type(const TypeNode *base_type,
                 return dict_any;
             return NULL;
 
+        case TYPE_SHARED: {
+            const TypeNode *inner = type_element(base_type, 0);
+            if (std::strcmp(name, "get") == 0 ||
+                std::strcmp(name, "load") == 0)
+                return callable({}, inner);
+            return NULL;
+        }
+
+        case TYPE_LOCKED: {
+            const TypeNode *inner = type_element(base_type, 0);
+            if (std::strcmp(name, "lock") == 0)
+                return callable({type_any()}, type_any());
+            if (std::strcmp(name, "lock_timeout") == 0)
+                return callable({type_any(), integer}, type_any());
+            if (std::strcmp(name, "get") == 0)
+                return callable({}, inner);
+            if (std::strcmp(name, "set") == 0)
+                return callable({inner}, inner);
+            if (std::strcmp(name, "acquire") == 0)
+                return callable({integer}, type_any(), 1);
+            if (std::strcmp(name, "wait") == 0)
+                return callable({type_any(), integer}, boolean, 1);
+            if (std::strcmp(name, "notify") == 0 ||
+                std::strcmp(name, "notify_all") == 0)
+                return callable({}, null_type);
+            return NULL;
+        }
+
         case TYPE_THREAD_MESSAGE:
             if (std::strcmp(name, "payload") == 0)
                 return type_any();

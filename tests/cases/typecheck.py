@@ -3512,6 +3512,11 @@ def run_cases():
           "std.thread.capabilities()\n",
           stderr="key not found")
 
+    check("removed thread mutex name",
+          "import std;\n"
+          "std.thread.mutex(0)\n",
+          stderr="key not found")
+
     check("removed process status name",
           "import std;\n"
           "std.process.status(\"true\")\n",

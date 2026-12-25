@@ -78,7 +78,10 @@ enum type_constraint_kind {
     /* Concrete file watcher handle returned by std.fs.watch. */
     TYPE_FS_WATCHER,
     /* Built-in copy-on-write tensor value. */
-    TYPE_TENSOR
+    TYPE_TENSOR,
+    /* Explicit cross-thread Shared<T> / Locked<T> capabilities. */
+    TYPE_SHARED,
+    TYPE_LOCKED
 };
 
 /* Opaque matcher for `detail` type graphs (union / intersection members).

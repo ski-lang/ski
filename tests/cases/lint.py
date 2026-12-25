@@ -824,7 +824,7 @@ def run_cases():
     suspend_mutex = run_lint(
         "import std;\n"
         "func hold() {\n"
-        "  let m = std.thread.mutex(0);\n"
+        "  let m = std.thread.Locked(0);\n"
         "  let guard = m.acquire();\n"
         "  std.task.sleep(1).wait();\n"
         "  guard.release();\n"
@@ -839,7 +839,7 @@ def run_cases():
     suspend_mutex_released = run_lint(
         "import std;\n"
         "func hold() {\n"
-        "  let m = std.thread.mutex(0);\n"
+        "  let m = std.thread.Locked(0);\n"
         "  let guard = m.acquire();\n"
         "  guard.release();\n"
         "  std.task.sleep(1).wait();\n"
@@ -854,7 +854,7 @@ def run_cases():
     suspend_mutex_generator = run_lint(
         "import std;\n"
         "func hold() {\n"
-        "  let m = std.thread.mutex(0);\n"
+        "  let m = std.thread.Locked(0);\n"
         "  let guard = m.acquire();\n"
         "  yield 1;\n"
         "  guard.release();\n"

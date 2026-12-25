@@ -84,7 +84,7 @@ REMOVED_NAMES = {
     "thread": {
         "spawn", "spawn_with_channel", "spawn_with_duplex", "duplex",
         "unbounded_channel", "spawn_script_with_channel",
-        "spawn_script_with_duplex", "capabilities",
+        "spawn_script_with_duplex", "capabilities", "mutex",
     },
 }
 

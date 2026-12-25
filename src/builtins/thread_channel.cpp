@@ -16,7 +16,7 @@
 #include "os_info_builtin.h"
 #include "package.h"
 #include "parser_lock.h"
-#include "thread_mutex.h"
+#include "thread_locked.h"
 #include "path.h"
 #include "platform.h"
 #include "refvalue.h"
@@ -815,7 +815,7 @@ bool thread_worker_begin(bool worker_vm, std::string &error) {
 }
 
 void thread_worker_end() {
-    thread_mutex_cleanup();
+    thread_locked_cleanup();
     eval_run_root_defers();
     fiber_disable_generator_warnings();
 #ifdef SKI_ENABLE_FFI
@@ -840,9 +840,13 @@ struct value_t *call_thread_channel_builtin(
     switch (functype) {
         case B_thread_message_from:
             return thread_message_from(args);
+        case B_thread_shared:
+            return thread_shared(args);
+        case B_thread_locked:
+            return thread_locked(args);
         case B_thread_mutex:
-            return thread_mutex(args);
-            return thread_message_from(args);
+            yyerror("std.thread.mutex was removed; use std.thread.Locked");
+            return nullptr;
         case B_thread_channel: {
             if (args.size() != 1 || args[0]->type != T_int) {
                 yyerror("std.thread.Channel expects a capacity integer");

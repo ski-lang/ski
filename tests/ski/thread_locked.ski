@@ -6,8 +6,8 @@ struct MutexStruct { x: int; y: string = "a"; }
 struct GenBox[T any] { value: T; }
 struct DefaultsPayload { x; y: int; xs: list; label: string = "hi"; }
 
-check.test("native mutex basic", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked basic", func() {
+  let m = std.thread.Locked(0);
   check.equal(m.get(), 0);
   check.equal(m.lock(func(v) { return v + 1; }), 1);
   check.equal(m.get(), 1);
@@ -15,8 +15,8 @@ check.test("native mutex basic", func() {
   check.equal(m.get(), 7);
 });
 
-check.test("native mutex reentrant is rejected", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked reentrant is rejected", func() {
+  let m = std.thread.Locked(0);
   check.error(func() {
     m.lock(func(v) {
       return m.lock(func(inner) { return inner; });
@@ -24,8 +24,8 @@ check.test("native mutex reentrant is rejected", func() {
   }, "mutex_reentrant");
 });
 
-check.test("native mutex lock macros", func() {
-  let m = std.thread.mutex(1);
+check.test("native locked lock macros", func() {
+  let m = std.thread.Locked(1);
   lock!(m) {
     m = m + 1;
   }
@@ -36,18 +36,18 @@ check.test("native mutex lock macros", func() {
   check.equal(m.get(), 12);
 });
 
-check.test("native mutex rejects non-data values", func() {
+check.test("native locked rejects non-data values", func() {
   check.error(func() {
-    std.thread.mutex(func() { return 1; });
+    std.thread.Locked(func() { return 1; });
   }, "must be data-only");
   check.error(func() {
     let r = ref MutexRefValue { n: 1 };
-    std.thread.mutex(r);
+    std.thread.Locked(r);
   }, "must be data-only");
 });
 
-check.test("native mutex across threads", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked across threads", func() {
+  let m = std.thread.Locked(0);
   let worker = func(ctx) {
     let inner = ctx.handles["m"];
     let rounds = ctx.payload["rounds"];
@@ -67,8 +67,8 @@ check.test("native mutex across threads", func() {
   check.equal(m.get(), 600);
 });
 
-check.test("native mutex timeout", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked timeout", func() {
+  let m = std.thread.Locked(0);
   let ready = std.thread.Channel(1);
   let release = std.thread.Channel(1);
   let worker = func(ctx) {
@@ -94,8 +94,8 @@ check.test("native mutex timeout", func() {
   check.equal(m.get(), 1);
 });
 
-check.test("native mutex parks fibers", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked parks fibers", func() {
+  let m = std.thread.Locked(0);
   let first = std.task.launch(func() {
     m.lock(func(v) {
       std.task.wait(std.task.sleep(50));
@@ -112,8 +112,8 @@ check.test("native mutex parks fibers", func() {
   check.equal(m.get(), 11);
 });
 
-check.test("native mutex guard", func() {
-  let m = std.thread.mutex(1);
+check.test("native locked guard", func() {
+  let m = std.thread.Locked(1);
   let g = m.acquire();
   check.equal(g.value, 1);
   g.set(5);
@@ -132,8 +132,8 @@ check.test("native mutex guard", func() {
   held.release();
 });
 
-check.test("native mutex wait and notify", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked wait and notify", func() {
+  let m = std.thread.Locked(0);
   let ready = std.thread.Channel(1);
   let worker = func(ctx) {
     let inner = ctx.handles["m"];
@@ -154,8 +154,8 @@ check.test("native mutex wait and notify", func() {
   check.equal(m.get(), 1);
 });
 
-check.test("native mutex wait timeout", func() {
-  let m = std.thread.mutex(0);
+check.test("native locked wait timeout", func() {
+  let m = std.thread.Locked(0);
   let matched = m.lock(func(v) {
     return m.wait(func(x) { return x > 0; }, 30);
   });
@@ -165,8 +165,8 @@ check.test("native mutex wait timeout", func() {
   }, "must be locked");
 });
 
-check.test("native mutex struct values", func() {
-  let m = std.thread.mutex(MutexStruct { x: 1 });
+check.test("native locked struct values", func() {
+  let m = std.thread.Locked(MutexStruct { x: 1 });
   let value = m.get();
   check.equal(value.x, 1);
   m.lock(func(old) {

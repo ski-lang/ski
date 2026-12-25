@@ -38,7 +38,9 @@ def run_cases():
     run_ski("runtime_values.ski")
     run_ski("runtime_control.ski")
     run_ski("runtime_misc.ski")
-    run_ski("thread_mutex.ski")
+    run_ski("thread_locked.ski")
+    run_ski("thread_shared.ski")
+    run_ski("thread_message_snapshot.ski")
     check(
         "strings golden output",
         "\"a\" + \"b\"\n"

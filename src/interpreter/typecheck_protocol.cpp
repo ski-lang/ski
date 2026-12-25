@@ -341,6 +341,9 @@ ProtocolMatch match_protocol(
         case PROTOCOL_BUILTIN_RPC_SERVER:
             break;
         case PROTOCOL_BUILTIN_LOCKABLE:
+            if (actual->kind == TYPE_LOCKED)
+                return ProtocolMatch::Yes;
+            break;
         case PROTOCOL_BUILTIN_NONE:
             break;
     }

@@ -310,6 +310,8 @@ static bool type_node_has_default(
         case TYPE_PROCESS_PIPE:
         case TYPE_PROCESS_HANDLE:
         case TYPE_FS_WATCHER:
+        case TYPE_SHARED:
+        case TYPE_LOCKED:
         case TYPE_INTERSECTION:
         case TYPE_INVALID:
             return false;

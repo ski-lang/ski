@@ -23,6 +23,15 @@ bool check_thread_builtins(BuiltinCheck &ctx) {
     const TypeNode *dict_any = ctx.dict_any;
     const TypeNode *endpoint_pair = ctx.endpoint_pair;
     const TypeNode *endpoint_list = ctx.endpoint_list;
+    if (path == "std.thread.Shared" || path == "std.thread.Locked") {
+        if (!check_arity(1, 1))
+            return true;
+        const TypeNode *inner = ctx.arg_type(0);
+        const bool shared = path == "std.thread.Shared";
+        result = type_container(shared ? TYPE_SHARED : TYPE_LOCKED,
+                                {inner ? inner : type_any()});
+        return true;
+    }
     if (path == "std.thread.Message.from") {
         if (!check_arity(1, 2) || !check_arg(1, dict_any, false))
             return true;

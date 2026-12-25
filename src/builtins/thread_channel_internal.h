@@ -10,16 +10,48 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+enum class message_handle_kind {
+    endpoint,
+    /* Shared/Locked capability handles keep their backing state alive. */
+    shared,
+    locked,
+    /* OS-backed userdata capabilities (files, pipes, imported handles). */
+    userdata,
+};
+
+/* Thread-neutral description of one capability exposed through Message.handles.
+ * Endpoint descriptors stay weak by stable id; Shared/Locked and OS capability
+ * descriptors carry a strong owner so the capability survives independently of
+ * the sender. */
+struct message_handle_descriptor {
+    message_handle_kind kind = message_handle_kind::endpoint;
+    uint64_t id = 0;
+    std::shared_ptr<void> state;
+    const struct native_type *meta = nullptr;
+    bool readonly = false;
+};
+
+using message_handle_map =
+    std::unordered_map<std::string, message_handle_descriptor>;
+using message_handles = std::shared_ptr<const message_handle_map>;
+
 struct message_state {
-    struct value_t *payload = nullptr;
-    struct value_t *handles = nullptr;
+    /* Immutable data-only value snapshot.  The sender's value graph never
+     * crosses a thread boundary; each receiver decodes its own private graph. */
+    std::shared_ptr<const std::string> payload_snapshot;
+    /* Immutable capability descriptors; materialized into a fresh handles
+     * dict for each reader. */
+    message_handles handles;
     std::shared_ptr<std::atomic<bool>> canceled;
 
     ~message_state();
 };
+
+using message_payload_snapshot = std::shared_ptr<const std::string>;
 
 struct channel_waiter {
     std::condition_variable cv;
@@ -120,10 +152,33 @@ bool channel_take_queued_value(const std::shared_ptr<channel_state> &state,
 struct value_t *copy_data_value(
     struct value_t *value, std::unordered_set<const void *> &visiting,
     std::string &error);
-struct value_t *copy_handles_value(struct value_t *handles);
+bool message_handle_descriptor_from_value(
+    struct value_t *value, message_handle_descriptor &out);
+bool encode_message_handles(struct value_t *handles, message_handles &out,
+                            std::string &error);
+struct value_t *materialize_message_handle(
+    const message_handle_descriptor &handle);
+message_handles with_message_handle(const message_handles &source,
+                                    const char *name,
+                                    const message_handle_descriptor &handle);
+bool get_message_handle(const std::shared_ptr<message_state> &state,
+                        const char *name, message_handle_descriptor &out);
+struct value_t *materialize_message_handles(
+    const message_handles &handles);
 
 bool get_message_state(struct value_t *value,
                        std::shared_ptr<message_state> &state);
+bool encode_message_payload_snapshot(const struct value_t *payload,
+                                     message_payload_snapshot &snapshot,
+                                     std::string &error);
+bool decode_message_payload_snapshot(const std::string &bytes,
+                                     struct value_t *&payload,
+                                     std::string &error);
+bool decode_message_payload(const std::shared_ptr<message_state> &state,
+                            struct value_t *&payload,
+                            std::string &error);
+struct value_t *new_message_from_snapshot(message_payload_snapshot snapshot,
+                                          message_handles handles);
 bool get_endpoint_state(struct value_t *value,
                         std::shared_ptr<thread_endpoint_state> &state);
 struct value_t *new_endpoint_value(
@@ -131,8 +186,7 @@ struct value_t *new_endpoint_value(
 struct value_t *new_endpoint_handle_value(uint64_t id);
 
 /* Recursively validate a value that may cross a thread boundary: no refs,
- * functions or native handles.  Used by Message payloads and thread mutex
- * values. */
+ * functions or native handles.  Used by Message payloads and Locked values. */
 bool validate_data_value(struct value_t *value,
                          std::unordered_set<const void *> &visiting,
                          std::string &error);

@@ -2,7 +2,7 @@
 #include "capability_handle.h"
 #include "filetype.h"
 #include "process_spawn.h"
-#include "thread_mutex.h"
+#include "thread_locked.h"
 
 #include "cycle.h"
 #include "dict.h"
@@ -10,6 +10,7 @@
 #include "structtype.h"
 #include "symbol.h"
 #include "valuetype.h"
+#include "vm.h"
 
 #include <cstring>
 #include <memory>
@@ -29,31 +30,6 @@ std::shared_ptr<message_state> make_message_state() {
      * are populated: the cycle collector walks registered states from other
      * threads, so publishing a half-built state would be a data race. */
     return std::make_shared<message_state>();
-}
-
-bool is_handle_value(struct value_t *value) {
-    if (!value || value->type != T_userdata)
-        return false;
-    struct userdata_value_t *userdata = (struct userdata_value_t *)value;
-    std::intptr_t pipe_handle = 0;
-    return userdata->meta == &kEndpointType ||
-           is_endpoint_handle_value(value) ||
-           is_mutex_handle_value(value) ||
-           is_file_value(value) ||
-           capability_is_value(value) ||
-           process_pipe_native_handle(value, pipe_handle);
-}
-
-/* Messages store weak capability ids, not strong endpoint owners. */
-struct value_t *copy_handle_value(struct value_t *value) {
-    uint64_t id = 0;
-    if (endpoint_handle_id(value, id))
-        return new_endpoint_handle_value(id);
-    if (mutex_handle_id(value, id))
-        return new_mutex_handle_value(id);
-    if (is_file_value(value) || capability_is_value(value))
-        return dupval(value);
-    return dupval(value);
 }
 
 struct value_t *copy_data_value(struct value_t *value,
@@ -90,9 +66,12 @@ bool validate_heap_comparator(struct value_t *value, std::string &error) {
         error = "heap comparator has no function code";
         return false;
     }
-    if (!function->def->upvalues.empty()) {
-        error = "heap comparator captures a closure";
-        return false;
+    for (const ski::intrusive_ptr<upvalue_cell> &cell :
+         function->def->upvalues) {
+        if (cell) {
+            error = "heap comparator captures a closure";
+            return false;
+        }
     }
     return true;
 }
@@ -274,14 +253,178 @@ bool validate_data_value(struct value_t *value,
     }
 }
 
-struct value_t *copy_handles_value(struct value_t *handles) {
+bool encode_message_payload_snapshot(const struct value_t *payload,
+                                     message_payload_snapshot &snapshot,
+                                     std::string &error) {
+    snapshot.reset();
+    if (!payload) {
+        error = "Message payload is null";
+        return false;
+    }
+    std::unordered_set<const void *> visiting;
+    if (!validate_data_value(const_cast<struct value_t *>(payload), visiting,
+                             error))
+        return false;
+    std::string bytes;
+    if (!ski_vm_serialize_message_payload(payload, bytes, error))
+        return false;
+    snapshot = std::make_shared<const std::string>(std::move(bytes));
+    return true;
+}
+
+bool decode_message_payload_snapshot(const std::string &bytes,
+                                     struct value_t *&payload,
+                                     std::string &error) {
+    payload = nullptr;
+    if (!ski_vm_deserialize_message_payload(bytes, payload, error))
+        return false;
+    std::unordered_set<const void *> visiting;
+    if (!validate_data_value(payload, visiting, error)) {
+        freeval(payload);
+        payload = nullptr;
+        return false;
+    }
+    return true;
+}
+
+bool decode_message_payload(const std::shared_ptr<message_state> &state,
+                            struct value_t *&payload,
+                            std::string &error) {
+    payload = nullptr;
+    if (!state || !state->payload_snapshot) {
+        error = "invalid Message payload snapshot";
+        return false;
+    }
+    return decode_message_payload_snapshot(*state->payload_snapshot, payload,
+                                           error);
+}
+
+bool message_handle_descriptor_from_value(
+    struct value_t *value, message_handle_descriptor &out) {
+    out = message_handle_descriptor();
+    uint64_t id = 0;
+    if (endpoint_handle_id(value, id)) {
+        out.kind = message_handle_kind::endpoint;
+        out.id = id;
+        return true;
+    }
+    std::shared_ptr<void> state;
+    if (shared_state_from_value(value, state)) {
+        out.kind = message_handle_kind::shared;
+        out.state = std::move(state);
+        return true;
+    }
+    if (locked_state_from_value(value, state)) {
+        out.kind = message_handle_kind::locked;
+        out.state = std::move(state);
+        return true;
+    }
+    std::intptr_t pipe_handle = 0;
+    if (is_file_value(value) || capability_is_value(value) ||
+        process_pipe_native_handle(value, pipe_handle)) {
+        struct userdata_value_t *userdata =
+            (struct userdata_value_t *)value;
+        if (!userdata->meta || !userdata->data)
+            return false;
+        out.kind = message_handle_kind::userdata;
+        out.meta = userdata->meta;
+        out.state = userdata->data;
+        out.readonly = userdata->readonly;
+        return true;
+    }
+    return false;
+}
+
+struct value_t *materialize_message_handle(
+    const message_handle_descriptor &handle) {
+    switch (handle.kind) {
+        case message_handle_kind::endpoint:
+            return new_endpoint_handle_value(handle.id);
+        case message_handle_kind::shared:
+            return new_shared_handle_value(handle.state);
+        case message_handle_kind::locked:
+            return new_locked_handle_value(handle.state);
+        case message_handle_kind::userdata: {
+            if (!handle.meta)
+                return nullptr;
+            struct value_t *value =
+                newuserdataval(handle.meta, handle.state);
+            if (value)
+                ((struct userdata_value_t *)value)->readonly =
+                    handle.readonly;
+            return value;
+        }
+    }
+    return nullptr;
+}
+
+bool encode_message_handles(struct value_t *handles, message_handles &out,
+                            std::string &error) {
+    out.reset();
+    auto map = std::make_shared<message_handle_map>();
+    if (handles) {
+        if (handles->type != T_dict) {
+            error = "Message handles must be a dict";
+            return false;
+        }
+        struct dict_value_t *source = (struct dict_value_t *)handles;
+        for (const auto &entry : source->payload->items) {
+            if (!entry.first || entry.first->type != T_string) {
+                error = "Message handles must map strings to capability "
+                        "handles";
+                return false;
+            }
+            message_handle_descriptor descriptor;
+            if (!message_handle_descriptor_from_value(entry.second,
+                                                      descriptor)) {
+                error = "Message handles must map strings to capability "
+                        "handles";
+                return false;
+            }
+            const struct string_value_t *key =
+                (const struct string_value_t *)entry.first;
+            (*map)[std::string(key->value ? key->value : "")] = descriptor;
+        }
+    }
+    out = std::move(map);
+    return true;
+}
+
+message_handles with_message_handle(const message_handles &source,
+                                    const char *name,
+                                    const message_handle_descriptor &handle) {
+    auto map = std::make_shared<message_handle_map>();
+    if (source) {
+        for (const auto &entry : *source)
+            (*map)[entry.first] = entry.second;
+    }
+    if (name)
+        (*map)[std::string(name)] = handle;
+    return map;
+}
+
+bool get_message_handle(const std::shared_ptr<message_state> &state,
+                        const char *name, message_handle_descriptor &out) {
+    if (!state || !state->handles || !name)
+        return false;
+    auto it = state->handles->find(std::string(name));
+    if (it == state->handles->end())
+        return false;
+    out = it->second;
+    return true;
+}
+
+struct value_t *materialize_message_handles(
+    const message_handles &handles) {
     struct value_t *copy = (struct value_t *)newdictval();
-    if (!handles || handles->type != T_dict)
+    if (!handles)
         return copy;
-    struct dict_value_t *source = (struct dict_value_t *)handles;
-    for (const auto &entry : source->payload->items) {
-        dict_append_item((struct dict_value_t *)copy, dupval(entry.first),
-                         copy_handle_value(entry.second));
+    for (const auto &entry : *handles) {
+        struct value_t *value = materialize_message_handle(entry.second);
+        if (!value)
+            value = newnull();
+        dict_append_item((struct dict_value_t *)copy,
+                         newstrval(entry.first.c_str()), value);
     }
     return copy;
 }
@@ -303,6 +446,16 @@ struct value_t *new_message_value(std::shared_ptr<message_state> state) {
     return newuserdataval(&kMessageType, std::move(state));
 }
 
+struct value_t *new_message_from_snapshot(message_payload_snapshot snapshot,
+                                          message_handles handles) {
+    if (!snapshot)
+        return nullptr;
+    std::shared_ptr<message_state> state = make_message_state();
+    state->payload_snapshot = std::move(snapshot);
+    state->handles = std::move(handles);
+    return new_message_value(std::move(state));
+}
+
 std::string message_describe(const void *) {
     return "<thread_message>";
 }
@@ -313,24 +466,27 @@ struct value_t *message_get_field(void *data, const char *name) {
         yyerror("thread.Message has no such field");
         return nullptr;
     }
-    if (std::strcmp(name, "payload") == 0)
-        return dupval(state->payload);
+    if (std::strcmp(name, "payload") == 0) {
+        struct value_t *payload = nullptr;
+        std::string decode_error;
+        if (!state->payload_snapshot ||
+            !decode_message_payload_snapshot(*state->payload_snapshot,
+                                             payload, decode_error)) {
+            yyerror("thread.Message.payload: %s",
+                    decode_error.empty() ? "invalid payload snapshot"
+                                         : decode_error.c_str());
+            return nullptr;
+        }
+        return payload;
+    }
     if (std::strcmp(name, "handles") == 0)
-        return copy_handles_value(state->handles);
+        return materialize_message_handles(state->handles);
     yyerror("thread.Message has no field %s", name);
     return nullptr;
 }
 
 void message_for_each_child(
-    const void *data,
-    const std::function<void(const struct value_t *child)> &visit) {
-    const message_state *state = static_cast<const message_state *>(data);
-    if (!state)
-        return;
-    if (state->payload)
-        visit(state->payload);
-    if (state->handles)
-        visit(state->handles);
+    const void *, const std::function<void(const struct value_t *child)> &) {
 }
 
 const struct native_type kMessageType = {
@@ -344,18 +500,20 @@ const struct native_type kMessageType = {
 
 struct value_t *make_message_owned(struct value_t *payload,
                                    struct value_t *handles) {
-    std::shared_ptr<message_state> state = make_message_state();
-    state->payload = payload;
-    state->handles = handles ? handles : (struct value_t *)newdictval();
-    if (state->handles->type == T_dict) {
-        for (auto &entry :
-             ((struct dict_value_t *)state->handles)->payload->items) {
-            struct value_t *weak = copy_handle_value(entry.second);
-            freeval(entry.second);
-            entry.second = weak;
-        }
+    message_payload_snapshot snapshot;
+    message_handles descriptors;
+    std::string error;
+    if (!encode_message_payload_snapshot(payload, snapshot, error) ||
+        !encode_message_handles(handles, descriptors, error)) {
+        freeval(payload);
+        freeval(handles);
+        yyerror("%s", error.c_str());
+        return nullptr;
     }
-    return new_message_value(std::move(state));
+    freeval(payload);
+    freeval(handles);
+    return new_message_from_snapshot(std::move(snapshot),
+                                     std::move(descriptors));
 }
 
 void dict_set_owned(struct value_t *dict, const char *key,
@@ -397,37 +555,27 @@ struct value_t *thread_message_from(const std::vector<struct value_t *> &args) {
         yyerror("std.thread.Message.from expects payload and optional handles");
         return nullptr;
     }
-    std::unordered_set<const void *> visiting;
+    message_payload_snapshot snapshot;
     std::string error;
-    if (!validate_data_value(args[0], visiting, error)) {
+    if (!encode_message_payload_snapshot(args[0], snapshot, error)) {
         yyerror("%s", error.c_str());
         return nullptr;
     }
-    struct value_t *payload = dupval(args[0]);
 
-    struct value_t *handles = (struct value_t *)newdictval();
+    message_handles handles;
     if (args.size() == 2) {
         if (args[1]->type != T_dict) {
-            freeval(payload);
-            freeval(handles);
             yyerror("std.thread.Message.from handles must be a dict");
             return nullptr;
         }
-        struct dict_value_t *source = (struct dict_value_t *)args[1];
-        for (const auto &entry : source->payload->items) {
-            if (entry.first->type != T_string ||
-                !is_handle_value(entry.second)) {
-                freeval(payload);
-                freeval(handles);
-                yyerror("Message handles must map strings to capability handles");
-                return nullptr;
-            }
-            dict_append_item((struct dict_value_t *)handles,
-                             dupval(entry.first), dupval(entry.second));
+        if (!encode_message_handles(args[1], handles, error)) {
+            yyerror("%s", error.c_str());
+            return nullptr;
         }
+    } else {
+        handles = std::make_shared<message_handle_map>();
     }
-
-    return make_message_owned(payload, handles);
+    return new_message_from_snapshot(std::move(snapshot), std::move(handles));
 }
 
 } // namespace thread_internal

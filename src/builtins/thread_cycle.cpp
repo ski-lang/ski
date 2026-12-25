@@ -32,24 +32,14 @@ void prune_registry(std::vector<std::weak_ptr<T>> &registry) {
 
 void visit_thread_value_roots(void *, gc_mark_fn mark, void *mark_ctx,
                               gc_pin_fn pin, void *pin_ctx) {
-    std::vector<std::shared_ptr<message_state>> messages;
     std::vector<std::shared_ptr<channel_state>> channels;
     {
         std::lock_guard<std::mutex> lock(thread_cycle_registry_mutex);
-        for (const std::weak_ptr<message_state> &weak :
-             thread_message_registry) {
-            if (std::shared_ptr<message_state> state = weak.lock())
-                messages.push_back(std::move(state));
-        }
         for (const std::weak_ptr<channel_state> &weak :
              thread_channel_registry) {
             if (std::shared_ptr<channel_state> state = weak.lock())
                 channels.push_back(std::move(state));
         }
-    }
-    for (const std::shared_ptr<message_state> &state : messages) {
-        gc_mark_pinned_value(pin, pin_ctx, mark, mark_ctx, state->payload);
-        gc_mark_pinned_value(pin, pin_ctx, mark, mark_ctx, state->handles);
     }
     for (const std::shared_ptr<channel_state> &state : channels) {
         std::lock_guard<std::mutex> lock(state->mutex);
@@ -60,12 +50,7 @@ void visit_thread_value_roots(void *, gc_mark_fn mark, void *mark_ctx,
 
 } // namespace
 
-message_state::~message_state() {
-    freeval(payload);
-    payload = nullptr;
-    freeval(handles);
-    handles = nullptr;
-}
+message_state::~message_state() = default;
 
 channel_state::~channel_state() {
     for (struct value_t *value : queue)

@@ -933,7 +933,10 @@ enum bifs {
     B_process_worker_submit,
     B_process_worker_result,
     B_process_worker_cancel,
-    B_process_worker_drain
+    B_process_worker_drain,
+    /* Appended explicit Shared/Locked capabilities. */
+    B_thread_shared,
+    B_thread_locked
 };
 
 #endif

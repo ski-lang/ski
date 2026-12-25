@@ -1149,6 +1149,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_thread_message_from, B_thread_capabilities,
      call_thread_channel_builtin},
     {B_thread_mutex, B_thread_mutex, call_thread_channel_builtin},
+    {B_thread_shared, B_thread_locked, call_thread_channel_builtin},
     {B_entry_encode_value, B_entry_decode_value,
      call_thread_channel_builtin},
     {B_gc_stats, B_gc_stats, call_gc_builtin},
