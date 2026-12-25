@@ -6645,20 +6645,25 @@ mutex.set(value)
 `options`：
 
 ```text
-protocol   std.ipc.Protocol.Jsonl（默认）或 std.ipc.Protocol.Hybrid
-encode     func(frame) -> string，自定义编码
-decode     func(string) -> dict，自定义解码
+protocol   std.ipc.Protocol.Jsonl（默认）、Hybrid 或 Native
+encode     func(frame) -> string，自定义编码（Jsonl/Hybrid）
+decode     func(string) -> dict，自定义解码（Jsonl/Hybrid）
 max_line_bytes   单个 frame 行上限，默认 16 MiB
 max_body_bytes   hybrid body 上限，默认 64 MiB
+max_frame_bytes  Native 整帧上限，默认 64 MiB
 ```
 
-配置字符串通过 `ipc.protocol("jsonl" / "hybrid")` 转换；
+配置字符串通过 `ipc.protocol("jsonl" / "hybrid" / "native")` 转换；
 `ipc.protocol_name(protocol)` 返回对应的字符串。
 
 规则：
 
 - `jsonl` 每个 frame 一行 JSON；`hybrid` 在 frame 后追加可选二进制 body，
   通过 `body_len` 描述长度。
+- `native` 使用 32 字节 `SKNP` 二进制帧头、CRC32 与元数据/body 长度；
+  frame 以二进制数据值编码写入 meta，body 紧跟其后，不依赖换行或 JSON。
+  `write_frame` / `read_frame` / `Channel` 均支持，读取 EOF 返回 `null`
+  （`Channel.receive` 抛出连接关闭错误）。
 - `Channel` 封装 `process_io`；`connect` 借用调用方的流，`spawn` 拥有子进程
   并负责 `close` 时回收。`channel.stats()["owns"]` 反映当前通道是否拥有
   子进程。

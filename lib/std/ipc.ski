@@ -9,7 +9,10 @@ package ipc {
     if (text == "hybrid") {
       return std.ipc.Protocol.Hybrid;
     }
-    std.error.fail!("ipc protocol must be \"jsonl\" or \"hybrid\"");
+    if (text == "native") {
+      return std.ipc.Protocol.Native;
+    }
+    std.error.fail!("ipc protocol must be \"jsonl\", \"hybrid\" or \"native\"");
   }
 
   export func protocol_name(protocol: std.ipc.Protocol): string {
@@ -19,6 +22,9 @@ package ipc {
     if (protocol == std.ipc.Protocol.Hybrid) {
       return "hybrid";
     }
+    if (protocol == std.ipc.Protocol.Native) {
+      return "native";
+    }
     std.error.fail!("ipc protocol must be std.ipc.Protocol");
   }
 
@@ -26,7 +32,8 @@ package ipc {
     let protocol = std.dict.get(
       options, "protocol", std.ipc.Protocol.Jsonl) as std.ipc.Protocol;
     if (protocol != std.ipc.Protocol.Jsonl &&
-        protocol != std.ipc.Protocol.Hybrid) {
+        protocol != std.ipc.Protocol.Hybrid &&
+        protocol != std.ipc.Protocol.Native) {
       std.error.fail!("ipc protocol must be std.ipc.Protocol");
     }
     return protocol_name(protocol);
@@ -70,6 +77,30 @@ package ipc {
     return value;
   }
 
+  func _native_read_exact(input, count: int, timeout_ms: int,
+                          eof_ok: bool) {
+    if (count == 0) {
+      return std.bytes.from_string("");
+    }
+    let first = std.io.read(input, count, {"timeout_ms": timeout_ms});
+    if (first == null) {
+      if (eof_ok) {
+        return null;
+      }
+      std.error.fail!("ipc native frame is truncated");
+    }
+    let data = first as bytes;
+    while ((data).length() < count) {
+      let next = std.io.read(
+        input, count - (data).length(), {"timeout_ms": timeout_ms});
+      if (next == null) {
+        std.error.fail!("ipc native frame is truncated");
+      }
+      data = std.bytes.concat(data, next as bytes);
+    }
+    return data;
+  }
+
   func _body_len(frame, max_body_bytes: int): int {
     let body_len = std.dict.get(frame, "body_len", 0);
     if (std.type.kind_of(body_len) != "int" || body_len < 0) {
@@ -82,10 +113,16 @@ package ipc {
   }
 
   export func encode_frame(frame, options = {}): string {
+    if (_protocol(options) == "native") {
+      std.error.fail!("ipc protocol Native uses write_frame/read_frame");
+    }
     return _encode(frame, options);
   }
 
   export func decode_frame(line, options = {}): dict {
+    if (_protocol(options) == "native") {
+      std.error.fail!("ipc protocol Native uses write_frame/read_frame");
+    }
     return _decode(line, options);
   }
 
@@ -98,6 +135,17 @@ package ipc {
     let data = body == null ? std.bytes.from_string("") : body;
     if ((data).length() > max_body_bytes) {
       std.error.fail!("ipc body exceeds max_body_bytes");
+    }
+    if (protocol == "native") {
+      let max_frame_bytes = _limit(
+        options, "max_frame_bytes", 64 * 1024 * 1024);
+      let bytes = shared_native.native_encode(frame, data);
+      if ((bytes).length() > max_frame_bytes) {
+        std.error.fail!("ipc frame exceeds max_frame_bytes");
+      }
+      std.io.write_all(output, bytes);
+      std.io.flush(output);
+      return;
     }
     if (protocol == "hybrid") {
       payload["body_len"] = (data).length();
@@ -118,6 +166,28 @@ package ipc {
     let protocol = _protocol(options);
     let max_line_bytes = _limit(options, "max_line_bytes", 16 * 1024 * 1024);
     let max_body_bytes = _limit(options, "max_body_bytes", 64 * 1024 * 1024);
+    if (protocol == "native") {
+      let max_frame_bytes = _limit(
+        options, "max_frame_bytes", 64 * 1024 * 1024);
+      let header = _native_read_exact(input, 32, timeout_ms, true);
+      if (header == null) {
+        return null;
+      }
+      let info = shared_native.native_inspect(header);
+      let meta_len = info["meta_len"];
+      let body_len = info["body_len"];
+      if (body_len > max_body_bytes) {
+        std.error.fail!("ipc body exceeds max_body_bytes");
+      }
+      if (32 + meta_len + body_len > max_frame_bytes) {
+        std.error.fail!("ipc frame exceeds max_frame_bytes");
+      }
+      let meta = _native_read_exact(input, meta_len, timeout_ms, false);
+      let body = _native_read_exact(input, body_len, timeout_ms, false);
+      let bytes = std.bytes.concat(
+        std.bytes.concat(header as bytes, meta as bytes), body as bytes);
+      return shared_native.native_decode(bytes);
+    }
     let line = std.io.read_line(
       input, {"timeout_ms": timeout_ms, "limit": max_line_bytes});
     if (line == null) {
@@ -268,8 +338,11 @@ package ipc {
   func _channel(io, process, owns: bool, reopen, options = {}) {
     let protocol = _protocol(options);
     let hybrid = protocol == "hybrid";
+    let native = protocol == "native";
     let max_line_bytes = _limit(options, "max_line_bytes", 16 * 1024 * 1024);
     let max_body_bytes = _limit(options, "max_body_bytes", 64 * 1024 * 1024);
+    let max_frame_bytes = _limit(
+      options, "max_frame_bytes", 64 * 1024 * 1024);
     let state = {
       "protocol": protocol,
       "closed": false,
@@ -288,6 +361,16 @@ package ipc {
       let data = body == null ? std.bytes.from_string("") : body;
       if ((data).length() > max_body_bytes) {
         std.error.fail!("ipc body exceeds max_body_bytes");
+      }
+      if (native) {
+        let bytes = shared_native.native_encode(frame, data);
+        if ((bytes).length() > max_frame_bytes) {
+          std.error.fail!("ipc frame exceeds max_frame_bytes");
+        }
+        state["io"].write(bytes);
+        state["io"].flush();
+        state["sends"] = state["sends"] + 1;
+        return;
       }
       let request = frame;
       if (hybrid) {
@@ -308,6 +391,31 @@ package ipc {
     let receive = func(timeout_ms) {
       if (state["closed"]) {
         std.error.fail!("ipc channel is closed");
+      }
+      if (native) {
+        let header = _native_read_exact(
+          state["io"], 32, timeout_ms, true);
+        if (header == null) {
+          std.error.fail!("ipc connection closed");
+        }
+        let info = shared_native.native_inspect(header);
+        let meta_len = info["meta_len"];
+        let body_len = info["body_len"];
+        if (body_len > max_body_bytes) {
+          std.error.fail!("ipc body exceeds max_body_bytes");
+        }
+        if (32 + meta_len + body_len > max_frame_bytes) {
+          std.error.fail!("ipc frame exceeds max_frame_bytes");
+        }
+        let meta = _native_read_exact(
+          state["io"], meta_len, timeout_ms, false);
+        let body = _native_read_exact(
+          state["io"], body_len, timeout_ms, false);
+        let bytes = std.bytes.concat(
+          std.bytes.concat(header as bytes, meta as bytes), body as bytes);
+        let received = shared_native.native_decode(bytes);
+        state["receives"] = state["receives"] + 1;
+        return received;
       }
       let line = state["io"].read_line(
         {"timeout_ms": timeout_ms, "limit": max_line_bytes});

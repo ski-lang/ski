@@ -350,13 +350,14 @@ INVOKE {
     - **Provider 策略**：`ProviderRef` 增加 runtime ABI、helper table 版本与平台字段，父端自动填写 image 文件的 `artifact_sha256`；子端强制要求并校验哈希/profile。`SKI_IPC_ALLOW_FILE_PROVIDERS=0` 可禁用外部文件 provider，`SKI_IPC_ALLOWED_PROVIDER_PATHS` 提供路径白名单。
     - **Native runtime 裁剪**：`SKI_NO_SOURCE_FALLBACK` 构建中编译掉 legacy thread payload Proto 编解码与 statement cache Proto 写入，保留 native manifest/metadata 路径；跨进程旧 Proto serializer 不再进入 native runtime。
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖/错误结果场景、`run_entry`/`spawn_entry`/`run_function`/`spawn_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
-  - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
+  - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
+  - **`std.ipc Protocol.Native`**：新增 `std.ipc.Protocol.Native`、`max_frame_bytes` 与 `_ipc_shared` 原生帧辅助入口；`write_frame/read_frame/Channel` 使用 SKNP `Data` 帧（32 字节头、CRC32、二进制 meta + 原始 body、无换行），同时保留 `Jsonl`/`Hybrid` 作为既有数据帧模式。
   - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；provider 导出 `ski_aot_manifest`（`SKAM` v2：额外包含 metadata-only Proto 元数据、function defaults/pattern/upvalue 布局），`provider_id` 由规范化 manifest 计算并校验与 entry table 一致；`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()` / `find_metadata()`。
   - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
   - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
   - N3 收尾：默认关闭 source-script legacy Proto 路径（当前严格模式开关已实现，默认 CLI 仍为 dev 兼容）；补齐多 provider 支持。
-  - N4：从 native runtime 移除剩余镜像 entry/module Proto 解码（当前跨进程 legacy serializer 已裁掉；镜像启动执行仍解 Proto）；增加 `std.ipc Protocol.Native`、父端长驻 worker 复用 API/多路复用、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径。
+  - N4：从 native runtime 移除剩余镜像 entry/module Proto 解码（当前跨进程 legacy serializer 已裁掉；镜像启动执行仍解 Proto）；增加父端长驻 worker 复用 API/多路复用、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径（`std.ipc Protocol.Native` 基础已落地）。
 
 ## 10. 关键决策摘要
 

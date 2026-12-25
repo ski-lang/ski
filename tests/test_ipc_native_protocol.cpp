@@ -122,6 +122,22 @@ void test_crc_and_frame() {
     CHECK(!decode_frame(bad_version, decoded, decoded_meta, decoded_body,
                         error),
           "unsupported major version rejected");
+
+    FrameHeader data_header;
+    data_header.type = FrameType::Data;
+    data_header.request_id = 17;
+    std::string data_frame;
+    CHECK(encode_frame(data_header, std::string_view("meta"),
+                       std::string_view("body"), data_frame, error),
+          "encode data frame");
+    FrameHeader inspected;
+    CHECK(decode_frame_header(std::string_view(data_frame).substr(0, 32),
+                              inspected, error) &&
+              inspected.type == FrameType::Data &&
+              inspected.request_id == 17 &&
+              inspected.meta_len == 4 &&
+              inspected.body_len == 4,
+          "inspect data frame header");
 }
 
 void test_hello_roundtrip() {

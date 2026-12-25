@@ -98,10 +98,53 @@ check.test("ipc line limit", func() {
   std.fs.remove(directory, {"recursive": true});
 });
 
+check.test("ipc native frame roundtrip", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_native_"});
+  let path = std.path.join([directory, "frames.bin"]);
+  let file = std.fs.open(path, std.fs.OpenMode.WriteUpdate);
+  ipc.write_frame(
+    file, {"id": 2, "ok": true, "name": "native"},
+    std.bytes.from_string("payload"),
+    {"protocol": std.ipc.Protocol.Native});
+  std.io.seek(file, 0, {"whence": std.io.SeekWhence.Set});
+  let received = ipc.read_frame(
+    file, {"protocol": std.ipc.Protocol.Native});
+  check.equal(received["frame"]["id"], 2);
+  check.equal(received["frame"]["ok"], true);
+  check.equal(received["frame"]["name"], "native");
+  check.equal(std.bytes.to_string(received["body"]), "payload");
+  check.is_true(ipc.read_frame(
+    file, {"protocol": std.ipc.Protocol.Native}) == null);
+
+  std.io.seek(file, 0, {"whence": std.io.SeekWhence.Set});
+  check.error(func() {
+    ipc.read_frame(file, {
+      "protocol": std.ipc.Protocol.Native,
+      "max_body_bytes": 4
+    });
+  }, "max_body_bytes");
+  std.io.seek(file, 0, {"whence": std.io.SeekWhence.Set});
+  check.error(func() {
+    ipc.read_frame(file, {
+      "protocol": std.ipc.Protocol.Native,
+      "max_frame_bytes": 16
+    });
+  }, "max_frame_bytes");
+  check.error(func() {
+    ipc.encode_frame({"id": 1}, {"protocol": std.ipc.Protocol.Native});
+  }, "uses write_frame/read_frame");
+
+  std.io.close(file);
+  std.fs.remove(path);
+  std.fs.remove(directory, {"recursive": true});
+});
+
 check.test("ipc protocol parser", func() {
   check.equal(std.enum.tag(ipc.protocol("jsonl")), "std.ipc.Protocol.Jsonl");
   check.equal(std.enum.tag(ipc.protocol("hybrid")), "std.ipc.Protocol.Hybrid");
+  check.equal(std.enum.tag(ipc.protocol("native")), "std.ipc.Protocol.Native");
   check.equal(ipc.protocol_name(std.ipc.Protocol.Hybrid), "hybrid");
+  check.equal(ipc.protocol_name(std.ipc.Protocol.Native), "native");
   check.error(func() { ipc.protocol("nope"); }, "protocol must be");
 });
 

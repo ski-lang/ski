@@ -920,7 +920,11 @@ enum bifs {
     B_tensor_prod,
     B_tensor_count_nonzero,
     /* Hidden operator support: `x in container` / `x not in container`. */
-    B_in_op
+    B_in_op,
+    /* Appended std.ipc Protocol.Native frame codec helpers. */
+    B_ipc_native_encode,
+    B_ipc_native_decode,
+    B_ipc_native_inspect
 };
 
 #endif

@@ -5,12 +5,15 @@
 #include "builtin_ids.h"
 #include "dict.h"
 #include "fiber.h"
+#include "ipc_native_protocol.h"
 #include "path.h"
+#include "thread_transfer_codec.h"
 #include "valuetype.h"
 
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -808,6 +811,105 @@ value_t *open_ipc_lock(const std::vector<value_t *> &args) {
 #endif
 }
 
+value_t *native_frame_encode(const std::vector<value_t *> &args) {
+    if (args.size() != 2 || !args[0] || args[1]->type != T_bytes) {
+        yyerror("ipc native frame expects frame and body bytes");
+        return nullptr;
+    }
+    const std::string &body = ((bytes_value_t *)args[1])->value.read();
+    ski::transfer_codec::writer meta;
+    std::string error;
+    if (!ski::transfer_codec::write_value(meta, args[0], 0, error)) {
+        yyerror("ipc native frame encode: %s", error.c_str());
+        return nullptr;
+    }
+    ski::ipc::FrameHeader header;
+    header.type = ski::ipc::FrameType::Data;
+    header.request_id = 0;
+    std::string frame;
+    if (!ski::ipc::encode_frame(header, meta.data, body, frame, error)) {
+        yyerror("ipc native frame encode: %s", error.c_str());
+        return nullptr;
+    }
+    return newbytesval(std::move(frame));
+}
+
+value_t *native_frame_decode(const std::vector<value_t *> &args) {
+    if (args.size() != 1 || !args[0] || args[0]->type != T_bytes) {
+        yyerror("ipc native decode expects frame bytes");
+        return nullptr;
+    }
+    const std::string &bytes = ((bytes_value_t *)args[0])->value.read();
+    ski::ipc::FrameHeader header;
+    std::string_view meta;
+    std::string_view body;
+    std::string error;
+    if (!ski::ipc::decode_frame(bytes, header, meta, body, error)) {
+        yyerror("ipc native frame decode: %s", error.c_str());
+        return nullptr;
+    }
+    if (header.type != ski::ipc::FrameType::Data) {
+        yyerror("ipc native frame has an unexpected frame type");
+        return nullptr;
+    }
+    ski::transfer_codec::reader in(meta);
+    ski::transfer_codec::value_owner owned;
+    if (!ski::transfer_codec::read_value(in, owned, 0, error)) {
+        yyerror("ipc native frame decode: %s", error.c_str());
+        return nullptr;
+    }
+    if (in.pos != in.data.size()) {
+        yyerror("ipc native frame has trailing metadata bytes");
+        return nullptr;
+    }
+    if (!owned.get() || owned.get()->type != T_dict) {
+        yyerror("ipc decode must return a dict");
+        return nullptr;
+    }
+    dict_value_t *result = newdictval();
+    dict_append_item(result, newstrval("frame"), owned.release());
+    dict_append_item(result, newstrval("body"),
+                     newbytesval(std::string(body)));
+    return (value_t *)result;
+}
+
+value_t *native_frame_inspect(const std::vector<value_t *> &args) {
+    if (args.size() != 1 || !args[0] || args[0]->type != T_bytes) {
+        yyerror("ipc native inspect expects header bytes");
+        return nullptr;
+    }
+    const std::string &bytes = ((bytes_value_t *)args[0])->value.read();
+    ski::ipc::FrameHeader header;
+    std::string error;
+    if (bytes.size() < ski::ipc::kFrameHeaderSize ||
+        !ski::ipc::decode_frame_header(
+            std::string_view(bytes).substr(0, ski::ipc::kFrameHeaderSize),
+            header, error)) {
+        yyerror("ipc native header: %s",
+                error.empty() ? "truncated protocol frame" : error.c_str());
+        return nullptr;
+    }
+    if (header.type != ski::ipc::FrameType::Data) {
+        yyerror("ipc native frame has an unexpected frame type");
+        return nullptr;
+    }
+    if (header.body_len > (std::uint64_t)INT64_MAX) {
+        yyerror("ipc native frame body is too large");
+        return nullptr;
+    }
+    dict_value_t *result = newdictval();
+    dict_append_item(result, newstrval("meta_len"),
+                     newintval((long long)header.meta_len));
+    dict_append_item(result, newstrval("body_len"),
+                     newintval((long long)header.body_len));
+    dict_append_item(result, newstrval("request_id"),
+                     newintval((long long)header.request_id));
+    dict_append_item(result, newstrval("frame_type"),
+                     newintval((long long)static_cast<std::uint8_t>(
+                         header.type)));
+    return (value_t *)result;
+}
+
 } // namespace
 
 value_t *call_ipc_shared_builtin(
@@ -816,6 +918,12 @@ value_t *call_ipc_shared_builtin(
         return open_shared_state(args);
     if (functype == B_ipc_lock)
         return open_ipc_lock(args);
+    if (functype == B_ipc_native_encode)
+        return native_frame_encode(args);
+    if (functype == B_ipc_native_decode)
+        return native_frame_decode(args);
+    if (functype == B_ipc_native_inspect)
+        return native_frame_inspect(args);
     yyerror("unknown ipc shared function");
     return nullptr;
 }

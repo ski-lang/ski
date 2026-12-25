@@ -56,6 +56,8 @@ enum class FrameType : std::uint8_t {
     Ping = 10,
     Pong = 11,
     EntryDescriptor = 12,
+    /* std.ipc Protocol.Native data frame: binary metadata + opaque body. */
+    Data = 13,
 };
 
 inline constexpr std::uint8_t kFrameFlagNone = 0;
@@ -353,6 +355,9 @@ bool encode_frame(const FrameHeader &header, std::string_view meta,
 bool decode_frame(std::string_view bytes, FrameHeader &header,
                   std::string_view &meta, std::string_view &body,
                   std::string &error);
+/* Validate just the fixed 32-byte frame header (no CRC/length check yet). */
+bool decode_frame_header(std::string_view bytes, FrameHeader &header,
+                         std::string &error);
 
 bool encode_hello(std::uint32_t request_id, const HelloMessage &message,
                   std::string &out, std::string &error);

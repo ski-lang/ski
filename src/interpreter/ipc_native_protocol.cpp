@@ -1108,12 +1108,9 @@ bool encode_frame(const FrameHeader &header, std::string_view meta,
     return true;
 }
 
-bool decode_frame(std::string_view bytes, FrameHeader &header,
-                  std::string_view &meta, std::string_view &body,
-                  std::string &error) {
+bool decode_frame_header(std::string_view bytes, FrameHeader &header,
+                         std::string &error) {
     header = FrameHeader{};
-    meta = std::string_view();
-    body = std::string_view();
     if (bytes.size() < kFrameHeaderSize) {
         error = "truncated protocol frame";
         return false;
@@ -1122,32 +1119,28 @@ bool decode_frame(std::string_view bytes, FrameHeader &header,
         error = "invalid protocol magic";
         return false;
     }
-    /* Header fields are fixed at offsets within the first 32 bytes. */
     std::size_t pos = 4;
-    auto take_u16 = [&](std::uint16_t &value) -> bool {
+    auto take_u16 = [&](std::uint16_t &value) {
         value = static_cast<std::uint16_t>(
             static_cast<unsigned char>(bytes[pos]) |
             (static_cast<unsigned char>(bytes[pos + 1]) << 8));
         pos += 2;
-        return true;
     };
-    auto take_u32 = [&](std::uint32_t &value) -> bool {
+    auto take_u32 = [&](std::uint32_t &value) {
         value = 0;
         for (int i = 0; i < 4; ++i)
             value |= static_cast<std::uint32_t>(
                          static_cast<unsigned char>(bytes[pos + (size_t)i]))
                      << (8 * i);
         pos += 4;
-        return true;
     };
-    auto take_u64 = [&](std::uint64_t &value) -> bool {
+    auto take_u64 = [&](std::uint64_t &value) {
         value = 0;
         for (int i = 0; i < 8; ++i)
             value |= static_cast<std::uint64_t>(
                          static_cast<unsigned char>(bytes[pos + (size_t)i]))
                      << (8 * i);
         pos += 8;
-        return true;
     };
     take_u16(header.major);
     take_u16(header.minor);
@@ -1172,26 +1165,33 @@ bool decode_frame(std::string_view bytes, FrameHeader &header,
         return false;
     }
     take_u32(header.request_id);
-    std::uint32_t meta_len = 0;
-    std::uint32_t meta_crc = 0;
-    std::uint64_t body_len = 0;
-    take_u32(meta_len);
-    take_u32(meta_crc);
-    take_u64(body_len);
-    header.meta_len = meta_len;
-    header.meta_crc32 = meta_crc;
-    header.body_len = body_len;
+    take_u32(header.meta_len);
+    take_u32(header.meta_crc32);
+    take_u64(header.body_len);
     if (static_cast<std::uint8_t>(header.type) < 1 ||
-        static_cast<std::uint8_t>(header.type) > 12) {
+        static_cast<std::uint8_t>(header.type) >
+            static_cast<std::uint8_t>(FrameType::Data)) {
         error = "unknown protocol frame type";
         return false;
     }
+    return true;
+}
+
+bool decode_frame(std::string_view bytes, FrameHeader &header,
+                  std::string_view &meta, std::string_view &body,
+                  std::string &error) {
+    meta = std::string_view();
+    body = std::string_view();
+    if (!decode_frame_header(bytes, header, error))
+        return false;
+    const std::size_t meta_len = header.meta_len;
+    const std::uint64_t body_len = header.body_len;
     if (bytes.size() - kFrameHeaderSize < meta_len ||
         bytes.size() - kFrameHeaderSize - meta_len < body_len) {
         error = "truncated protocol frame payload";
         return false;
     }
-    if (kFrameHeaderSize + static_cast<std::size_t>(meta_len) +
+    if (kFrameHeaderSize + meta_len +
             static_cast<std::size_t>(body_len) != bytes.size()) {
         error = "trailing bytes in protocol frame";
         return false;
@@ -1199,7 +1199,7 @@ bool decode_frame(std::string_view bytes, FrameHeader &header,
     meta = bytes.substr(kFrameHeaderSize, meta_len);
     body = bytes.substr(kFrameHeaderSize + meta_len,
                         static_cast<std::size_t>(body_len));
-    if (crc32(meta) != meta_crc) {
+    if (crc32(meta) != header.meta_crc32) {
         error = "protocol metadata checksum mismatch";
         return false;
     }
