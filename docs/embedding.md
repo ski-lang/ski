@@ -274,7 +274,9 @@ ski_engine_value_free：释放一个 owned 引用
 ```
 
 所有值操作都应在 engine 创建线程上进行。禁止把值传给另一个 engine，
-也禁止在 engine 释放后继续使用其值。
+也禁止在 engine 释放后继续使用其值。`ski_engine_value_free` /
+`ski_engine_value_dup` 会校验调用线程和当前 active engine；跨线程 / 非
+当前 engine 调用会被拒绝，不会释放原始 `ski_value*`。
 
 ## 错误
 

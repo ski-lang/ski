@@ -278,6 +278,51 @@ ski_status cancel_post_fn(ski_context *ctx,
     return *result ? SKI_OK : SKI_ERROR;
 }
 
+const ski_native_type bad_userdata_type = {
+    "BadPayload", nullptr, nullptr, nullptr, nullptr, nullptr};
+
+void bad_async_work(void *data) { (void)data; }
+
+ski_value *bad_async_finish(ski_context *ctx, void *data) {
+    (void)data;
+    return g_api->new_null(ctx);
+}
+
+ski_status bad_userdata_fn(ski_context *ctx,
+                            const ski_value *const *args, size_t argc,
+                            ski_value **result) {
+    (void)args;
+    (void)argc;
+    *result = nullptr;
+    void *payload = std::malloc(4);
+    if (!payload)
+        return g_api->error(ctx, "runtime", "out of memory");
+    *result = g_api->new_userdata(ctx, &bad_userdata_type, payload);
+    if (!*result) {
+        std::free(payload);
+        return SKI_ERROR;
+    }
+    return SKI_OK;
+}
+
+ski_status bad_async_fn(ski_context *ctx,
+                         const ski_value *const *args, size_t argc,
+                         ski_value **result) {
+    (void)args;
+    (void)argc;
+    *result = nullptr;
+    void *payload = std::malloc(4);
+    if (!payload)
+        return g_api->error(ctx, "runtime", "out of memory");
+    *result = g_api->call_async(ctx, bad_async_work, bad_async_finish,
+                                nullptr, payload);
+    if (!*result) {
+        std::free(payload);
+        return SKI_ERROR;
+    }
+    return SKI_OK;
+}
+
 const ski_function functions[] = {
     {"twice", twice_fn},
     {"counter_new", counter_new},
@@ -290,6 +335,8 @@ const ski_function functions[] = {
     {"post_events", post_events_fn},
     {"post_now", post_now_fn},
     {"cancel_post", cancel_post_fn},
+    {"bad_userdata", bad_userdata_fn},
+    {"bad_async", bad_async_fn},
 };
 
 const ski_native_type *const types[] = {&counter_type};
@@ -318,7 +365,7 @@ const ski_module module = {
     module_init,
     module_fini,
     functions,
-    11,
+    13,
     types,
     1,
     nullptr,

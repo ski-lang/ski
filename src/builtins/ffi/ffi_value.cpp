@@ -186,23 +186,27 @@ struct value_t *new_type_value(type_ptr type) {
 
 struct value_t *new_pointer_value(type_ptr pointee, unsigned char *address,
                                   std::shared_ptr<void> owner,
-                                  std::shared_ptr<keepalive> keep) {
+                                  std::shared_ptr<keepalive> keep,
+                                  bool transferable) {
     std::shared_ptr<pointer_handle> handle = std::make_shared<pointer_handle>();
     handle->pointee = std::move(pointee);
     handle->address = address;
     handle->owner = std::move(owner);
     handle->keep = keep ? std::move(keep) : std::make_shared<keepalive>();
+    handle->transferable = transferable;
     return newuserdataval(&pointer_native_type, handle);
 }
 
 struct value_t *new_object_value(type_ptr type, unsigned char *address,
                                  std::shared_ptr<void> owner,
-                                 std::shared_ptr<keepalive> keep) {
+                                 std::shared_ptr<keepalive> keep,
+                                 bool transferable) {
     std::shared_ptr<object_handle> handle = std::make_shared<object_handle>();
     handle->type = std::move(type);
     handle->address = address;
     handle->owner = std::move(owner);
     handle->keep = keep ? std::move(keep) : std::make_shared<keepalive>();
+    handle->transferable = transferable;
     const native_type *meta = (handle->type && handle->type->kind ==
                                                    kind_t::array)
                                   ? &array_native_type
@@ -331,10 +335,61 @@ bool resolve_type(struct value_t *value, type_ptr &out, std::string &error) {
     return false;
 }
 
-void mark_consumed(struct value_t *value) {
+bool check_consumable(const struct value_t *value, std::string &error) {
+    if (!value || value->type == T_null)
+        return true;
+    if (value->type != T_userdata) {
+        error = "ffi consumes requires an owned pointer, got " +
+                std::string(typename_of(value));
+        return false;
+    }
+    const userdata_value_t *userdata =
+        (const userdata_value_t *)value;
+    if (userdata->meta == &pointer_native_type) {
+        std::shared_ptr<pointer_handle> pointer =
+            std::static_pointer_cast<pointer_handle>(userdata->data);
+        if (!pointer) {
+            error = "invalid ffi pointer";
+            return false;
+        }
+        if (pointer->consumed) {
+            error = "ffi pointer was consumed by C";
+            return false;
+        }
+        if (!pointer->transferable) {
+            error = "ffi pointer is borrowed; ownership cannot transfer to C";
+            return false;
+        }
+        return true;
+    }
+    if (userdata->meta == &object_native_type ||
+        userdata->meta == &array_native_type) {
+        std::shared_ptr<object_handle> object =
+            std::static_pointer_cast<object_handle>(userdata->data);
+        if (!object) {
+            error = "invalid ffi value";
+            return false;
+        }
+        if (object->consumed) {
+            error = "ffi value was consumed by C";
+            return false;
+        }
+        if (!object->transferable) {
+            error = "ffi value is borrowed; ownership cannot transfer to C";
+            return false;
+        }
+        return true;
+    }
+    error = "ffi consumes requires an owned pointer";
+    return false;
+}
+
+bool mark_consumed(struct value_t *value, std::string &error) {
+    if (!check_consumable(value, error))
+        return false;
     if (!value || value->type != T_userdata)
-        return;
-    const userdata_value_t *userdata = (const userdata_value_t *)value;
+        return true;
+    userdata_value_t *userdata = (userdata_value_t *)value;
     if (userdata->meta == &pointer_native_type) {
         std::shared_ptr<pointer_handle> pointer =
             std::static_pointer_cast<pointer_handle>(userdata->data);
@@ -357,6 +412,7 @@ void mark_consumed(struct value_t *value) {
         object->owner.reset();
         object->keep.reset();
     }
+    return true;
 }
 
 void retain_value(const std::shared_ptr<library_handle> &library,

@@ -7295,10 +7295,14 @@ std.ffi.set_variable(lib, "POINT_COUNT", 4);
   `"const": true` 的变量拒绝写入；
   `--check-ffi` 会同时校验函数、变量和 `returns_owned` 的 free 符号；
 - `returns_owned` / `consumes` / `retains` 由 manifest 声明所有权，脚本层不出现 `free`；
-  `returns_owned` 的 free 函数必须接收一个指针参数；默认按 `void(void*)` 调用，
-  也支持 `{"free": "name", "free_result": "i32"}` 这类有返回值的 free；
-  `consumes` 只保证被传递的那个 handle 被标记为已消费；同一块内存的其他
-  alias/view 在 C 接管后不应再访问；对借用指针只标记为已被消费；
+  `returns_owned` 必须显式声明 `free` 函数（不再接受隐式 `returns_owned: true`），
+  free 函数必须接收一个指针参数并在同一个已加载 library 中解析；默认按
+  `void(void*)` 调用，也支持 `{"free": "name", "free_result": "i32"}` 这类有
+  返回值的 free；
+  `consumes` 只允许显式可转移指针（`returns_owned` 返回值、`std.ffi.alloc`
+  以及从这些存储 `deref` 出的指针），借用指针在调用 C 前被拒绝；调用后
+  只保证被传递的那个 handle 被标记为已消费，同一块内存的其他 alias/view
+  在 C 接管后不应再访问；
   `retains` 同时支持 userdata 和 `cstring`/`bytes` 参数存储；
 - 加载时校验 ABI、布局、重复类型、递归 by-value 类型和参数索引；
 - packed / bitfield 直接拒绝，交给静态 C++ 绑定；
@@ -7398,6 +7402,9 @@ example.math.ANSWER;
 
 - 插件只包含 `ski_module.h`，不链接解释器符号；
 - `ski_api` 由 host 通过 `init` 传入，值以 opaque handle 传递；
+- `new_userdata` 传入非空 `data` 时 `ski_native_type.destroy` 必须非空，
+  `call_async` 传入非空 `data` 时 destroy 回调必须非空；host 不会直接
+  `free`/`delete` 插件传入的裸 data 指针，只通过插件回调回收；
 - `ski_api` v1 追加了 `new_list` / `new_dict` / `as_userdata`；使用新字段前
   应检查 `size`，旧 host 的 ABI 表会更短；
 - ABI v2 追加了 `call_task` / `task_cancelled`；ABI v5 将 `call_task` 原地

@@ -49,7 +49,8 @@ struct memory_block : releasable {
 struct value_t *read_value(const type_ptr &t, const unsigned char *src,
                            std::shared_ptr<void> owner,
                            std::string *error = nullptr,
-                           std::shared_ptr<keepalive> keep = nullptr);
+                           std::shared_ptr<keepalive> keep = nullptr,
+                           bool transferable = false);
 
 /* Convert a value into plain data (dicts/lists, no views). */
 struct value_t *to_data(const type_ptr &t, const unsigned char *src,

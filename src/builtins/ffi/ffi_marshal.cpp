@@ -156,7 +156,8 @@ void memory_block::release() { released = true; }
 
 struct value_t *read_value(const type_ptr &t, const unsigned char *src,
                            std::shared_ptr<void> owner, std::string *error,
-                           std::shared_ptr<keepalive> keep) {
+                           std::shared_ptr<keepalive> keep,
+                           bool transferable) {
     if (!t || !src) {
         if (error)
             *error = "missing ffi type or data";
@@ -213,18 +214,21 @@ struct value_t *read_value(const type_ptr &t, const unsigned char *src,
             type_ptr byte = scalar("u8");
             type_ptr pointer = make_pointer(byte);
             return new_pointer_value(
-                pointer, (unsigned char *)load<void *>(src), owner, keep);
+                pointer, (unsigned char *)load<void *>(src), owner, keep,
+                transferable);
         }
         case kind_t::pointer:
             return new_pointer_value(
-                t->element, (unsigned char *)load<void *>(src), owner, keep);
+                t->element, (unsigned char *)load<void *>(src), owner, keep,
+                transferable);
         case kind_t::opaque:
         case kind_t::callback:
             return new_pointer_value(NULL, (unsigned char *)load<void *>(src),
-                                     owner, keep);
+                                     owner, keep, transferable);
         case kind_t::record:
         case kind_t::array:
-            return new_object_value(t, (unsigned char *)src, owner, keep);
+            return new_object_value(t, (unsigned char *)src, owner, keep,
+                                    transferable);
         case kind_t::void_:
             return newnull();
     }
@@ -268,7 +272,7 @@ struct value_t *to_data(const type_ptr &t, const unsigned char *src,
         }
         return (struct value_t *)list;
     }
-    return read_value(t, src, owner, error, keep);
+    return read_value(t, src, owner, error, keep, false);
 }
 
 bool write_value(const type_ptr &t, unsigned char *dst, struct value_t *v,

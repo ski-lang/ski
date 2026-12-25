@@ -35,12 +35,18 @@ extern "C" {
 #endif
 
 typedef struct ski_context ski_context; /* opaque, host-owned */
+
+/* Core handles shared with ski_engine.h: either header can be included
+ * alone.  Keep both definitions identical. */
+#ifndef SKI_CORE_TYPES_DEFINED
+#define SKI_CORE_TYPES_DEFINED
 typedef struct ski_value ski_value;     /* opaque, host-owned value */
 
 typedef enum ski_status {
     SKI_OK = 0,
     SKI_ERROR = 1
 } ski_status;
+#endif
 
 typedef void (*ski_visit_fn)(void *ctx, const ski_value *value);
 
@@ -56,7 +62,9 @@ typedef struct ski_native_type {
      * the next call for the same value. */
     const char *(*describe)(void *data);
 
-    /* Called when the last reference to the userdata is released. */
+    /* Called when the last reference to the userdata is released.  Required
+     * whenever the userdata payload is non-null: the host never frees raw
+     * module payload pointers directly, only through this callback. */
     void (*destroy)(void *data);
 
     /* Report errors through api->error and return NULL / SKI_ERROR. */
@@ -142,6 +150,8 @@ typedef struct ski_api {
     ski_value *(*new_string)(ski_context *ctx, const char *value);
     ski_value *(*new_bytes)(ski_context *ctx, const void *data,
                               size_t len);
+    /* If `data` is non-null, `type->destroy` must also be non-null; ownership
+     * stays with the module and is reclaimed only via that callback. */
     ski_value *(*new_userdata)(ski_context *ctx,
                                  const ski_native_type *type, void *data);
 
@@ -180,7 +190,8 @@ typedef struct ski_api {
      * (the value API is not thread-safe).  When it returns, `finish` runs on
      * the owner thread; its result completes a standard Ski task, which the
      * script can wait on with `task.wait()` or `std.task.wait`.  `destroy`
-     * releases `data` on the owner thread and may be null.
+     * releases `data` on the owner thread; it must be non-null whenever `data`
+     * is non-null.  The host never frees `data` directly.
      *
      * `task_cancelled` is safe to poll from the worker thread.
      */

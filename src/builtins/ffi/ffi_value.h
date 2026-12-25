@@ -40,6 +40,10 @@ struct pointer_handle {
     std::shared_ptr<keepalive> keep;
     std::function<void()> release_owner;
     bool consumed = false;
+    /* True only for values whose allocator/lifetime is explicitly owned by
+     * the FFI manifest or std.ffi allocation APIs and may therefore cross the
+     * ABI boundary via a manifest `consumes` transfer. */
+    bool transferable = false;
 };
 
 /* A struct value or an array view.  `owner` keeps the backing memory (or the
@@ -52,6 +56,7 @@ struct object_handle {
     std::shared_ptr<keepalive> keep;
     std::function<void()> release_owner;
     bool consumed = false;
+    bool transferable = false;
 };
 
 extern const native_type library_native_type;
@@ -68,10 +73,12 @@ struct value_t *new_buffer_value(std::size_t size);
 struct value_t *new_type_value(type_ptr type);
 struct value_t *new_pointer_value(type_ptr pointee, unsigned char *address,
                                   std::shared_ptr<void> owner,
-                                  std::shared_ptr<keepalive> keep = nullptr);
+                                  std::shared_ptr<keepalive> keep = nullptr,
+                                  bool transferable = false);
 struct value_t *new_object_value(type_ptr type, unsigned char *address,
                                  std::shared_ptr<void> owner,
-                                 std::shared_ptr<keepalive> keep = nullptr);
+                                 std::shared_ptr<keepalive> keep = nullptr,
+                                 bool transferable = false);
 
 bool get_library(struct value_t *value,
                  std::shared_ptr<library_handle> &out);
@@ -88,8 +95,12 @@ bool get_object(struct value_t *value, std::shared_ptr<object_handle> &out);
 /* Read a type object or a scalar type name. */
 bool resolve_type(struct value_t *value, type_ptr &out, std::string &error);
 
-/* Mark a value as transferred to C (`consumes`). */
-void mark_consumed(struct value_t *value);
+/* Validate that a value may transfer raw ownership to C (`consumes`).
+ * Borrowed pointers/views are rejected before the C call starts. */
+bool check_consumable(const struct value_t *value, std::string &error);
+
+/* Validate and mark a value as transferred to C (`consumes`). */
+bool mark_consumed(struct value_t *value, std::string &error);
 
 /* Keep a value (usually a callback or pointer) alive for the library's
  * lifetime (`retains`). */

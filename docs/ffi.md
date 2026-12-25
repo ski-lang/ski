@@ -51,6 +51,9 @@ ABI 校验：
 ```
 
 - `free` 必须接收一个指针参数；
+- 必须显式声明 `free` 函数；不再接受隐式布尔简写 `returns_owned: true`
+  或用对象却省略 `free` 字段；
+- `free` 在同一个已加载 library 中解析并调用，避免跨模块随意释放；
 - 默认按 `void(void*)` 调用；
 - 如果 free 返回非 void，可声明：
   ```json
@@ -66,9 +69,21 @@ ABI 校验：
 `consumes` 表示参数所有权转移给 C：
 
 - 只允许 pointer / opaque 参数；
+- 只允许**显式可转移**的 FFI 指针：`returns_owned` 返回的指针、
+  `std.ffi.alloc` 分配的指针，以及从这些显式存储 `deref` 得到的指针/
+  对象；
+- 借用指针（例如 `ffi.symbol`、`ffi.address_of`、未声明 `returns_owned`
+  的 C 返回指针）禁止作为 `consumes` 参数；运行时在调用 C 之前拒绝；
 - 调用后被传递的 handle 标记为已消费；
 - **同一块内存的其他 alias/view 在 C 接管后不应再访问**；
 - 运行时不会替 C 释放这块内存；由 C 负责。
+
+### 原生模块 ABI 的 raw data 约定
+
+`ski_api.new_userdata()` 传入非空 `data` 时，`ski_native_type.destroy`
+必须非空；`ski_api.call_async()` 传入非空 `data` 时，
+`ski_task_destroy_fn destroy` 必须非空。宿主不会直接 `free` / `delete`
+模块传入的裸 `data` 指针，只通过模块提供的回调回收。
 
 ### retains
 

@@ -328,8 +328,8 @@ static value_t *ffi_alloc(const std::vector<value_t *> &args) {
     }
     std::shared_ptr<ffi::memory_block> block =
         std::make_shared<ffi::memory_block>(type->size, type->align);
-    value_t *result = ffi::new_pointer_value(std::move(type), block->data,
-                                             block, block->keep);
+    value_t *result = ffi::new_pointer_value(
+        std::move(type), block->data, block, block->keep, true);
     set_release_owner(result, [block]() { block->release(); });
     return result;
 }
@@ -368,7 +368,8 @@ static value_t *ffi_deref(const std::vector<value_t *> &args) {
     value_t *value =
         ffi::read_value(pointer->pointee,
                         (const unsigned char *)pointer->address,
-                        pointer->owner, &error, pointer->keep);
+                        pointer->owner, &error, pointer->keep,
+                        pointer->transferable);
     if (!value)
         yyerror("ffi.deref: %s", error.empty() ? "cannot read value"
                                                : error.c_str());
@@ -438,9 +439,9 @@ static value_t *ffi_cast(const std::vector<value_t *> &args) {
         yyerror("ffi.cast: cannot cast to void");
         return NULL;
     }
-    value_t *value = ffi::new_pointer_value(cast_target(type),
-                                            pointer->address, pointer->owner,
-                                            pointer->keep);
+    value_t *value = ffi::new_pointer_value(
+        cast_target(type), pointer->address, pointer->owner, pointer->keep,
+        pointer->transferable);
     if (pointer->release_owner)
         set_release_owner(value, pointer->release_owner);
     return value;
@@ -1382,13 +1383,32 @@ struct owned_pointer : ffi::releasable {
     void release() override { released = true; }
 };
 
+static bool validate_consumes(const prepared_call &call,
+                              std::string &error) {
+    const ffi::manifest_function *declared = call.declared;
+    if (!declared)
+        return true;
+    for (std::size_t index : declared->consumes) {
+        if (index >= call.values.size())
+            continue;
+        std::string reason;
+        if (!ffi::check_consumable(call.values[index], reason)) {
+            error = "argument " + std::to_string(index + 1) + ": " + reason;
+            return false;
+        }
+    }
+    return true;
+}
+
 static void apply_ownership(prepared_call &call) {
     const ffi::manifest_function *declared = call.declared;
     if (!declared)
         return;
     for (std::size_t index : declared->consumes) {
-        if (index < call.values.size())
-            ffi::mark_consumed(call.values[index]);
+        if (index < call.values.size()) {
+            std::string ignored;
+            (void)ffi::mark_consumed(call.values[index], ignored);
+        }
     }
     for (std::size_t index : declared->retains) {
         if (index >= call.values.size())
@@ -1422,7 +1442,9 @@ static value_t *convert_result(
             void *raw = load_bytes<void *>(result);
             std::shared_ptr<void> owner = call.library;
             std::shared_ptr<owned_pointer> owned;
-            if (declared && declared->returns_owned && raw) {
+            const bool returns_owned =
+                declared && declared->returns_owned && raw != nullptr;
+            if (returns_owned) {
                 std::string free_name = declared->free_function.empty()
                                             ? std::string("free")
                                             : declared->free_function;
@@ -1464,7 +1486,7 @@ static value_t *convert_result(
             value_t *value = ffi::new_pointer_value(
                 return_type->kind == kind_t::pointer ? return_type->element
                                                      : nullptr,
-                (unsigned char *)raw, owner);
+                (unsigned char *)raw, owner, nullptr, returns_owned);
             if (owned)
                 set_release_owner(value,
                                   [owned]() { owned->release(); });
@@ -1487,6 +1509,11 @@ static value_t *convert_result(
 }
 
 static value_t *invoke_sync(prepared_call &call) {
+    std::string ownership_error;
+    if (!validate_consumes(call, ownership_error)) {
+        yyerror("ffi consumes: %s", ownership_error.c_str());
+        return NULL;
+    }
     ffi::callback_scope_guard callback_scope;
     if (call.return_type->kind == kind_t::void_) {
         ffi_call(&call.cif, FFI_FN(call.symbol), nullptr,
@@ -1551,6 +1578,12 @@ static value_t *run_async(prepared_call &call) {
         int &depth;
         ~depth_guard() { --depth; }
     } guard{async_depth};
+
+    std::string ownership_error;
+    if (!validate_consumes(call, ownership_error)) {
+        yyerror("ffi consumes: %s", ownership_error.c_str());
+        return NULL;
+    }
 
     if (!event_loop_init()) {
         yyerror("ffi.call_async: cannot initialize the event loop");

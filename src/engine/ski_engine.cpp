@@ -61,6 +61,7 @@ namespace {
 
 /* v1 supports one live engine per thread. */
 thread_local bool engine_active = false;
+thread_local ski_engine *engine_active_ptr = nullptr;
 
 std::mutex module_mutex;
 bool modules_ready = false;
@@ -235,6 +236,7 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
     package_install_default_std();
     engine->owner = std::this_thread::get_id();
     engine_active = true;
+    engine_active_ptr = engine;
     return engine;
 }
 
@@ -252,6 +254,7 @@ void ski_engine_free(ski_engine *engine) {
         engine->pending_tasks.clear();
     }
     engine_active = false;
+    engine_active_ptr = nullptr;
     delete engine;
 }
 
@@ -358,14 +361,32 @@ static ski_value *engine_lookup_global(ski_engine *engine, const char *name) {
 }
 
 void ski_engine_value_free(ski_engine *engine, ski_value *value) {
-    (void)engine;
+    if (!value)
+        return;
+    if (!engine || engine != engine_active_ptr)
+        return;
+    if (engine->owner != std::this_thread::get_id()) {
+        set_error(engine, "engine.thread",
+                  "ski_engine_value_free must be called on the engine owner "
+                  "thread");
+        return;
+    }
     freeval((struct value_t *)value);
 }
 
 ski_value *ski_engine_value_dup(ski_engine *engine,
                                     const ski_value *value) {
-    (void)engine;
-    return value ? (ski_value *)dupval((struct value_t *)value) : nullptr;
+    if (!value)
+        return nullptr;
+    if (!engine || engine != engine_active_ptr)
+        return nullptr;
+    if (engine->owner != std::this_thread::get_id()) {
+        set_error(engine, "engine.thread",
+                  "ski_engine_value_dup must be called on the engine owner "
+                  "thread");
+        return nullptr;
+    }
+    return (ski_value *)dupval((struct value_t *)value);
 }
 
 ski_value *ski_engine_null(ski_engine *engine) {

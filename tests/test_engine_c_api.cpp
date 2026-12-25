@@ -194,13 +194,22 @@ int main() {
     /* Calls from a non-owner thread must be rejected, not executed. */
     const std::string thread_script = write_script("1 + 1");
     ski_status thread_status = SKI_OK;
+    bool wrong_thread_dup_null = false;
+    ski_value *owner_value = ski_engine_int(engine, 99);
+    CHECK(int_value(owner_value, 99));
     std::thread other([&]() {
+        wrong_thread_dup_null =
+            ski_engine_value_dup(engine, owner_value) == nullptr;
+        ski_engine_value_free(engine, owner_value);
         thread_status = ski_engine_run_file(
             engine, thread_script.c_str(), nullptr, nullptr, 0, nullptr);
     });
     other.join();
     std::error_code thread_ec;
     std::filesystem::remove(thread_script, thread_ec);
+    CHECK(wrong_thread_dup_null);
+    CHECK(int_value(owner_value, 99));
+    ski_engine_value_free(engine, owner_value);
     CHECK(thread_status == SKI_ERROR);
     CHECK(std::strstr(ski_engine_last_error_message(engine),
                       "owner thread") != nullptr);

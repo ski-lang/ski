@@ -121,6 +121,11 @@ struct value_t *call_async(ski_task_work_fn work,
         yyerror("native call_async requires work and finish callbacks");
         return NULL;
     }
+    if (data && !destroy) {
+        yyerror("native call_async with non-null data requires a destroy "
+                "callback");
+        return NULL;
+    }
     const ski_context *current = ski_context_current();
     if (!current) {
         yyerror("native call_async requires a runtime context");

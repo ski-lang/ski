@@ -1157,6 +1157,23 @@ def run_cases():
             stderr="returns_owned needs a pointer result",
         )
         check(
+            "std ffi manifest rejects implicit owned free",
+            "import std;\n"
+            'std.ffi.manifest({"ffi": 1, "functions": {"f": '
+            '{"result": "ptr", "returns_owned": true}}})\n',
+            stderr="returns_owned requires an explicit free function",
+        )
+        check(
+            "std ffi consumes rejects borrowed pointer",
+            "import std;\n"
+            f"let path = {shim};\n"
+            + manifest_spec
+            + "let lib = std.ffi.open(path, spec);\n"
+            'let borrowed = std.ffi.symbol(lib, "shim_i32");\n'
+            'std.ffi.call(lib, "shim_consume_point", [borrowed]);\n',
+            stderr="borrowed; ownership cannot transfer to C",
+        )
+        check(
             "std ffi manifest rejects bitfield",
             "import std;\n"
             'std.ffi.manifest({"ffi": 1, "types": {"X": '
@@ -1487,6 +1504,22 @@ def run_cases():
             "s\n"
             "(s).length()\n",
             stdout_all=["= hello", "= 5"],
+        )
+        check(
+            "native module userdata requires destroy callback",
+            "import std;\n"
+            f"std.native.load({native_module});\n"
+            "import test.dynamic;\n"
+            "dynamic.bad_userdata()\n",
+            stderr="destroy callback",
+        )
+        check(
+            "native module async requires destroy callback",
+            "import std;\n"
+            f"std.native.load({native_module});\n"
+            "import test.dynamic;\n"
+            "dynamic.bad_async()\n",
+            stderr="destroy callback",
         )
         check(
             "native module async export",

@@ -536,10 +536,12 @@ bool parse_index_list(struct value_t *value, std::size_t limit,
 }
 
 bool parse_returns_owned(struct value_t *value, bool &owned,
+                         bool &free_explicit,
                          std::string &free_function, type_ptr &free_result,
                          std::vector<type_ptr> &free_args,
                          type_resolver &resolver, std::string &error) {
     owned = false;
+    free_explicit = false;
     free_function.clear();
     free_result = scalar("void");
     free_args.clear();
@@ -568,6 +570,7 @@ bool parse_returns_owned(struct value_t *value, bool &owned,
             error = "returns_owned.free must be a function name";
             return false;
         }
+        free_explicit = true;
     }
     if (dict_lookup(decl, "free_result", item)) {
         if (!resolver.resolve_ref(item, free_result, 0))
@@ -733,6 +736,7 @@ bool build_manifest(struct value_t *spec,
                 return false;
             if (dict_lookup(decl, "returns_owned", item) &&
                 !parse_returns_owned(item, fn.returns_owned,
+                                     fn.free_explicit,
                                      fn.free_function, fn.free_result,
                                      fn.free_args, resolver, error))
                 return false;
@@ -757,6 +761,11 @@ bool build_manifest(struct value_t *spec,
                 fn.result->kind != kind_t::callback) {
                 error = "function " + name +
                         " returns_owned needs a pointer result";
+                return false;
+            }
+            if (fn.returns_owned && !fn.free_explicit) {
+                error = "function " + name +
+                        " returns_owned requires an explicit free function";
                 return false;
             }
             result->functions.emplace(name, std::move(fn));

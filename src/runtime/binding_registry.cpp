@@ -227,6 +227,12 @@ ski_value *api_new_userdata(ski_context *ctx,
         api_error(ctx, "type", "new_userdata requires a type");
         return NULL;
     }
+    if (data && !type->destroy) {
+        api_error(ctx, "type",
+                  "new_userdata with non-null data requires a destroy "
+                  "callback");
+        return NULL;
+    }
     std::shared_ptr<c_userdata> payload = std::make_shared<c_userdata>();
     payload->type = type;
     payload->data = data;
