@@ -368,6 +368,14 @@ bool validate_heap_comparator_proto_impl(
     for (const ski::bc::SlotDesc &slot : proto.slots)
         if (!slot.name.empty())
             local_names.insert(slot.name);
+    if (proto.native_metadata_present) {
+        for (const std::string &name : proto.native_global_names) {
+            if (name.empty() || name == "std" || local_names.count(name))
+                continue;
+            if (!check_global(name))
+                return false;
+        }
+    }
     auto check_name_ref = [&](const std::string &name) -> bool {
         if (name.empty() || name == "std" || local_names.count(name))
             return true;
