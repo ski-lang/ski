@@ -2241,6 +2241,17 @@ if(BUILD_TESTING)
         RUN_SERIAL TRUE
         TIMEOUT 300
       )
+      add_test(
+        NAME value_stats_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/value_stats.py
+                $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(value_stats_test PROPERTIES
+        LABELS "core"
+        RUN_SERIAL TRUE
+        TIMEOUT 60
+      )
       if(SKI_ENABLE_JIT)
         add_test(
           NAME jit_smoke_test

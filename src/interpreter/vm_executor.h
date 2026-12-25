@@ -1167,6 +1167,13 @@ private:
         scalar_has_self_calls_ = false;
         if (scalar_frame_) {
             for (const Instr &ins : p.code) {
+                const Op op = static_cast<Op>(ins.op);
+                /* Flag bytes on CompoundSlot / BinarySlots hold operator
+                 * characters (0x20 / 0x40 bits included), so only inspect
+                 * opcodes that can carry scalar call markers. */
+                if (op != Op::LoadGlobal && op != Op::LoadName &&
+                    op != Op::Call && op != Op::TailCall)
+                    continue;
                 if ((ins.flags & (ski::bc::kInstrFlagScalarSelfCall |
                                   ski::bc::kInstrFlagScalarDirectCall)) != 0) {
                     scalar_has_self_calls_ = true;

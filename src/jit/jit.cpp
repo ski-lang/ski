@@ -9488,6 +9488,10 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         return nullptr;
     bool has_self_calls = false;
     for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op != ski::bc::Op::LoadGlobal && op != ski::bc::Op::LoadName &&
+            op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
+            continue;
         if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
             has_self_calls = true;
             break;
@@ -16245,6 +16249,10 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         return nullptr;
     bool has_self_calls = false;
     for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op != ski::bc::Op::LoadGlobal && op != ski::bc::Op::LoadName &&
+            op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
+            continue;
         if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
             has_self_calls = true;
             break;

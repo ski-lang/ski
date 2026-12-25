@@ -33,7 +33,9 @@ constexpr uint8_t kInstrFlagStoreExact = 0x80;
 
 /* Marks a compiler/typechecker-proven scalar self-recursive call site and
  * its callee load.  Generic backends ignore it; scalar backends may use the
- * unboxed internal self-call ABI after an entry self-binding guard. */
+ * unboxed internal self-call ABI after an entry self-binding guard.
+ * Only LoadGlobal / LoadName / Call / TailCall carry this flag; other
+ * opcodes reuse the flag byte for operators or other per-opcode bits. */
 constexpr uint8_t kInstrFlagScalarSelfCall = 0x20;
 
 /* Marks a compiler/typechecker-proven scalar direct call to another statically
