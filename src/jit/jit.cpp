@@ -9085,8 +9085,19 @@ JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
             a.mov(asmjit::x86::r8,
                   asmjit::imm(fn_address(&proto.call_method_ic[pc])));
             {
+                /*
+                 * Registered runtime callbacks use the platform's native
+                 * calling convention, while generated helper calls follow the
+                 * SysV-style JIT convention.  Those match on SysV targets but
+                 * not on Windows, so route through the JIT-ABI wrapper there.
+                 */
+#if defined(_WIN32)
+                const ski::jit::invoke_method_cached_borrowed_fn direct =
+                    nullptr;
+#else
                 const ski::jit::invoke_method_cached_borrowed_fn direct =
                     ski::jit::invoke_method_cached_borrowed();
+#endif
                 if (direct)
                     call_addr(fn_address(direct));
                 else
@@ -16733,8 +16744,16 @@ JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
                               &proto.call_method_ic[pc])));
             frame_load(x5, -kTsOff);
             {
+                /* Registered callbacks use the native ABI; call them via the
+                 * JIT-ABI wrapper where generated helper calls disagree
+                 * (Windows). */
+#if defined(_WIN32)
+                const ski::jit::invoke_method_cached_borrowed_fn direct =
+                    nullptr;
+#else
                 const ski::jit::invoke_method_cached_borrowed_fn direct =
                     ski::jit::invoke_method_cached_borrowed();
+#endif
                 if (direct)
                     call_addr(fn_address(direct));
                 else

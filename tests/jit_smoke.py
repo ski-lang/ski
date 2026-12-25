@@ -1007,6 +1007,28 @@ def main():
             print(f"  rc={rc} out={out!r} err={err!r}", file=sys.stderr)
             ok = False
 
+        # A fused method call on a loop-local receiver borrows the slot and
+        # relies on the borrowed helper duplicating the receiver into the
+        # call frame if it falls back to the generic method path.  Exercise
+        # that fallback with a native thread handle so a mismatched JIT ABI
+        # cannot drop the receiver and abort the loop after the first call.
+        thread_method_loop = tmp_path / "thread_method_loop.ski"
+        thread_method_loop.write_text(
+            "import std;\n"
+            "func worker(ctx) { return 7; }\n"
+            "for (let i = 0; i < 3; i = i + 1) {\n"
+            "  let t = std.thread.spawn_function(\n"
+            "    worker, std.thread.Message.from({}));\n"
+            "  let joined = t.join();\n"
+            "  let alive = t.is_alive();\n"
+            '  std.console.write_line(str(i) + " " + str(joined["ok"]) +\n'
+            '                         " " + str(joined["value"]) + " " +\n'
+            '                         str(alive));\n'
+            "}\n",
+            encoding="utf-8",
+        )
+        ok &= compare(binary, "thread-method-loop", thread_method_loop)
+
         # Builtin callbacks (map/filter/sort) go through the generic invoke
         # path; eligible callbacks must still enter the JIT, including when
         # they contain the hot loop themselves.
