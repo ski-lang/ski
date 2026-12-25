@@ -2,7 +2,7 @@ import std;
 import std.ipc;
 import std.test as check;
 
-struct IpcMutexPoint { x: int; y: string = "a"; }
+struct IpcSharedValuePoint { x: int; y: string = "a"; }
 
 check.test("ipc shared state slots", func() {
   let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_"});
@@ -83,17 +83,17 @@ check.test("ipc file lock", func() {
   std.fs.remove(directory, {"recursive": true});
 });
 
-check.test("ipc mutex", func() {
-  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_"});
+check.test("ipc shared value", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_value_"});
   let path = std.path.join([directory, "app"]);
-  let m = ipc.mutex(path, 5);
+  let m = ipc.shared_value(path, 5);
   check.equal(m.get(), 5);
   check.equal(m.lock(func(v) { return v + 1; }), 6);
   check.equal(m.get(), 6);
   m.set(10);
   check.equal(m.get(), 10);
   // A second handle sees the same value; its initializer is ignored.
-  let m2 = ipc.mutex(path, 999);
+  let m2 = ipc.shared_value(path, 999);
   check.equal(m2.get(), 10);
   m2.lock(func(v) { return v * 2; });
   check.equal(m.get(), 20);
@@ -107,7 +107,7 @@ check.test("ipc mutex", func() {
   check.equal(m.get(), 20);
 
   // Any JSON-compatible value works.
-  let bag = ipc.mutex(path + ".bag", {"hits": 0, "name": "x"});
+  let bag = ipc.shared_value(path + ".bag", {"hits": 0, "name": "x"});
   bag.lock(func(v) {
     return {"hits": v["hits"] + 1, "name": v["name"] + "y"};
   });
@@ -115,22 +115,22 @@ check.test("ipc mutex", func() {
   std.fs.remove(directory, {"recursive": true});
 });
 
-check.test("ipc mutex struct values", func() {
-  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_struct_"});
+check.test("ipc shared value struct values", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_value_struct_"});
   let path = std.path.join([directory, "point"]);
-  let m = ipc.mutex(path, IpcMutexPoint { x: 1 });
+  let m = ipc.shared_value(path, IpcSharedValuePoint { x: 1 });
   let value = m.get();
   check.equal(std.type.kind_of(value), "struct");
   check.equal(value.x, 1);
-  m.lock(func(v) { return IpcMutexPoint { x: v.x + 1, y: v.y }; });
+  m.lock(func(v) { return IpcSharedValuePoint { x: v.x + 1, y: v.y }; });
   check.equal(m.get().x, 2);
   std.fs.remove(directory, {"recursive": true});
 });
 
-check.test("ipc mutex binary values", func() {
-  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_mutex_bin_"});
+check.test("ipc shared value binary values", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_shared_value_bin_"});
   let path = std.path.join([directory, "blob"]);
-  let m = ipc.mutex(path, std.bytes.from_string("hi"));
+  let m = ipc.shared_value(path, std.bytes.from_string("hi"));
   let value = m.get();
   check.equal(std.type.kind_of(value), "bytes");
   check.equal(std.bytes.to_string(value), "hi");

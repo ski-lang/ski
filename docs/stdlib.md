@@ -6636,10 +6636,10 @@ ipc.write_frame(output, frame[, body[, options]])
 ipc.read_frame(input[, options[, timeout_ms]]) -> {frame, body} | null
 ipc.shared_state(path[, options]) -> SharedState   // POSIX only
 ipc.lock(path[, options]) -> Lock
-ipc.mutex(path[, initial[, options]]) -> Mutex
-mutex.lock(fn)
-mutex.get()
-mutex.set(value)
+ipc.shared_value(path[, initial[, options]]) -> SharedValue
+shared_value.lock(fn)
+shared_value.get()
+shared_value.set(value)
 ```
 
 `options`：
@@ -6797,9 +6797,9 @@ timeout_ms: int   默认 0（无限等待）；> 0 时超时报 ipc.lock
 - 锁是 advisory：只有同样使用 `ipc.lock` 的进程会遵守；
 - timeout 等待在 fiber 中会让出调度。
 
-#### std.ipc.mutex
+#### std.ipc.shared_value
 
-`ipc.mutex` 是跨进程的带锁值：文件锁负责互斥，值用
+`ipc.shared_value` 是跨进程的带锁值：文件锁负责互斥，值用
 `std.entry.encode_value` 的二进制格式存放在同路径的 data 文件中。
 初始化在锁内完成，只有第一次创建时写入 `initial`。值可以是任何
 data-only 值：int / float / bool / string / null、bytes、list、dict、
@@ -6809,7 +6809,7 @@ struct、enum（含嵌套）。类型随二进制格式一起恢复，无需额�
 import std;
 import std.ipc;
 
-let m = ipc.mutex("/tmp/app.counter", 0);
+let m = ipc.shared_value("/tmp/app.counter", 0);
 m.lock(func(v) { return v + 1; });
 std.console.write_line(str(m.get()));
 m.set(10);
@@ -6818,18 +6818,17 @@ m.set(10);
 API：
 
 ```text
-ipc.mutex(path[, initial[, options]]) -> Mutex
-mutex.lock(fn)           独占执行 fn 并写回返回值
-mutex.get()              锁内读取
-mutex.set(value)         锁内替换
-ipc.mutex_close(m)       释放共享映射
+ipc.shared_value(path[, initial[, options]]) -> SharedValue
+shared_value.lock(fn)           独占执行 fn 并写回返回值
+shared_value.get()              锁内读取
+shared_value.set(value)         锁内替换
 ```
 
 规则：
 
 - 锁是 advisory 文件锁，进程退出时自动释放；
 - `options` 透传给文件锁，支持 `timeout_ms` 和 `create`；
-- 同一个路径多次 `ipc.mutex` 共享同一值，后续 `initial` 被忽略；
+- 同一个路径多次 `ipc.shared_value` 共享同一值，后续 `initial` 被忽略；
 - 闭包失败时值保持不变，锁会释放；
 
 ### std.rpc

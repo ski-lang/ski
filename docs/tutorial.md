@@ -3211,7 +3211,7 @@ guard.release();
 - `set()` 不会自动唤醒等待者；改变 predicate 依赖状态后调用 `notify()` / `notify_all()`；
 - guard 未释放时销毁会自动解锁；常见写法是 `acquire()` 后 `defer guard.release()`；
 - `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），可用于 `[T Lockable]` 泛型约束；
-- `std.thread.mutex` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.mutex` / `std.ipc.lock`。
+- `std.thread.mutex` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.shared_value` / `std.ipc.lock`。
 
 #### 跨进程共享与 std.ipc
 
@@ -3230,10 +3230,10 @@ ipc.lock(path[, options]) -> Lock
 lock.held -> bool
 lock.release() -> bool
 
-ipc.mutex(path[, initial[, options]]) -> Mutex
-mutex.lock(fn) -> new value
-mutex.get() -> value
-mutex.set(value)
+ipc.shared_value(path[, initial[, options]]) -> SharedValue
+shared_value.lock(fn) -> new value
+shared_value.get() -> value
+shared_value.set(value)
 ```
 
 ```ski
@@ -3249,7 +3249,7 @@ state.close();
 let guard = ipc.lock("/tmp/app.lock", {"timeout_ms": 1000});
 guard.release();
 
-let m = ipc.mutex("/tmp/app.value", {"hits": 0});
+let m = ipc.shared_value("/tmp/app.value", {"hits": 0});
 m.lock(func(v) { return {"hits": v["hits"] + 1}; });
 print(m.get()["hits"]);
 ```
@@ -3259,8 +3259,8 @@ print(m.get()["hits"]);
 - `ipc.shared_state` 提供跨进程共享的 64 位整数 slot 与原子 `load` / `store` / `fetch_add` / `compare_exchange`；POSIX 使用 mmap/原子操作，Windows 使用 CreateFileMapping / MapViewOfFile 与 Interlocked 原子操作；文件保存并校验 magic / version / slot 列表；
 - `shared_state` 的 `options`：`create: bool`（默认 `false`）、`slots: list[string]`（必填）、`remove_on_close: bool`（默认 `false`）；`close()` 幂等，关闭后继续使用报错；
 - `ipc.lock` 在普通文件上取 OS 级 advisory 排他锁：POSIX `flock`、Windows `LockFileEx`；进程退出时内核自动释放锁；`options.timeout_ms` 默认 `0`（无限等待），超时报 `ipc.lock`；fiber 等待会让出调度；锁文件权限 `0600`；
-- `ipc.mutex` 是跨进程带锁值：文件锁负责互斥，值通过 `std.entry.encode_value` 的二进制格式存放在同路径 data 文件；初始化在锁内完成，只有第一次创建时写入 `initial`；任何 data-only 值都支持，包括 int/float/bool/string/null、bytes、struct、enum、list/dict 及嵌套组合，类型随值恢复；
-- `ipc.mutex(path, initial, options)` 的 `options` 透传给文件锁（`timeout_ms`、`create`）；`mutex.lock(fn)` 独占执行并写回返回值，`get()` / `set(v)` 在锁内读写；闭包失败时旧值保持不变并释放锁；同一路径的多个句柄共享同一个值，后续 `initial` 被忽略；
+- `ipc.shared_value` 是跨进程带锁值：文件锁负责互斥，值通过 `std.entry.encode_value` 的二进制格式存放在同路径 data 文件；初始化在锁内完成，只有第一次创建时写入 `initial`；任何 data-only 值都支持，包括 int/float/bool/string/null、bytes、struct、enum、list/dict 及嵌套组合，类型随值恢复；
+- `ipc.shared_value(path, initial, options)` 的 `options` 透传给文件锁（`timeout_ms`、`create`）；`shared_value.lock(fn)` 独占执行并写回返回值，`get()` / `set(v)` 在锁内读写；闭包失败时旧值保持不变并释放锁；同一路径的多个句柄共享同一个值，后续 `initial` 被忽略；
 - `std.entry.encode_value(value)` / `decode_value(bytes)` 可用作跨进程管道或文件的通用 data-only 值编解码；不接受 ref / weak / 函数 / native handle；损坏或截断输入报错；
 - `std.ipc` 还提供基于 `std.process.spawn_pipe` / `std.io` 的帧通道 `ipc.spawn` / `ipc.connect`（`Jsonl` 默认、`Hybrid` 为 JSON 行 + 二进制 body），`write_frame` / `read_frame` 用于自定义流；`std.rpc` 在其上提供请求/响应与错误 envelope。
 

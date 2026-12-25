@@ -217,71 +217,71 @@ package ipc {
   }
 
   /*
-   * Cross-process locked value.  A file lock serializes read-modify-write
-   * and the value is stored as JSON in a data file next to it.  The lock is
+   * Cross-process shared value.  A file lock serializes read-modify-write
+   * and the value is stored in a data file next to it.  The lock is
    * released by the OS if a process exits, so the value cannot be wedged.
    * T is any data-only value: the same binary codec used for thread
    * transfer (std.entry.encode_value / decode_value) preserves bytes,
    * structs, enums and nested containers.
    */
-  export struct Mutex {
+  export struct SharedValue {
     _path: string;
     _options: dict;
   }
 
-  func _mutex_data_path(path) {
+  func _shared_value_data_path(path) {
     return path + ".data";
   }
 
-  func _mutex_lock_path(path) {
+  func _shared_value_lock_path(path) {
     return path + ".lock";
   }
 
-  // Bound before the Mutex methods so `lock` inside them is unambiguous.
+  // Bound before the SharedValue methods so `lock` inside them is unambiguous.
   let _file_lock = lock;
 
-  func _mutex_read(path) {
-    let data_path = _mutex_data_path(path);
+  func _shared_value_read(path) {
+    let data_path = _shared_value_data_path(path);
     if (!std.fs.exists(data_path)) {
       return null;
     }
     return std.entry.decode_value(std.fs.read_bytes(data_path));
   }
 
-  func _mutex_write(path, value) {
-    let data_path = _mutex_data_path(path);
+  func _shared_value_write(path, value) {
+    let data_path = _shared_value_data_path(path);
     let temporary = data_path + ".tmp";
     std.fs.write_bytes(temporary, std.entry.encode_value(value));
     std.fs.rename(temporary, data_path, {"overwrite": true});
   }
 
-  export func mutex(path, initial = 0, options = {}) {
+  export func shared_value(path, initial = 0, options = {}) {
     if (std.type.kind_of(path) != "string" || path == "") {
-      std.error.fail!("ipc.mutex path must be a non-empty string");
+      std.error.fail!("ipc.shared_value path must be a non-empty string");
     }
     if (std.type.kind_of(options) != "dict") {
-      std.error.fail!("ipc.mutex options must be a dict");
+      std.error.fail!("ipc.shared_value options must be a dict");
     }
-    let guard = _file_lock(_mutex_lock_path(path), options);
-    if (!std.fs.exists(_mutex_data_path(path))) {
-      _mutex_write(path, initial);
+    let guard = _file_lock(_shared_value_lock_path(path), options);
+    if (!std.fs.exists(_shared_value_data_path(path))) {
+      _shared_value_write(path, initial);
     }
     guard.release();
-    return Mutex { _path: path, _options: options };
+    return SharedValue { _path: path, _options: options };
   }
 
-  impl Mutex {
+  impl SharedValue {
     func lock(self, fn) {
       let guard = _file_lock(
-        _mutex_lock_path(self._path), self._options);
-      let value = _mutex_read(self._path);
+        _shared_value_lock_path(self._path), self._options);
+      let value = _shared_value_read(self._path);
       let updated = do {
         fn(value);
       } on error (err) {
         guard.release();
         std.error.pass!(err);
       };
-      _mutex_write(self._path, updated);
+      _shared_value_write(self._path, updated);
       guard.release();
       return updated;
     }
