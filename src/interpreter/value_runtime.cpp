@@ -808,7 +808,7 @@ static void make_read_result(const struct value_t *container,
 
 static void ensure_unique_list(struct list_value_t *list) {
     if (!list->payload) {
-        list->payload = std::make_shared<list_payload>();
+        list->payload = ski::make_intrusive<list_payload>();
         if (ski_value_stats_enabled)
             ski_value_stats_note_shared_make(T_list);
         list->payload_raw = list->payload.get();
@@ -817,7 +817,7 @@ static void ensure_unique_list(struct list_value_t *list) {
     if (list->payload.use_count() == 1)
         return;
 
-    std::shared_ptr<list_payload> copy = std::make_shared<list_payload>();
+    auto copy = ski::make_intrusive<list_payload>();
     if (ski_value_stats_enabled) {
         ski_value_stats_note_shared_make(T_list);
         ski_value_stats_note_cow_detach(T_list);
@@ -837,7 +837,7 @@ static void ensure_unique_list(struct list_value_t *list) {
 
 static void ensure_unique_dict(struct dict_value_t *dict) {
     if (!dict->payload) {
-        dict->payload = std::make_shared<dict_payload>();
+        dict->payload = ski::make_intrusive<dict_payload>();
         if (ski_value_stats_enabled)
             ski_value_stats_note_shared_make(T_dict);
         dict->payload_raw = dict->payload.get();
@@ -846,7 +846,7 @@ static void ensure_unique_dict(struct dict_value_t *dict) {
     if (dict->payload.use_count() == 1)
         return;
 
-    std::shared_ptr<dict_payload> copy = std::make_shared<dict_payload>();
+    auto copy = ski::make_intrusive<dict_payload>();
     if (ski_value_stats_enabled) {
         ski_value_stats_note_shared_make(T_dict);
         ski_value_stats_note_cow_detach(T_dict);

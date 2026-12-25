@@ -60,8 +60,8 @@ constinit thread_local SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
  * Opt-in value-runtime instrumentation (SKI_VALUE_STATS=1).  Counters are
  * thread-local and printed on thread shutdown so the hot paths only pay a
  * predictable branch when disabled.  Counts distinguish dup/free by type,
- * wrapper pool hits/misses/recycles/drops, and wrapper-level shared_ptr
- * make/copy/release operations plus COW detaches.
+ * wrapper pool hits/misses/recycles/drops, and payload ref-count
+ * make/copy/release operations (shared_* field names) plus COW detaches.
  */
 constexpr int kValueStatsTypeCount = 32;
 constexpr int kPoolString = 0;
@@ -578,7 +578,7 @@ struct value_t *newboolval(bool b) {
 struct value_t *newstrval(const char *s) {
     struct string_value_t *v = free_string_values.alloc();
     v->type = T_string;
-    v->storage = std::make_shared<string_storage>(
+    v->storage = ski::make_intrusive<string_storage>(
         std::string(s ? s : ""));
     if (ski_value_stats_enabled)
         value_stats_note_shared_make(T_string);
@@ -591,7 +591,7 @@ struct value_t *newstrval(const char *s, size_t len) {
     v->type = T_string;
     if (len > 0 && !s)
         len = 0;
-    v->storage = std::make_shared<string_storage>(
+    v->storage = ski::make_intrusive<string_storage>(
         s ? std::string(s, len) : std::string());
     if (ski_value_stats_enabled)
         value_stats_note_shared_make(T_string);
@@ -847,7 +847,7 @@ upvalue_cell::~upvalue_cell() {
 struct list_value_t *newlistval() {
     struct list_value_t *v = free_list_values.alloc();
     v->type = T_list;
-    v->payload = std::make_shared<list_payload>();
+    v->payload = ski::make_intrusive<list_payload>();
     if (ski_value_stats_enabled)
         value_stats_note_shared_make(T_list);
     v->payload_raw = v->payload.get();
@@ -863,7 +863,7 @@ struct list_value_t *newtupleval() {
 struct dict_value_t *newdictval() {
     struct dict_value_t *v = free_dict_values.alloc();
     v->type = T_dict;
-    v->payload = std::make_shared<dict_payload>();
+    v->payload = ski::make_intrusive<dict_payload>();
     if (ski_value_stats_enabled)
         value_stats_note_shared_make(T_dict);
     v->payload_raw = v->payload.get();

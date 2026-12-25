@@ -457,7 +457,7 @@ static bool list_detach_for_write(struct list_value_t *list,
         return false;
     }
     if (list->payload.use_count() > 2) {
-        auto copy = std::make_shared<struct list_payload>();
+        auto copy = ski::make_intrusive<struct list_payload>();
         if (ski_value_stats_enabled) {
             ski_value_stats_note_shared_make(T_list);
             ski_value_stats_note_cow_detach(T_list);
@@ -869,7 +869,7 @@ struct value_t *call_list_builtin(
                 break;
             }
             if (list->payload.use_count() > 2) {
-                auto copy = std::make_shared<struct list_payload>();
+                auto copy = ski::make_intrusive<struct list_payload>();
                 copy->frozen = list->payload->frozen;
                 copy->items.reserve(list->payload->items.size());
                 for (value_t *item : list->payload->items)
@@ -1052,7 +1052,7 @@ struct value_t *call_list_builtin(
                 break;
             }
             if (list->payload.use_count() > 2) {
-                auto copy = std::make_shared<struct list_payload>();
+                auto copy = ski::make_intrusive<struct list_payload>();
                 copy->frozen = list->payload->frozen;
                 copy->items.reserve(list->payload->items.size());
                 for (value_t *item : list->payload->items)

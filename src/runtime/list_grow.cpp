@@ -21,7 +21,7 @@ bool list_grow_append(struct value_t *list, struct value_t **args,
             target->payload->items.touch();
         return true;
     }
-    auto copy = std::make_shared<struct list_payload>();
+    auto copy = ski::make_intrusive<struct list_payload>();
     const size_t existing = target->payload->items.size();
     for (struct value_t *item : target->payload->items)
         copy->items.push_back_unversioned(dupval(item));
@@ -57,7 +57,7 @@ bool list_grow_concat(struct value_t *left, struct value_t *right) {
         if (extra_count)
             target->payload->items.touch();
     } else {
-        auto copy = std::make_shared<struct list_payload>();
+        auto copy = ski::make_intrusive<struct list_payload>();
         const size_t existing = target->payload->items.size();
         const size_t extra_count = extra->payload->items.size();
         for (struct value_t *item : target->payload->items)

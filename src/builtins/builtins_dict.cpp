@@ -95,7 +95,7 @@ struct value_t *call_dict_builtin(
                 break;
             }
             if (dict->payload.use_count() > 2) {
-                auto copy = std::make_shared<struct dict_payload>();
+                auto copy = ski::make_intrusive<struct dict_payload>();
                 copy->is_namespace = dict->payload->is_namespace;
                 copy->logical_package = dict->payload->logical_package;
                 copy->items.reserve(dict->payload->items.size());

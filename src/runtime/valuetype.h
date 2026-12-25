@@ -17,6 +17,7 @@
 #include <utility>
 
 #include "error_info.h"
+#include "intrusive_ptr.h"
 #include "tensor.h"
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
@@ -266,13 +267,16 @@ struct string_index {
     std::vector<std::size_t> offsets;
 };
 
-struct string_storage {
+struct string_storage : ski::intrusive_ref_counted<string_storage> {
     std::string data;
     /* Shared by every string value/slice that uses this buffer. */
     mutable std::shared_ptr<string_index> index;
 
     string_storage() = default;
     explicit string_storage(std::string value) : data(std::move(value)) {}
+    string_storage(const string_storage &other)
+        : data(other.data), index(other.index) {}
+    string_storage &operator=(const string_storage &) = delete;
 };
 
 struct string_value_t {
@@ -282,7 +286,7 @@ struct string_value_t {
      * caller-owned memory that outlives the temporary value.  The buffer is
      * mutable so STRING_APPEND_SELF can grow it when uniquely owned. */
     char *value = nullptr;
-    std::shared_ptr<string_storage> storage;
+    ski::intrusive_ptr<string_storage> storage;
 };
 
 struct char_value_t {
@@ -742,7 +746,7 @@ using list_item_list = versioned_item_list<value_t *, 4>;
 
 std::uint64_t next_value_payload_id();
 
-struct list_payload {
+struct list_payload : ski::intrusive_ref_counted<list_payload> {
     std::uint64_t id = next_value_payload_id();
     list_item_list items;
     /* Tuple/pair literals and pair-producing builtins create immutable
@@ -755,7 +759,7 @@ struct list_payload {
     ~list_payload();
 };
 
-struct dict_payload {
+struct dict_payload : ski::intrusive_ref_counted<dict_payload> {
     std::uint64_t id = next_value_payload_id();
     dict_item_list items;
     /* True for std/package namespaces, which keep dot access for exports. */
@@ -778,7 +782,7 @@ struct dict_payload {
 
 struct list_value_t {
     enum val_type type;
-    std::shared_ptr<list_payload> payload;
+    ski::intrusive_ptr<list_payload> payload;
     /* Mirror of payload.get() for generated-code index cache validation. */
     list_payload *payload_raw = nullptr;
     /* Non-owning read-only view marker used by `const` bindings and refs.
@@ -870,7 +874,7 @@ struct set_value_t {
 
 struct dict_value_t {
     enum val_type type;
-    std::shared_ptr<dict_payload> payload;
+    ski::intrusive_ptr<dict_payload> payload;
     /* Mirror of payload.get() for generated-code index cache validation. */
     dict_payload *payload_raw = nullptr;
     bool readonly = false;
