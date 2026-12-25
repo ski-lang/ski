@@ -16,10 +16,17 @@
 #include "verifier.h"
 #include "vm_internal.h"
 #include "thread_transfer_codec.h"
+#include "ipc_native_protocol.h"
+#include "image_store.h"
+#include "native_provider.h"
+#include "platform.h"
+#include "sha256.h"
+#include "typecheck.h"
 #include "proto_codec.h"
 
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <algorithm>
 #include <memory>
 #include <string>
@@ -144,15 +151,27 @@ void collect_used_globals(const ski::bc::Proto &proto,
         if (seen.insert(name).second)
             names.push_back(name);
     };
+    auto is_upvalue_name = [&](const std::string &name) {
+        for (const std::string &upvalue : proto.upvalues) {
+            if (upvalue == name)
+                return true;
+        }
+        return false;
+    };
     for (const ski::bc::Instr &ins : proto.code) {
         switch ((ski::bc::Op)ins.op) {
         case ski::bc::Op::LoadGlobal:
         case ski::bc::Op::StoreGlobal:
         case ski::bc::Op::CompoundGlobal:
         case ski::bc::Op::IncDecGlobal:
+        case ski::bc::Op::LoadName:
+        case ski::bc::Op::StoreName:
+        case ski::bc::Op::CompoundName:
+        case ski::bc::Op::IncDecName:
             if (ins.b < proto.consts.size()) {
                 const ski::bc::Constant &constant = proto.consts[ins.b];
-                if (constant.kind == ski::bc::ConstantKind::Name)
+                if (constant.kind == ski::bc::ConstantKind::Name &&
+                    !is_upvalue_name(constant.name))
                     note(constant.name);
             }
             break;
@@ -245,12 +264,20 @@ bool build_function_defaults(
     std::vector<ski::bc::ProtoPtr> &defaults, std::string &error) {
     function_default_diag_guard diag_guard(*def->code);
     defaults.assign((std::size_t)def->code->nparams, nullptr);
+    const std::vector<ski::bc::ProtoPtr> cached_defaults =
+        ski_vm_default_protos(def->code.get());
     int param_index = 0;
     for (struct symlist *param = def->code->sl;
          param && param_index < def->code->nparams;
          param = param->next, ++param_index) {
         if (!param->has_default)
             continue;
+        if ((std::size_t)param_index < cached_defaults.size() &&
+            cached_defaults[(std::size_t)param_index]) {
+            defaults[(std::size_t)param_index] =
+                cached_defaults[(std::size_t)param_index];
+            continue;
+        }
         struct ast *default_ast = symlist_default_ast(param);
         const char *param_name =
             param->sym && param->sym->name ? param->sym->name : "parameter";
@@ -364,31 +391,40 @@ bool build_simple_function(const ski::intrusive_ptr<function_def> &def,
         }
     }
     if (has_param_patterns) {
+        ski::bc::ProtoPtr cached_pattern;
+        std::vector<std::uint32_t> cached_roots;
+        if (ski_vm_cached_param_pattern_proto(def->code.get(),
+                                              cached_pattern, cached_roots)) {
+            out->pattern_proto = std::move(cached_pattern);
+            out->pattern_roots = std::move(cached_roots);
+        } else {
 #ifdef SKI_NO_SOURCE_FALLBACK
-        error = std::string(what) +
-                " cannot compile parameter patterns in this runtime";
-        return false;
-#else
-        std::string pattern_error;
-        const ski::source_compile::hooks &source_hooks =
-            ski::source_compile::current();
-        if (!source_hooks.compile_parameter_patterns) {
             error = std::string(what) +
                     " cannot compile parameter patterns in this runtime";
             return false;
-        }
-        std::shared_ptr<const compiled_pattern_set> compiled =
-            source_hooks.compile_parameter_patterns(def->code.get(),
-                                                    def->code->package,
-                                                    pattern_error);
-        if (!compiled || compiled->failed || !compiled->proto) {
-            error = std::string(what) + " cannot compile parameter patterns" +
-                    (pattern_error.empty() ? "" : ": " + pattern_error);
-            return false;
-        }
-        out->pattern_proto = compiled->proto;
-        out->pattern_roots = compiled->roots;
+#else
+            std::string pattern_error;
+            const ski::source_compile::hooks &source_hooks =
+                ski::source_compile::current();
+            if (!source_hooks.compile_parameter_patterns) {
+                error = std::string(what) +
+                        " cannot compile parameter patterns in this runtime";
+                return false;
+            }
+            std::shared_ptr<const compiled_pattern_set> compiled =
+                source_hooks.compile_parameter_patterns(def->code.get(),
+                                                        def->code->package,
+                                                        pattern_error);
+            if (!compiled || compiled->failed || !compiled->proto) {
+                error = std::string(what) +
+                        " cannot compile parameter patterns" +
+                        (pattern_error.empty() ? "" : ": " + pattern_error);
+                return false;
+            }
+            out->pattern_proto = compiled->proto;
+            out->pattern_roots = compiled->roots;
 #endif
+        }
     }
 
     if (context && context->globals && context->global_names) {
@@ -2419,6 +2455,1446 @@ bool ski_vm_deserialize_thread_payload(
         modules.push_back(std::move(source));
     }
     return true;
+}
+
+
+namespace {
+
+using ski::ipc::CodeId;
+using ski::ipc::EntryDescriptorMessage;
+using ski::ipc::ErrorCode;
+using ski::ipc::FunctionRef;
+using ski::ipc::GlobalBinding;
+using ski::ipc::ModuleBinding;
+using ski::ipc::ProviderId;
+using ski::ipc::ProviderKind;
+using ski::ipc::ProviderRef;
+using ski::ipc::TypeDesc;
+using ski::ipc::TypeDescKind;
+using ski::ipc::TypeFieldDesc;
+using ski::ipc::TypeMethodDesc;
+using ski::ipc::TypeVariantDesc;
+using ski::ipc::ValueKind;
+using ski::ipc::WireValue;
+
+bool is_zero_provider_id(const ProviderId &id) {
+    for (std::uint8_t byte : id.bytes) {
+        if (byte != 0)
+            return false;
+    }
+    return true;
+}
+
+std::string native_code_key(const CodeId &id) {
+    return std::string(reinterpret_cast<const char *>(id.bytes.data()),
+                       id.bytes.size());
+}
+
+bool get_current_provider_ref(ProviderRef &out, std::string &error) {
+    ski::aot::native_provider *provider = ski::aot::active_native_provider();
+    if (!provider) {
+        error = "native IPC requires an active native provider";
+        return false;
+    }
+    out = ProviderRef{};
+    out.provider_id = provider->provider_id();
+    if (is_zero_provider_id(out.provider_id)) {
+        error = "active native provider has no provider id";
+        return false;
+    }
+    const std::string &path = ski::bc::store::active_image_path();
+    if (!path.empty()) {
+        out.kind = ProviderKind::File;
+        out.path = path;
+    } else {
+        out.kind = ProviderKind::EmbeddedSelf;
+    }
+    return true;
+}
+
+struct NativeProviderSession {
+    std::unique_ptr<ski::bc::store::application_image> owned_image;
+    std::unique_ptr<ski::aot::native_provider> owned_provider;
+    bool installed_image = false;
+    bool installed_provider = false;
+
+    ~NativeProviderSession() {
+        if (installed_provider) {
+            ski::aot::set_active_native_provider(nullptr);
+            installed_provider = false;
+        }
+        if (installed_image) {
+            ski::bc::store::uninstall_active_image();
+            installed_image = false;
+        }
+    }
+
+    bool open(const ProviderRef &ref, std::string &error) {
+        switch (ref.kind) {
+            case ProviderKind::EmbeddedSelf:
+            case ProviderKind::Preloaded: {
+                ski::aot::native_provider *provider =
+                    ski::aot::active_native_provider();
+                if (!provider) {
+                    error = "embedded native provider is not loaded";
+                    return false;
+                }
+                if (provider->provider_id() != ref.provider_id) {
+                    error = "native provider id mismatch";
+                    return false;
+                }
+                if (!ski::bc::store::active_image()) {
+                    error = "native provider has no active image";
+                    return false;
+                }
+                return true;
+            }
+            case ProviderKind::File: {
+                if (ref.path.empty()) {
+                    error = "native provider file path is empty";
+                    return false;
+                }
+                std::string image_bytes;
+                if (!platform_read_file(ref.path, image_bytes, error))
+                    return false;
+                if (ref.has_artifact_sha256) {
+                    const std::string digest = ski_sha256_bytes(image_bytes);
+                    if (digest.size() != ref.artifact_sha256.size() ||
+                        std::memcmp(digest.data(), ref.artifact_sha256.data(),
+                                    digest.size()) != 0) {
+                        error = "native provider artifact hash mismatch";
+                        return false;
+                    }
+                }
+                owned_image =
+                    std::make_unique<ski::bc::store::application_image>();
+                ski::bc::store::artifact_header expected;
+                ski::bc::store::apply_runtime_profile(expected);
+                expected.typecheck_mode =
+                    static_cast<std::uint32_t>(ski::typecheck::mode());
+                if (!ski::bc::store::decode_image(image_bytes, expected,
+                                                  *owned_image, error))
+                    return false;
+                if (owned_image->native_provider.empty()) {
+                    error = "application image has no native provider";
+                    return false;
+                }
+                owned_provider = std::make_unique<ski::aot::native_provider>();
+                if (!owned_provider->load_from_bytes(
+                        owned_image->native_provider, error))
+                    return false;
+                if (owned_provider->provider_id() != ref.provider_id) {
+                    error = "native provider id mismatch";
+                    return false;
+                }
+                ski::bc::store::install_active_image(*owned_image);
+                installed_image = true;
+                ski::bc::store::set_active_image_path(ref.path);
+                ski::aot::set_active_native_provider(owned_provider.get());
+                installed_provider = true;
+                return true;
+            }
+            case ProviderKind::InheritedHandle:
+                error = "inherited native provider handles are not supported";
+                return false;
+        }
+        error = "invalid native provider kind";
+        return false;
+    }
+};
+
+/* ------------------------------------------------------------------ */
+/* Native entry encoder                                                */
+/* ------------------------------------------------------------------ */
+
+struct NativeEncodeContext {
+    const std::vector<type_record> *types = nullptr;
+    std::unordered_map<const struct_def *, std::uint32_t> struct_indices;
+    std::unordered_map<const enum_def *, std::uint32_t> enum_indices;
+    ski::aot::native_provider *provider = nullptr;
+    std::uint32_t provider_index = 0;
+};
+
+bool encode_native_function_ref(
+    const std::shared_ptr<thread_transfer_function> &function,
+    FunctionRef &out, NativeEncodeContext &context, int depth,
+    std::string &error);
+bool encode_native_transfer(const thread_transfer_value &value,
+                            WireValue &out, NativeEncodeContext &context,
+                            int depth, std::string &error);
+bool encode_native_data(const struct value_t *value, WireValue &out,
+                        NativeEncodeContext &context, int depth,
+                        std::string &error);
+
+bool encode_native_function_ref(
+    const std::shared_ptr<thread_transfer_function> &function,
+    FunctionRef &out, NativeEncodeContext &context, int depth,
+    std::string &error) {
+    if (!function || !function->proto) {
+        error = "native IPC function has no compiled body";
+        return false;
+    }
+    if (depth > kMaxDepth) {
+        error = "native IPC function graph is too deep";
+        return false;
+    }
+    const CodeId id = ski::ipc::code_id_from_proto(*function->proto);
+    if (!context.provider->find_code(id)) {
+        error = "function has no native entry in the active provider: " +
+                function->name;
+        return false;
+    }
+    out = FunctionRef{};
+    out.code.provider_index = context.provider_index;
+    out.code.code_id = id;
+    out.captures.reserve(function->captures.size());
+    for (const thread_transfer_value &capture : function->captures) {
+        WireValue wire_capture;
+        if (!encode_native_transfer(capture, wire_capture, context, depth + 1,
+                                    error))
+            return false;
+        out.captures.push_back(std::move(wire_capture));
+    }
+    return true;
+}
+
+bool encode_native_data(const struct value_t *value, WireValue &out,
+                        NativeEncodeContext &context, int depth,
+                        std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC data value is too deep";
+        return false;
+    }
+    out = WireValue{};
+    if (!value) {
+        out.kind = ValueKind::Null;
+        return true;
+    }
+    switch (value->type) {
+        case T_null:
+            out.kind = ValueKind::Null;
+            return true;
+        case T_bool:
+            out.kind = ((const bool_value_t *)value)->value
+                           ? ValueKind::True
+                           : ValueKind::False;
+            return true;
+        case T_int:
+            out.kind = ValueKind::Int;
+            out.int_value = ((const int_value_t *)value)->value;
+            return true;
+        case T_float:
+            out.kind = ValueKind::Float;
+            out.float_value = ((const float_value_t *)value)->value;
+            return true;
+        case T_char:
+            out.kind = ValueKind::Char;
+            out.char_value = ((const char_value_t *)value)->value;
+            return true;
+        case T_byte:
+            out.kind = ValueKind::Byte;
+            out.byte_value =
+                static_cast<std::uint8_t>(((const byte_value_t *)value)->value);
+            return true;
+        case T_string:
+            out.kind = ValueKind::String;
+            out.text = ((const string_value_t *)value)->value;
+            return true;
+        case T_bytes:
+            out.kind = ValueKind::Bytes;
+            out.text = ((const bytes_value_t *)value)->value.read();
+            return true;
+        case T_list: {
+            const list_value_t *list = (const list_value_t *)value;
+            out.kind = ValueKind::List;
+            for (const value_t *item : list->payload->items) {
+                WireValue wire_item;
+                if (!encode_native_data(item, wire_item, context, depth + 1,
+                                        error))
+                    return false;
+                out.items.push_back(std::move(wire_item));
+            }
+            return true;
+        }
+        case T_dict: {
+            const dict_value_t *dict = (const dict_value_t *)value;
+            out.kind = ValueKind::Dict;
+            for (const auto &entry : dict->payload->items) {
+                WireValue key;
+                WireValue item;
+                if (!encode_native_data(entry.first, key, context, depth + 1,
+                                        error) ||
+                    !encode_native_data(entry.second, item, context,
+                                        depth + 1, error))
+                    return false;
+                out.keys.push_back(std::move(key));
+                out.values.push_back(std::move(item));
+            }
+            return true;
+        }
+        case T_set: {
+            const set_value_t *set = (const set_value_t *)value;
+            out.kind = ValueKind::Set;
+            std::vector<value_t *> items;
+            set_values_in_order(set->payload.get(), items);
+            for (value_t *item : items) {
+                WireValue wire_item;
+                if (!encode_native_data(item, wire_item, context, depth + 1,
+                                        error))
+                    return false;
+                out.items.push_back(std::move(wire_item));
+            }
+            return true;
+        }
+        case T_deque: {
+            const deque_value_t *deque = (const deque_value_t *)value;
+            out.kind = ValueKind::Deque;
+            std::vector<value_t *> items;
+            deque_items_in_order(deque->payload.get(), items);
+            for (value_t *item : items) {
+                WireValue wire_item;
+                if (!encode_native_data(item, wire_item, context, depth + 1,
+                                        error))
+                    return false;
+                out.items.push_back(std::move(wire_item));
+            }
+            return true;
+        }
+        case T_struct: {
+            const struct_value_t *structure =
+                (const struct_value_t *)value;
+            auto found = context.struct_indices.find(structure->def);
+            if (found == context.struct_indices.end()) {
+                error = "struct type was not collected for native IPC";
+                return false;
+            }
+            out.kind = ValueKind::Struct;
+            out.type_index = found->second;
+            if (!structure->def ||
+                structure->payload->fields.size() !=
+                    structure->def->fields.size()) {
+                error = "struct value field count does not match type";
+                return false;
+            }
+            for (std::size_t i = 0; i < structure->def->fields.size(); ++i) {
+                WireValue field;
+                if (!encode_native_data(structure->payload->fields[i], field,
+                                        context, depth + 1, error))
+                    return false;
+                out.field_names.push_back(structure->def->fields[i].name);
+                out.items.push_back(std::move(field));
+            }
+            return true;
+        }
+        case T_enum: {
+            const enum_value_t *enumeration = (const enum_value_t *)value;
+            auto found = context.enum_indices.find(enumeration->def);
+            if (found == context.enum_indices.end()) {
+                error = "enum type was not collected for native IPC";
+                return false;
+            }
+            if (!enumeration->def || enumeration->variant < 0 ||
+                (std::size_t)enumeration->variant >=
+                    enumeration->def->variants.size()) {
+                error = "invalid enum value variant";
+                return false;
+            }
+            const struct variant_def &variant =
+                enumeration->def->variants[(std::size_t)enumeration->variant];
+            if (enumeration->payload->fields.size() != variant.fields.size()) {
+                error = "enum value field count does not match variant";
+                return false;
+            }
+            out.kind = ValueKind::Enum;
+            out.type_index = found->second;
+            out.variant_index =
+                static_cast<std::uint32_t>(enumeration->variant);
+            for (std::size_t i = 0; i < variant.fields.size(); ++i) {
+                WireValue field;
+                if (!encode_native_data(enumeration->payload->fields[i], field,
+                                        context, depth + 1, error))
+                    return false;
+                out.field_names.push_back(variant.fields[i].name);
+                out.items.push_back(std::move(field));
+            }
+            return true;
+        }
+        default:
+            error = std::string("value type is not supported by native IPC: ") +
+                    typename_of(value);
+            return false;
+    }
+}
+
+bool encode_native_transfer(const thread_transfer_value &value,
+                            WireValue &out, NativeEncodeContext &context,
+                            int depth, std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC transfer graph is too deep";
+        return false;
+    }
+    out = WireValue{};
+    switch (value.kind) {
+        case thread_transfer_value::Kind::Null:
+            out.kind = ValueKind::Null;
+            return true;
+        case thread_transfer_value::Kind::Data:
+            return encode_native_data(value.data.get(), out, context,
+                                      depth + 1, error);
+        case thread_transfer_value::Kind::Namespace:
+            out.kind = ValueKind::Namespace;
+            for (const thread_transfer_field &field : value.fields) {
+                if (!field.value) {
+                    error = "namespace field has no value";
+                    return false;
+                }
+                WireValue item;
+                if (!encode_native_transfer(*field.value, item, context,
+                                            depth + 1, error))
+                    return false;
+                out.field_names.push_back(field.name);
+                out.items.push_back(std::move(item));
+            }
+            return true;
+        case thread_transfer_value::Kind::Function:
+            out.kind = ValueKind::Function;
+            return encode_native_function_ref(value.function, out.function,
+                                              context, depth + 1, error);
+        case thread_transfer_value::Kind::Container: {
+            if (!value.container) {
+                error = "invalid container transfer value";
+                return false;
+            }
+            const thread_transfer_container &source = *value.container;
+            switch (source.kind) {
+                case thread_transfer_container::Kind::List:
+                    out.kind = ValueKind::List;
+                    for (const thread_transfer_value &item : source.items) {
+                        WireValue wire_item;
+                        if (!encode_native_transfer(item, wire_item, context,
+                                                    depth + 1, error))
+                            return false;
+                        out.items.push_back(std::move(wire_item));
+                    }
+                    return true;
+                case thread_transfer_container::Kind::Dict:
+                    out.kind = ValueKind::Dict;
+                    for (const auto &entry : source.entries) {
+                        WireValue key;
+                        WireValue item;
+                        if (!encode_native_transfer(entry.first, key, context,
+                                                    depth + 1, error) ||
+                            !encode_native_transfer(entry.second, item,
+                                                    context, depth + 1, error))
+                            return false;
+                        out.keys.push_back(std::move(key));
+                        out.values.push_back(std::move(item));
+                    }
+                    return true;
+                case thread_transfer_container::Kind::Set:
+                    out.kind = ValueKind::Set;
+                    for (const thread_transfer_value &item : source.items) {
+                        WireValue wire_item;
+                        if (!encode_native_transfer(item, wire_item, context,
+                                                    depth + 1, error))
+                            return false;
+                        out.items.push_back(std::move(wire_item));
+                    }
+                    return true;
+                case thread_transfer_container::Kind::Deque:
+                    out.kind = ValueKind::Deque;
+                    for (const thread_transfer_value &item : source.items) {
+                        WireValue wire_item;
+                        if (!encode_native_transfer(item, wire_item, context,
+                                                    depth + 1, error))
+                            return false;
+                        out.items.push_back(std::move(wire_item));
+                    }
+                    return true;
+            }
+            error = "invalid container kind";
+            return false;
+        }
+        case thread_transfer_value::Kind::Heap:
+            error = "heap transfer is not yet supported by native IPC";
+            return false;
+    }
+    error = "invalid transfer value kind";
+    return false;
+}
+
+owned_type clone_owned_type(
+    const struct type_constraint &source) {
+    type_constraint *copy = new_type_constraint(TYPE_ANY);
+    *copy = copy_type_constraint(&source);
+    return make_owned_type(copy);
+}
+
+bool encode_native_type_desc(const type_record &record, TypeDesc &out,
+                             NativeEncodeContext &context, std::string &error) {
+    out = TypeDesc{};
+    out.is_enum = record.is_enum;
+    out.kind = record.is_enum ? TypeDescKind::InlineEnum
+                              : TypeDescKind::InlineStruct;
+    auto encode_fields = [&](const std::vector<struct field_def> &fields,
+                             const std::function<std::string(
+                                 const struct field_def &)> &key_fn,
+                             std::vector<TypeFieldDesc> &wire_fields) -> bool {
+        for (const struct field_def &field : fields) {
+            TypeFieldDesc wire;
+            wire.name = field.name;
+            wire.type = clone_owned_type(field.type);
+            wire.has_default = field.has_default;
+            wire.implicit_default = field.implicit_default;
+            wire.type_omitted = field.type_omitted;
+            const std::string key = key_fn(field);
+            auto found = record.field_defaults.find(key);
+            if (found != record.field_defaults.end()) {
+                wire.has_default_function = true;
+                if (!encode_native_function_ref(found->second,
+                                                wire.default_function,
+                                                context, 0, error))
+                    return false;
+            }
+            wire_fields.push_back(std::move(wire));
+        }
+        return true;
+    };
+    if (record.is_enum) {
+        const struct enum_def *def = record.enumeration;
+        if (!def) {
+            error = "native IPC enum record has no definition";
+            return false;
+        }
+        out.source = def->source;
+        out.package = def->package;
+        out.module = def->module;
+        out.name = def->name;
+        out.exported = def->exported;
+        out.generic_params = def->generic_params;
+        out.generic_defaults = def->generic_defaults;
+        out.generic_constraints = def->generic_constraints;
+        for (const struct variant_def &variant : def->variants) {
+            TypeVariantDesc wire_variant;
+            wire_variant.name = variant.name;
+            if (!encode_fields(
+                    variant.fields,
+                    [&](const struct field_def &field) {
+                        return variant.name + '\x1f' + field.name;
+                    },
+                    wire_variant.fields))
+                return false;
+            out.variants.push_back(std::move(wire_variant));
+        }
+    } else {
+        const struct struct_def *def = record.structure;
+        if (!def) {
+            error = "native IPC struct record has no definition";
+            return false;
+        }
+        out.source = def->source;
+        out.package = def->package;
+        out.module = def->module;
+        out.name = def->name;
+        out.exported = def->exported;
+        out.generic_params = def->generic_params;
+        out.generic_defaults = def->generic_defaults;
+        out.generic_constraints = def->generic_constraints;
+        if (!encode_fields(
+                def->fields,
+                [](const struct field_def &field) { return field.name; },
+                out.fields))
+            return false;
+    }
+    for (const auto &method : record.methods) {
+        TypeMethodDesc wire_method;
+        wire_method.name = method.first;
+        if (!encode_native_function_ref(method.second, wire_method.function,
+                                        context, 0, error))
+            return false;
+        out.methods.push_back(std::move(wire_method));
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Native entry decoder                                                */
+/* ------------------------------------------------------------------ */
+
+struct NativeDecodeContext {
+    const EntryDescriptorMessage *descriptor = nullptr;
+    ski::aot::native_provider *provider = nullptr;
+    std::unordered_map<std::string,
+                       std::shared_ptr<thread_transfer_function>>
+        code_templates;
+    /* Keep every decoded image Proto alive so pointer-keyed visited sets
+     * cannot alias a freed/reused Proto across payloads. */
+    std::vector<std::shared_ptr<ski::bc::Proto>> decoded_roots;
+    std::unordered_set<const ski::bc::Proto *> seen_protos;
+    std::unordered_set<const function_code *> seen_codes;
+};
+
+bool index_native_function_code(
+    const std::shared_ptr<function_code> &code, NativeDecodeContext &context,
+    int depth, std::string &error);
+bool index_native_proto(const ski::bc::Proto &proto,
+                        NativeDecodeContext &context, int depth,
+                        std::string &error);
+
+bool index_native_function_code(
+    const std::shared_ptr<function_code> &code, NativeDecodeContext &context,
+    int depth, std::string &error) {
+    if (!code)
+        return true;
+    if (!context.seen_codes.insert(code.get()).second)
+        return true;
+    if (depth > kMaxDepth) {
+        error = "native image code graph is too deep";
+        return false;
+    }
+    ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+    if (!body) {
+        /* Declaration helpers that were never compiled into a body carry no
+         * transferable function value; callers resolve them by code id. */
+        return true;
+    }
+    auto tmpl = std::make_shared<thread_transfer_function>();
+    tmpl->name = code->name;
+    tmpl->proto = body;
+    tmpl->defaults = ski_vm_default_protos(code.get());
+    tmpl->upvalue_slots = code->upvalue_slots;
+    ski::bc::ProtoPtr pattern_proto;
+    std::vector<std::uint32_t> pattern_roots;
+    if (ski_vm_cached_param_pattern_proto(code.get(), pattern_proto,
+                                          pattern_roots)) {
+        tmpl->pattern_proto = std::move(pattern_proto);
+        tmpl->pattern_roots = std::move(pattern_roots);
+    }
+    tmpl->captures.assign(body->upvalues.size(), thread_transfer_value());
+    const CodeId id = ski::ipc::code_id_from_proto(*body);
+    context.code_templates.emplace(native_code_key(id), tmpl);
+    if (!index_native_proto(*body, context, depth + 1, error))
+        return false;
+    for (const ski::bc::ProtoPtr &default_proto : tmpl->defaults) {
+        if (default_proto &&
+            !index_native_proto(*default_proto, context, depth + 1, error))
+            return false;
+    }
+    if (tmpl->pattern_proto &&
+        !index_native_proto(*tmpl->pattern_proto, context, depth + 1,
+                            error))
+        return false;
+    return true;
+}
+
+bool index_native_proto(const ski::bc::Proto &proto,
+                        NativeDecodeContext &context, int depth,
+                        std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native image Proto graph is too deep";
+        return false;
+    }
+    if (!context.seen_protos.insert(&proto).second)
+        return true;
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind == ski::bc::ConstantKind::Function &&
+            constant.function &&
+            !index_native_function_code(constant.function, context,
+                                        depth + 1, error))
+            return false;
+    }
+    for (const ski::bc::ProtoPtr &defer : proto.defer_protos) {
+        if (defer && !index_native_proto(*defer, context, depth + 1, error))
+            return false;
+    }
+    for (const ski::bc::PackageDesc &package : proto.packages) {
+        if (package.body &&
+            !index_native_proto(*package.body, context, depth + 1, error))
+            return false;
+    }
+    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+        if (pattern.literal_expr &&
+            !index_native_proto(*pattern.literal_expr, context, depth + 1,
+                                error))
+            return false;
+    }
+    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        for (const ski::bc::DeclFieldMeta &field : decl.fields) {
+            if (!index_native_function_code(field.default_code, context,
+                                            depth + 1, error))
+                return false;
+        }
+    }
+    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+            for (const ski::bc::DeclFieldMeta &field : variant.fields) {
+                if (!index_native_function_code(field.default_code, context,
+                                                depth + 1, error))
+                    return false;
+            }
+        }
+    }
+    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
+            if (!index_native_function_code(method.code, context, depth + 1,
+                                            error))
+                return false;
+        }
+    }
+    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        for (const ski::bc::DeclMethodMeta &method : decl.methods) {
+            if (!index_native_function_code(method.code, context, depth + 1,
+                                            error))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool build_native_code_registry(NativeDecodeContext &context,
+                                std::string &error) {
+    const ski::bc::store::application_image *image =
+        ski::bc::store::active_image();
+    if (!image) {
+        error = "native IPC entry requires an active application image";
+        return false;
+    }
+    auto visit_payload = [&](std::string_view payload) -> bool {
+        std::shared_ptr<ski::bc::Proto> proto;
+        std::string decode_error;
+        if (!ski_vm_decode_proto_payload(std::string(payload), proto,
+                                         decode_error)) {
+            error = "cannot decode image Proto: " + decode_error;
+            return false;
+        }
+        context.decoded_roots.push_back(proto);
+        return index_native_proto(*proto, context, 0, error);
+    };
+    for (std::string_view payload : image->entry.protos) {
+        if (!visit_payload(payload))
+            return false;
+    }
+    for (const ski::bc::store::image_module &module : image->modules) {
+        if (!module.payload.empty() && !visit_payload(module.payload))
+            return false;
+    }
+    return true;
+}
+
+bool resolve_native_function(
+    const FunctionRef &ref, std::shared_ptr<thread_transfer_function> &out,
+    NativeDecodeContext &context, int depth, std::string &error);
+bool decode_native_transfer(const WireValue &value,
+                            thread_transfer_value &out,
+                            NativeDecodeContext &context, int depth,
+                            std::string &error);
+bool decode_native_value(const WireValue &value, struct value_t *&out,
+                         NativeDecodeContext &context, int depth,
+                         std::string &error);
+
+bool resolve_native_function(
+    const FunctionRef &ref, std::shared_ptr<thread_transfer_function> &out,
+    NativeDecodeContext &context, int depth, std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC function graph is too deep";
+        return false;
+    }
+    if (!context.descriptor ||
+        ref.code.provider_index >= context.descriptor->providers.size()) {
+        error = "native function references an unknown provider";
+        return false;
+    }
+    const ProviderRef &provider_ref =
+        context.descriptor->providers[ref.code.provider_index];
+    if (!context.provider ||
+        context.provider->provider_id() != provider_ref.provider_id) {
+        error = "native function provider does not match the active provider";
+        return false;
+    }
+    if (!context.provider->find_code(ref.code.code_id)) {
+        error = "native code is missing from the active provider: " +
+                ski::ipc::code_id_hex(ref.code.code_id);
+        return false;
+    }
+    auto found = context.code_templates.find(
+        native_code_key(ref.code.code_id));
+    if (found == context.code_templates.end()) {
+        error = "native code is not present in the loaded image: " +
+                ski::ipc::code_id_hex(ref.code.code_id);
+        return false;
+    }
+    const std::shared_ptr<thread_transfer_function> &tmpl = found->second;
+    if (!tmpl || !tmpl->proto) {
+        error = "native function template is invalid";
+        return false;
+    }
+    if (ref.captures.size() > tmpl->proto->upvalues.size()) {
+        error = "native function capture count exceeds upvalue layout";
+        return false;
+    }
+    out = std::make_shared<thread_transfer_function>();
+    out->name = tmpl->name;
+    out->proto = tmpl->proto;
+    out->defaults = tmpl->defaults;
+    out->pattern_proto = tmpl->pattern_proto;
+    out->pattern_roots = tmpl->pattern_roots;
+    out->upvalue_slots = tmpl->upvalue_slots;
+    out->captures.reserve(ref.captures.size());
+    for (const WireValue &capture : ref.captures) {
+        thread_transfer_value transfer;
+        if (!decode_native_transfer(capture, transfer, context, depth + 1,
+                                    error))
+            return false;
+        out->captures.push_back(std::move(transfer));
+    }
+    return true;
+}
+
+bool decode_native_value(const WireValue &value, struct value_t *&out,
+                         NativeDecodeContext &context, int depth,
+                         std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC data value is too deep";
+        return false;
+    }
+    out = nullptr;
+    switch (value.kind) {
+        case ValueKind::Null:
+            out = newnull();
+            return true;
+        case ValueKind::False:
+            out = newboolval(false);
+            return true;
+        case ValueKind::True:
+            out = newboolval(true);
+            return true;
+        case ValueKind::Int:
+            out = newintval(value.int_value);
+            return true;
+        case ValueKind::Float:
+            out = newfloatval(value.float_value);
+            return true;
+        case ValueKind::Char:
+            out = newcharval(value.char_value);
+            return true;
+        case ValueKind::Byte:
+            out = newbyteval(value.byte_value);
+            return true;
+        case ValueKind::String:
+            out = newstrval(value.text.data(), value.text.size());
+            return true;
+        case ValueKind::Bytes:
+            out = newbytesval(value.text);
+            return true;
+        case ValueKind::List: {
+            list_value_t *list = newlistval();
+            for (const WireValue &item : value.items) {
+                value_t *child = nullptr;
+                if (!decode_native_value(item, child, context, depth + 1,
+                                         error)) {
+                    freeval((value_t *)list);
+                    return false;
+                }
+                list->payload->items.push_back(child);
+            }
+            out = (value_t *)list;
+            return true;
+        }
+        case ValueKind::Dict: {
+            if (value.keys.size() != value.values.size()) {
+                error = "native dict key/value counts differ";
+                return false;
+            }
+            dict_value_t *dict = newdictval();
+            for (std::size_t i = 0; i < value.keys.size(); ++i) {
+                value_t *key = nullptr;
+                value_t *item = nullptr;
+                if (!decode_native_value(value.keys[i], key, context,
+                                         depth + 1, error)) {
+                    freeval((value_t *)dict);
+                    return false;
+                }
+                if (!decode_native_value(value.values[i], item, context,
+                                         depth + 1, error)) {
+                    freeval(key);
+                    freeval((value_t *)dict);
+                    return false;
+                }
+                dict_append_item(dict, key, item);
+            }
+            out = (value_t *)dict;
+            return true;
+        }
+        case ValueKind::Set: {
+            set_value_t *set = newsetval();
+            for (const WireValue &item : value.items) {
+                value_t *key = nullptr;
+                if (!decode_native_value(item, key, context, depth + 1,
+                                         error)) {
+                    freeval((value_t *)set);
+                    return false;
+                }
+                bool added = false;
+                std::shared_ptr<set_node> root =
+                    set_insert(set->payload->root, key, added);
+                if (added) {
+                    set->payload->root = std::move(root);
+                    set->payload->order = deque_push_back_payload(
+                        set->payload->order, key);
+                    ++set->payload->size;
+                }
+                freeval(key);
+            }
+            out = (value_t *)set;
+            return true;
+        }
+        case ValueKind::Deque: {
+            deque_value_t *deque = newdequeval();
+            for (const WireValue &item : value.items) {
+                value_t *child = nullptr;
+                if (!decode_native_value(item, child, context, depth + 1,
+                                         error)) {
+                    freeval((value_t *)deque);
+                    return false;
+                }
+                deque->payload =
+                    deque_push_back_payload(deque->payload, child);
+                freeval(child);
+            }
+            out = (value_t *)deque;
+            return true;
+        }
+        case ValueKind::Struct:
+        case ValueKind::Enum: {
+            if (!context.descriptor ||
+                value.type_index >= context.descriptor->types.size()) {
+                error = "native aggregate type index is out of range";
+                return false;
+            }
+            const TypeDesc &type = context.descriptor->types[value.type_index];
+            if (value.kind == ValueKind::Struct) {
+                if (type.is_enum) {
+                    error = "native struct refers to an enum type";
+                    return false;
+                }
+                struct_def *def = structtype_find_struct(
+                    type.source.c_str(), type.name.c_str());
+                if (!def) {
+                    error = "native struct type is not registered: " +
+                            type.source + "." + type.name;
+                    return false;
+                }
+                if (value.items.size() != def->fields.size()) {
+                    error = "native struct field count mismatch";
+                    return false;
+                }
+                std::shared_ptr<struct_payload> payload =
+                    make_struct_payload();
+                payload->fields.reserve(value.items.size());
+                for (const WireValue &field : value.items) {
+                    value_t *field_value = nullptr;
+                    if (!decode_native_value(field, field_value, context,
+                                             depth + 1, error))
+                        return false;
+                    payload->fields.push_back(field_value);
+                }
+                out = newstructval(def, std::move(payload));
+                return true;
+            }
+            if (!type.is_enum) {
+                error = "native enum refers to a struct type";
+                return false;
+            }
+            enum_def *def = structtype_find_enum(
+                type.source.c_str(), type.name.c_str());
+            if (!def) {
+                error = "native enum type is not registered: " + type.source +
+                        "." + type.name;
+                return false;
+            }
+            if (value.variant_index >= def->variants.size()) {
+                error = "native enum variant index is out of range";
+                return false;
+            }
+            const struct variant_def &variant =
+                def->variants[value.variant_index];
+            if (value.items.size() != variant.fields.size()) {
+                error = "native enum field count mismatch";
+                return false;
+            }
+            std::shared_ptr<struct_payload> payload =
+                make_struct_payload();
+            payload->fields.reserve(value.items.size());
+            for (const WireValue &field : value.items) {
+                value_t *field_value = nullptr;
+                if (!decode_native_value(field, field_value, context,
+                                         depth + 1, error))
+                    return false;
+                payload->fields.push_back(field_value);
+            }
+            out = newenumval(def, (int)value.variant_index,
+                             std::move(payload));
+            return true;
+        }
+        default:
+            error = "native aggregate field contains a non-data value";
+            return false;
+    }
+}
+
+bool decode_native_transfer(const WireValue &value,
+                            thread_transfer_value &out,
+                            NativeDecodeContext &context, int depth,
+                            std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC transfer graph is too deep";
+        return false;
+    }
+    out = thread_transfer_value{};
+    switch (value.kind) {
+        case ValueKind::Null:
+            out.kind = thread_transfer_value::Kind::Null;
+            return true;
+        case ValueKind::Namespace:
+            out.kind = thread_transfer_value::Kind::Namespace;
+            if (value.field_names.size() != value.items.size()) {
+                error = "native namespace field counts differ";
+                return false;
+            }
+            for (std::size_t i = 0; i < value.items.size(); ++i) {
+                thread_transfer_field field;
+                field.name = value.field_names[i];
+                field.value = std::make_shared<thread_transfer_value>();
+                if (!decode_native_transfer(value.items[i], *field.value,
+                                            context, depth + 1, error))
+                    return false;
+                out.fields.push_back(std::move(field));
+            }
+            return true;
+        case ValueKind::Function:
+            out.kind = thread_transfer_value::Kind::Function;
+            return resolve_native_function(value.function, out.function,
+                                           context, depth + 1, error);
+        case ValueKind::List:
+        case ValueKind::Dict:
+        case ValueKind::Set:
+        case ValueKind::Deque: {
+            auto container = std::make_shared<thread_transfer_container>();
+            if (value.kind == ValueKind::List) {
+                container->kind = thread_transfer_container::Kind::List;
+                for (const WireValue &item : value.items) {
+                    thread_transfer_value transfer;
+                    if (!decode_native_transfer(item, transfer, context,
+                                                depth + 1, error))
+                        return false;
+                    container->items.push_back(std::move(transfer));
+                }
+            } else if (value.kind == ValueKind::Dict) {
+                if (value.keys.size() != value.values.size()) {
+                    error = "native dict key/value counts differ";
+                    return false;
+                }
+                container->kind = thread_transfer_container::Kind::Dict;
+                for (std::size_t i = 0; i < value.keys.size(); ++i) {
+                    thread_transfer_value key;
+                    thread_transfer_value item;
+                    if (!decode_native_transfer(value.keys[i], key, context,
+                                                depth + 1, error) ||
+                        !decode_native_transfer(value.values[i], item,
+                                                context, depth + 1, error))
+                        return false;
+                    container->entries.emplace_back(std::move(key),
+                                                    std::move(item));
+                }
+            } else if (value.kind == ValueKind::Set) {
+                container->kind = thread_transfer_container::Kind::Set;
+                for (const WireValue &item : value.items) {
+                    thread_transfer_value transfer;
+                    if (!decode_native_transfer(item, transfer, context,
+                                                depth + 1, error))
+                        return false;
+                    container->items.push_back(std::move(transfer));
+                }
+            } else {
+                container->kind = thread_transfer_container::Kind::Deque;
+                for (const WireValue &item : value.items) {
+                    thread_transfer_value transfer;
+                    if (!decode_native_transfer(item, transfer, context,
+                                                depth + 1, error))
+                        return false;
+                    container->items.push_back(std::move(transfer));
+                }
+            }
+            out.kind = thread_transfer_value::Kind::Container;
+            out.container = std::move(container);
+            return true;
+        }
+        case ValueKind::False:
+        case ValueKind::True:
+        case ValueKind::Int:
+        case ValueKind::Float:
+        case ValueKind::Char:
+        case ValueKind::Byte:
+        case ValueKind::String:
+        case ValueKind::Bytes:
+        case ValueKind::Struct:
+        case ValueKind::Enum: {
+            value_t *raw = nullptr;
+            if (!decode_native_value(value, raw, context, depth + 1, error))
+                return false;
+            out.kind = thread_transfer_value::Kind::Data;
+            out.data = std::shared_ptr<struct value_t>(raw, value_deleter());
+            return true;
+        }
+        case ValueKind::Handle:
+            error = "capability handles are not supported in entry payloads";
+            return false;
+    }
+    error = "invalid native wire value kind";
+    return false;
+}
+
+bool decode_native_type_shape(const TypeDesc &wire, thread_transfer_type &out,
+                              std::string &error) {
+    if (wire.kind != TypeDescKind::InlineStruct &&
+        wire.kind != TypeDescKind::InlineEnum) {
+        error = "provider type references require a full manifest resolver";
+        return false;
+    }
+    out = thread_transfer_type{};
+    out.is_enum = wire.is_enum;
+    out.source = wire.source;
+    out.package = wire.package;
+    out.module = wire.module;
+    out.name = wire.name;
+    out.exported = wire.exported;
+    out.generic_params = wire.generic_params;
+    out.generic_defaults = wire.generic_defaults;
+    out.generic_constraints = wire.generic_constraints;
+    for (const TypeFieldDesc &wire_field : wire.fields) {
+        thread_transfer_type_field field;
+        field.name = wire_field.name;
+        if (wire_field.type)
+            field.type = copy_type_constraint(wire_field.type.get());
+        field.has_default = wire_field.has_default;
+        field.implicit_default = wire_field.implicit_default;
+        field.type_omitted = wire_field.type_omitted;
+        out.fields.push_back(std::move(field));
+    }
+    for (const TypeVariantDesc &wire_variant : wire.variants) {
+        thread_transfer_type_variant variant;
+        variant.name = wire_variant.name;
+        for (const TypeFieldDesc &wire_field : wire_variant.fields) {
+            thread_transfer_type_field field;
+            field.name = wire_field.name;
+            if (wire_field.type)
+                field.type = copy_type_constraint(wire_field.type.get());
+            field.has_default = wire_field.has_default;
+            field.implicit_default = wire_field.implicit_default;
+            field.type_omitted = wire_field.type_omitted;
+            variant.fields.push_back(std::move(field));
+        }
+        out.variants.push_back(std::move(variant));
+    }
+    for (const TypeMethodDesc &wire_method : wire.methods) {
+        out.methods.emplace_back(wire_method.name, nullptr);
+        out.method_indices.push_back(UINT32_MAX);
+    }
+    return true;
+}
+
+bool attach_native_type_functions(
+    const TypeDesc &wire, thread_transfer_type &out,
+    NativeDecodeContext &context, std::string &error) {
+    if (out.is_enum) {
+        if (out.variants.size() != wire.variants.size()) {
+            error = "native enum variant table mismatch";
+            return false;
+        }
+        for (std::size_t v = 0; v < wire.variants.size(); ++v) {
+            const TypeVariantDesc &wire_variant = wire.variants[v];
+            if (out.variants[v].fields.size() != wire_variant.fields.size()) {
+                error = "native enum field table mismatch";
+                return false;
+            }
+            for (std::size_t f = 0; f < wire_variant.fields.size(); ++f) {
+                const TypeFieldDesc &wire_field = wire_variant.fields[f];
+                if (!wire_field.has_default_function)
+                    continue;
+                thread_transfer_value transfer;
+                transfer.kind = thread_transfer_value::Kind::Function;
+                if (!resolve_native_function(wire_field.default_function,
+                                             transfer.function, context, 0,
+                                             error))
+                    return false;
+                out.variants[v].fields[f].default_function =
+                    transfer.function;
+            }
+        }
+    } else {
+        if (out.fields.size() != wire.fields.size()) {
+            error = "native struct field table mismatch";
+            return false;
+        }
+        for (std::size_t f = 0; f < wire.fields.size(); ++f) {
+            const TypeFieldDesc &wire_field = wire.fields[f];
+            if (!wire_field.has_default_function)
+                continue;
+            thread_transfer_value transfer;
+            transfer.kind = thread_transfer_value::Kind::Function;
+            if (!resolve_native_function(wire_field.default_function,
+                                         transfer.function, context, 0, error))
+                return false;
+            out.fields[f].default_function = transfer.function;
+        }
+    }
+    if (out.methods.size() != wire.methods.size()) {
+        error = "native type method table mismatch";
+        return false;
+    }
+    for (std::size_t m = 0; m < wire.methods.size(); ++m) {
+        thread_transfer_value transfer;
+        transfer.kind = thread_transfer_value::Kind::Function;
+        if (!resolve_native_function(wire.methods[m].function,
+                                     transfer.function, context, 0, error))
+            return false;
+        if (transfer.function)
+            transfer.function->is_method_hint = true;
+        out.methods[m].second = transfer.function;
+    }
+    return true;
+}
+
+} // namespace
+
+bool ski_vm_native_ipc_available() {
+    ski::aot::native_provider *provider = ski::aot::active_native_provider();
+    return provider && !is_zero_provider_id(provider->provider_id());
+}
+
+bool ski_vm_serialize_thread_payload_native(
+    const std::shared_ptr<struct thread_transfer_function> &entry,
+    const std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    const std::vector<struct thread_transfer_module> &modules,
+    std::string &bytes, std::string &error) {
+    ski::aot::native_provider *provider = ski::aot::active_native_provider();
+    if (!provider || is_zero_provider_id(provider->provider_id())) {
+        error = "native IPC requires an active native provider";
+        return false;
+    }
+    if (!entry || !entry->proto) {
+        error = "invalid native thread payload entry";
+        return false;
+    }
+    ProviderRef provider_ref;
+    if (!get_current_provider_ref(provider_ref, error))
+        return false;
+
+    g_inline_function_payloads.clear();
+    struct inline_map_guard {
+        ~inline_map_guard() { g_inline_function_payloads.clear(); }
+    } inline_guard;
+    std::unordered_map<const thread_transfer_function *, uint32_t> ids;
+    std::vector<std::shared_ptr<thread_transfer_function>> order;
+    std::vector<type_record> type_order;
+    std::vector<std::pair<std::string, thread_transfer_value>> all_globals;
+    if (!build_thread_payload_types(entry, globals, modules, ids, order,
+                                    type_order, all_globals, error))
+        return false;
+
+    NativeEncodeContext context;
+    context.types = &type_order;
+    context.provider = provider;
+    context.provider_index = 0;
+    for (std::uint32_t i = 0; i < type_order.size(); ++i) {
+        if (type_order[i].is_enum) {
+            if (type_order[i].enumeration)
+                context.enum_indices.emplace(type_order[i].enumeration, i);
+        } else if (type_order[i].structure) {
+            context.struct_indices.emplace(type_order[i].structure, i);
+        }
+    }
+
+    EntryDescriptorMessage descriptor;
+    descriptor.providers.push_back(std::move(provider_ref));
+    if (!encode_native_function_ref(entry, descriptor.entry, context, 0,
+                                    error))
+        return false;
+    descriptor.types.reserve(type_order.size());
+    for (const type_record &record : type_order) {
+        TypeDesc wire;
+        if (!encode_native_type_desc(record, wire, context, error))
+            return false;
+        descriptor.types.push_back(std::move(wire));
+    }
+    for (const auto &item : all_globals) {
+        GlobalBinding binding;
+        binding.module_scope.clear();
+        binding.name = item.first;
+        if (!encode_native_transfer(item.second, binding.value, context, 0,
+                                    error))
+            return false;
+        descriptor.globals.push_back(std::move(binding));
+    }
+    for (const thread_transfer_module &module : modules) {
+        if (module.value.kind != thread_transfer_value::Kind::Namespace) {
+            error = "module transfer value is not a namespace: " +
+                    module.path;
+            return false;
+        }
+        ModuleBinding binding;
+        binding.key = module.key;
+        binding.path = module.path;
+        binding.base = module.base;
+        for (const thread_transfer_field &field : module.value.fields) {
+            if (!field.value) {
+                error = "module namespace field has no value";
+                return false;
+            }
+            WireValue wire;
+            if (!encode_native_transfer(*field.value, wire, context, 0,
+                                        error))
+                return false;
+            binding.export_names.push_back(field.name);
+            binding.exports.push_back(std::move(wire));
+        }
+        descriptor.modules.push_back(std::move(binding));
+    }
+    return ski::ipc::encode_entry_descriptor(0, descriptor, bytes, error);
+}
+
+bool ski_vm_prepare_native_entry_provider(
+    const std::string &entry_bytes, std::shared_ptr<void> &session,
+    std::string &error) {
+    EntryDescriptorMessage descriptor;
+    if (!ski::ipc::decode_entry_descriptor(entry_bytes, descriptor, error))
+        return false;
+    if (descriptor.providers.empty()) {
+        error = "native entry descriptor has no provider";
+        return false;
+    }
+    if (descriptor.providers.size() != 1) {
+        error = "multi-provider native IPC is not supported yet";
+        return false;
+    }
+    auto opened = std::make_shared<NativeProviderSession>();
+    if (!opened->open(descriptor.providers[0], error))
+        return false;
+    session = std::move(opened);
+    return true;
+}
+
+bool ski_vm_deserialize_thread_payload_native(
+    const std::string &bytes,
+    std::shared_ptr<struct thread_transfer_function> &entry,
+    std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    std::vector<struct thread_transfer_module> &modules,
+    std::vector<struct thread_transfer_type> &types,
+    std::string &error) {
+    EntryDescriptorMessage descriptor;
+    if (!ski::ipc::decode_entry_descriptor(bytes, descriptor, error))
+        return false;
+    if (descriptor.providers.empty()) {
+        error = "native entry descriptor has no provider";
+        return false;
+    }
+    if (descriptor.providers.size() != 1) {
+        error = "multi-provider native IPC is not supported yet";
+        return false;
+    }
+    ski::aot::native_provider *provider = ski::aot::active_native_provider();
+    if (!provider) {
+        error = "native entry provider is not loaded";
+        return false;
+    }
+    if (provider->provider_id() != descriptor.providers[0].provider_id) {
+        error = "native entry provider mismatch";
+        return false;
+    }
+    if (descriptor.entry.code.provider_index != 0) {
+        error = "invalid native entry provider index";
+        return false;
+    }
+
+    NativeDecodeContext context;
+    context.descriptor = &descriptor;
+    context.provider = provider;
+    if (!build_native_code_registry(context, error))
+        return false;
+
+    std::vector<thread_transfer_type> decoded_types;
+    decoded_types.reserve(descriptor.types.size());
+    for (const TypeDesc &wire_type : descriptor.types) {
+        thread_transfer_type type;
+        if (!decode_native_type_shape(wire_type, type, error))
+            return false;
+        decoded_types.push_back(std::move(type));
+    }
+    if (!register_thread_types(decoded_types, error))
+        return false;
+    for (std::size_t i = 0; i < decoded_types.size(); ++i) {
+        if (!attach_native_type_functions(descriptor.types[i],
+                                          decoded_types[i], context, error))
+            return false;
+    }
+    types = std::move(decoded_types);
+
+    if (!resolve_native_function(descriptor.entry, entry, context, 0, error))
+        return false;
+    globals.clear();
+    globals.reserve(descriptor.globals.size());
+    for (const GlobalBinding &binding : descriptor.globals) {
+        thread_transfer_value value;
+        if (!decode_native_transfer(binding.value, value, context, 0, error))
+            return false;
+        globals.emplace_back(binding.name, std::move(value));
+    }
+    modules.clear();
+    modules.reserve(descriptor.modules.size());
+    for (const ModuleBinding &wire_module : descriptor.modules) {
+        if (wire_module.export_names.size() != wire_module.exports.size()) {
+            error = "native module export table is inconsistent";
+            return false;
+        }
+        thread_transfer_module module;
+        module.key = wire_module.key;
+        module.path = wire_module.path;
+        module.base = wire_module.base;
+        module.value.kind = thread_transfer_value::Kind::Namespace;
+        for (std::size_t i = 0; i < wire_module.exports.size(); ++i) {
+            thread_transfer_field field;
+            field.name = wire_module.export_names[i];
+            field.value = std::make_shared<thread_transfer_value>();
+            if (!decode_native_transfer(wire_module.exports[i], *field.value,
+                                        context, 0, error))
+                return false;
+            module.value.fields.push_back(std::move(field));
+        }
+        modules.push_back(std::move(module));
+    }
+    return true;
+}
+
+native_ipc_thread_env ski_vm_capture_native_ipc_env() {
+    native_ipc_thread_env env;
+    env.provider = ski::aot::active_native_provider();
+    env.image = ski::bc::store::active_image();
+    return env;
+}
+
+void ski_vm_install_native_ipc_env(const native_ipc_thread_env &env) {
+    if (env.image)
+        ski::bc::store::install_active_image(
+            *static_cast<const ski::bc::store::application_image *>(
+                env.image));
+    if (env.provider)
+        ski::aot::set_active_native_provider(
+            static_cast<ski::aot::native_provider *>(env.provider));
+}
+
+void ski_vm_clear_native_ipc_env() {
+    ski::aot::set_active_native_provider(nullptr);
+    ski::bc::store::uninstall_active_image();
 }
 
 bool ski_vm_serialize_message_payload(const struct value_t *value,

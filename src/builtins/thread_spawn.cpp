@@ -29,6 +29,7 @@
 #include "symbol.h"
 #include "task.h"
 #include "vm.h"
+#include "ipc_native_protocol.h"
 #ifdef SKI_ENABLE_FFI
 #include "ffi_module.h"
 #endif
@@ -69,6 +70,9 @@ struct thread_state : std::enable_shared_from_this<thread_state> {
     /* Keep the injected child endpoint alive while Message.handles only
      * carries a weak capability id. */
     std::shared_ptr<thread_endpoint_state> channel_peer;
+    /* Keeps a File-backed native provider/image alive while the worker
+     * thread executes a native IPC entry. */
+    std::shared_ptr<void> native_provider_session;
 
     ~thread_state() {
         if (thread.joinable())
@@ -173,15 +177,27 @@ static void collect_global_names(const ski::bc::Proto &proto,
         if (seen.insert(name).second)
             names.push_back(name);
     };
+    auto is_upvalue_name = [&](const std::string &name) {
+        for (const std::string &upvalue : proto.upvalues) {
+            if (upvalue == name)
+                return true;
+        }
+        return false;
+    };
     for (const ski::bc::Instr &ins : proto.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::StoreGlobal:
             case ski::bc::Op::CompoundGlobal:
             case ski::bc::Op::IncDecGlobal:
+            case ski::bc::Op::LoadName:
+            case ski::bc::Op::StoreName:
+            case ski::bc::Op::CompoundName:
+            case ski::bc::Op::IncDecName:
                 if (ins.b < proto.consts.size()) {
                     const ski::bc::Constant &constant = proto.consts[ins.b];
-                    if (constant.kind == ski::bc::ConstantKind::Name)
+                    if (constant.kind == ski::bc::ConstantKind::Name &&
+                        !is_upvalue_name(constant.name))
                         note(constant.name);
                 }
                 break;
@@ -749,8 +765,20 @@ void thread_proto_entry_main(
     std::vector<thread_transfer_module> modules,
     std::vector<thread_transfer_type> types,
     struct value_t *argument,
-    std::shared_ptr<const thread_env_snapshot> env_snapshot) {
+    std::shared_ptr<const thread_env_snapshot> env_snapshot,
+    native_ipc_thread_env native_env) {
     thread_env_install(env_snapshot);
+    const bool native_env_active =
+        native_env.provider != nullptr || native_env.image != nullptr;
+    if (native_env_active)
+        ski_vm_install_native_ipc_env(native_env);
+    struct native_env_guard {
+        bool active;
+        ~native_env_guard() {
+            if (active)
+                ski_vm_clear_native_ipc_env();
+        }
+    } native_guard{native_env_active};
     std::string begin_error;
     thread_worker_begin(true, begin_error);
     {
@@ -1126,7 +1154,8 @@ static struct value_t *thread_spawn_payload(
     std::vector<std::pair<std::string, thread_transfer_value>> globals,
     std::vector<thread_transfer_module> modules,
     std::vector<thread_transfer_type> types,
-    struct value_t *message, const char *what) {
+    struct value_t *message, const char *what,
+    std::shared_ptr<void> native_session = nullptr) {
     std::shared_ptr<message_state> message_payload;
     if (get_message_state(message, message_payload) &&
         (!ski_vm_prepare_value_methods(message_payload->payload) ||
@@ -1137,12 +1166,15 @@ static struct value_t *thread_spawn_payload(
     }
     std::shared_ptr<thread_state> state = std::make_shared<thread_state>();
     state->id = next_thread_id.fetch_add(1);
+    state->native_provider_session = std::move(native_session);
     struct value_t *argument = dupval(message);
+    native_ipc_thread_env native_env = ski_vm_capture_native_ipc_env();
     try {
         state->thread = std::thread(thread_proto_entry_main, state,
                                     std::move(entry), std::move(globals),
                                     std::move(modules), std::move(types),
-                                    argument, thread_env_capture());
+                                    argument, thread_env_capture(),
+                                    native_env);
     } catch (const std::exception &) {
         freeval(argument);
         yyerror("%s could not start thread", what);
@@ -1244,6 +1276,12 @@ struct value_t *entry_decode_value(
     return owned.release();
 }
 
+bool is_native_entry_blob(const std::string &bytes) {
+    return bytes.size() >= 9 && bytes.compare(0, 4, "SKNP") == 0 &&
+           static_cast<unsigned char>(bytes[8]) ==
+               static_cast<unsigned char>(ski::ipc::FrameType::EntryDescriptor);
+}
+
 struct value_t *thread_spawn_entry(
     const std::vector<struct value_t *> &args) {
     if (args.size() != 2 || args[0]->type != T_bytes ||
@@ -1257,15 +1295,29 @@ struct value_t *thread_spawn_entry(
     std::vector<std::pair<std::string, thread_transfer_value>> globals;
     std::vector<thread_transfer_module> modules;
     std::vector<thread_transfer_type> types;
+    std::shared_ptr<void> native_session;
     std::string error;
-    if (!ski_vm_deserialize_thread_payload(bytes, entry, globals, modules,
-                                             types, error)) {
+    bool decoded = false;
+    if (is_native_entry_blob(bytes)) {
+        if (!ski_vm_prepare_native_entry_provider(bytes, native_session,
+                                                  error)) {
+            yyerror("std.thread.spawn_entry: %s", error.c_str());
+            return nullptr;
+        }
+        decoded = ski_vm_deserialize_thread_payload_native(
+            bytes, entry, globals, modules, types, error);
+    } else {
+        decoded = ski_vm_deserialize_thread_payload(bytes, entry, globals,
+                                                    modules, types, error);
+    }
+    if (!decoded) {
         yyerror("std.thread.spawn_entry: %s", error.c_str());
         return nullptr;
     }
     return thread_spawn_payload(std::move(entry), std::move(globals),
                                 std::move(modules), std::move(types), args[1],
-                                "std.thread.spawn_entry");
+                                "std.thread.spawn_entry",
+                                std::move(native_session));
 }
 
 struct value_t *thread_spawn_source(
@@ -1515,6 +1567,10 @@ bool thread_entry_encode(struct value_t *value, std::string &bytes,
         error = builder.error;
         return false;
     }
+    if (ski_vm_native_ipc_available()) {
+        return ski_vm_serialize_thread_payload_native(
+            entry, globals, modules, bytes, error);
+    }
     return ski_vm_serialize_thread_payload(entry, globals, modules, bytes,
                                              error);
 }
@@ -1529,10 +1585,19 @@ struct thread_entry_decoded {
     std::vector<std::pair<std::string, thread_transfer_value>> globals;
     std::vector<thread_transfer_module> modules;
     std::vector<thread_transfer_type> types;
+    std::shared_ptr<void> native_provider_session;
 };
 
 bool thread_entry_decode(const std::string &bytes,
                          thread_entry_decoded &decoded, std::string &error) {
+    if (is_native_entry_blob(bytes)) {
+        if (!ski_vm_prepare_native_entry_provider(
+                bytes, decoded.native_provider_session, error))
+            return false;
+        return ski_vm_deserialize_thread_payload_native(
+            bytes, decoded.entry, decoded.globals, decoded.modules,
+            decoded.types, error);
+    }
     return ski_vm_deserialize_thread_payload(
         bytes, decoded.entry, decoded.globals, decoded.modules, decoded.types,
         error);

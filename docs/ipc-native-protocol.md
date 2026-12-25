@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 实施中（2026-12-25）：N0/N1 基础已落地；N2+ 运行时接入未完成 |
+| 状态 | 实施中（2026-12-25）：N0/N1 基础与 native-image 跨进程/线程入口路径已落地；source-script 旧路径与完整 worker 协议仍待迁移 |
 | 定位 | 替换跨进程 `std.entry.encode` / `std.process.*_entry` 中以 Proto 字节码作为 IPC 负载的方案，改为 Native AOT-first 的代码引用 + 数据/实例传输协议 |
 | 关联 | [`thread-transfer.md`](thread-transfer.md)、[`aot-plan.md`](aot-plan.md)、[`building.md`](building.md)、[`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md) |
 
@@ -339,13 +339,18 @@ INVOKE {
 ## 9. 实施进度
 
 - **已完成（2026-12-25）**
+  - **Native-image 入口路径（N2/N3 部分）**：
+    - `thread_transfer_serialize.cpp` 新增 `ski_vm_serialize_thread_payload_native` / `ski_vm_deserialize_thread_payload_native`：在 active native provider 存在时，`std.entry.encode` 输出 `SKNP EntryDescriptor`（FunctionRef + captures/globals/modules/TypeDesc，无 Proto）；接收端按 `provider_id` 加载/校验 File 或 EmbeddedSelf provider，从本地镜像解码代码索引解析 `code_id`，复用本地 defaults/pattern/method 元数据完成函数物化。
+    - `thread_spawn.cpp` 自动识别 `SKNP` 入口 blob；`std.process.run_entry` / `spawn_entry` / `run_function` 及 `std.thread.spawn_entry` 在 native provider 镜像下走无字节码路径；worker 线程传播 active provider/image 环境。
+    - `main.cpp` / `standalone_main.cpp` 记录 active image path；standalone native runtime 增加 `--run-entry` worker 分支，可处理 packed 镜像或按描述符加载 File provider。
+    - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、close/default/global/type-method/enum 场景、`run_entry`/`spawn_entry`/`run_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
   - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；`native_provider` 记录 `provider_id` 并提供 `find_code()`。
   - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
-  - N2：镜像/provider manifest 完整函数/类型/默认参数/pattern 元数据；子进程 `--ipc-native-worker` bootstrap 与 provider 加载；native runtime 只按 manifest/`code_id` 构造可调用函数。
-  - N3：把 `thread_entry_encode` / `thread_entry_decode`、`spawn_entry_process`、`run_entry`、`spawn_function`/`run_function` 从 Proto 序列化切到 `EntryDescriptor` + `SKNP`，并保留 legacy 字节码路径仅为迁移期显式兼容；补齐闭包/默认参数/pattern/类型方法/模块测试。
-  - N4：从 native runtime 移除跨进程 Proto codec 依赖，增加 `std.ipc Protocol.Native`、长驻 worker 和句柄带外传递，最终删除旧路径。
+  - N2 收尾：把完整函数/类型/默认参数/pattern 布局写入 provider manifest，接收端不再解码本地镜像 Proto 来解析 `code_id`；实现显式 `HELLO/HELLO_ACK/INVOKE/RESULT/ERROR` 流式 worker（当前 one-shot 进程仍以旧 `SKPR` v2 信封携带 EntryDescriptor 与 Message payload）。
+  - N3 收尾：切换 `thread_entry_encode`/`thread_entry_decode` 在无 provider 的 source-script 场景的行为（当前仍保留 legacy Proto 序列化作为迁移兼容）；补齐 pattern、module 快照、trait/impl 方法与更多边界用例。
+  - N4：从 native runtime 移除跨进程 Proto codec 依赖，增加 `std.ipc Protocol.Native`、长驻 worker/多路复用、句柄带外传递与 `--ipc-native-worker` 专用 bootstrap，最终删除旧跨进程字节码路径。
 
 ## 10. 关键决策摘要
 

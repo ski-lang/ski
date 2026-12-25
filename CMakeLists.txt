@@ -2405,6 +2405,21 @@ if(BUILD_TESTING)
           TIMEOUT 300
         )
       endif()
+      if(NOT WIN32 AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
+         AND SKI_LLC_EXECUTABLE)
+        add_test(
+          NAME native_ipc_test
+          COMMAND ${Python3_EXECUTABLE}
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tests/native_ipc.py
+                  $<TARGET_FILE:${PROJECT_NAME}>
+                  --native-runtime $<TARGET_FILE:ski_native_runtime>
+        )
+        set_tests_properties(native_ipc_test PROPERTIES
+          LABELS "core;native"
+          RUN_SERIAL TRUE
+          TIMEOUT 300
+        )
+      endif()
       add_test(
         NAME gc_stress_test
         COMMAND ${Python3_EXECUTABLE}

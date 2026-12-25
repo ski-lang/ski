@@ -3179,7 +3179,7 @@ std::shared_ptr<function_code> make_transfer_code(
     code->name = proto.name.empty() ? payload.name : proto.name;
     code->package = proto.package;
     code->is_generator = proto.is_generator;
-    code->is_method = proto.is_method;
+    code->is_method = proto.is_method || payload.is_method_hint;
     code->variadic = proto.variadic;
     code->def_line = proto.def_line;
     code->def_column = proto.def_column;
@@ -4029,6 +4029,21 @@ std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
     if (it != default_cache.end())
         out = it->second.protos;
     return out;
+}
+
+bool ski_vm_cached_param_pattern_proto(
+    const function_code *code, ski::bc::ProtoPtr &proto,
+    std::vector<std::uint32_t> &roots) {
+    proto.reset();
+    roots.clear();
+    if (!code)
+        return false;
+    function_vm_cache *cache = cache_for(const_cast<function_code *>(code));
+    if (!cache || !cache->param_patterns || !cache->param_patterns->proto)
+        return false;
+    proto = cache->param_patterns->proto;
+    roots = cache->param_patterns->roots;
+    return true;
 }
 
 bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,

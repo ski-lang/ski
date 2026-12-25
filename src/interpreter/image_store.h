@@ -116,6 +116,10 @@ bool write_image_file(const std::string &path, const std::string &data,
  * the image alive while it is installed. */
 void install_active_image(const application_image &image);
 void uninstall_active_image();
+/* Path of the image file installed on this thread, or empty for an
+ * embedded/packed image. */
+void set_active_image_path(const std::string &path);
+const std::string &active_image_path();
 bool image_active();
 const application_image *active_image();
 bool image_hermetic();

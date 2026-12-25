@@ -78,6 +78,9 @@ struct thread_transfer_function {
     /* Optional compiled parameter-pattern set, parallel to the symlist. */
     ski::bc::ProtoPtr pattern_proto;
     std::vector<uint32_t> pattern_roots;
+    /* Runtime-only hint: this function value is attached as a type method
+     * even when the cached Proto predates method registration. */
+    bool is_method_hint = false;
 };
 
 struct thread_transfer_module {
@@ -275,6 +278,34 @@ bool ski_vm_prepare_function_defaults(
     const ski::intrusive_ptr<struct function_def> &def,
     std::shared_ptr<struct thread_transfer_function> &payload,
     std::string &error);
+
+/* Native-AOT cross-process entry payloads (SKNP entry descriptor).
+ * The native path is used when an active native provider/image is loaded;
+ * otherwise callers keep the legacy Proto payload during migration. */
+bool ski_vm_native_ipc_available();
+bool ski_vm_serialize_thread_payload_native(
+    const std::shared_ptr<struct thread_transfer_function> &entry,
+    const std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    const std::vector<struct thread_transfer_module> &modules,
+    std::string &bytes, std::string &error);
+bool ski_vm_prepare_native_entry_provider(
+    const std::string &entry_bytes, std::shared_ptr<void> &session,
+    std::string &error);
+bool ski_vm_deserialize_thread_payload_native(
+    const std::string &bytes,
+    std::shared_ptr<struct thread_transfer_function> &entry,
+    std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    std::vector<struct thread_transfer_module> &modules,
+    std::vector<struct thread_transfer_type> &types,
+    std::string &error);
+/* Propagate the active native provider/image into worker threads. */
+struct native_ipc_thread_env {
+    void *provider = nullptr;
+    const void *image = nullptr;
+};
+native_ipc_thread_env ski_vm_capture_native_ipc_env();
+void ski_vm_install_native_ipc_env(const native_ipc_thread_env &env);
+void ski_vm_clear_native_ipc_env();
 
 /* Serialize a data-only Message payload for process IPC. */
 bool ski_vm_serialize_message_payload(const struct value_t *value,

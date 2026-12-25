@@ -549,7 +549,10 @@ int main(int argc, char **argv) {
         }
         std::string result;
         std::string error;
-        if (!thread_run_entry_request(request, result, error)) {
+        const bool entry_ok =
+            thread_run_entry_request(request, result, error);
+        ski_vm_shutdown();
+        if (!entry_ok) {
             std::fprintf(stderr, "ski: %s\n", error.c_str());
             return 1;
         }
@@ -613,6 +616,8 @@ int main(int argc, char **argv) {
                     return 2;
                 }
                 ski::bc::store::install_active_image(image_holder);
+                ski::bc::store::set_active_image_path(
+                    packed ? std::string() : script_path);
                 image_installed = true;
                 if (!image_holder.native_provider.empty()) {
                     native_holder =

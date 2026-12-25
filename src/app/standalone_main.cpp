@@ -25,6 +25,7 @@
 #include "startup_profile.h"
 #include "structtype.h"
 #include "task.h"
+#include "thread_channel.h"
 #include "typecheck.h"
 #include "valuetype.h"
 #include "vm.h"
@@ -99,13 +100,66 @@ int main(int argc, char **argv) {
         platform_command_line_args(argc, argv);
     const std::string executable = platform_executable_path();
     ski::app::packed_image packed;
+    if (command_line.size() > 1 && command_line[1] == "--run-entry") {
+        std::unique_ptr<ski::bc::store::application_image> worker_image;
+        std::unique_ptr<ski::aot::native_provider> worker_provider;
+        if (packed.open()) {
+            std::string image_error;
+            worker_image =
+                std::make_unique<ski::bc::store::application_image>();
+            ski::bc::store::artifact_header expected;
+            ski::bc::store::apply_runtime_profile(expected);
+            expected.typecheck_mode = static_cast<std::uint32_t>(mode);
+            if (!ski::bc::store::decode_image(packed.view(), expected,
+                                              *worker_image, image_error)) {
+                std::fprintf(stderr, "%s: %s\n", kRuntimeName,
+                             image_error.c_str());
+                return 2;
+            }
+            ski::bc::store::install_active_image(*worker_image);
+            ski::bc::store::set_active_image_path(std::string());
+            if (!worker_image->native_provider.empty()) {
+                worker_provider =
+                    std::make_unique<ski::aot::native_provider>();
+                if (!worker_provider->load_from_bytes(
+                        worker_image->native_provider, image_error)) {
+                    std::fprintf(stderr,
+                                 "%s: cannot load native provider: %s\n",
+                                 kRuntimeName, image_error.c_str());
+                    return 2;
+                }
+                ski::aot::set_active_native_provider(worker_provider.get());
+            }
+        }
+        std::string request;
+        char buffer[65536];
+        for (;;) {
+            std::size_t count = std::fread(buffer, 1, sizeof(buffer), stdin);
+            if (count == 0)
+                break;
+            request.append(buffer, count);
+        }
+        std::string result;
+        std::string error;
+        const bool ok = thread_run_entry_request(request, result, error);
+        ski_vm_shutdown();
+        ski::aot::set_active_native_provider(nullptr);
+        ski::bc::store::uninstall_active_image();
+        if (!ok) {
+            std::fprintf(stderr, "%s: %s\n", kRuntimeName, error.c_str());
+            return 1;
+        }
+        std::fwrite(result.data(), 1, result.size(), stdout);
+        std::fflush(stdout);
+        return 0;
+    }
     std::string image_storage;
     std::string_view image_bytes;
     std::size_t script_arg_index = 1;
+    std::string image_path;
     if (packed.open()) {
         image_bytes = packed.view();
     } else {
-        std::string image_path;
         if (command_line.size() > 1 &&
             (command_line[1] == "--image" ||
              command_line[1].rfind("--image=", 0) == 0)) {
@@ -152,6 +206,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     ski::bc::store::install_active_image(image);
+    ski::bc::store::set_active_image_path(packed.open() ? std::string()
+                                                        : image_path);
     std::unique_ptr<ski::aot::native_provider> native_holder;
     if (!image.native_provider.empty()) {
         native_holder = std::make_unique<ski::aot::native_provider>();

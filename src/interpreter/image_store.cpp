@@ -383,6 +383,7 @@ bool write_image_file(const std::string &path, const std::string &data,
 namespace {
 
 thread_local const application_image *g_active_image = nullptr;
+thread_local std::string g_active_image_path;
 thread_local std::unordered_map<std::string, std::size_t> g_module_index;
 /* Virtual source root for manifest-bearing modules.  Nothing is written to
  * disk: the paths only exist so package resolution keeps its path-based
@@ -450,9 +451,16 @@ void install_active_image(const application_image &image) {
 
 void uninstall_active_image() {
     g_active_image = nullptr;
+    g_active_image_path.clear();
     g_module_index.clear();
     release_source_root();
 }
+
+void set_active_image_path(const std::string &path) {
+    g_active_image_path = path;
+}
+
+const std::string &active_image_path() { return g_active_image_path; }
 
 bool image_active() {
     return g_active_image != nullptr;
