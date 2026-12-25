@@ -1,0 +1,224 @@
+# Native AOT 前端类负载性能优化计划
+
+| 项 | 内容 |
+| --- | --- |
+| 状态 | 草案（2026-12-25），待实施 |
+| 定位 | [`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 标量优化之后的第二阶段：面向编译器前端 / 混合运行时负载的 AOT 优化，为前端 / 中端自举准备性能条件 |
+| 关联 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`roadmap.md`](roadmap.md)、[`ipc-native-protocol.md`](ipc-native-protocol.md) |
+
+## 1. 背景与基线
+
+U0–U8 已完成标量快路径并签核，AOT 在纯标量循环 / 状态机负载上接近 C `-O3`。但新增的编译器前端类 / 混合负载基线显示：
+
+- JIT 在混合负载上最快；
+- AOT 在 string / dict / list / struct / closure / 方法路径上仍慢于 VM / JIT；
+- 当前 AOT 主要依赖 generic helper lowering，标量计划不覆盖这些函数。
+
+本机 Linux x86-64 Release 基线（`python3 tools/bench_backends.py --bin ./build/ski --suite compiler --backends vm,jit,aot --repeats 3 --rss --check`）：
+
+| 负载 | VM(ms) | JIT(ms) | AOT(ms) | AOT/VM | AOT/JIT |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `frontend_lex_bench` | 210 | 64 | 153 | 0.73× | 2.39× |
+| `frontend_parse_bench` | 180 | 57 | 215 | 1.19× | 3.77× |
+| `frontend_typecheck_bench` | 244 | 129 | 190 | 0.78× | 1.47× |
+| `runtime_mixed_bench` | 268 | 51 | 308 | 1.15× | 6.04× |
+
+Native IPC 基线（`python3 tools/bench_native_ipc.py --bin ./build/ski --samples 3 --iterations 30`）：
+
+- `entry_bytes=298`、`image_bytes=71085`、`aot_build_ms≈135`
+- `worker_start_ms≈6.8`、`first_call_ms≈8.2`
+- `repeat_p50_ms≈0.82`、`repeat_p95_ms≈0.99`
+- `worker_rss_mb≈23.7`
+
+基线是机器本地参考，固定机器上使用 `--write-baseline` / `--baseline` 建立相对门禁；共享 CI 只校验结果一致和 smoke。
+
+## 2. 根因假设（按 AOT 代码路径）
+
+1. **名称 / 常量字符串重复分配**：`LoadGlobal` / `StoreGlobal` / `CallMethod` / `GetFieldName` / `GetFieldOrEnum` / `Import` / `ExportName` 等 generic lowering 在每次执行时调用 `make_string` 构造名称并 `release_value`，即使名称来自编译期常量。
+2. **generic 调用分派过重**：`Call` / `CallMethod` 统一走 `call_value_checked` / `call_method_value_checked`，`std.dict.has`、`std.list.append`、`str` 等静态可解析 builtin 仍经过 namespace / 字段查找和通用 call helper。
+3. **容器 / 字符串 / bytes 无类型化快路径**：`GetIndex` / `AssignIndex` / `ListAppendSelf` 等走 `get_index` / `index_write` 通用 helper；`frontend_lex_bench` 的 `source[i]` + `int(...)` 逐字节访问仍承担通用分派。
+4. **generic 帧槽位访问开销**：`LoadSlot` / `StoreSlot` / `LoadParam` / `StoreParam` 通过 `frame_slot` / `slot_store` / `param_store` helper，并伴随 `dup_value` / `release_value`；AOT 未缓存槽位地址，也没有借用值生命周期优化。
+5. **结构体 / 闭包 / 方法调用开销**：`ParseResult` 等小结构体逐次 `new_construct` / 字段 helper；`Item.score` 等方法调用需要名称字符串与通用方法查找；非标量函数直接调用 ABI 尚未覆盖（现有 direct-call ABI 只服务 scalar 函数）。
+6. **临时对象 / 引用计数**：generic 栈模型在 helper 边界频繁 `dup_value` / `release_value`，小结构体和临时容器分配难以栈上化或复用。
+
+以上假设需在阶段 P0 通过拆分基准和 profile 验证，不直接按猜测大改。
+
+## 3. 目标与非目标
+
+### 目标
+
+- 让 AOT 在编译器前端类 / 混合负载上不慢于 VM，并逐步接近 JIT；
+- 保持 native runtime 严格零 VM 回退，不引入 VM / JIT / 前端依赖；
+- 保持语义、错误位置、所有权 / COW、GC root、`&self` / handler / defer / fiber 行为不变；
+- 通过版本化 helper 表 / provider ABI 扩展，保持 `ski_native_runtime` 与 native image 的边界；
+- 为后续真实 lexer / parser / typechecker 自举原型提供可量化的性能基线。
+
+### 非目标
+
+- 不重写 C++ 运行时、GC、值表示或镜像加载器；
+- 不引入 JIT 式 deopt / OSR / per-pc liveness / 多级优化；
+- 不改变语言语义、公共 API、`bytecode` / `native` 级别边界；
+- 不提前替换直接脚本 / REPL 的 C++ 前端；
+- 不为共享 CI runner 设置绝对耗时断言。
+
+## 4. 分阶段计划
+
+### P0：拆分测量与基线固化（0.5–1 天）
+
+- 在现有 4 个 compiler suite 基准之外，增加或临时运行聚焦微基准，分别隔离：
+  - global / name 读取与写入；
+  - struct 字段读写、struct 构造 / 返回；
+  - method / closure / builtin 调用；
+  - string / bytes 索引、长度、比较、hash；
+  - list / dict 索引读写与字符串 key 查找；
+  - generic 帧槽位 / 参数读写。
+- 用 profile（如 `perf`）和可选 helper 计数确认 P1 的优先级；不把猜测当结论。
+- 固定机器记录 `--suite compiler --repeats 3 --rss` 与 `bench_native_ipc.py` 的基线 JSON。
+- 保持 `compiler_bench_test` / `native_ipc_bench_test` 为共享 CI smoke（结果一致 + 基本可运行）。
+
+验收：
+
+- 各微基准结果在 VM / JIT / AOT 一致；
+- 能指出每个 compiler suite 基准的主要耗时来源和首要 helper / 指令路径；
+- 基线命令与阈值记录在文档中。
+
+### P1：消除 generic lowering 的固定开销（2–4 天）
+
+优先级最高、语义风险最低。
+
+1. **常量名称缓存 / raw-name helper**
+   - 避免 `LoadGlobal` / `StoreGlobal` / `CallMethod` / `GetFieldName` / `GetFieldOrEnum` / `Import` / `ExportName` / `BindName` / `DefineName` 每次构造临时字符串。
+   - 方案二选一或组合：
+     - 在函数 / 模块 prologue 预创建并持有常量字符串值，后续复用；
+     - 或 helper 表追加 `*_named` 入口，直接接收 `const char* + len`，内部按需缓存 / 查找，不生成临时 `value_t*`。
+   - 所有 helper 表新增项 append-only，递增 `kSkiAotHelpersVersion`，同步 provider / manifest 校验。
+
+2. **静态 builtin 直接分派**
+   - 编译 / 类型检查阶段记录可静态确认的 builtin `functype`（放入 `CallDesc` 或指令 side metadata，并带失效 / guard 规则）。
+   - AOT 对 `std.*` 静态调用生成直接 builtin helper 调用，绕过 namespace / 字段查找和 `call_value_checked`；优先覆盖基准中的热点：`str`、`int`、`std.dict.has/get`、`std.list.append/length`、`std.string.*`、`std.bytes.*`。
+   - 若 namespace / 绑定可能被动态重绑定，入口或调用点 guard 失败时回退 generic 路径，保持语义。
+
+3. **字段 / 方法名称与静态查找快路径**
+   - 对静态已知 struct / enum 类型，记录字段索引或方法入口，生成带类型 guard 的字段 / 方法快路径；未知 / 动态目标回退 generic。
+   - 至少先消除字段 / 方法名临时字符串和通用 `get_field_or_enum` 二次查找。
+
+4. **generic 帧槽位地址缓存**
+   - 在函数 prologue 缓存 `frame_slot_address` / `frame_param_address`（或提供更轻量的 slot get/store helper），减少逐 op 的 `frame_slot` / `slot_store` 调用。
+   - 保持现有所有权与 GC root 规则；对借用值不引入悬垂引用。
+
+验收（P1 exit）：
+
+- 4 个 compiler suite 基准 AOT 均 **不慢于 VM**；
+- 相对本计划基线，4 个基准 AOT 几何平均下降 ≥ 20%；
+- AOT 结果、错误、`SKI_SCALAR_FASTPATH=0` / 各后端开关、AST / VM / JIT / AOT 差分全部一致；
+- native strict scan 0 skip / 0 runtime fallback；GC stress、ASan / LSan / TSan 通过；
+- AOT build / image bytes / RSS 相对基线回退不超过 25%（固定机器门禁）。
+
+### P2：类型化引用 / 容器 / 结构体快路径（1–2 周）
+
+在 P1 固定开销下降后，针对 `frontend_lex_bench`、`frontend_typecheck_bench`、`runtime_mixed_bench` 的结构性差距。
+
+1. **Typed reference 快路径元数据**
+   - 在 `ScalarPlan` 之外或作为其扩展，为保守静态已知的 `string` / `bytes` / `list` / `dict` / `struct` / `enum` 槽位 / 参数 / 返回值记录类型事实与 guard 条件。
+   - 仍以版本化 helper 表为 ABI 边界；生成代码不直接依赖 `value_t` 布局。
+   - 入口 guard 失败回退 generic native entry，零 VM 回退。
+
+2. **bytes / string / list / dict 快路径**
+   - `bytes` / `string`：length、索引读取（含 byte / char 结果直接与标量运算衔接）、比较 / hash 常用路径。
+   - `list` / `dict`：length、索引读取 / 写入、字符串 key 查找与常见 update；保持 COW / 错误 / 边界语义。
+   - 优先从基准实际热路径开始，避免先做完整通用容器优化。
+
+3. **struct 字段 / 构造 / 返回快路径**
+   - 静态已知 struct 的字段读写按字段索引直接访问，构造走更轻量的 typed helper；
+   - 评估非逃逸小结构体（如 `ParseResult`）的栈上化 / 字段标量化；若需要逃逸分析，先做保守的局部模式，不能影响语义 / GC。
+
+验收（P2 exit）：
+
+- `frontend_lex_bench` / `frontend_typecheck_bench` AOT ≤ 1.5× JIT；
+- `frontend_parse_bench` / `runtime_mixed_bench` AOT ≤ 2.5× JIT，且相对基线下降 ≥ 50%；
+- 容器 COW、边界错误、GC stress、ASan / LSan / TSan、native strict scan 全部通过；
+- 新增 / 修改的 Proto / manifest / helper 版本测试与 round-trip 测试通过。
+
+### P3：非标量直接调用、闭包 / 方法与引用计数优化（1–2 周）
+
+1. **扩展直接调用 ABI**
+   - 在现有 scalar direct-call 基础上，为静态已知非标量函数（返回 struct / string / list / dict 等）设计带 guard 的直接 native 调用 ABI 或直接 wrapper 路径；
+   - 覆盖递归下降小函数调用与闭包 / 方法调用；动态重绑定、跨模块、签名不符回退 generic；
+   - 复用现有诊断帧 / 深度 / GC root 维护规则。
+
+2. **方法 / 闭包调用快路径**
+   - 静态方法解析结果直接绑定到 entry；保留 runtime guard；
+   - closure 调用在 guard 通过时避免通用 `call_value_checked` 路径。
+
+3. **分配与引用计数**
+   - 减少 generic lowering 中不必要的 `dup_value` / `release_value`（借用生命周期、move 语义、栈值所有权）；
+   - 评估临时容器 / 小结构体分配复用或栈上化；
+   - 只在 profile 证明收益且不破坏 COW / GC 的前提下实施。
+
+验收（P3 exit）：
+
+- `frontend_parse_bench` / `runtime_mixed_bench` AOT 接近 JIT 同量级（目标 ≤ 2× JIT 或按固定机器基线再下降 ≥ 40%）；
+- 直接调用重绑定、递归深度、异常诊断、GC stress / sanitizer / differential 全通过；
+- 无 ABI / provider 兼容性遗漏；旧镜像按现有策略明确拒绝。
+
+### P4：真实前端原型与 Native IPC 收口
+
+1. **真实前端原型验证**
+   - 用 Ski 实现最小 lexer / parser / typechecker 原型（或等价真实编译器前端负载），在 `ski_native_runtime` 中构建 stage0 / stage1 闭环；
+   - 记录端到端编译耗时、AOT build 时间、镜像 / provider 大小、RSS，并与 C++ 前端对照；
+   - 根据真实负载重新校准 compiler suite 基准，决定是否进入自举正式立项。
+
+2. **Native IPC 性能 / 体积跟踪**
+   - 维持 `bench_native_ipc.py` 基线：entry 字节数不增长超过 10%，worker 首调 / 重复调用延迟和 RSS 不出现不可解释回退；
+   - 若 profile 显示 worker 重复调用仍主要耗在类型重复注册 / 结果序列化，评估 worker 侧类型注册缓存；
+   - 固定机器 / Windows 实机复测，补齐长期相对门禁。
+
+验收：
+
+- 真实前端原型性能达到约定门槛（目标：AOT 编译耗时与 C++ 前端差距可解释且不阻塞自举立项）；
+- Native IPC 基线无回归，entry 仍不含 Proto / 字节码 / 源码；
+- 文档、基准与 CI smoke 同步。
+
+## 5. 测试与回归矩阵
+
+每次阶段提交至少运行：
+
+- `compiler_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`；
+- `aot_probe_test`、`native_strict_scan_test`、`proto_codec_test`、`ipc_native_protocol_test`；
+- `native_ipc_test`；
+- `vm_differential_test`、`backend_switches_test`；
+- `jit_smoke_test` / `jit_differential_test`（涉及共享路径或 JIT 同步改动时）；
+- `ski_tests` / `ski_vm_tests`（涉及语言语义、类型检查或序列化时）；
+- GC stress / sanitizer / LSan / TSAN 按 CI 矩阵执行；
+- 固定机器基线比较：`--suite compiler --baseline ... --max-regression 0.25`、`bench_native_ipc.py --baseline ... --max-regression 0.25`。
+
+## 6. 风险与约束
+
+| 风险 | 影响 | 缓解 |
+| --- | --- | --- |
+| 静态元数据失效（重绑定 / `SKI_TYPECHECK=off` / deferred recheck） | 走错快路径或错误结果 | 保守资格条件 + 运行时 guard + 失败回退 generic；差分与开关矩阵覆盖 |
+| helper 表 / provider ABI 版本遗漏 | 旧镜像加载失败或错误行为 | 每次新增 helper 递增版本；manifest / entry table 校验；拒绝不匹配产物 |
+| 所有权 / COW / GC root 错误 | 泄漏、悬垂、COW 语义破坏 | 明确借用 / owned 边界；GC stress + ASan/LSan/TSan；保持 helper 边界 |
+| 名称缓存持有临时值 | 生命周期 / 释放错误 | 常量名称模块级持有或 helper 内部缓存；避免未 root 的跨 GC 指针 |
+| 过度针对基准优化 | 真实前端收益不足 | P4 用真实 lexer / parser / typechecker 原型复核；基准只作为方向与回归门禁 |
+| AOT 构建 / 镜像 / RSS 膨胀 | 发布体积与启动回退 | 每阶段记录 build / image / RSS，固定机器相对基线门禁 |
+
+## 7. 文件与组件（预估）
+
+- AOT lowering / provider ABI：
+  - `src/interpreter/aot_lower.{h,cpp}`
+  - `src/interpreter/aot_provider.h`
+  - `src/interpreter/native_provider.{h,cpp}`
+  - `src/interpreter/aot_scalar_lower.{h,cpp}`（若扩展 typed / direct-call 计划）
+- 编译 / 类型元数据：
+  - `src/interpreter/bytecode.{h,cpp}`、`proto_codec.*`
+  - `src/interpreter/compiler.cpp`、`compiler_analysis.*`、`typecheck_*`
+  - `src/interpreter/ipc_native_protocol.*`、`aot_lower.cpp` manifest 编码
+- 运行时共享服务：
+  - `src/interpreter/value_runtime.*`、`src/interpreter/vm_bridge.cpp`（仅共享 helper 边界，不重写 VM）
+  - `src/interpreter/native_provider.cpp` helper 实现
+- 基准 / 测试 / 文档：
+  - `benchmarks/frontend_*_bench.ski`、`benchmarks/runtime_mixed_bench.ski`
+  - `tools/bench_backends.py`、`tools/bench_native_ipc.py`
+  - `tests/test_perf_baselines.py`、`tests/test_aot_probe.cpp`、`tests/native_ipc.py`
+  - 本计划、`docs/backend-optimization-plan.md`、`docs/ipc-native-protocol.md`、`docs/roadmap.md`

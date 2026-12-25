@@ -21,6 +21,7 @@ def load_tool(name):
 
 bench = load_tool("bench_backends")
 startup = load_tool("startup_profile")
+native_ipc = load_tool("bench_native_ipc")
 
 
 def test_bench_compare():
@@ -72,6 +73,56 @@ def test_bench_compare():
             assert "schema" in str(exc)
         else:
             raise AssertionError("invalid baseline schema was accepted")
+
+    for names in bench.SUITES.values():
+        for name in names:
+            script = ROOT / "benchmarks" / f"{name}.ski"
+            assert script.exists(), script
+    assert "frontend_lex_bench" in bench.SUITES["compiler"]
+    assert "runtime_mixed_bench" in bench.SUITES["compiler"]
+
+
+def test_native_ipc_compare():
+    metrics = {
+        "result": "ok",
+        "entry_bytes": 298,
+        "image_bytes": 71085,
+        "aot_build_ms": 130.0,
+        "worker_start_ms": 6.0,
+        "first_call_ms": 7.5,
+        "repeat_p50_ms": 0.8,
+        "repeat_p95_ms": 1.0,
+        "worker_rss_mb": 23.0,
+    }
+    payload = native_ipc.baseline_payload(metrics)
+    assert payload["schema"] == native_ipc.BASELINE_SCHEMA
+    assert payload["metrics"]["entry_bytes"] == 298
+
+    failures, checked = native_ipc.compare_baseline(metrics, payload, 0.25)
+    assert not failures, failures
+    assert checked == 8, checked
+
+    slower = dict(metrics, repeat_p95_ms=1.5)
+    failures, _ = native_ipc.compare_baseline(slower, payload, 0.25)
+    assert any("repeat_p95_ms" in item and "exceeds" in item
+               for item in failures), failures
+
+    changed = dict(metrics, result="bad")
+    failures, _ = native_ipc.compare_baseline(changed, payload, 0.25)
+    assert any("result changed" in item for item in failures), failures
+
+    with tempfile.TemporaryDirectory() as raw:
+        path = Path(raw) / "native_ipc.json"
+        native_ipc.write_baseline(path, metrics)
+        loaded = native_ipc.load_baseline(path)
+        assert loaded["metrics"]["entry_bytes"] == 298
+        path.write_text('{"schema": 999, "metrics": {}}', encoding="utf-8")
+        try:
+            native_ipc.load_baseline(path)
+        except RuntimeError as exc:
+            assert "schema" in str(exc)
+        else:
+            raise AssertionError("invalid native ipc baseline schema accepted")
 
 
 def startup_result(wall, total=1.0, imports=0.0, eval_rest=0.05):
@@ -180,6 +231,7 @@ def test_startup_cli(binary):
 
 def main():
     test_bench_compare()
+    test_native_ipc_compare()
     test_startup_compare()
     if len(sys.argv) > 1:
         binary = str(Path(sys.argv[1]).resolve())

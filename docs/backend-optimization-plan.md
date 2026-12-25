@@ -502,3 +502,16 @@ CI 策略：
   - 在真实应用/示例（`examples/llm/llm_test.ski`、`examples/train/mlp.ski`、`tests/ski/web.ski`、`web_auth.ski`、`route.ski`、`auth.ski`、`collections_more.ski`、`train.ski`、`ipc.ski`、`metrics.ski` 以及 `benchmarks/*` 基准）下分别以 VM / JIT 运行，`miss_cross_module` 均为 0；扩展跑完 `tests/ski/*.ski`（78 个文件，VM）同样未观测到 `miss_cross_module`；仅有同模块 `scalar_call_bench` 的 VM scalar frame 校验命中 3 次（自递归 graph 首次校验），其余应用/基准 guard checks 均为 0；
   - 静态扫描仓库 158 个 `.ski` 文件：45 处 selective import 全部是类型 / protocol，未导入 scalar 函数；应用/库示例未发现跨模块 scalar direct-call 站点；构造的跨模块同签名 scalar 样例可在 VM 观测到 `miss_cross_module=1`，确认统计口径有效；
   - 结论：真实应用没有明确的跨模块 scalar 调用热点，收益不足以抵消跨模块目标校验缓存、模块重绑定失效与差分维护成本；本次不实现 guard cache，继续保留现有同模块 scalar 快路与跨模块保守回退。若后续真实应用出现稳定热点，再基于 `SKI_SCALAR_STATS=1` 数据按独立低风险变更推进。
+- **编译器前端类基准补充（2026-12-25）**
+  - 新增 4 个编译器 / 运行时混合基准：`benchmarks/frontend_lex_bench.ski`（bytes 扫描 / identifier / hash）、`frontend_parse_bench.ski`（递归下降小函数调用 / 结果 struct / list 索引）、`frontend_typecheck_bench.ski`（string-key dict / 嵌套 metadata / 字符串比较）、`runtime_mixed_bench.ski`（方法 / 闭包 upvalue / list / dict / 字符串分支）；
+  - `bench_backends.py` 增加 `--suite compiler`（默认 suite 保持 4 个标量基准，避免增加共享 CI 成本）；新增 `compiler_bench_test` 与 `native_ipc_bench_test`（label `bench`）；
+  - 本机 Linux x86-64 Release 基线（`python3 tools/bench_backends.py --bin ./build/ski --suite compiler --backends vm,jit,aot --repeats 3 --rss --check`）：
+
+    | 负载 | VM(ms) | JIT(ms) | AOT(ms) | VM/JIT/AOT RSS(MiB) |
+    | --- | ---: | ---: | ---: | --- |
+    | `frontend_lex_bench` | 210 | 64 | 153 | 21.77 / 21.87 / 26.27 |
+    | `frontend_parse_bench` | 180 | 57 | 215 | 22.32 / 21.90 / 24.09 |
+    | `frontend_typecheck_bench` | 244 | 129 | 190 | 21.68 / 21.61 / 28.16 |
+    | `runtime_mixed_bench` | 268 | 51 | 308 | 21.80 / 22.19 / 25.15 |
+
+  - 基线揭示当前缺口：JIT 在混合负载上领先；AOT 在非标量 / 混合路径（string / dict / list / 结构体 / 闭包 / 方法）上仍慢于 VM / JIT，原因是这些路径主要走 generic helper lowering，尚未获得标量快路径或容器 / 调用专用优化；后续以该表作为优化与自举前端迁移的相对基线（固定机器用 `--write-baseline` / `--baseline`，共享 runner 只做结果一致与 smoke）。

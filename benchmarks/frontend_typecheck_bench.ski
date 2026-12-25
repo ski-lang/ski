@@ -1,0 +1,64 @@
+import std;
+
+/* Type-checker / symbol-table approximation: string-keyed dictionary lookups,
+ * nested metadata dictionaries, list indexing, string comparisons and hashing. */
+func resolve_types(names: list[string], symbols: dict[string, int],
+                   fields: dict[string, dict], rounds: int): int {
+  let total: int = 0;
+  let round: int = 0;
+  let n: int = names.length();
+  while round < rounds {
+    let i: int = 0;
+    let state: int = 5381;
+    while i < n {
+      let name = names[i];
+      let id = symbols[name];
+      let info = fields[name];
+      let kind: int = int(info["kind"]);
+      let arity: int = int(info["arity"]);
+      let present = std.dict.has(symbols, name);
+      state = (state * 131 + id + kind + arity + present) & 0x0FFFFFFF;
+      if name == "protocol" {
+        state = (state ^ 0x5A5A) & 0x0FFFFFFF;
+      } else if name < "m" {
+        state = (state + 17) & 0x0FFFFFFF;
+      } else {
+        state = (state ^ (id << 3)) & 0x0FFFFFFF;
+      }
+      i += 1;
+    }
+    total = (total + state) & 0x7FFFFFFF;
+    round += 1;
+  }
+  return total;
+}
+
+let type_names = [
+  "int", "string", "bool", "byte", "char", "float", "list", "dict",
+  "set", "struct", "enum", "protocol", "option", "result", "tuple", "function"
+];
+let symbols: dict[string, int] = {};
+let fields: dict[string, dict] = {};
+let i: int = 0;
+while i < type_names.length() {
+  let name = type_names[i];
+  symbols[name] = i * 3 + 1;
+  fields[name] = {"kind": i & 3, "arity": i % 5};
+  i += 1;
+}
+let names: list[string] = [];
+let repeat: int = 0;
+while repeat < 32 {
+  let j: int = 0;
+  while j < type_names.length() {
+    names = std.list.append(names, type_names[j]);
+    j += 1;
+  }
+  repeat += 1;
+}
+let warm = resolve_types(names, symbols, fields, 1);
+let started = std.time.monotonic_ms();
+let result = resolve_types(names, symbols, fields, 256);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(warm + result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

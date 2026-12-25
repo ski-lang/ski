@@ -35,7 +35,7 @@
 
 当前进入维护与按需演进模式；已确认下一阶段方向为 **native AOT 运行效率优化**，以及在此基础上推进的 **前端 / 中端自举**，均未设固定发布日期：
 
-1. **Native AOT 性能**：先建立编译器类负载与 C / Rust 对照基准，再按数据优化未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；不重写 C++ 运行时。
+1. **Native AOT 性能**：先建立编译器类负载与 C / Rust 对照基准，再按数据优化未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；不重写 C++ 运行时。第二阶段计划见 [`frontend-performance-plan.md`](frontend-performance-plan.md)。
 2. **前端 / 中端自举**：在 `ski_native_runtime`、运行时与 builtins 保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造逐步迁到 Ski；先打通 stage0 → stage1 → stage2 与镜像闭环；直接脚本 / REPL 需在前端性能达标后再替换 C++ 前端（实现路线与嵌入式 / AOT 交付边界见 [`bootstrap-plan.md`](bootstrap-plan.md)）。
 
 出现其他新需求时按以下优先级选择：
@@ -83,7 +83,7 @@
 | E2 `std.eval` / `std.eval_file` | 出现“在当前 VM / 作用域内动态执行 Ski 源码”的真实需求 | 基于已完成 E0 `script_eval` helper 的薄封装；默认 isolated scope、允许 import、错误返回 `fail!` / `result`；不因此公开内部 helper；无需求可长期不实现 | [`embedding.md`](embedding.md) |
 | K0–K3 极简嵌入内核 | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 限额 | K0 shared library + install → K1 最小 profile → K2 宿主函数/结构化错误/中断限额 → K3 能力边界与资源限制；不等同于不可信代码沙箱，当前仅规划 | [`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 | AOT / 磁盘字节码缓存 A2–A3 | A0/A1 使用数据明确，且需要更高启动/加载性能 | A0 字节码缓存与 A1 应用镜像已落地；standalone 有 `bytecode` 与 `native` 两级（需要原生能力时直接编译本地代码，否则用字节码），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；前端裁剪已达 0 符号；不冻结字节码 ABI，不预编译 stdlib | [`aot-plan.md`](aot-plan.md) |
-| Native AOT 性能优化 | 推进前端 / 中端自举前，先建立编译器工作负载的性能基线并达到最低可用效率；或生产 AOT 性能出现明确需求 | 按 [`backend-optimization-plan.md`](backend-optimization-plan.md) 建立 VM / JIT / AOT 共享的 `ScalarPlan` 与标量契约，AOT 先行做未装箱标量 / 槽位 / 参数 / 返回值与算术比较，再反哺 JIT 受限快路径与 VM 专用快路；保持 C++ runtime、默认构建与字节码镜像不引入 LLVM 依赖、不改变语义和 `bytecode` / `native` 级别；以编译器类负载与 C / Rust 对照基准验收 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md) |
+| Native AOT 性能优化 | 推进前端 / 中端自举前，先建立编译器工作负载的性能基线并达到最低可用效率；或生产 AOT 性能出现明确需求 | 按 [`backend-optimization-plan.md`](backend-optimization-plan.md) 建立 VM / JIT / AOT 共享的 `ScalarPlan` 与标量契约，AOT 先行做未装箱标量 / 槽位 / 参数 / 返回值与算术比较，再反哺 JIT 受限快路径与 VM 专用快路；第二阶段按 [`frontend-performance-plan.md`](frontend-performance-plan.md) 优化前端类混合负载；保持 C++ runtime、默认构建与字节码镜像不引入 LLVM 依赖、不改变语义和 `bytecode` / `native` 级别；以编译器类负载与 C / Rust 对照基准验收 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`frontend-performance-plan.md`](frontend-performance-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md) |
 | 前端 / 中端自举 | Native AOT 关键性能达到基线，且最小闭环能在 `ski_native_runtime` 中生成可运行的 native 镜像 | 编译器前端（lexer / parser / AST / typechecker）与中端（字节码 / Proto 构造）逐步用 Ski 实现；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与对象加载器保持 C++；现有 C++ AOT lowering 可在过渡期作为 runtime / 后端库复用；先实现「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」固定点，并以脚本冷启动 / REPL 前端性能不回退为门槛；未达标前直接脚本与 REPL 保留 C++ 前端；不重写 runtime | [`bootstrap-plan.md`](bootstrap-plan.md)、[`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md) |
 | JSON API 部署增强 | 多进程部署需要账户锁定；需要本地 DAP debugger；需要 OTLP exporter | 在现有 JSON API 边界内追加，不改变 API 范围；不引入 SSR / 模板等 | [`architecture.md`](architecture.md) |
 | 挂起分析缓存（第三方库） | 跨运行复用三方库 mutex / 挂起分析结果，且版本会变化 | 按“包路径 + 版本 + 依赖闭包 hash”缓存，hash 变化自动失效；内置函数继续走 `builtin_suspend.h` 元数据 | [`architecture.md`](architecture.md) |
@@ -204,6 +204,7 @@
 | [`package-manager.md`](package-manager.md) | 包管理设计、锁与信任模型 |
 | [`aot-plan.md`](aot-plan.md) | AOT / 字节码缓存执行方案（A0 起步，A2/A3 按需） |
 | [`backend-optimization-plan.md`](backend-optimization-plan.md) | VM / JIT / Native AOT 共享静态元数据与标量快路径的三后端联合优化执行计划 |
+| [`frontend-performance-plan.md`](frontend-performance-plan.md) | 前端 / 混合负载 AOT 性能优化第二阶段计划（编译器类基准、名称 / 调用 / 容器 / 结构体快路径、自举前端验证） |
 | [`static-fast-path-plan.md`](static-fast-path-plan.md) | 静态运行时检查快路径：封闭精确类型、P1–P3 与 A1/A2（已收尾） |
 | [`inout-receiver-plan.md`](inout-receiver-plan.md) | `&self` / inout 接收者能力、剩余限制与阶段记录 |
 | [`ref-inplace-plan.md`](ref-inplace-plan.md) | `ref` / `&self` / in-place 剩余项与决策 |

@@ -3149,6 +3149,36 @@ if(BUILD_TESTING)
           RUN_SERIAL TRUE
           TIMEOUT 300
         )
+        add_test(
+          NAME compiler_bench_test
+          COMMAND ${Python3_EXECUTABLE}
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_backends.py
+                  --bin $<TARGET_FILE:${PROJECT_NAME}>
+                  --backends vm,jit,aot
+                  --suite compiler
+                  --repeats 1
+                  --rss
+                  --check
+        )
+        set_tests_properties(compiler_bench_test PROPERTIES
+          LABELS "bench"
+          RUN_SERIAL TRUE
+          TIMEOUT 300
+        )
+        add_test(
+          NAME native_ipc_bench_test
+          COMMAND ${Python3_EXECUTABLE}
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_native_ipc.py
+                  --bin $<TARGET_FILE:${PROJECT_NAME}>
+                  --samples 1
+                  --iterations 5
+                  --check
+        )
+        set_tests_properties(native_ipc_bench_test PROPERTIES
+          LABELS "bench"
+          RUN_SERIAL TRUE
+          TIMEOUT 120
+        )
       endif()
       add_test(
         NAME nn_bench_test

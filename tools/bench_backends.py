@@ -32,6 +32,17 @@ DEFAULT_BENCHMARKS = [
     "lexer_byte_bench",
     "scalar_call_bench",
 ]
+COMPILER_BENCHMARKS = [
+    "frontend_lex_bench",
+    "frontend_parse_bench",
+    "frontend_typecheck_bench",
+    "runtime_mixed_bench",
+]
+SUITES = {
+    "default": DEFAULT_BENCHMARKS,
+    "compiler": COMPILER_BENCHMARKS,
+    "all": DEFAULT_BENCHMARKS + COMPILER_BENCHMARKS,
+}
 C_REFERENCE_BENCHMARKS = {
     "scalar_loop_bench",
     "compiler_state_bench",
@@ -324,8 +335,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default="./build/ski")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--suite", choices=tuple(SUITES),
+                        help="named benchmark suite (default: default)")
     parser.add_argument("--benchmarks", nargs="+",
-                        default=DEFAULT_BENCHMARKS)
+                        help="explicit benchmark names (overrides --suite)")
     parser.add_argument("--backends", default="vm,jit,aot",
                         help="comma-separated subset of vm,jit,aot")
     parser.add_argument("--c-reference", action="store_true")
@@ -348,6 +361,11 @@ def main():
     if args.repeats < 1:
         print("--repeats must be positive", file=sys.stderr)
         return 2
+    if args.benchmarks and args.suite:
+        print("--benchmarks and --suite cannot be combined", file=sys.stderr)
+        return 2
+    benchmarks = (args.benchmarks if args.benchmarks else
+                  SUITES[args.suite] if args.suite else DEFAULT_BENCHMARKS)
     backends = [name.strip() for name in args.backends.split(",")
                 if name.strip()]
     if any(name not in {"vm", "jit", "aot", "c"} for name in backends):
@@ -375,11 +393,14 @@ def main():
     if args.write_baseline:
         args.rss = True
 
+    need_c_reference = (
+        args.c_reference and
+        any(name in C_REFERENCE_BENCHMARKS for name in benchmarks))
     c_results = (run_c_reference(measure_rss=args.rss)
-                 if args.c_reference else None)
+                 if need_c_reference else None)
     rows = []
     failures = []
-    for name in args.benchmarks:
+    for name in benchmarks:
         script = ROOT / "benchmarks" / f"{name}.ski"
         if not script.exists():
             failures.append(f"{name}: missing benchmark script")

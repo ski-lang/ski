@@ -1,0 +1,66 @@
+import std;
+
+/* Mixed runtime workload: methods, closures/upvalues, list and dict access,
+ * string comparisons, and per-iteration record handling. */
+struct Item {
+  id: int;
+  weight: int;
+  func score(self): int {
+    return self.id * 3 + self.weight;
+  }
+}
+
+func make_bias(base: int) {
+  return func(x: int): int { return x + base; };
+}
+
+func run_mixed(items: list[Item], labels: list[string], bias, rounds: int): int {
+  let counts = {"low": 0, "mid": 0, "high": 0};
+  let total: int = 0;
+  let round: int = 0;
+  let n: int = items.length();
+  while round < rounds {
+    let i: int = 0;
+    while i < n {
+      let item = items[i];
+      let value = bias(item.score());
+      let bucket: int = value % 3;
+      if bucket == 0 {
+        counts["low"] += 1;
+      } else if bucket == 1 {
+        counts["mid"] += 1;
+      } else {
+        counts["high"] += 1;
+      }
+      let label = labels[i];
+      if label == "item_7" || label == "item_31" {
+        total = (total + value + 11) & 0x7FFFFFFF;
+      } else {
+        total = (total + value) & 0x7FFFFFFF;
+      }
+      total = (total + counts["low"] + counts["mid"] * 2 +
+               counts["high"] * 3) & 0x7FFFFFFF;
+      i += 1;
+    }
+    round += 1;
+  }
+  return total;
+}
+
+let item_builder = std.list.builder();
+let label_builder = std.list.builder();
+let i: int = 0;
+while i < 64 {
+  item_builder.push(Item { id: i, weight: (i * 5 + 1) & 31 });
+  label_builder.push("item_" + str(i));
+  i += 1;
+}
+let items = item_builder.build() as list[Item];
+let labels = label_builder.build() as list[string];
+let bias = make_bias(9);
+let warm = run_mixed(items, labels, bias, 1);
+let started = std.time.monotonic_ms();
+let result = run_mixed(items, labels, bias, 2048);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(warm + result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

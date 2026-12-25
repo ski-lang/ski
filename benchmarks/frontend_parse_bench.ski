@@ -1,0 +1,83 @@
+import std;
+
+/* Recursive-descent parser approximation: small recursive calls returning
+ * result structs, precedence loops, nested parentheses, and list indexing. */
+struct ParseResult {
+  value: int;
+  pos: int;
+}
+
+func parse_primary(tokens: list[int], pos: int): ParseResult {
+  if tokens[pos] == 3 {
+    let inner = parse_sum(tokens, pos + 1);
+    return ParseResult { value: inner.value, pos: inner.pos + 1 };
+  }
+  let value: int = (pos * 7 + 5) & 0xFFFF;
+  return ParseResult { value: value, pos: pos + 1 };
+}
+
+func parse_product(tokens: list[int], pos: int): ParseResult {
+  let left = parse_primary(tokens, pos);
+  while tokens[left.pos] == 2 {
+    let right = parse_primary(tokens, left.pos + 1);
+    let value: int = (left.value * 3 + right.value) & 0xFFFF;
+    left = ParseResult { value: value, pos: right.pos };
+  }
+  return left;
+}
+
+func parse_sum(tokens: list[int], pos: int): ParseResult {
+  let left = parse_product(tokens, pos);
+  while tokens[left.pos] == 1 {
+    let right = parse_product(tokens, left.pos + 1);
+    let value: int = (left.value + right.value) & 0xFFFF;
+    left = ParseResult { value: value, pos: right.pos };
+  }
+  return left;
+}
+
+func parse_program(tokens: list[int], rounds: int): int {
+  let total: int = 0;
+  let round: int = 0;
+  let n: int = tokens.length();
+  while round < rounds {
+    let pos: int = 0;
+    while pos < n {
+      if tokens[pos] == 0 {
+        pos += 1;
+      } else {
+        let parsed = parse_sum(tokens, pos);
+        total = (total + parsed.value + parsed.pos) & 0x7FFFFFFF;
+        pos = parsed.pos;
+        if tokens[pos] == 0 {
+          pos += 1;
+        }
+      }
+    }
+    round += 1;
+  }
+  return total;
+}
+
+let builder = std.list.builder();
+let expr: int = 0;
+while expr < 64 {
+  builder.push(5);
+  builder.push(2);
+  builder.push(5);
+  builder.push(1);
+  builder.push(3);
+  builder.push(5);
+  builder.push(2);
+  builder.push(5);
+  builder.push(4);
+  builder.push(0);
+  expr += 1;
+}
+let tokens = builder.build() as list[int];
+let warm = parse_program(tokens, 1);
+let started = std.time.monotonic_ms();
+let result = parse_program(tokens, 256);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(warm + result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

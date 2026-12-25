@@ -1,0 +1,47 @@
+import std;
+
+/* Lexer-like byte scanner over a source buffer: whitespace / number /
+ * identifier classification, hashing, and token counting. */
+func scan_source(source: bytes, rounds: int): int {
+  let total: int = 0;
+  let round: int = 0;
+  let n: int = source.length();
+  while round < rounds {
+    let i: int = 0;
+    let state: int = 5381;
+    let tokens: int = 0;
+    while (i < n) {
+      let code: int = int(source[i]);
+      if code == 32 || code == 10 || code == 9 {
+        state = (state * 33 + 7) & 0x0FFFFFFF;
+      } else if code >= 48 && code <= 57 {
+        state = (state * 31 + code) & 0x0FFFFFFF;
+      } else if ((code >= 65 && code <= 90) ||
+                 (code >= 97 && code <= 122) || code == 95) {
+        state = (state * 131 + code) & 0x0FFFFFFF;
+        tokens += 1;
+      } else {
+        state = (state ^ (code << 3)) & 0x0FFFFFFF;
+      }
+      i += 1;
+    }
+    total = (total + state + tokens) & 0x7FFFFFFF;
+    round += 1;
+  }
+  return total;
+}
+
+let builder = std.bytes.builder();
+let line = "let alpha_123 = beta + 42; // token stream\n";
+let repeat: int = 0;
+while repeat < 256 {
+  builder.extend(line);
+  repeat += 1;
+}
+let source = builder.build();
+let warm = scan_source(source, 1);
+let started = std.time.monotonic_ms();
+let result = scan_source(source, 16);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(warm + result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));
