@@ -52,10 +52,27 @@ static type_def *find_declared_type(const char *source, const char *package,
     return NULL;
 }
 
+struct last_resolved_type {
+    uint64_t generation = 0;
+    std::string source;
+    std::string name;
+    struct_def *structure = nullptr;
+    enum_def *enumeration = nullptr;
+};
+
+thread_local last_resolved_type last_struct_resolution;
+thread_local last_resolved_type last_enum_resolution;
+
 static struct_def *resolve_struct_for_value(const char *source,
                                             const char *name) {
     if (!name)
         return NULL;
+    const char *source_text = source ? source : "";
+    const uint64_t generation = structtype_registry_generation();
+    if (last_struct_resolution.generation == generation &&
+        last_struct_resolution.source == source_text &&
+        last_struct_resolution.name == name)
+        return last_struct_resolution.structure;
     structtype_lookup_result result;
     std::string error;
     const char *importers[] = {source, diag_current_source_name().c_str(),
@@ -66,8 +83,13 @@ static struct_def *resolve_struct_for_value(const char *source,
             continue;
         if (structtype_lookup_type(importer, package, name, result, error) ==
                 STRUCTTYPE_LOOKUP_FOUND &&
-            result.kind == STRUCTTYPE_LOOKUP_STRUCT)
+            result.kind == STRUCTTYPE_LOOKUP_STRUCT) {
+            last_struct_resolution.generation = generation;
+            last_struct_resolution.source = source_text;
+            last_struct_resolution.name = name;
+            last_struct_resolution.structure = result.structure;
             return result.structure;
+        }
     }
     return NULL;
 }
@@ -75,6 +97,12 @@ static struct_def *resolve_struct_for_value(const char *source,
 static enum_def *resolve_enum_for_value(const char *source, const char *name) {
     if (!name)
         return NULL;
+    const char *source_text = source ? source : "";
+    const uint64_t generation = structtype_registry_generation();
+    if (last_enum_resolution.generation == generation &&
+        last_enum_resolution.source == source_text &&
+        last_enum_resolution.name == name)
+        return last_enum_resolution.enumeration;
     structtype_lookup_result result;
     std::string error;
     const char *importers[] = {source, diag_current_source_name().c_str(),
@@ -85,8 +113,13 @@ static enum_def *resolve_enum_for_value(const char *source, const char *name) {
             continue;
         if (structtype_lookup_type(importer, package, name, result, error) ==
                 STRUCTTYPE_LOOKUP_FOUND &&
-            result.kind == STRUCTTYPE_LOOKUP_ENUM)
+            result.kind == STRUCTTYPE_LOOKUP_ENUM) {
+            last_enum_resolution.generation = generation;
+            last_enum_resolution.source = source_text;
+            last_enum_resolution.name = name;
+            last_enum_resolution.enumeration = result.enumeration;
             return result.enumeration;
+        }
     }
     return NULL;
 }

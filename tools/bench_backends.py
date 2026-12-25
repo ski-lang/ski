@@ -157,11 +157,18 @@ def run_process(cmd, env=None, timeout=180, measure_rss=False):
         stop = threading.Event()
 
         def sample_rss():
+            # Sample tightly while the child execs and warms up; very short
+            # benchmarks can otherwise finish between 10 ms polls.
+            elapsed = 0.0
+            stop.wait(0.001)
+            elapsed += 0.001
             while not stop.is_set():
                 rss = read_rss(proc.pid)
                 if rss and rss > peak[0]:
                     peak[0] = rss
-                stop.wait(0.01)
+                step = 0.001 if elapsed < 0.05 else 0.01
+                stop.wait(step)
+                elapsed += step
 
         sampler = threading.Thread(target=sample_rss, daemon=True)
         sampler.start()

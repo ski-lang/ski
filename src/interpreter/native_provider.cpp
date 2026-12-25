@@ -798,6 +798,12 @@ static const ski_aot_entry *find_proto_entry(native_provider *provider,
     return provider->find(proto_fingerprint(proto));
 }
 
+static struct value_t *try_native_call_def(
+    function_def *def, struct value_t *const *args, std::size_t argc,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args,
+    bool &handled, bool allow_generator);
+
 namespace {
 
 struct native_frame;
@@ -921,8 +927,47 @@ void *unary_op(long long op, void *value) {
 long long compare_values(long long op, void *left, void *right) {
     if (!left || !right)
         return -1;
-    struct value_t *result =
-        do_compare((int)op, (struct value_t *)left, (struct value_t *)right);
+    struct value_t *l = (struct value_t *)left;
+    struct value_t *r = (struct value_t *)right;
+    if (l->type == T_int && r->type == T_int) {
+        const long long a = ((struct int_value_t *)l)->value;
+        const long long b = ((struct int_value_t *)r)->value;
+        const int cmp = a < b ? -1 : (a > b ? 1 : 0);
+        switch ((int)op) {
+            case 1: return cmp > 0;
+            case 2: return cmp < 0;
+            case 3: return cmp != 0;
+            case 4: return cmp == 0;
+            case 5: return cmp >= 0;
+            case 6: return cmp <= 0;
+            default: return -1;
+        }
+    }
+    if (l->type == T_string && r->type == T_string) {
+        struct string_value_t *ls = (struct string_value_t *)l;
+        struct string_value_t *rs = (struct string_value_t *)r;
+        const char *a = ls->value;
+        const char *b = rs->value;
+        int cmp;
+        if ((op == 3 || op == 4) && ls->storage && rs->storage &&
+            ls->storage->data.size() != rs->storage->data.size()) {
+            cmp = ls->storage->data.size() < rs->storage->data.size()
+                      ? -1
+                      : 1;
+        } else {
+            cmp = a == b ? 0 : std::strcmp(a, b);
+        }
+        switch ((int)op) {
+            case 1: return cmp > 0;
+            case 2: return cmp < 0;
+            case 3: return cmp != 0;
+            case 4: return cmp == 0;
+            case 5: return cmp >= 0;
+            case 6: return cmp <= 0;
+            default: return -1;
+        }
+    }
+    struct value_t *result = do_compare((int)op, l, r);
     if (!result)
         return -1;
     const long long matched = truthy(result) ? 1 : 0;
@@ -1125,7 +1170,8 @@ struct native_frame {
     ski::upvalue_registry upvalues;
     std::vector<std::vector<defer_record>> defer_scopes;
     std::vector<void *> iter_handles;
-    std::vector<std::vector<struct value_t *>> operand_roots;
+    std::vector<struct value_t *> operand_roots;
+    std::vector<std::size_t> operand_root_marks;
     struct native_handler {
         long long kind;
         long long scope_depth;
@@ -1170,24 +1216,65 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
     }
     for (void *handle : frame->iter_handles)
         native_iter_mark_roots(handle, mark, mark_ctx);
-    for (const std::vector<struct value_t *> &roots :
-         frame->operand_roots) {
-        for (struct value_t *value : roots) {
-            if (value)
-                mark(mark_ctx, value);
-        }
+    for (struct value_t *value : frame->operand_roots) {
+        if (value)
+            mark(mark_ctx, value);
     }
 }
 
+struct native_frame_pool {
+    std::vector<native_frame *> frames;
+    ~native_frame_pool() {
+        for (native_frame *frame : frames)
+            delete frame;
+        frames.clear();
+    }
+    bool empty() const { return frames.empty(); }
+    std::size_t size() const { return frames.size(); }
+    native_frame *back() { return frames.back(); }
+    void pop_back() { frames.pop_back(); }
+    void push_back(native_frame *frame) { frames.push_back(frame); }
+};
+
+thread_local native_frame_pool free_native_frames;
+
+bool native_proto_needs_scope(const ski::bc::Proto *proto) {
+    if (!proto)
+        return true;
+    return proto->uses_names || proto->has_closures ||
+           proto->uses_handlers || proto->uses_defers ||
+           !proto->param_patterns.empty() ||
+           !proto->patterns.empty() || !proto->iters.empty() ||
+           proto->is_generator;
+}
+
 void *frame_new(void **args, long long nparams, long long nslots) {
-    native_frame *frame = new native_frame();
+    native_frame *frame = nullptr;
+    if (!free_native_frames.empty()) {
+        frame = free_native_frames.back();
+        free_native_frames.pop_back();
+    } else {
+        frame = new native_frame();
+    }
+    frame->params.release_all();
+    frame->slots.release_all();
+    frame->defer_scopes.clear();
+    frame->iter_handles.clear();
+    frame->operand_roots.clear();
+    frame->operand_root_marks.clear();
+    frame->handlers.clear();
+    frame->scope_depth = 0;
+    frame->pushed_function_scope = false;
+    frame->context = nullptr;
+    frame->root_mark = 0;
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
     for (long long i = 0; i < nparams; ++i)
-        frame->params.reset((std::size_t)i,
-                            dupval((struct value_t *)args[i]));
+        frame->params[(std::size_t)i] =
+            dupval((struct value_t *)args[i]);
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
     frame->defer_scopes.emplace_back();
-    if (!g_top_level_call) {
+    if (!g_top_level_call &&
+        (!g_current_def || native_proto_needs_scope(g_current_proto))) {
         std::shared_ptr<scope_t> closure =
             g_current_def ? g_current_def->closure : current_scope();
         pushscope_closure(closure);
@@ -1217,26 +1304,43 @@ void frame_free(void *pointer) {
     else
         for (auto it = g_frame_stack.begin(); it != g_frame_stack.end(); ++it)
             if (*it == frame) { g_frame_stack.erase(it); break; }
-    delete frame;
+    frame->params.release_all();
+    frame->slots.release_all();
+    frame->defer_scopes.clear();
+    frame->operand_roots.clear();
+    frame->operand_root_marks.clear();
+    frame->handlers.clear();
+    frame->scope_depth = 0;
+    frame->pushed_function_scope = false;
+    frame->context = nullptr;
+    frame->root_mark = 0;
+    if (free_native_frames.size() < 256)
+        free_native_frames.push_back(frame);
+    else
+        delete frame;
 }
 
 void frame_roots_push(void *pointer, void **values, long long count) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
         return;
-    std::vector<struct value_t *> snapshot;
+    frame->operand_root_marks.push_back(frame->operand_roots.size());
     if (values && count > 0) {
-        snapshot.reserve((std::size_t)count);
+        frame->operand_roots.reserve(frame->operand_roots.size() +
+                                     (std::size_t)count);
         for (long long i = 0; i < count; ++i)
-            snapshot.push_back((struct value_t *)values[i]);
+            frame->operand_roots.push_back((struct value_t *)values[i]);
     }
-    frame->operand_roots.push_back(std::move(snapshot));
 }
 
 void frame_roots_pop(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame && !frame->operand_roots.empty())
-        frame->operand_roots.pop_back();
+    if (!frame || frame->operand_root_marks.empty())
+        return;
+    const std::size_t mark = frame->operand_root_marks.back();
+    frame->operand_root_marks.pop_back();
+    if (mark <= frame->operand_roots.size())
+        frame->operand_roots.resize(mark);
 }
 
 void *frame_param(void *pointer, long long index) {
@@ -1299,10 +1403,26 @@ void *check_result(void *value, void **error_out) {
     return nullptr;
 }
 
-void *slot_store(void *pointer, long long index, void *input,
-                 long long define, long long exact) {
-    native_frame *frame = (native_frame *)pointer;
-    struct value_t *value = (struct value_t *)input;
+static bool primitive_constraint_matches(const struct type_constraint &type,
+                                         const struct value_t *value) {
+    if (!value || type.nullable)
+        return false;
+    switch (type.kind) {
+        case TYPE_INT: return value->type == T_int;
+        case TYPE_FLOAT: return value->type == T_float;
+        case TYPE_BOOL: return value->type == T_bool;
+        case TYPE_CHAR: return value->type == T_char;
+        case TYPE_BYTE: return value->type == T_byte;
+        case TYPE_STRING: return value->type == T_string;
+        case TYPE_BYTES: return value->type == T_bytes;
+        default: return false;
+    }
+}
+
+static struct value_t *slot_store_internal(native_frame *frame,
+                                           long long index,
+                                           struct value_t *value,
+                                           bool define, bool exact) {
     if (!frame || !g_current_proto || index < 0 ||
         (std::size_t)index >= g_current_proto->slots.size() ||
         (std::size_t)index >= frame->slots.size()) {
@@ -1321,15 +1441,38 @@ void *slot_store(void *pointer, long long index, void *input,
         yyerror("invalid slot value");
         return nullptr;
     }
+    auto needs_readonly_thaw = [](const struct value_t *item) {
+        if (!item)
+            return false;
+        switch (item->type) {
+            case T_list:
+            case T_dict:
+            case T_struct:
+            case T_bytes:
+            case T_tensor:
+            case T_userdata:
+                return true;
+            default:
+                return false;
+        }
+    };
     struct value_t *old = frame->slots[(std::size_t)index];
     if (exact) {
         value = coerce_store_exact(value);
         if (!value)
             return nullptr;
     } else if (slot.type.kind == TYPE_ANY) {
-        value = coerce_store_unconstrained(value, old);
-        if (!value)
-            return nullptr;
+        const bool plain_scalar =
+            !needs_readonly_thaw(value) &&
+            (!old || !is_ref_value(old));
+        if (!plain_scalar) {
+            value = coerce_store_unconstrained(value, old);
+            if (!value)
+                return nullptr;
+        }
+    } else if (primitive_constraint_matches(slot.type, value)) {
+        if (needs_readonly_thaw(value))
+            value_thaw_for_store(value);
     } else {
         value = coerce_store_value(&slot.type, old, value);
         if (!value)
@@ -1341,10 +1484,135 @@ void *slot_store(void *pointer, long long index, void *input,
             return nullptr;
         }
     }
-    if (slot.is_const)
+    if (slot.is_const && needs_readonly_thaw(value))
         value_mark_readonly(value);
-    frame->slots.reset((std::size_t)index, value);
-    return define ? newnull() : dupval(value);
+    if (old != value)
+        freeval(old);
+    frame->slots[(std::size_t)index] = value;
+    return value;
+}
+
+void *slot_store(void *pointer, long long index, void *input,
+                 long long define, long long exact) {
+    native_frame *frame = (native_frame *)pointer;
+    struct value_t *stored = slot_store_internal(
+        frame, index, (struct value_t *)input, define != 0, exact != 0);
+    if (!stored)
+        return nullptr;
+    return define ? newnull() : dupval(stored);
+}
+
+static char slot_store_ok_sentinel;
+
+void *slot_store_discard(void *pointer, long long index, void *input,
+                         long long define, long long exact) {
+    native_frame *frame = (native_frame *)pointer;
+    struct value_t *stored = slot_store_internal(
+        frame, index, (struct value_t *)input, define != 0, exact != 0);
+    return stored ? (void *)&slot_store_ok_sentinel : nullptr;
+}
+
+void *binary_slots(void *pointer, long long left_index,
+                   long long right_index, long long dest_index,
+                   long long op, long long keep_result) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto ||
+        left_index < 0 || right_index < 0 || dest_index < 0 ||
+        (std::size_t)left_index >= frame->slots.size() ||
+        (std::size_t)right_index >= frame->slots.size() ||
+        (std::size_t)dest_index >= frame->slots.size()) {
+        yyerror("invalid bytecode slot");
+        return nullptr;
+    }
+    struct value_t *left = frame->slots[(std::size_t)left_index];
+    struct value_t *right = frame->slots[(std::size_t)right_index];
+    struct value_t *computed = apply_binary_value(
+        (int)op, left, right);
+    if (!computed)
+        return nullptr;
+    struct value_t *stored = slot_store_internal(
+        frame, dest_index, computed, false, false);
+    if (!stored)
+        return nullptr;
+    return keep_result ? dupval(stored)
+                       : (void *)&slot_store_ok_sentinel;
+}
+
+void *binary_slot_const(void *pointer, long long slot_index, long long op,
+                        void *rhs, long long keep_result) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto || slot_index < 0 ||
+        (std::size_t)slot_index >= frame->slots.size()) {
+        yyerror("invalid bytecode slot");
+        return nullptr;
+    }
+    struct value_t *left = frame->slots[(std::size_t)slot_index];
+    struct value_t *computed = apply_binary_value(
+        (int)op, left, (struct value_t *)rhs);
+    if (!computed)
+        return nullptr;
+    struct value_t *stored = slot_store_internal(
+        frame, slot_index, computed, false, false);
+    if (!stored)
+        return nullptr;
+    return keep_result ? dupval(stored)
+                       : (void *)&slot_store_ok_sentinel;
+}
+
+void *compound_slot(void *pointer, long long slot_index, long long op,
+                    void *rhs, long long binary_assign,
+                    long long keep_result) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto || slot_index < 0 ||
+        (std::size_t)slot_index >= frame->slots.size()) {
+        yyerror("invalid bytecode slot");
+        return nullptr;
+    }
+    struct value_t *old = frame->slots[(std::size_t)slot_index];
+    struct value_t *computed =
+        binary_assign ? apply_binary_value((int)op, old,
+                                           (struct value_t *)rhs)
+                      : apply_compound_value((int)op, old,
+                                             (struct value_t *)rhs);
+    if (!computed)
+        return nullptr;
+    struct value_t *stored = slot_store_internal(
+        frame, slot_index, computed, false, false);
+    if (!stored)
+        return nullptr;
+    return keep_result ? dupval(stored)
+                       : (void *)&slot_store_ok_sentinel;
+}
+
+void *incdec_slot(void *pointer, long long slot_index, long long delta,
+                  long long prefix, long long keep_result) {
+    native_frame *frame = (native_frame *)pointer;
+    if (!frame || !g_current_proto || slot_index < 0 ||
+        (std::size_t)slot_index >= frame->slots.size()) {
+        yyerror("invalid bytecode slot");
+        return nullptr;
+    }
+    struct value_t *old = frame->slots[(std::size_t)slot_index];
+    if (!old) {
+        yyerror("invalid slot value");
+        return nullptr;
+    }
+    struct value_t *old_copy =
+        (!prefix && keep_result) ? dupval(old) : nullptr;
+    struct value_t *updated = apply_increment(old, (int)delta);
+    if (!updated) {
+        freeval(old_copy);
+        return nullptr;
+    }
+    struct value_t *stored = slot_store_internal(
+        frame, slot_index, updated, false, false);
+    if (!stored) {
+        freeval(old_copy);
+        return nullptr;
+    }
+    if (!keep_result)
+        return (void *)&slot_store_ok_sentinel;
+    return prefix ? dupval(stored) : old_copy;
 }
 
 void *param_store(void *pointer, long long index, void *input,
@@ -1746,11 +2014,69 @@ void *call_value_checked(void *callee, void **args, long long argc,
                          void **error_out) {
     if (error_out)
         *error_out = nullptr;
+    struct value_t *result = nullptr;
+    auto finish_result = [&]() -> void * {
+        /* Some callees report a failure through the eval control state
+         * instead of a null result (for example a failing defer during
+         * generator.close). */
+        eval_context &context = active_eval_context();
+        if (context.control == EVAL_CONTROL_FAIL) {
+            struct value_t *error = context.control_value;
+            context.control_value = nullptr;
+            context.control = EVAL_CONTROL_NONE;
+            if (error_out) {
+                *error_out = error;
+                freeval(result);
+                return nullptr;
+            }
+            eval_raise(error);
+            freeval(result);
+            return nullptr;
+        }
+        if (!result) {
+            struct value_t *error =
+                (struct value_t *)take_failure_value();
+            if (error_out) {
+                *error_out = error;
+                return nullptr;
+            }
+            eval_raise(error);
+            return nullptr;
+        }
+        return result;
+    };
+    if (callee && ((struct value_t *)callee)->type == T_func &&
+        active_native_provider()) {
+        struct func_value_t *function = (struct func_value_t *)callee;
+        if (function->def && function->def->code &&
+            function->def->code->generic_params.empty() &&
+            !function->def->code->variadic &&
+            !function->def->code->is_generator) {
+            bool handled = false;
+            try {
+                result = try_native_call(
+                    (struct value_t *)callee,
+                    (struct value_t *const *)args, (std::size_t)argc,
+                    nullptr, handled);
+            } catch (ski::vm::vm_unwind &unwind) {
+                if (unwind.kind != UnwindKind::Fail)
+                    throw;
+                if (error_out) {
+                    *error_out = unwind.value;
+                    unwind.value = nullptr;
+                    return nullptr;
+                }
+                throw;
+            }
+            if (handled)
+                return finish_result();
+            result = nullptr;
+        }
+    }
     std::vector<struct value_t *> owned;
     owned.reserve((std::size_t)argc);
     for (long long i = 0; i < argc; ++i)
         owned.push_back(dupval((struct value_t *)args[i]));
-    struct value_t *result = nullptr;
     try {
         result = call_value_args((struct value_t *)callee, std::move(owned));
     } catch (ski::vm::vm_unwind &unwind) {
@@ -1763,33 +2089,7 @@ void *call_value_checked(void *callee, void **args, long long argc,
         }
         throw;
     }
-    /* Some callees report a failure through the eval control state instead
-     * of a null result (for example a failing defer during generator.close). */
-    eval_context &context = active_eval_context();
-    if (context.control == EVAL_CONTROL_FAIL) {
-        struct value_t *error = context.control_value;
-        context.control_value = nullptr;
-        context.control = EVAL_CONTROL_NONE;
-        if (error_out) {
-            *error_out = error;
-            freeval(result);
-            return nullptr;
-        }
-        eval_raise(error);
-        freeval(result);
-        return nullptr;
-    }
-    if (!result) {
-        struct value_t *error =
-            (struct value_t *)take_failure_value();
-        if (error_out) {
-            *error_out = error;
-            return nullptr;
-        }
-        eval_raise(error);
-        return nullptr;
-    }
-    return result;
+    return finish_result();
 }
 
 /* Call with launch / awaited / raw-async flags, mirroring the VM's Call. */
@@ -2752,12 +3052,6 @@ struct symbol *current_global_symbol(long long slot, const char *name) {
     return lookupsym(name);
 }
 
-std::string raw_name(const char *data, long long length) {
-    if (!data || length <= 0)
-        return std::string();
-    return std::string(data, static_cast<std::size_t>(length));
-}
-
 void *load_global_name(long long slot, const char *name) {
     if (name && *name && g_current_def && g_current_def->code) {
         const function_code *code = g_current_def->code.get();
@@ -2786,8 +3080,8 @@ void *load_global(long long slot, void *name_value) {
 }
 
 void *load_global_named(long long slot, const char *data, long long length) {
-    const std::string name = raw_name(data, length);
-    return load_global_name(slot, name.c_str());
+    (void)length;
+    return load_global_name(slot, data ? data : "");
 }
 
 long long scalar_self_guard_op(long long slot, const char *name,
@@ -3168,17 +3462,60 @@ void *store_global(long long slot, void *name_value, void *value) {
 
 void *store_global_named(long long slot, const char *data, long long length,
                          void *value) {
-    const std::string name = raw_name(data, length);
-    return store_global_name(slot, name.c_str(), value);
+    (void)length;
+    return store_global_name(slot, data ? data : "", value);
 }
 
 void *get_field_named(void *container, const char *data, long long length) {
-    const std::string name = raw_name(data, length);
+    if (!container || !data || length <= 0)
+        return nullptr;
+    const std::string_view view(data, static_cast<std::size_t>(length));
+    struct value_t *value = (struct value_t *)container;
+    auto private_denied = [&](const std::string &package) -> bool {
+        if (data[0] != '_')
+            return false;
+        const std::string name(data, static_cast<std::size_t>(length));
+        if (private_member_access_allowed(name.c_str(), package.c_str()))
+            return false;
+        yyerror("private member %s", name.c_str());
+        return true;
+    };
+    if (value->type == T_struct) {
+        struct struct_value_t *sv = (struct struct_value_t *)value;
+        if (sv->def) {
+            if (private_denied(sv->def->package))
+                return nullptr;
+            const int field = structtype_field_index(sv->def, view);
+            if (field >= 0 && sv->payload &&
+                (std::size_t)field < sv->payload->fields.size()) {
+                struct value_t *result =
+                    dupval(sv->payload->fields[(std::size_t)field]);
+                value_propagate_readonly(value, result);
+                return result;
+            }
+        }
+    } else if (value->type == T_enum) {
+        struct enum_value_t *ev = (struct enum_value_t *)value;
+        if (ev->def && ev->variant >= 0 &&
+            (std::size_t)ev->variant < ev->def->variants.size()) {
+            const variant_def &variant =
+                ev->def->variants[(std::size_t)ev->variant];
+            if (private_denied(ev->def->package))
+                return nullptr;
+            const int field = structtype_variant_field_index(&variant, view);
+            if (field >= 0 && ev->payload &&
+                (std::size_t)field < ev->payload->fields.size()) {
+                struct value_t *result =
+                    dupval(ev->payload->fields[(std::size_t)field]);
+                value_propagate_readonly(value, result);
+                return result;
+            }
+        }
+    }
     struct string_value_t probe{};
     probe.type = T_string;
-    probe.value = const_cast<char *>(name.c_str());
-    return ski_vm_read_member_value((struct value_t *)container,
-                                    (struct value_t *)&probe, true);
+    probe.value = const_cast<char *>(data);
+    return ski_vm_read_member_value(value, (struct value_t *)&probe, true);
 }
 
 void *get_field_or_enum(long long index) {
@@ -3231,12 +3568,87 @@ void *get_field_or_enum(long long index) {
     return nullptr;
 }
 
+struct direct_method_cache_entry {
+    const type_def *owner = nullptr;
+    int variant = -1;
+    std::string name;
+    std::uint64_t registry_generation = 0;
+    std::uint64_t method_generation = 0;
+    bool has_field = false;
+    function_def *method = nullptr;
+};
+
+thread_local std::vector<direct_method_cache_entry> direct_method_cache;
+
+function_def *resolve_direct_struct_method(const type_def *owner,
+                                           int variant,
+                                           std::string_view name,
+                                           bool &has_field) {
+    const std::uint64_t registry_generation =
+        structtype_registry_generation();
+    const std::uint64_t method_generation =
+        structtype_method_generation();
+    for (auto it = direct_method_cache.rbegin();
+         it != direct_method_cache.rend(); ++it) {
+        if (it->owner == owner && it->variant == variant &&
+            it->registry_generation == registry_generation &&
+            it->method_generation == method_generation &&
+            it->name.size() == name.size() &&
+            std::memcmp(it->name.data(), name.data(), name.size()) == 0) {
+            has_field = it->has_field;
+            return it->method;
+        }
+    }
+    direct_method_cache_entry entry;
+    entry.owner = owner;
+    entry.variant = variant;
+    entry.name.assign(name.data(), name.size());
+    entry.registry_generation = registry_generation;
+    entry.method_generation = method_generation;
+    if (variant < 0) {
+        entry.has_field = structtype_field_index(
+                              static_cast<const struct_def *>(owner),
+                              name) >= 0;
+    } else {
+        const enum_def *enumeration = static_cast<const enum_def *>(owner);
+        if (enumeration &&
+            (std::size_t)variant < enumeration->variants.size()) {
+            entry.has_field = structtype_variant_field_index(
+                                  &enumeration->variants[(std::size_t)variant],
+                                  name) >= 0;
+        }
+    }
+    if (!entry.has_field) {
+        ski::intrusive_ptr<function_def> resolved =
+            structtype_method(owner, std::string(name));
+        entry.method = resolved.get();
+    }
+    has_field = entry.has_field;
+    function_def *result = entry.method;
+    if (direct_method_cache.size() >= 16)
+        direct_method_cache.erase(direct_method_cache.begin());
+    direct_method_cache.push_back(std::move(entry));
+    return result;
+}
+
 void *call_method_value_impl_named(void *receiver, const char *method_name,
-                                   void **args, long long argc,
-                                   bool write_back) {
+                                   std::size_t method_length, void **args,
+                                   long long argc, bool write_back) {
     if (!receiver || !method_name)
         return nullptr;
+    const std::string_view method_view(method_name, method_length);
     struct value_t *receiver_value = (struct value_t *)receiver;
+    const type_def *receiver_owner = nullptr;
+    int receiver_variant = -1;
+    if (receiver_value->type == T_struct) {
+        receiver_owner =
+            ((struct struct_value_t *)receiver_value)->def;
+    } else if (receiver_value->type == T_enum) {
+        struct enum_value_t *ev =
+            (struct enum_value_t *)receiver_value;
+        receiver_owner = ev->def;
+        receiver_variant = ev->variant;
+    }
     /*
      * `&self` methods cannot be turned into a bound method value, so resolve
      * them before the generic member read, exactly like the VM's CallMethod.
@@ -3244,23 +3656,16 @@ void *call_method_value_impl_named(void *receiver, const char *method_name,
      * published token would be consumed by an unrelated later call.
      */
     ski::intrusive_ptr<function_def> inout_method;
-    if (write_back && method_name && *method_name) {
-        const type_def *owner = nullptr;
-        if (receiver_value->type == T_struct &&
-            ((struct struct_value_t *)receiver_value)->def)
-            owner = ((struct struct_value_t *)receiver_value)->def;
-        else if (receiver_value->type == T_enum &&
-                 ((struct enum_value_t *)receiver_value)->def)
-            owner = ((struct enum_value_t *)receiver_value)->def;
-        if (owner &&
-            private_member_access_allowed(method_name,
-                                          owner->package.c_str())) {
-            ski::intrusive_ptr<function_def> method =
-                structtype_method(owner, method_name);
-            if (method && !structtype_is_constructor(method.get()) &&
-                structtype_method_self_is_inout(method.get()))
-                inout_method = std::move(method);
-        }
+    if (write_back && method_name && *method_name && receiver_owner &&
+        private_member_access_allowed(method_name,
+                                      receiver_owner->package.c_str())) {
+        bool has_field = false;
+        function_def *method = resolve_direct_struct_method(
+            receiver_owner, receiver_variant, method_view, has_field);
+        if (method && !structtype_is_constructor(method) &&
+            structtype_method_self_is_inout(method))
+            inout_method =
+                ski::intrusive_ptr<function_def>::retain(method);
     }
     if (inout_method) {
         /*
@@ -3284,6 +3689,50 @@ void *call_method_value_impl_named(void *receiver, const char *method_name,
             call_args.push_back(dupval((struct value_t *)args[i]));
         return call_value_args((struct value_t *)&function,
                                std::move(call_args));
+    }
+    /*
+     * Direct struct / enum method dispatch avoids constructing a bound
+     * method value and re-reading the receiver member for the common case.
+     */
+    if (method_name && *method_name && receiver_owner &&
+        private_member_access_allowed(method_name,
+                                      receiver_owner->package.c_str())) {
+        bool has_field = false;
+        function_def *method = resolve_direct_struct_method(
+            receiver_owner, receiver_variant, method_view, has_field);
+        if (!has_field && method &&
+            !structtype_is_constructor(method) &&
+            !structtype_method_self_is_inout(method)) {
+            ski::intrusive_ptr<function_def> method_ref =
+                ski::intrusive_ptr<function_def>::retain(method);
+            struct value_t *inline_call_args[8];
+            std::vector<struct value_t *> heap_call_args;
+            const std::size_t total = (std::size_t)argc + 1;
+            struct value_t **call_args = inline_call_args;
+            if (total > 8) {
+                heap_call_args.resize(total);
+                call_args = heap_call_args.data();
+            }
+            call_args[0] = receiver_value;
+            for (long long i = 0; i < argc; ++i)
+                call_args[(std::size_t)i + 1] =
+                    (struct value_t *)args[i];
+            bool handled = false;
+            struct value_t *native_result = try_native_call_def(
+                method, call_args, total, nullptr, handled, false);
+            if (handled)
+                return native_result;
+            struct func_value_t function;
+            function.type = T_func;
+            function.def = method_ref;
+            std::vector<struct value_t *> owned_args;
+            owned_args.reserve(total);
+            owned_args.push_back(dupval(receiver_value));
+            for (long long i = 0; i < argc; ++i)
+                owned_args.push_back(dupval((struct value_t *)args[i]));
+            return call_value_args((struct value_t *)&function,
+                                   std::move(owned_args));
+        }
     }
     /*
      * Builtin container methods are not fields: mirror the VM's CallMethod
@@ -3367,7 +3816,9 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
                              long long argc, bool write_back) {
     if (!receiver || !name)
         return nullptr;
-    return call_method_value_impl_named(receiver, name_text(name), args, argc,
+    const char *method_name = name_text(name);
+    return call_method_value_impl_named(receiver, method_name,
+                                        std::strlen(method_name), args, argc,
                                         write_back);
 }
 
@@ -3385,8 +3836,10 @@ void *normalize_error_value(void *value, long long kind) {
 }
 
 void set_location_helper(long long line, long long column) {
-    if (line > 0)
-        diag_set_location((int)line, (int)column);
+    if (line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
+    }
 }
 
 long long native_gc_safepoint() {
@@ -3426,14 +3879,15 @@ void *call_method_value_wb(void *receiver, void *name, void **args,
 }
 
 void *call_method_value_checked_named_impl(
-    void *receiver, const char *method_name, void **args, long long argc,
-    long long write_back, void **error_out) {
+    void *receiver, const char *method_name, std::size_t method_length,
+    void **args, long long argc, long long write_back, void **error_out) {
     if (error_out)
         *error_out = nullptr;
     struct value_t *result = nullptr;
     try {
         result = (struct value_t *)call_method_value_impl_named(
-            receiver, method_name, args, argc, write_back != 0);
+            receiver, method_name, method_length, args, argc,
+            write_back != 0);
     } catch (ski::vm::vm_unwind &unwind) {
         if (unwind.kind != UnwindKind::Fail)
             throw;
@@ -3476,16 +3930,17 @@ void *call_method_value_checked(void *receiver, void *name, void **args,
                                 void **error_out) {
     const char *method_name = name ? name_text(name) : nullptr;
     return call_method_value_checked_named_impl(
-        receiver, method_name, args, argc, write_back, error_out);
+        receiver, method_name, method_name ? std::strlen(method_name) : 0,
+        args, argc, write_back, error_out);
 }
 
 void *call_method_value_checked_named(void *receiver, const char *data,
                                       long long length, void **args,
                                       long long argc, long long write_back,
                                       void **error_out) {
-    const std::string method_name = raw_name(data, length);
     return call_method_value_checked_named_impl(
-        receiver, method_name.c_str(), args, argc, write_back, error_out);
+        receiver, data, length > 0 ? (std::size_t)length : 0, args, argc,
+        write_back, error_out);
 }
 
 void *store_back_place(long long desc_index, void *slot_address,
@@ -3747,8 +4202,8 @@ long long check_redefine(void *name_value) {
 }
 
 long long check_redefine_named(const char *data, long long length) {
-    const std::string name = raw_name(data, length);
-    return check_redefine_name(name.c_str());
+    (void)length;
+    return check_redefine_name(data ? data : "");
 }
 
 void *define_decl(long long index, void *value, long long has_value,
@@ -3995,6 +4450,11 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.get_field_named = &get_field_named;
     helpers.call_method_value_checked_named =
         &call_method_value_checked_named;
+    helpers.binary_slots = &binary_slots;
+    helpers.binary_slot_const = &binary_slot_const;
+    helpers.compound_slot = &compound_slot;
+    helpers.incdec_slot = &incdec_slot;
+    helpers.slot_store_discard = &slot_store_discard;
 }
 
 
@@ -5422,19 +5882,16 @@ void *native_provider::lookup(const std::string &name) const {
 #endif
 }
 
-struct value_t *try_native_call(
-    struct value_t *callee, struct value_t *const *args, std::size_t argc,
+static struct value_t *try_native_call_def(
+    function_def *def, struct value_t *const *args, std::size_t argc,
     const std::vector<std::shared_ptr<const struct type_constraint>>
         *type_args,
     bool &handled, bool allow_generator) {
     handled = false;
     native_provider *provider = active_native_provider();
-    if (!provider || !callee || callee->type != T_func)
+    if (!provider || !def || !def->code)
         return nullptr;
-    struct func_value_t *function = (struct func_value_t *)callee;
-    if (!function->def || !function->def->code)
-        return nullptr;
-    function_code *code = function->def->code.get();
+    function_code *code = def->code.get();
     if (code->is_generator && !allow_generator)
         return nullptr;
     if (code->variadic) {
@@ -5482,12 +5939,11 @@ struct value_t *try_native_call(
         }
         effective_type_args = &inferred;
     }
-    ski::bc::ProtoPtr proto = ski_vm_cached_function_body(function->def);
+    const ski::bc::Proto *proto = ski_vm_cached_code_proto_raw(code);
     if (!proto)
         return nullptr;
     if (proto->inout_receiver && g_inout_targets.empty() &&
-        g_inout_places.empty() &&
-        !(function->def && function->def->out_token) &&
+        g_inout_places.empty() && !def->out_token &&
         !(argc > 0 && args[0] && is_ref_like_value(args[0])))
         return nullptr;
     const ski_aot_entry *entry = find_proto_entry(provider, *proto);
@@ -5495,33 +5951,37 @@ struct value_t *try_native_call(
         return nullptr;
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     entry_type native = (entry_type)entry->entry;
-    if (std::getenv("SKI_AOT_DEBUG"))
+    static const bool aot_debug_enabled = [] {
+        const char *value = std::getenv("SKI_AOT_DEBUG");
+        return value && *value;
+    }();
+    if (aot_debug_enabled)
         std::fprintf(stderr, "[aot] native %s\n",
                      entry->name ? entry->name : "?");
 
     note_native_call();
     handled = true;
-    native_call_scope scope(proto.get(), function->def.get());
-    const std::string *caller_source =
-        diag_intern_source(diag_current_source_name());
+    native_call_scope scope(proto, def);
+    const std::string *caller_source = diag_current_interned_source();
     int frame_line = g_error_line;
     int frame_column = g_error_column;
     if (frame_line <= 0 && code->def_line > 0) {
         frame_line = code->def_line;
         frame_column = code->def_column;
     }
-    const std::string frame_name =
-        code->name.empty() ? std::string("<anonymous>") : code->name;
+    const char *frame_name =
+        code->name.empty() ? "<anonymous>" : code->name.c_str();
     struct native_diag_frame {
         bool pushed = false;
         ~native_diag_frame() {
             if (pushed)
-                diag_pop_call();
+                diag_current_hot_state()->call_stack.pop_back_inline();
         }
     } diag_frame;
-    if (diag_call_depth() < 64) {
-        diag_push_call(frame_name.c_str(), caller_source, frame_line,
-                       frame_column);
+    diag_call_stack &diag_stack = diag_current_hot_state()->call_stack;
+    if (diag_stack.size() < 64) {
+        diag_stack.push_back_inline(
+            {frame_name, caller_source, frame_line, frame_column});
         diag_frame.pushed = true;
     }
     type_env_guard type_env(
@@ -5529,12 +5989,85 @@ struct value_t *try_native_call(
         effective_type_args && !effective_type_args->empty()
             ? effective_type_args
             : nullptr,
-        &function->def->type_env);
-    std::vector<struct value_t *> call_args;
-    call_args.reserve((std::size_t)code->nparams + 1);
+        &def->type_env);
+    auto simple_param_type = [](const struct type_constraint *type) {
+        if (!type)
+            return true;
+        if (type->nullable)
+            return false;
+        switch (type->kind) {
+            case TYPE_ANY:
+            case TYPE_INT:
+            case TYPE_FLOAT:
+            case TYPE_BOOL:
+            case TYPE_CHAR:
+            case TYPE_BYTE:
+            case TYPE_STRING:
+            case TYPE_BYTES:
+            case TYPE_LIST:
+            case TYPE_DICT:
+            case TYPE_SET:
+            case TYPE_DEQUE:
+            case TYPE_HEAP:
+            case TYPE_TENSOR:
+            case TYPE_FUNCTION:
+            case TYPE_BUILTIN:
+            case TYPE_RESULT:
+            case TYPE_ERROR:
+            case TYPE_NULL:
+                return true;
+            default:
+                return false;
+        }
+    };
+    const std::size_t fixed = (std::size_t)code->nparams;
+    bool pass_borrowed = !code->variadic && code->generic_params.empty() &&
+                         (!type_args || type_args->empty()) &&
+                         !proto->inout_receiver;
+    if (pass_borrowed) {
+        struct symlist *check_param = code->sl;
+        for (std::size_t i = 0; i < fixed && i < argc; ++i) {
+            struct value_t *arg = args[i];
+            if (!arg || value_is_readonly(arg) ||
+                (check_param && check_param->type &&
+                 (!simple_param_type(check_param->type) ||
+                  !type_constraint_matches(check_param->type, arg)))) {
+                pass_borrowed = false;
+                break;
+            }
+            if (check_param)
+                check_param = check_param->next;
+        }
+    }
+    if (pass_borrowed) {
+        struct value_t *result = native(
+            provider->helpers(),
+            const_cast<struct value_t **>(args));
+        if (result && code->ret_type)
+            result = coerce_return_value(code->ret_type.get(), result);
+        return result;
+    }
+    constexpr std::size_t kInlineCallArgs = 8;
+    struct value_t *inline_call_args[kInlineCallArgs];
+    std::vector<struct value_t *> heap_call_args;
+    std::size_t call_argc = 0;
+    auto append_call_arg = [&](struct value_t *value) {
+        if (call_argc < kInlineCallArgs) {
+            inline_call_args[call_argc] = value;
+        } else {
+            if (heap_call_args.empty())
+                heap_call_args.assign(inline_call_args,
+                                      inline_call_args + kInlineCallArgs);
+            heap_call_args.push_back(value);
+        }
+        ++call_argc;
+    };
+    auto current_call_args = [&]() -> struct value_t ** {
+        return heap_call_args.empty() ? inline_call_args
+                                      : heap_call_args.data();
+    };
     struct symlist *sl = code->sl;
     bool coercion_failed = false;
-    const std::size_t fixed = (std::size_t)code->nparams;
     for (std::size_t i = 0; i < fixed && i < argc; ++i) {
         struct value_t *value = dupval(args[i]);
         if (sl) {
@@ -5546,7 +6079,7 @@ struct value_t *try_native_call(
                 }
                 if (!type_constraint_matches(sl->type, value)) {
                     yyerror("function %s argument %zu (%s) expects %s, got %s",
-                            frame_name.c_str(), i + 1,
+                            frame_name, i + 1,
                             sl->sym && sl->sym->name ? sl->sym->name : "?",
                             type_constraint_name(sl->type),
                             typename_of(value));
@@ -5557,7 +6090,7 @@ struct value_t *try_native_call(
             }
             sl = sl->next;
         }
-        call_args.push_back(value);
+        append_call_arg(value);
     }
     if (!coercion_failed && code->variadic) {
         struct list_value_t *rest = newlistval();
@@ -5572,7 +6105,7 @@ struct value_t *try_native_call(
                 }
                 if (!type_constraint_matches(rest_param->type, value)) {
                     yyerror("function %s rest argument %d expects %s, got %s",
-                            frame_name.c_str(), (int)(i - fixed + 1),
+                            frame_name, (int)(i - fixed + 1),
                             type_constraint_name(rest_param->type),
                             typename_of(value));
                     freeval(value);
@@ -5585,24 +6118,40 @@ struct value_t *try_native_call(
         if (coercion_failed) {
             freeval((struct value_t *)rest);
         } else {
-            call_args.push_back((struct value_t *)rest);
+            append_call_arg((struct value_t *)rest);
         }
     }
     if (coercion_failed) {
-        for (struct value_t *arg : call_args)
-            freeval(arg);
+        struct value_t **failed_args = current_call_args();
+        for (std::size_t i = 0; i < call_argc; ++i)
+            freeval(failed_args[i]);
         handled = true;
         return nullptr;
     }
-    args = call_args.data();
-    argc = call_args.size();
+    args = current_call_args();
+    argc = call_argc;
     struct value_t *result = native(provider->helpers(),
                                    const_cast<struct value_t **>(args));
-    for (struct value_t *arg : call_args)
-        freeval(arg);
+    for (std::size_t i = 0; i < call_argc; ++i)
+        freeval(args[i]);
     if (result && code->ret_type)
         result = coerce_return_value(code->ret_type.get(), result);
     return result;
+}
+
+struct value_t *try_native_call(
+    struct value_t *callee, struct value_t *const *args, std::size_t argc,
+    const std::vector<std::shared_ptr<const struct type_constraint>>
+        *type_args,
+    bool &handled, bool allow_generator) {
+    handled = false;
+    if (!callee || callee->type != T_func)
+        return nullptr;
+    struct func_value_t *function = (struct func_value_t *)callee;
+    if (!function->def || !function->def->code)
+        return nullptr;
+    return try_native_call_def(function->def.get(), args, argc, type_args,
+                               handled, allow_generator);
 }
 
 struct value_t *execute_native_proto(const ski::bc::Proto &proto,
@@ -5643,23 +6192,32 @@ std::uint64_t native_call_count() {
 native_call_scope::native_call_scope(const ski::bc::Proto *proto,
                                      function_def *def, bool top_level)
     : saved_proto_(g_current_proto), saved_def_(g_current_def),
-      saved_private_package_(current_private_package),
-      saved_package_name_(diag_current_package_name()),
-      saved_source_name_(diag_current_source_name()) {
+      saved_private_package_(current_private_package) {
     g_current_proto = proto;
     g_current_def = def;
     saved_top_level_ = g_top_level_call;
     g_top_level_call = top_level;
+    const std::string *package = nullptr;
+    const std::string *source = nullptr;
     if (def && def->code) {
-        if (!def->code->package.empty()) {
-            diag_set_package_name(def->code->package);
-            current_private_package = &def->code->package;
-        }
-        if (!def->code->source.empty())
-            diag_set_source_name(def->code->source);
-    } else if (proto && !proto->package.empty()) {
-        diag_set_package_name(proto->package);
-        current_private_package = &proto->package;
+        package = &def->code->package;
+        source = &def->code->source;
+    } else if (proto) {
+        package = &proto->package;
+    }
+    if (package && !package->empty() &&
+        *package != diag_current_package_name()) {
+        saved_package_name_ = diag_current_package_name();
+        changed_package_ = true;
+        diag_set_package_name(*package);
+    }
+    if (package)
+        current_private_package = package;
+    if (source && !source->empty() &&
+        *source != diag_current_source_name()) {
+        saved_source_name_ = diag_current_source_name();
+        changed_source_ = true;
+        diag_set_source_name(*source);
     }
 }
 
@@ -5668,8 +6226,10 @@ native_call_scope::~native_call_scope() {
     g_current_def = saved_def_;
     g_top_level_call = saved_top_level_;
     current_private_package = saved_private_package_;
-    diag_set_package_name(saved_package_name_);
-    diag_set_source_name(saved_source_name_);
+    if (changed_package_)
+        diag_set_package_name(saved_package_name_);
+    if (changed_source_)
+        diag_set_source_name(saved_source_name_);
 }
 
 void native_thread_state_swap(native_thread_state &state) {

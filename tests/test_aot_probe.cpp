@@ -584,6 +584,26 @@ bool run_from_source() {
         const bool bits_ok = probe_expression(
             "func mask(n: int): int { return (n & 3) ^ 1; }\nmask\n",
             {5, 2}, [](long long n) { return (n & 3) ^ 1; });
+        /* A call inside a long loop must not grow the native stack: lowering
+         * hoists temporary argument arrays to the function entry block. */
+        const bool stack_ok = probe_expression(
+            "func stack_loop(n: int): int {\n"
+            "  let total: int = 0;\n"
+            "  let i: int = 0;\n"
+            "  while i < n {\n"
+            "    let s = str(i);\n"
+            "    total = (total + s.length()) & 255;\n"
+            "    i += 1;\n"
+            "  }\n"
+            "  return total;\n"
+            "}\nstack_loop\n",
+            {800000}, [](long long n) -> long long {
+                long long total = 0;
+                for (long long i = 0; i < n; ++i)
+                    total = (total + (long long)std::to_string(i).size()) &
+                            255;
+                return total;
+            }, "stack_loop");
         const bool arithmetic_ok = probe_expression(
             "func arith(n: int): int {\n"
             "  let a = n * 3;\n"
@@ -950,7 +970,8 @@ bool run_from_source() {
             {0, 1},
             [](long long n) -> long long { return n > 0 ? 1 : -1; });
         if (!cross_fail_ok || !pass_ok || !handler_ok || !loop_ok ||
-            !bits_ok || !arithmetic_ok || !slots_ok || !list_ok ||
+            !bits_ok || !stack_ok || !arithmetic_ok || !slots_ok ||
+            !list_ok ||
             !dict_ok ||
             !dynamic_index_ok || !dynamic_compound_ok ||
             !dynamic_incdec_ok || !spread_method_ok || !slice_write_ok ||

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P1 目标已达成（2026-12-25），P2 待实施 |
+| 状态 | P1 / P2 目标已达成（2026-12-25），P3 待实施 |
 | 定位 | [`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 标量优化之后的第二阶段：面向编译器前端 / 混合运行时负载的 AOT 优化，为前端 / 中端自举准备性能条件 |
 | 关联 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`roadmap.md`](roadmap.md)、[`ipc-native-protocol.md`](ipc-native-protocol.md) |
 
@@ -194,6 +194,32 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - `frontend_parse_bench` / `runtime_mixed_bench` AOT ≤ 2.5× JIT，且相对基线下降 ≥ 50%；
 - 容器 COW、边界错误、GC stress、ASan / LSan / TSan、native strict scan 全部通过；
 - 新增 / 修改的 Proto / manifest / helper 版本测试与 round-trip 测试通过。
+
+#### P2 实施记录（2026-12-25）
+
+- **helper / lowering 快路径**（helper 表 append-only，`kSkiAotHelpersVersion = 70`）：
+  - 新增组合槽位 helper `binary_slots` / `binary_slot_const` / `compound_slot` / `incdec_slot` / `slot_store_discard`，并对随后紧跟 `POP` 的存储 / 复合赋值结果做 discard 裁剪，去掉无用的结果 `dup_value` / `release_value`；
+  - 不可变值常量在每个函数入口物化一次并借用传递，覆盖 `LoadConst` / `BinarySlotConst` / `GetIndexBaseCached` 常量 key；字段名常量改走 `get_field_named` 原始名称路径，避免每次递归调用都重新分配字符串；
+  - `intern_string` 生成的模块常量追加 NUL 终止符，raw-name helper（`load_global_named` / `store_global_named` / `check_redefine_named` / `get_field_named` / `call_method_value_checked_named`）直接使用常量指针，不再构造临时 `std::string`；
+  - 修正 generic lowering 在循环体内发射 `alloca` 导致的逐次调用栈增长：将参数数组 / 临时列表 / 字典 / 构造 / spread / append 的 `alloca` 全部提升到函数入口；`micro_string_bench` 放大到 512 rounds（或 texts 2048）时的 AOT `SIGSEGV` 根因即为此，修复后 VM / JIT / AOT 结果一致且不再栈溢出；`aot_probe_test` 增加长循环调用栈增长回归探针；
+  - `set_location_helper` 直接写 TLS 错误位置并声明 initial-exec TLS；`LoadSlot` / `LoadConst` / `LoadParam` / `LoadUpvalue` / `Dup` / `Swap` / `Pop` 等不会抛运行时错误的 op 跳过位置更新；`compare_values` 增加 int / string 快路径（string 相等比较先用已知长度过滤），`apply_binary_value` 增加 int/int 顶部快路径，绕过 operator 方法探测与通用数值分派；
+  - `slot_store_internal` 对 primitive 槽位跳过不必要的 readonly thaw / 标记，对 `TYPE_ANY` 的纯标量赋值跳过通用约束路径并直接替换槽位；`frame_new` 直接写入参数槽位；`native_frame` 池化并修正池化帧析构，避免进程退出时泄漏 / TLS 析构顺序问题；`operand_roots` 由 `vector<vector>` 改为扁平缓冲 + mark 栈，消除每次 root push 的临时 vector 分配；
+  - 无 scope 需求的函数跳过 closure scope（`native_proto_needs_scope`）；无 `function_def` 的手工 / 顶层探针保持保守建 scope；
+  - 直接 struct / enum 方法分派改为按 `(owner, variant, name, registry/method generation)` 缓存字段冲突与方法解析结果，并经内部 `try_native_call_def` 直接进入 native entry；新增 `ski_vm_cached_code_proto_raw` 借用缓存 Proto，去掉热调用路径上的 `shared_ptr` 引用计数；`try_native_call` 的内联诊断帧直接使用 `diag_call_stack::push_back_inline` / `pop_back_inline`；
+  - `read_member_value` 对 struct / enum 字段用字符串已知长度做 `string_view` 查找；dict 读路径去掉重复的 `dict_key_allowed`，dict key 相等 / 允许判断增加标量快路径；`compare_values` / `get_field_named` 等避免无谓 `strlen`。
+- **结果**（本机 Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
+
+  | 负载 | P1 AOT(ms) | P2 AOT(ms) | P2 VM(ms) | P2 JIT(ms) | AOT/JIT | 相对 P1 基线 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `frontend_lex_bench` | 122 | 71 | 209 | 55 | 1.29× | -41.8% |
+  | `frontend_parse_bench` | 181 | 62 | 160 | 35 | 1.77× | -65.7% |
+  | `frontend_typecheck_bench` | 160 | 94 | 225 | 111 | 0.85× | -41.3% |
+  | `runtime_mixed_bench` | 257 | 98 | 275 | 51 | 1.92× | -61.9% |
+
+  P2 exit 全部达成：`frontend_lex_bench` / `frontend_typecheck_bench` AOT 分别约 1.29× / 0.85× JIT（≤1.5×）；`frontend_parse_bench` / `runtime_mixed_bench` 分别约 1.77× / 1.92× JIT（≤2.5×），且相对 P1 基线分别下降 65.7% / 61.9%（≥50%）。AOT image bytes 相对 P1 基线基本持平或略降，RSS 无回退。
+- **微基准**（`--suite micro --repeats 3 --rss`，基线已更新到 `benchmarks/bench_micro_baseline.json`）：AOT 分别为 `micro_global_bench` 128、`micro_struct_bench` 48、`micro_method_bench` 81、`micro_closure_bench` 73、`micro_builtin_bench` 91、`micro_bytes_bench` 62、`micro_string_bench` 27、`micro_list_bench` 61、`micro_dict_bench` 54、`micro_slot_bench` 75 ms；`micro_string_bench` 512 rounds 回归验证通过。另修正 `tools/bench_backends.py` 的 RSS 采样在极短进程上漏采的问题，并重录 compiler / micro / native IPC 基线（native IPC `entry_bytes=298`、`image_bytes=69701`、`worker_start_ms≈6.2`、`repeat_p50_ms≈0.84`、`worker_rss_mb≈23.5`）。
+- **验证**：`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`、`aot_probe_test`、`native_strict_scan_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`docs_sync_test`、`boundary_check_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0`（CI 配置）通过。native strict scan 0 skip / 0 VM fallback。
+- **后续**：P2 类型化引用 / 容器 / 结构体快路径目标已达成；非标量直接调用 ABI、闭包调用与更大范围引用计数收敛按计划进入 P3，Windows 实机与固定机器长期门禁仍待补齐。
 
 ### P3：非标量直接调用、闭包 / 方法与引用计数优化（1–2 周）
 

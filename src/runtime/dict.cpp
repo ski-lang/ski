@@ -228,6 +228,27 @@ bool key_equals_inner(const struct value_t *a, const struct value_t *b,
     }
     if (a->type != b->type)
         return value_equals((struct value_t *)a, (struct value_t *)b);
+    switch (a->type) {
+        case T_int:
+            return ((const struct int_value_t *)a)->value ==
+                   ((const struct int_value_t *)b)->value;
+        case T_bool:
+            return ((const struct bool_value_t *)a)->value ==
+                   ((const struct bool_value_t *)b)->value;
+        case T_char:
+            return ((const struct char_value_t *)a)->value ==
+                   ((const struct char_value_t *)b)->value;
+        case T_byte:
+            return ((const struct byte_value_t *)a)->value ==
+                   ((const struct byte_value_t *)b)->value;
+        case T_float: {
+            const double x = ((const struct float_value_t *)a)->value;
+            const double y = ((const struct float_value_t *)b)->value;
+            return !std::isnan(x) && !std::isnan(y) && x == y;
+        }
+        default:
+            break;
+    }
     if (a->type == T_string) {
         const struct string_value_t *sa =
             (const struct string_value_t *)a;
@@ -237,6 +258,7 @@ bool key_equals_inner(const struct value_t *a, const struct value_t *b,
             return true;
         if (sa->storage && sb->storage && sa->storage == sb->storage)
             return true;
+        return std::strcmp(sa->value, sb->value) == 0;
     }
 
     if (a->type == T_struct) {
@@ -431,8 +453,19 @@ std::uint64_t hash_key_inner(
             return mix_hash(0x4,
                             ((struct byte_value_t *)key)->value);
         case T_string: {
-            const char *text = ((struct string_value_t *)key)->value;
-            return mix_hash(0x5, fnv1a(text, std::strlen(text)));
+            const struct string_value_t *text =
+                (const struct string_value_t *)key;
+            if (text->storage) {
+                if (!text->storage->hash_valid) {
+                    text->storage->hash = fnv1a(
+                        text->storage->data.data(),
+                        text->storage->data.size());
+                    text->storage->hash_valid = true;
+                }
+                return mix_hash(0x5, text->storage->hash);
+            }
+            const char *data = text->value;
+            return mix_hash(0x5, fnv1a(data, std::strlen(data)));
         }
         case T_bytes: {
             const std::string &data = ((struct bytes_value_t *)key)->value;
@@ -539,6 +572,8 @@ std::uint64_t hash_key_inner(
 } // namespace
 
 bool dict_key_allowed(const struct value_t *key) {
+    if (scalar_key_allowed(key))
+        return true;
     key_stack stack;
     return key_allowed_inner(key, stack, 0);
 }

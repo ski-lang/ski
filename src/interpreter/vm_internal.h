@@ -75,6 +75,10 @@ std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
  * triggers compilation and is safe on the hot call path. */
 ski::bc::ProtoPtr ski_vm_cached_function_body(
     const ski::intrusive_ptr<function_def> &def);
+/* Borrowed cached Proto for a function_code; never compiles and stays valid
+ * while the owning function_code lives. */
+const ski::bc::Proto *ski_vm_cached_code_proto_raw(
+    const function_code *code);
 /* Already compiled Proto for a function_code, or null. */
 ski::bc::ProtoPtr ski_vm_cached_code_proto(
     const std::shared_ptr<function_code> &code);

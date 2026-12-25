@@ -67,6 +67,8 @@ class native_call_scope {
     const std::string *saved_private_package_ = nullptr;
     std::string saved_package_name_;
     std::string saved_source_name_;
+    bool changed_package_ = false;
+    bool changed_source_ = false;
 };
 
 /* Execute a Proto through the active provider when it has an entry.

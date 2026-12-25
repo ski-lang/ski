@@ -460,6 +460,10 @@ extern constinit thread_local SKI_STRUCT_TLS_MODEL uint64_t
 inline uint64_t structtype_method_generation() {
     return g_structtype_method_generation;
 }
+/* Monotonic epoch for type declarations / registry resets.  Used by hot
+ * runtime lookup caches; any type creation, finalization, or rollback bumps
+ * it. */
+uint64_t structtype_registry_generation();
 std::vector<std::string> structtype_method_names(const type_def *def);
 ski::intrusive_ptr<function_def> structtype_protocol_default(
     const protocol_def *protocol, const std::string &name);

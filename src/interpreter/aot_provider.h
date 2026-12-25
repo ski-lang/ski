@@ -187,9 +187,19 @@ struct ski_aot_helpers {
     void *(*call_method_value_checked_named)(void *, const char *, long long,
                                               void **, long long, long long,
                                               void **);
+    /* Combined slot operations for generic lowering. */
+    void *(*binary_slots)(void *, long long, long long, long long, long long,
+                          long long);
+    void *(*binary_slot_const)(void *, long long, long long, void *,
+                               long long);
+    void *(*compound_slot)(void *, long long, long long, void *, long long,
+                           long long);
+    void *(*incdec_slot)(void *, long long, long long, long long, long long);
+    void *(*slot_store_discard)(void *, long long, void *, long long,
+                                long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 69;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 70;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

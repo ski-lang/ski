@@ -381,6 +381,55 @@ struct value_t *apply_unary_negate(struct value_t *value) {
 
 struct value_t *apply_binary_value(int op, struct value_t *l,
                                           struct value_t *r) {
+    if (l && r && l->type == T_int && r->type == T_int) {
+        const long long x = ((struct int_value_t *)l)->value;
+        const long long y = ((struct int_value_t *)r)->value;
+        switch (op) {
+            case '+': return new_int_checked((__int128)x + y);
+            case '-': return new_int_checked((__int128)x - y);
+            case '*': return new_int_checked((__int128)x * y);
+            case '/':
+                if (y == 0) {
+                    yyerror("division by zero");
+                    return NULL;
+                }
+                return new_int_checked((__int128)x / y);
+            case '%':
+                if (y == 0) {
+                    yyerror("modulo by zero");
+                    return NULL;
+                }
+                return new_int_checked((__int128)x % y);
+            case 'P':
+                if (y >= 0)
+                    return apply_integer_power(x, y);
+                break;
+            case '&': return newintval(x & y);
+            case '|': return newintval(x | y);
+            case '^': return newintval(x ^ y);
+            case 's':
+                if (y < 0 || y >= 64) {
+                    yyerror("shift count %lld out of range", y);
+                    return NULL;
+                }
+                return newintval((long long)((unsigned long long)x << y));
+            case 'r':
+                if (y < 0 || y >= 64) {
+                    yyerror("shift count %lld out of range", y);
+                    return NULL;
+                }
+                return newintval(x >> y);
+            case 'z':
+                if (y < 0 || y >= 64) {
+                    yyerror("shift count %lld out of range", y);
+                    return NULL;
+                }
+                return newintval(
+                    (long long)((unsigned long long)x >> y));
+            default:
+                break;
+        }
+    }
     if (op == '+') {
         if (receiver_method_accepts(l, "op_add", r))
             return invoke_struct_method_args(l, "op_add", {dupval(r)});
@@ -3974,15 +4023,15 @@ struct value_t *read_member_value(struct value_t *container,
             yyerror("cannot access dict key with '.', use [\"...\"]");
             return NULL;
         }
-        if (!dict_key_allowed(index)) {
-            yyerror("%s, got %s", dict_key_error(), typename_of(index));
-            return NULL;
-        }
         int found = dict_find_index(dv, index);
         if (found >= 0) {
             value_t *result = dupval(dv->payload->items[(size_t)found].second);
             make_read_result(container, result);
             return result;
+        }
+        if (!dict_key_allowed(index)) {
+            yyerror("%s, got %s", dict_key_error(), typename_of(index));
+            return NULL;
         }
         yyerror("key not found");
         return NULL;
@@ -4009,13 +4058,19 @@ struct value_t *read_member_value(struct value_t *container,
             yyerror("invalid struct value");
             return NULL;
         }
-        const char *name = ((struct string_value_t *)index)->value;
+        struct string_value_t *name_value =
+            (struct string_value_t *)index;
+        const char *name = name_value->value;
         if (!private_member_access_allowed(name,
                                            sv->def->package.c_str())) {
             yyerror("private member %s", name);
             return NULL;
         }
-        int field = structtype_field_index(sv->def, name);
+        const std::string_view name_view =
+            name_value->storage
+                ? std::string_view(name_value->storage->data)
+                : std::string_view(name);
+        int field = structtype_field_index(sv->def, name_view);
         if (field >= 0 && sv->payload &&
             (size_t)field < sv->payload->fields.size()) {
             value_t *result = dupval(sv->payload->fields[(size_t)field]);
@@ -4059,13 +4114,19 @@ struct value_t *read_member_value(struct value_t *container,
         }
         const struct variant_def &variant =
             ev->def->variants[(size_t)ev->variant];
-        const char *name = ((struct string_value_t *)index)->value;
+        struct string_value_t *name_value =
+            (struct string_value_t *)index;
+        const char *name = name_value->value;
         if (!private_member_access_allowed(name,
                                            ev->def->package.c_str())) {
             yyerror("private member %s", name);
             return NULL;
         }
-        int field = structtype_variant_field_index(&variant, name);
+        const std::string_view name_view =
+            name_value->storage
+                ? std::string_view(name_value->storage->data)
+                : std::string_view(name);
+        int field = structtype_variant_field_index(&variant, name_view);
         if (field >= 0 && ev->payload &&
             (size_t)field < ev->payload->fields.size()) {
             value_t *result = dupval(ev->payload->fields[(size_t)field]);

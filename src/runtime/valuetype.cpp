@@ -579,6 +579,36 @@ value_t &null_singleton() {
     return null_value;
 }
 
+struct byte_value_table {
+    byte_value_t values[256];
+    byte_value_table() {
+        for (unsigned int i = 0; i < 256; ++i) {
+            values[i].type = T_byte;
+            values[i].value = i;
+        }
+    }
+};
+
+byte_value_table &byte_values() {
+    static byte_value_table table;
+    return table;
+}
+
+struct char_value_table {
+    char_value_t values[256];
+    char_value_table() {
+        for (unsigned int i = 0; i < 256; ++i) {
+            values[i].type = T_char;
+            values[i].value = i;
+        }
+    }
+};
+
+char_value_table &char_values() {
+    static char_value_table table;
+    return table;
+}
+
 } // namespace
 
 int_value_t *const g_small_int_values = small_ints().values;
@@ -669,6 +699,8 @@ struct value_t *newstrval(const char *s, size_t len) {
 }
 
 struct value_t *newcharval(unsigned int codepoint) {
+    if (codepoint < 256)
+        return (struct value_t *)&char_values().values[codepoint];
     struct char_value_t *v = new char_value_t;
     v->type = T_char;
     v->value = codepoint;
@@ -676,10 +708,7 @@ struct value_t *newcharval(unsigned int codepoint) {
 }
 
 struct value_t *newbyteval(unsigned int value) {
-    struct byte_value_t *v = new byte_value_t;
-    v->type = T_byte;
-    v->value = value & 0xFF;
-    return (struct value_t *)v;
+    return (struct value_t *)&byte_values().values[value & 0xFFu];
 }
 
 bytes_buffer::bytes_buffer(std::string data)
@@ -1784,11 +1813,16 @@ void freeval(struct value_t *v) {
             free_string_values.recycle((struct string_value_t *)v);
             break;
         }
-        case T_char:
-            delete (struct char_value_t *)v;
+        case T_char: {
+            struct char_value_t *ch = (struct char_value_t *)v;
+            struct char_value_table &table = char_values();
+            if (ch < &table.values[0] ||
+                ch >= &table.values[256])
+                delete ch;
             break;
+        }
         case T_byte:
-            delete (struct byte_value_t *)v;
+            /* newbyteval returns one of the 256 singleton byte values. */
             break;
         case T_bytes:
             delete (struct bytes_value_t *)v;

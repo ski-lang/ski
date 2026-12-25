@@ -37,6 +37,7 @@ std::unordered_map<std::string, std::unique_ptr<type_instance>>
     type_instances;
 /* Bumped when the registry is cleared, invalidating per-thread caches. */
 std::atomic<uint64_t> type_instance_generation{1};
+std::atomic<uint64_t> type_registry_generation{1};
 /* Single-entry per-thread cache: hot loops instantiate the same literal
  * type over and over, which would otherwise rebuild the key and take the
  * registry lock every time. */
@@ -65,6 +66,7 @@ thread_local method_protocol_cache tls_method_protocol;
 
 void invalidate_protocol_conformance_cache() {
     ++protocol_conformance_epoch;
+    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
 }
 
 /*
@@ -481,6 +483,10 @@ static bool named_type_visible_impl(const char *source, const char *name) {
 }
 
 } // namespace
+
+uint64_t structtype_registry_generation() {
+    return type_registry_generation.load(std::memory_order_relaxed);
+}
 
 bool named_type_visible(const char *source, const char *name) {
     return named_type_visible_impl(source, name);
@@ -1581,6 +1587,7 @@ bool structtype_prepare_struct(const char *source, const char *package,
     out = def.get();
     logical_structs.emplace(logical_key, out);
     struct_types.emplace(type_key(source, name), std::move(def));
+    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -1624,6 +1631,7 @@ bool structtype_finalize_struct(struct_def *def,
     def->field_index.reserve(def->fields.size());
     for (size_t i = 0; i < def->fields.size(); ++i)
         def->field_index.emplace(def->fields[i].name, (int)i);
+    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -1977,6 +1985,7 @@ bool structtype_prepare_enum(const char *source, const char *package,
     out = def.get();
     logical_enums.emplace(logical_key, out);
     enum_types.emplace(type_key(source, name), std::move(def));
+    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -2022,6 +2031,7 @@ bool structtype_finalize_enum(enum_def *def, std::vector<variant_def> variants,
         for (size_t j = 0; j < variant.fields.size(); ++j)
             variant.field_index.emplace(variant.fields[j].name, (int)j);
     }
+    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -2554,6 +2564,15 @@ bool structtype_has_protocol(const type_def *def, const protocol_def *protocol) 
 
 int structtype_field_index(const struct_def *def, std::string_view name) {
     if (!def) return -1;
+    if (def->fields.size() <= 8) {
+        for (size_t i = 0; i < def->fields.size(); ++i) {
+            const std::string &field = def->fields[i].name;
+            if (field.size() == name.size() &&
+                std::memcmp(field.data(), name.data(), name.size()) == 0)
+                return (int)i;
+        }
+        return -1;
+    }
     if (def->field_index.size() == def->fields.size()) {
         auto it = def->field_index.find(name);
         return it == def->field_index.end() ? -1 : it->second;

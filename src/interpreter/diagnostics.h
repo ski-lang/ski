@@ -14,17 +14,23 @@
 struct error_value_t;
 struct function_code;
 
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
+#define SKI_DIAG_TLS_DECL __attribute__((tls_model("initial-exec")))
+#else
+#define SKI_DIAG_TLS_DECL
+#endif
+
 /* Location of the most recently scanned token. */
-extern constinit thread_local int g_token_line;
-extern constinit thread_local int g_token_column;
+extern constinit thread_local int g_token_line SKI_DIAG_TLS_DECL;
+extern constinit thread_local int g_token_column SKI_DIAG_TLS_DECL;
 
 /* Current runtime error location, set while evaluating an AST node. */
-extern constinit thread_local int g_error_line;
-extern constinit thread_local int g_error_column;
+extern constinit thread_local int g_error_line SKI_DIAG_TLS_DECL;
+extern constinit thread_local int g_error_column SKI_DIAG_TLS_DECL;
 
 /* Location of the most recent break/continue value. */
-extern constinit thread_local int g_flow_line;
-extern constinit thread_local int g_flow_column;
+extern constinit thread_local int g_flow_line SKI_DIAG_TLS_DECL;
+extern constinit thread_local int g_flow_column SKI_DIAG_TLS_DECL;
 
 void diag_set_flow_location(int line, int column);
 

@@ -318,11 +318,15 @@ struct string_storage : ski::intrusive_ref_counted<string_storage> {
     std::string data;
     /* Shared by every string value/slice that uses this buffer. */
     mutable std::shared_ptr<string_index> index;
+    /* Cached dict/set key hash; invalidated when the buffer is mutated. */
+    mutable std::uint64_t hash = 0;
+    mutable bool hash_valid = false;
 
     string_storage() = default;
     explicit string_storage(std::string value) : data(std::move(value)) {}
     string_storage(const string_storage &other)
-        : data(other.data), index(other.index) {}
+        : data(other.data), index(other.index), hash(other.hash),
+          hash_valid(other.hash_valid) {}
     string_storage &operator=(const string_storage &) = delete;
 };
 

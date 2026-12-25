@@ -2984,6 +2984,15 @@ ski::bc::ProtoPtr ski_vm_cached_code_proto(
     return cache.proto;
 }
 
+const ski::bc::Proto *ski_vm_cached_code_proto_raw(
+    const function_code *code) {
+    if (!code)
+        return nullptr;
+    function_vm_cache &cache =
+        *cache_for(const_cast<function_code *>(code));
+    return cache.proto.get();
+}
+
 bool ski_vm_prepare_generator_body(
     const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code || !ski_vm_enabled())

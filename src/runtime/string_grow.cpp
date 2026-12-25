@@ -41,6 +41,7 @@ bool string_append_in_place(struct value_t *target,
         }
     }
     text->storage->data.append(addition);
+    text->storage->hash_valid = false;
     text->value = text->storage->data.data();
     string_index_invalidate(text);
     return true;
