@@ -341,8 +341,83 @@ bool read_value_ctx(reader &in, value_owner &value, int depth,
 bool read_value_body(reader &in, value_tag tag, value_owner &value,
                      int depth, std::string &error, value_read_memo &memo);
 
-bool write_heap_comparator(writer &out, const struct value_t *less,
-                           std::string &error) {
+bool validate_heap_comparator_proto_impl(
+    const ski::bc::Proto &proto,
+    std::unordered_set<const ski::bc::Proto *> &visited, int depth,
+    std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "heap comparator nesting is too deep";
+        return false;
+    }
+    if (!visited.insert(&proto).second)
+        return true;
+    auto check_global = [&](const std::string &name) -> bool {
+        if (name.empty() || name == "std")
+            return true;
+        error = "heap comparator references external global '" + name +
+                "'; only parameters and std.* are available across threads";
+        return false;
+    };
+    for (const ski::bc::Instr &ins : proto.code) {
+        switch ((ski::bc::Op)ins.op) {
+            case ski::bc::Op::LoadGlobal:
+            case ski::bc::Op::StoreGlobal:
+            case ski::bc::Op::CompoundGlobal:
+            case ski::bc::Op::IncDecGlobal:
+                if (ins.b < proto.consts.size()) {
+                    const ski::bc::Constant &constant = proto.consts[ins.b];
+                    if (constant.kind == ski::bc::ConstantKind::Name &&
+                        !check_global(constant.name))
+                        return false;
+                }
+                break;
+            default:
+                break;
+        }
+    }
+    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+        if (index.base_kind == ski::bc::IndexBaseKind::Global &&
+            !check_global(index.base_name))
+            return false;
+    }
+    for (const ski::bc::ImportDesc &import : proto.imports) {
+        if (!import.path.empty() && import.path != "std" &&
+            import.path.rfind("std.", 0) != 0) {
+            error = "heap comparator imports unsupported module '" +
+                    import.path + "'; only std.* is available across threads";
+            return false;
+        }
+    }
+    if (!proto.packages.empty()) {
+        error = "heap comparator cannot contain nested packages";
+        return false;
+    }
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind == ski::bc::ConstantKind::Function &&
+            constant.function) {
+            error = "heap comparator contains nested function definitions; "
+                    "use a simple comparator expression";
+            return false;
+        }
+    }
+    for (const std::shared_ptr<const ski::bc::Proto> &defer :
+         proto.defer_protos) {
+        if (defer && !validate_heap_comparator_proto_impl(
+                         *defer, visited, depth + 1, error))
+            return false;
+    }
+    return true;
+}
+
+bool validate_heap_comparator_proto(const ski::bc::Proto &proto,
+                                    std::string &error) {
+    std::unordered_set<const ski::bc::Proto *> visited;
+    return validate_heap_comparator_proto_impl(proto, visited, 0, error);
+}
+
+bool prepare_heap_comparator(const struct value_t *less,
+                             ski::bc::ProtoPtr &proto, std::string &error) {
+    proto.reset();
     if (!less || less->type != T_func) {
         error = "heap comparator must be a function";
         return false;
@@ -359,13 +434,31 @@ bool write_heap_comparator(writer &out, const struct value_t *less,
             return false;
         }
     }
-    ski::bc::ProtoPtr proto;
     std::string prepare_error;
-    if (!ski_vm_prepare_thread_helper(less, proto, prepare_error)) {
+    if (!ski_vm_prepare_thread_helper(const_cast<struct value_t *>(less),
+                                      proto, prepare_error)) {
         error = prepare_error.empty() ? "cannot serialize heap comparator"
                                       : prepare_error;
         return false;
     }
+    return validate_heap_comparator_proto(*proto, error);
+}
+
+bool validate_heap_comparator_value(const struct value_t *less,
+                                    std::string &error) {
+    ski::bc::ProtoPtr proto;
+    return prepare_heap_comparator(less, proto, error);
+}
+
+bool write_heap_comparator(writer &out, const struct value_t *less,
+                           std::string &error) {
+    const struct func_value_t *function =
+        less && less->type == T_func
+            ? (const struct func_value_t *)less
+            : nullptr;
+    ski::bc::ProtoPtr proto;
+    if (!prepare_heap_comparator(less, proto, error))
+        return false;
     std::string proto_bytes;
     if (!ski_vm_encode_proto_payload(*proto, proto_bytes, error))
         return false;
@@ -392,6 +485,8 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
             return false;
         }
     }
+    if (!validate_heap_comparator_proto(*proto, error))
+        return false;
     std::shared_ptr<thread_transfer_function> function =
         std::make_shared<thread_transfer_function>();
     function->name = std::move(name);

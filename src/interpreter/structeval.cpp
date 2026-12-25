@@ -312,6 +312,7 @@ static bool type_node_has_default(
         case TYPE_FS_WATCHER:
         case TYPE_SHARED:
         case TYPE_LOCKED:
+        case TYPE_LOCKED_GUARD:
         case TYPE_INTERSECTION:
         case TYPE_INVALID:
             return false;

@@ -413,6 +413,21 @@ struct thread_payload_builder {
                     ref_transfer_guidance();
             return false;
         }
+        if (value->type == T_userdata) {
+            std::shared_ptr<void> capability;
+            std::shared_ptr<thread_endpoint_state> endpoint;
+            uint64_t endpoint_id = 0;
+            if (shared_state_from_value(value, capability) ||
+                locked_state_from_value(value, capability) ||
+                endpoint_handle_id(value, endpoint_id) ||
+                get_endpoint_state(value, endpoint)) {
+                error = std::string(what ? what : "value") +
+                        " is a thread capability handle; pass Shared, "
+                        "Locked and endpoint handles through "
+                        "Message.handles";
+                return false;
+            }
+        }
         {
             std::unordered_set<const void *> special_visiting;
             if (contains_transfer_special(value, special_visiting,

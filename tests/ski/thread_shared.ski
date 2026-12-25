@@ -77,6 +77,25 @@ func shared_worker(ctx) {
   return {"items": s.get()["items"][0], "v": l.get()};
 }
 
+check.test("LockedGuard static type", func() {
+  let l: Locked[int] = std.thread.Locked(5);
+  let g: LockedGuard[int] = l.acquire();
+  check.is_true(g is LockedGuard);
+  check.equal(g.value, 5);
+  g.set(9);
+  check.equal(g.value, 9);
+  g.release();
+  check.equal(l.get(), 9);
+});
+
+check.test("Capability handles require Message.handles", func() {
+  let l = std.thread.Locked(1);
+  let worker = func(ctx) { return l.get(); };
+  check.error(func() {
+    std.thread.spawn_function(worker, std.thread.Message.from({}));
+  }, "Message.handles");
+});
+
 check.test("Shared and Locked handles cross threads", func() {
   let s = std.thread.Shared({"items": [1, 2]});
   let l = std.thread.Locked(10);

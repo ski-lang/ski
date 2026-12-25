@@ -227,6 +227,11 @@ bool read_type_ptr(reader &in, owned_type &type, std::string &error);
 bool read_type_value(reader &in, struct type_constraint &type,
                      std::string &error);
 
+/* Reject heap comparators that cannot be reconstructed safely in another
+ * thread: closures and references to non-std external globals/modules. */
+bool validate_heap_comparator_value(const struct value_t *less,
+                                    std::string &error);
+
 bool write_value(writer &out, const struct value_t *value, int depth,
                  std::string &error);
 bool read_value(reader &in, value_owner &value, int depth,

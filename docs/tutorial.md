@@ -3044,7 +3044,8 @@ func worker(ctx) {
 let t = std.thread.spawn_function(worker, std.thread.Message.from({"n": 4}));
 ```
 
-- `Message.from` 的 payload 允许 `heap`，包括容器内的 heap；heap comparator 必须是不捕获闭包的函数；
+- `Message.from` 的 payload 允许 `heap`，包括容器内的 heap；heap comparator 必须是自包含函数：
+  不捕获闭包、不定义嵌套函数，且只使用参数 / `std.*`，不能引用用户全局变量或非 `std.*` import；
 - heap 是持久化数据结构，跨线程/进程入口共享只读结构；payload 仍不允许 standalone function 值；
 - `std.thread.pool` 的 submit payload 和线程返回值同样支持 heap。
 
@@ -3177,7 +3178,7 @@ locked.lock(fn) -> new value
 locked.lock_timeout(fn, timeout_ms) -> new value
 locked.get() -> value
 locked.set(value)
-locked.acquire([timeout_ms]) -> guard
+locked.acquire([timeout_ms]) -> LockedGuard[T]
 guard.value / guard.set(v) / guard.release()
 locked.wait(predicate[, timeout_ms]) -> bool
 locked.notify()
@@ -3191,7 +3192,8 @@ lock_as!(locked, name) { ... }
 data-only 副本。`Locked[T]` 是显式锁保护的共享 data-only 单元，同一进程内跨线程共享；
 两者均可放进 `std.thread.Message.from(payload, handles)` 的 handles 传给其他线程，或通过
 `spawn_function` 的 ctx.handles 使用。句柄在 handles 中保持强引用，发送方丢弃原值后仍然有效
-（Channel Endpoint 仍保持弱引用/失效语义）。旧 `std.thread.mutex` 已移除。
+（Channel Endpoint 仍保持弱引用/失效语义）。`Shared` / `Locked` / Endpoint 等能力句柄不能作为
+闭包 upvalue 或 entry global 直接捕获，必须通过 `Message.handles` 传递。旧 `std.thread.mutex` 已移除。
 
 ```ski
 let shared = std.thread.Shared({"items": [1, 2]});

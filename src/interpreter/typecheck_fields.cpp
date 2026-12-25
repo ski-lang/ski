@@ -102,12 +102,28 @@ const TypeNode *native_handle_field_type(const TypeNode *base_type,
             if (std::strcmp(name, "set") == 0)
                 return callable({inner}, inner);
             if (std::strcmp(name, "acquire") == 0)
-                return callable({integer}, type_any(), 1);
+                return callable(
+                    {integer},
+                    type_container(TYPE_LOCKED_GUARD,
+                                   {inner ? inner : type_any()}),
+                    1);
             if (std::strcmp(name, "wait") == 0)
                 return callable({type_any(), integer}, boolean, 1);
             if (std::strcmp(name, "notify") == 0 ||
                 std::strcmp(name, "notify_all") == 0)
                 return callable({}, null_type);
+            return NULL;
+        }
+
+        case TYPE_LOCKED_GUARD: {
+            const TypeNode *inner = type_element(base_type, 0);
+            const TypeNode *value_type = inner ? inner : type_any();
+            if (std::strcmp(name, "value") == 0)
+                return value_type;
+            if (std::strcmp(name, "set") == 0)
+                return callable({value_type}, value_type);
+            if (std::strcmp(name, "release") == 0)
+                return callable({}, boolean);
             return NULL;
         }
 

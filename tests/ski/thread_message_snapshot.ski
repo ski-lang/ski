@@ -1,5 +1,22 @@
 import std;
+import std.math;
 import std.test as check;
+
+let heap_bias = 0;
+
+func heap_less_std(a, b) {
+  return std.math.abs(a) < std.math.abs(b);
+}
+
+func heap_less_external(a, b) {
+  return a + heap_bias > b + heap_bias;
+}
+
+func heap_push_worker(ctx) {
+  let h = ctx.payload["h"];
+  let pushed = std.heap.push(h, 4);
+  return std.heap.peek(pushed);
+}
 
 check.test("Message payload snapshots on construction", func() {
   let source = {"x": 1, "items": [1, 2], "nested": {"v": 7}};
@@ -176,6 +193,20 @@ check.test("Spawn capture shared DAG stays linear", func() {
   check.is_true(r3["ok"]);
   check.equal(r3["value"]["v"], 7);
   check.equal(r3["value"]["f"], 42);
+});
+
+check.test("Heap comparator snapshots require self-contained functions", func() {
+  let ok_heap = std.heap.from_list([3, -1, 2], heap_less_std);
+  let ok_worker = std.thread.spawn_function(
+    heap_push_worker, std.thread.Message.from({"h": ok_heap}));
+  let ok_result = ok_worker.join();
+  check.is_true(ok_result["ok"]);
+  check.equal(ok_result["value"], -1);
+
+  let bad_heap = std.heap.from_list([3, -1, 2], heap_less_external);
+  check.error(func() {
+    std.thread.Message.from({"h": bad_heap});
+  }, "external global");
 });
 
 struct SnapshotBox { n: int; label: string; }

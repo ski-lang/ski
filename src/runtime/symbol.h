@@ -81,7 +81,8 @@ enum type_constraint_kind {
     TYPE_TENSOR,
     /* Explicit cross-thread Shared<T> / Locked<T> capabilities. */
     TYPE_SHARED,
-    TYPE_LOCKED
+    TYPE_LOCKED,
+    TYPE_LOCKED_GUARD
 };
 
 /* Opaque matcher for `detail` type graphs (union / intersection members).

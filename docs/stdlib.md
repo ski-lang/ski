@@ -8400,8 +8400,8 @@ std.thread.broadcast
   复用同一状态；句柄通过 `Message.handles` 传递时强引用状态，不依赖发送方存活。
 - `std.thread.Locked(value)` 创建显式带锁的共享 data-only 单元（`Locked[T]`）：
   `lock(fn)` / `lock_timeout(fn, ms)` 独占执行并写回 `fn` 的返回值，`get()` 取副本，
-  `set(v)` 替换，`acquire([timeout_ms])` 返回 guard（`value` / `set(v)` /
-  `release()`），`wait(predicate[, timeout_ms])` / `notify()` / `notify_all()`
+  `set(v)` 替换，`acquire([timeout_ms])` 返回 `LockedGuard[T]`（`.value` / `.set(v)` /
+  `.release()`），`wait(predicate[, timeout_ms])` / `notify()` / `notify_all()`
   提供条件等待。句柄可通过 `Message.from(payload, handles)` 传给其他线程，接收端
   通过 `ctx.handles` 使用；`Shared`/`Locked` 描述符持有强引用，发送方丢弃原值后
   句柄仍有效（Endpoint 仍保持弱引用/失效语义）。

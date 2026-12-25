@@ -3498,6 +3498,26 @@ def run_cases():
           "std.sys.capabilities(1)\n",
           stderr="expected 0 argument(s), got 1")
 
+    check("LockedGuard carries element type",
+          "import std;\n"
+          "func check() {\n"
+          "  let l: Locked[int] = std.thread.Locked(0);\n"
+          "  let g: LockedGuard[int] = l.acquire();\n"
+          "  let v: int = g.value;\n"
+          "  g.set(v + 1);\n"
+          "  let r: bool = g.release();\n"
+          "}\n",
+          not_stderr="type warning")
+
+    check("LockedGuard rejects wrong set argument",
+          "import std;\n"
+          "func check() {\n"
+          "  let l: Locked[int] = std.thread.Locked(0);\n"
+          "  let g = l.acquire();\n"
+          "  g.set(\"no\");\n"
+          "}\n",
+          stderr="expected int, got string")
+
     check("thread spawn_script channel option",
           "import std;\n"
           "func check() {\n"

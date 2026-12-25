@@ -3,6 +3,7 @@
 #include "filetype.h"
 #include "process_spawn.h"
 #include "thread_locked.h"
+#include "thread_transfer_codec.h"
 
 #include "cycle.h"
 #include "dict.h"
@@ -56,24 +57,7 @@ struct value_t *copy_data_value(struct value_t *value,
 }
 
 bool validate_heap_comparator(struct value_t *value, std::string &error) {
-    if (!value || value->type != T_func) {
-        error = "heap comparator must be a function";
-        return false;
-    }
-    const struct func_value_t *function =
-        (const struct func_value_t *)value;
-    if (!function->def || !function->def->code) {
-        error = "heap comparator has no function code";
-        return false;
-    }
-    for (const ski::intrusive_ptr<upvalue_cell> &cell :
-         function->def->upvalues) {
-        if (cell) {
-            error = "heap comparator captures a closure";
-            return false;
-        }
-    }
-    return true;
+    return ski::transfer_codec::validate_heap_comparator_value(value, error);
 }
 
 bool validate_data_value_impl(struct value_t *value,

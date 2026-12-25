@@ -81,6 +81,7 @@ const char *builtin_kind_name(enum type_constraint_kind kind) {
         case TYPE_TENSOR: return "tensor";
         case TYPE_SHARED: return "Shared";
         case TYPE_LOCKED: return "Locked";
+        case TYPE_LOCKED_GUARD: return "LockedGuard";
         case TYPE_INVALID:
         default: return "invalid";
     }
@@ -747,6 +748,7 @@ int type_container_arity(enum type_constraint_kind kind) {
         case TYPE_WEAK:
         case TYPE_SHARED:
         case TYPE_LOCKED:
+        case TYPE_LOCKED_GUARD:
             return 1;
         case TYPE_DICT:
         case TYPE_RESULT:

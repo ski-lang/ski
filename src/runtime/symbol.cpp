@@ -203,6 +203,7 @@ const builtin_type_name kBuiltinTypeNames[] = {
     {"tensor", "tensor", TYPE_TENSOR},
     {"Shared", "Shared", TYPE_SHARED},
     {"Locked", "Locked", TYPE_LOCKED},
+    {"LockedGuard", "LockedGuard", TYPE_LOCKED_GUARD},
 };
 
 const builtin_type_name *find_builtin_type_name(const char *name) {
@@ -592,6 +593,9 @@ bool type_constraint_matches(const struct type_constraint *type,
             return userdata_name && std::strcmp(userdata_name, "Shared") == 0;
         case TYPE_LOCKED:
             return userdata_name && std::strcmp(userdata_name, "Locked") == 0;
+        case TYPE_LOCKED_GUARD:
+            return userdata_name &&
+                   std::strcmp(userdata_name, "LockedGuard") == 0;
         case TYPE_ENDPOINT:
             return value->type == T_userdata && meta && meta->endpoint_ops;
         case TYPE_JOB:
@@ -707,6 +711,7 @@ const char *type_constraint_name(const struct type_constraint *type) {
         case TYPE_TENSOR: base = "tensor"; break;
         case TYPE_SHARED: base = "Shared"; break;
         case TYPE_LOCKED: base = "Locked"; break;
+        case TYPE_LOCKED_GUARD: base = "LockedGuard"; break;
         case TYPE_LIST: base = "list"; break;
         case TYPE_DICT: base = "dict"; break;
         case TYPE_DEQUE: base = "deque"; break;

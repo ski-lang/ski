@@ -437,6 +437,7 @@ bool constraint_is_hashable(const struct type_constraint &type,
         case TYPE_TENSOR:
         case TYPE_SHARED:
         case TYPE_LOCKED:
+        case TYPE_LOCKED_GUARD:
         case TYPE_VOID:
         case TYPE_INVALID:
             return false;

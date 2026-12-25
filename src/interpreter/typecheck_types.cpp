@@ -124,6 +124,8 @@ const TypeNode *value_static_type(const struct value_t *value) {
                 return type_container(TYPE_SHARED, {type_any()});
             if (name && std::strcmp(name, "Locked") == 0)
                 return type_container(TYPE_LOCKED, {type_any()});
+            if (name && std::strcmp(name, "LockedGuard") == 0)
+                return type_container(TYPE_LOCKED_GUARD, {type_any()});
             if (name && std::strcmp(name, "process") == 0)
                 return type_builtin(TYPE_PROCESS);
             if (name && std::strcmp(name, "process_io") == 0)
@@ -269,7 +271,8 @@ bool needs_static_check(const TypeNode *type) {
         type->kind == TYPE_JOB || type->kind == TYPE_PROCESS ||
         type->kind == TYPE_PROCESS_IO || type->kind == TYPE_PROCESS_PIPE ||
         type->kind == TYPE_PROCESS_HANDLE || type->kind == TYPE_FILE ||
-        type->kind == TYPE_SHARED || type->kind == TYPE_LOCKED)
+        type->kind == TYPE_SHARED || type->kind == TYPE_LOCKED ||
+        type->kind == TYPE_LOCKED_GUARD)
         return true;
     if (type->kind == TYPE_NAMED) {
         if (!type->args.empty())
