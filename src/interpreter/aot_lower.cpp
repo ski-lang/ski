@@ -456,6 +456,18 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         for (const stack_item &item : handler.stack)
             roots.push_back(item.reg);
         const bool rooted = emit_root_push(roots);
+        /* Operands/temporaries pushed after this handler was installed are
+         * abandoned when control transfers to the handler target.  Release
+         * owned entries above the saved handler stack so error paths do not
+         * leak them. */
+        if (stack.size() > handler.stack.size()) {
+            for (std::size_t i = handler.stack.size(); i < stack.size(); ++i) {
+                if (stack[i].owned) {
+                    body += "  call void %release_value(ptr " +
+                            stack[i].reg + ")\n";
+                }
+            }
+        }
         body += "  call void %handler_fail(ptr %frame, i64 " +
                 std::to_string(kind) + ")\n";
         emit_root_pop(rooted);
