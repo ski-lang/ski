@@ -76,9 +76,10 @@ bool validate_heap_comparator(struct value_t *value, std::string &error) {
     return true;
 }
 
-bool validate_data_value(struct value_t *value,
-                         std::unordered_set<const void *> &visiting,
-                         std::string &error) {
+bool validate_data_value_impl(struct value_t *value,
+                              std::unordered_set<const void *> &visiting,
+                              std::unordered_set<const void *> &validated,
+                              std::string &error) {
     if (!value) {
         error = "Message payload is null";
         return false;
@@ -97,48 +98,62 @@ bool validate_data_value(struct value_t *value,
             return true;
         case T_result: {
             struct result_value_t *result = (struct result_value_t *)value;
-            return validate_data_value(
-                result->ok ? result->value : result->error, visiting, error);
+            return validate_data_value_impl(
+                result->ok ? result->value : result->error, visiting,
+                validated, error);
         }
         case T_list: {
             const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
             if (payload && !visiting.insert(payload).second) {
                 error = "Message payload contains a cycle";
                 return false;
             }
             struct list_value_t *list = (struct list_value_t *)value;
             for (struct value_t *item : list->payload->items) {
-                if (!validate_data_value(item, visiting, error)) {
+                if (!validate_data_value_impl(item, visiting, validated,
+                                              error)) {
                     if (payload)
                         visiting.erase(payload);
                     return false;
                 }
             }
-            if (payload)
+            if (payload) {
                 visiting.erase(payload);
+                validated.insert(payload);
+            }
             return true;
         }
         case T_dict: {
             const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
             if (payload && !visiting.insert(payload).second) {
                 error = "Message payload contains a cycle";
                 return false;
             }
             struct dict_value_t *dict = (struct dict_value_t *)value;
             for (const auto &entry : dict->payload->items) {
-                if (!validate_data_value(entry.first, visiting, error) ||
-                    !validate_data_value(entry.second, visiting, error)) {
+                if (!validate_data_value_impl(entry.first, visiting,
+                                              validated, error) ||
+                    !validate_data_value_impl(entry.second, visiting,
+                                              validated, error)) {
                     if (payload)
                         visiting.erase(payload);
                     return false;
                 }
             }
-            if (payload)
+            if (payload) {
                 visiting.erase(payload);
+                validated.insert(payload);
+            }
             return true;
         }
         case T_deque: {
             const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
             if (payload && !visiting.insert(payload).second) {
                 error = "Message payload contains a cycle";
                 return false;
@@ -147,18 +162,23 @@ bool validate_data_value(struct value_t *value,
             std::vector<struct value_t *> items;
             deque_items_in_order(deque->payload.get(), items);
             for (struct value_t *item : items) {
-                if (!validate_data_value(item, visiting, error)) {
+                if (!validate_data_value_impl(item, visiting, validated,
+                                              error)) {
                     if (payload)
                         visiting.erase(payload);
                     return false;
                 }
             }
-            if (payload)
+            if (payload) {
                 visiting.erase(payload);
+                validated.insert(payload);
+            }
             return true;
         }
         case T_set: {
             const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
             if (payload && !visiting.insert(payload).second) {
                 error = "Message payload contains a cycle";
                 return false;
@@ -167,18 +187,23 @@ bool validate_data_value(struct value_t *value,
             std::vector<struct value_t *> keys;
             set_values_in_order(set->payload.get(), keys);
             for (struct value_t *key : keys) {
-                if (!validate_data_value(key, visiting, error)) {
+                if (!validate_data_value_impl(key, visiting, validated,
+                                              error)) {
                     if (payload)
                         visiting.erase(payload);
                     return false;
                 }
             }
-            if (payload)
+            if (payload) {
                 visiting.erase(payload);
+                validated.insert(payload);
+            }
             return true;
         }
         case T_struct: {
             const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
             if (payload && !visiting.insert(payload).second) {
                 error = "Message payload contains a cycle";
                 return false;
@@ -186,32 +211,40 @@ bool validate_data_value(struct value_t *value,
             struct struct_value_t *structure =
                 (struct struct_value_t *)value;
             for (struct value_t *field : structure->payload->fields) {
-                if (!validate_data_value(field, visiting, error)) {
+                if (!validate_data_value_impl(field, visiting, validated,
+                                              error)) {
                     if (payload)
                         visiting.erase(payload);
                     return false;
                 }
             }
-            if (payload)
+            if (payload) {
                 visiting.erase(payload);
+                validated.insert(payload);
+            }
             return true;
         }
         case T_enum: {
             const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
             if (payload && !visiting.insert(payload).second) {
                 error = "Message payload contains a cycle";
                 return false;
             }
             struct enum_value_t *enumeration = (struct enum_value_t *)value;
             for (struct value_t *field : enumeration->payload->fields) {
-                if (!validate_data_value(field, visiting, error)) {
+                if (!validate_data_value_impl(field, visiting, validated,
+                                              error)) {
                     if (payload)
                         visiting.erase(payload);
                     return false;
                 }
             }
-            if (payload)
+            if (payload) {
                 visiting.erase(payload);
+                validated.insert(payload);
+            }
             return true;
         }
         case T_heap: {
@@ -221,13 +254,31 @@ bool validate_data_value(struct value_t *value,
                 error = "invalid heap value";
                 return false;
             }
-            if (!validate_heap_comparator(heap->payload->less, error))
+            const void *payload = value_payload(value);
+            if (payload && validated.count(payload))
+                return true;
+            if (payload && !visiting.insert(payload).second) {
+                error = "Message payload contains a cycle";
                 return false;
+            }
+            if (!validate_heap_comparator(heap->payload->less, error)) {
+                if (payload)
+                    visiting.erase(payload);
+                return false;
+            }
             std::vector<struct value_t *> items;
             heap_items_level_order(heap->payload.get(), items);
             for (struct value_t *item : items) {
-                if (!validate_data_value(item, visiting, error))
+                if (!validate_data_value_impl(item, visiting, validated,
+                                              error)) {
+                    if (payload)
+                        visiting.erase(payload);
                     return false;
+                }
+            }
+            if (payload) {
+                visiting.erase(payload);
+                validated.insert(payload);
             }
             return true;
         }
@@ -251,6 +302,13 @@ bool validate_data_value(struct value_t *value,
                     typename_of(value);
             return false;
     }
+}
+
+bool validate_data_value(struct value_t *value,
+                         std::unordered_set<const void *> &visiting,
+                         std::string &error) {
+    std::unordered_set<const void *> validated;
+    return validate_data_value_impl(value, visiting, validated, error);
 }
 
 bool encode_message_payload_snapshot(const struct value_t *payload,

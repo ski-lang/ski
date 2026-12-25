@@ -552,11 +552,14 @@ bool note_type(type_map &types, std::vector<type_record> &order,
     return true;
 }
 
-bool collect_value_types(const struct value_t *value, type_map &types,
-                         std::vector<type_record> &order, int depth,
-                         std::string &error,
-                         type_collect_context *context = nullptr) {
+bool collect_value_types_impl(
+    const struct value_t *value, type_map &types,
+    std::vector<type_record> &order, int depth, std::string &error,
+    type_collect_context *context, std::unordered_set<const void *> &visited) {
     if (!value || depth > kMaxDepth)
+        return true;
+    const void *payload = value_payload(value);
+    if (payload && !visited.insert(payload).second)
         return true;
     switch (value->type) {
         case T_struct: {
@@ -565,8 +568,8 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             if (!note_type(types, order, structure->def, error, context))
                 return false;
             for (const struct value_t *field : structure->payload->fields) {
-                if (!collect_value_types(field, types, order, depth + 1,
-                                         error, context))
+                if (!collect_value_types_impl(field, types, order, depth + 1,
+                                              error, context, visited))
                     return false;
             }
             break;
@@ -577,8 +580,8 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             if (!note_type(types, order, enumeration->def, error, context))
                 return false;
             for (const struct value_t *field : enumeration->payload->fields) {
-                if (!collect_value_types(field, types, order, depth + 1,
-                                         error, context))
+                if (!collect_value_types_impl(field, types, order, depth + 1,
+                                              error, context, visited))
                     return false;
             }
             break;
@@ -586,16 +589,16 @@ bool collect_value_types(const struct value_t *value, type_map &types,
         case T_result: {
             const struct result_value_t *result =
                 (const struct result_value_t *)value;
-            return collect_value_types(
+            return collect_value_types_impl(
                 result->ok ? result->value : result->error, types, order,
-                depth + 1, error, context);
+                depth + 1, error, context, visited);
         }
         case T_list: {
             const struct list_value_t *list =
                 (const struct list_value_t *)value;
             for (const struct value_t *item : list->payload->items) {
-                if (!collect_value_types(item, types, order, depth + 1,
-                                         error, context))
+                if (!collect_value_types_impl(item, types, order, depth + 1,
+                                              error, context, visited))
                     return false;
             }
             break;
@@ -604,10 +607,12 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             const struct dict_value_t *dict =
                 (const struct dict_value_t *)value;
             for (const auto &item : dict->payload->items) {
-                if (!collect_value_types(item.first, types, order, depth + 1,
-                                         error, context) ||
-                    !collect_value_types(item.second, types, order, depth + 1,
-                                         error, context))
+                if (!collect_value_types_impl(item.first, types, order,
+                                              depth + 1, error, context,
+                                              visited) ||
+                    !collect_value_types_impl(item.second, types, order,
+                                              depth + 1, error, context,
+                                              visited))
                     return false;
             }
             break;
@@ -618,8 +623,8 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             std::vector<struct value_t *> items;
             deque_items_in_order(deque->payload.get(), items);
             for (const struct value_t *item : items) {
-                if (!collect_value_types(item, types, order, depth + 1,
-                                         error, context))
+                if (!collect_value_types_impl(item, types, order, depth + 1,
+                                              error, context, visited))
                     return false;
             }
             break;
@@ -629,8 +634,8 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             std::vector<struct value_t *> items;
             set_values_in_order(set->payload.get(), items);
             for (const struct value_t *item : items) {
-                if (!collect_value_types(item, types, order, depth + 1,
-                                         error, context))
+                if (!collect_value_types_impl(item, types, order, depth + 1,
+                                              error, context, visited))
                     return false;
             }
             break;
@@ -638,12 +643,17 @@ bool collect_value_types(const struct value_t *value, type_map &types,
         case T_heap: {
             const struct heap_value_t *heap =
                 (const struct heap_value_t *)value;
+            if (heap->payload && heap->payload->less &&
+                !collect_value_types_impl(heap->payload->less, types, order,
+                                          depth + 1, error, context, visited))
+                return false;
             if (heap->payload) {
                 std::vector<struct value_t *> items;
                 heap_items_level_order(heap->payload.get(), items);
                 for (const struct value_t *item : items) {
-                    if (!collect_value_types(item, types, order, depth + 1,
-                                             error, context))
+                    if (!collect_value_types_impl(item, types, order,
+                                                  depth + 1, error, context,
+                                                  visited))
                         return false;
                 }
             }
@@ -653,6 +663,15 @@ bool collect_value_types(const struct value_t *value, type_map &types,
             break;
     }
     return true;
+}
+
+bool collect_value_types(const struct value_t *value, type_map &types,
+                         std::vector<type_record> &order, int depth,
+                         std::string &error,
+                         type_collect_context *context = nullptr) {
+    std::unordered_set<const void *> visited;
+    return collect_value_types_impl(value, types, order, depth, error,
+                                    context, visited);
 }
 
 bool collect_transfer_types(const thread_transfer_value &value,

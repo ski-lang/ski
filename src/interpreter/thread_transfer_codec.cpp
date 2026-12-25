@@ -1,6 +1,7 @@
 #include "thread_transfer_codec.h"
 
 #include "refvalue.h"
+#include "cycle.h"
 #include "dict.h"
 #include "static_type.h"
 #include "structtype.h"
@@ -12,7 +13,9 @@
 #include "vm_internal.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -185,6 +188,7 @@ enum class value_tag : uint8_t {
     Enum = 16,
     Tensor = 17,
     Heap = 18,
+    BackRef = 19,
 };
 
 /* Generic instance of a transferred value: argument count plus one canonical
@@ -229,6 +233,78 @@ bool write_value(writer &out, const struct value_t *value, int depth,
                  std::string &error);
 bool read_value(reader &in, value_owner &value, int depth,
                 std::string &error);
+
+/* Snapshot values are value-semantics graphs, but immutable persistent
+ * containers may share one payload through many paths (a DAG).  Memoize by
+ * payload identity so encoding remains linear and decoding recreates the
+ * intra-thread sharing instead of duplicating exponentially many copies. */
+struct value_memo_key {
+    const void *payload = nullptr;
+    const void *instance = nullptr;
+    bool operator==(const value_memo_key &other) const {
+        return payload == other.payload && instance == other.instance;
+    }
+};
+
+struct value_memo_key_hash {
+    std::size_t operator()(const value_memo_key &key) const noexcept {
+        const std::size_t first = std::hash<const void *>{}(key.payload);
+        const std::size_t second = std::hash<const void *>{}(key.instance);
+        return first ^ (second + 0x9e3779b97f4a7c15ull + (first << 6) +
+                        (first >> 2));
+    }
+};
+
+value_memo_key value_memo_identity(const struct value_t *value) {
+    if (!value)
+        return value_memo_key();
+    switch (value->type) {
+        case T_list:
+        case T_dict:
+        case T_set:
+        case T_deque:
+        case T_heap:
+            return value_memo_key{value_payload(value), nullptr};
+        case T_struct: {
+            const struct struct_value_t *structure =
+                (const struct struct_value_t *)value;
+            return value_memo_key{structure->payload.get(),
+                                  structure->instance};
+        }
+        case T_enum: {
+            const struct enum_value_t *enumeration =
+                (const struct enum_value_t *)value;
+            return value_memo_key{enumeration->payload.get(),
+                                  enumeration->instance};
+        }
+        default:
+            return value_memo_key();
+    }
+}
+
+struct value_write_memo {
+    std::unordered_map<value_memo_key, uint32_t, value_memo_key_hash> seen;
+    std::unordered_set<value_memo_key, value_memo_key_hash> active;
+    uint32_t next_index = 0;
+};
+
+struct value_read_memo {
+    std::vector<struct value_t *> values;
+};
+
+bool value_tag_is_memoized(value_tag tag) {
+    return tag == value_tag::List || tag == value_tag::Dict ||
+           tag == value_tag::Set || tag == value_tag::Deque ||
+           tag == value_tag::Struct || tag == value_tag::Enum ||
+           tag == value_tag::Heap;
+}
+
+bool write_value_ctx(writer &out, const struct value_t *value, int depth,
+                     std::string &error, value_write_memo &memo);
+bool read_value_ctx(reader &in, value_owner &value, int depth,
+                    std::string &error, value_read_memo &memo);
+bool read_value_body(reader &in, value_tag tag, value_owner &value,
+                     int depth, std::string &error, value_read_memo &memo);
 
 bool write_heap_comparator(writer &out, const struct value_t *less,
                            std::string &error) {
@@ -300,7 +376,7 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
 }
 
 bool read_heap_value(reader &in, value_owner &value, int depth,
-                     std::string &error) {
+                     std::string &error, value_read_memo &memo) {
     struct value_t *less = nullptr;
     if (!read_heap_comparator(in, less, error)) {
         freeval(less);
@@ -347,7 +423,7 @@ bool read_heap_value(reader &in, value_owner &value, int depth,
         uint32_t rank = 0;
         uint32_t left = UINT32_MAX;
         uint32_t right = UINT32_MAX;
-        if (!read_value(in, item, depth + 1, error))
+        if (!read_value_ctx(in, item, depth + 1, error, memo))
             return false;
         if (!in.u32(rank) || !in.u32(left) || !in.u32(right)) {
             error = in.error;
@@ -414,16 +490,8 @@ bool read_heap_value(reader &in, value_owner &value, int depth,
     return true;
 }
 
-bool write_value_inner(writer &out, const struct value_t *value, int depth,
-                       std::string &error) {
-    if (!value) {
-        error = "cannot serialize a null value pointer";
-        return false;
-    }
-    if (depth > kMaxDepth) {
-        error = "thread payload value nesting is too deep";
-        return false;
-    }
+bool write_value_body(writer &out, const struct value_t *value, int depth,
+                      std::string &error, value_write_memo &memo) {
     switch (value->type) {
         case T_null:
             out.u8((uint8_t)value_tag::Null);
@@ -512,8 +580,9 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                 (const struct result_value_t *)value;
             out.u8((uint8_t)value_tag::Result);
             out.u8(result->ok ? 1 : 0);
-            return write_value(out, result->ok ? result->value : result->error,
-                               depth + 1, error);
+            return write_value_ctx(out, result->ok ? result->value
+                                                   : result->error,
+                                   depth + 1, error, memo);
         }
         case T_list: {
             const struct list_value_t *list =
@@ -523,7 +592,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                    (list->readonly ? 2 : 0));
             out.u32((uint32_t)list->payload->items.size());
             for (const struct value_t *item : list->payload->items) {
-                if (!write_value(out, item, depth + 1, error))
+                if (!write_value_ctx(out, item, depth + 1, error, memo))
                     return false;
             }
             return true;
@@ -536,8 +605,10 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                    (dict->readonly ? 2 : 0));
             out.u32((uint32_t)dict->payload->items.size());
             for (const auto &item : dict->payload->items) {
-                if (!write_value(out, item.first, depth + 1, error) ||
-                    !write_value(out, item.second, depth + 1, error))
+                if (!write_value_ctx(out, item.first, depth + 1, error,
+                                     memo) ||
+                    !write_value_ctx(out, item.second, depth + 1, error,
+                                     memo))
                     return false;
             }
             return true;
@@ -549,7 +620,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             out.u8((uint8_t)value_tag::Set);
             out.u32((uint32_t)items.size());
             for (const struct value_t *item : items) {
-                if (!write_value(out, item, depth + 1, error))
+                if (!write_value_ctx(out, item, depth + 1, error, memo))
                     return false;
             }
             return true;
@@ -562,7 +633,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             out.u8((uint8_t)value_tag::Deque);
             out.u32((uint32_t)items.size());
             for (const struct value_t *item : items) {
-                if (!write_value(out, item, depth + 1, error))
+                if (!write_value_ctx(out, item, depth + 1, error, memo))
                     return false;
             }
             return true;
@@ -620,7 +691,8 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
                                     : UINT32_MAX;
             out.u32(root_index);
             for (const heap_node *node : order) {
-                if (!write_value(out, node->value, depth + 1, error))
+                if (!write_value_ctx(out, node->value, depth + 1, error,
+                                     memo))
                     return false;
                 out.u32((uint32_t)node->rank);
                 uint32_t left = UINT32_MAX;
@@ -643,7 +715,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             out.u8(structure->readonly ? 1 : 0);
             out.u32((uint32_t)structure->payload->fields.size());
             for (const struct value_t *field : structure->payload->fields) {
-                if (!write_value(out, field, depth + 1, error))
+                if (!write_value_ctx(out, field, depth + 1, error, memo))
                     return false;
             }
             write_instance(out, structure->instance);
@@ -658,7 +730,7 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
             out.u32((uint32_t)enumeration->variant);
             out.u32((uint32_t)enumeration->payload->fields.size());
             for (const struct value_t *field : enumeration->payload->fields) {
-                if (!write_value(out, field, depth + 1, error))
+                if (!write_value_ctx(out, field, depth + 1, error, memo))
                     return false;
             }
             write_instance(out, enumeration->instance);
@@ -680,26 +752,54 @@ bool write_value_inner(writer &out, const struct value_t *value, int depth,
     }
 }
 
+bool write_value_ctx(writer &out, const struct value_t *value, int depth,
+                     std::string &error, value_write_memo &memo) {
+    if (!value) {
+        error = "cannot serialize a null value pointer";
+        return false;
+    }
+    if (depth > kMaxDepth) {
+        error = "thread payload value nesting is too deep";
+        return false;
+    }
+    const value_memo_key identity = value_memo_identity(value);
+    if (identity.payload) {
+        auto found = memo.seen.find(identity);
+        if (found != memo.seen.end()) {
+            if (memo.active.count(identity)) {
+                error = "thread payload contains a cycle";
+                return false;
+            }
+            out.u8((uint8_t)value_tag::BackRef);
+            out.u32(found->second);
+            out.u8(value_is_readonly(value) ? 1 : 0);
+            return true;
+        }
+        if (memo.next_index == UINT32_MAX) {
+            error = "thread payload has too many values";
+            return false;
+        }
+        memo.seen.emplace(identity, memo.next_index++);
+        memo.active.insert(identity);
+        const bool ok = write_value_body(out, value, depth, error, memo);
+        memo.active.erase(identity);
+        return ok;
+    }
+    return write_value_body(out, value, depth, error, memo);
+}
+
 bool write_value(writer &out, const struct value_t *value, int depth,
                  std::string &error) {
-    return write_value_inner(out, value, depth, error);
+    value_write_memo memo;
+    return write_value_ctx(out, value, depth, error, memo);
 }
 
 bool read_value(reader &in, value_owner &value, int depth,
                 std::string &error);
 
-bool read_value_inner(reader &in, value_owner &value, int depth,
-                      std::string &error) {
-    if (depth > kMaxDepth) {
-        error = "thread payload value nesting is too deep";
-        return false;
-    }
-    uint8_t tag = 0;
-    if (!in.u8(tag)) {
-        error = in.error;
-        return false;
-    }
-    switch ((value_tag)tag) {
+bool read_value_body(reader &in, value_tag tag, value_owner &value,
+                     int depth, std::string &error, value_read_memo &memo) {
+    switch (tag) {
         case value_tag::Null:
             value = value_owner(newnull());
             return true;
@@ -859,7 +959,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 return false;
             }
             value_owner nested;
-            if (!read_value(in, nested, depth + 1, error))
+            if (!read_value_ctx(in, nested, depth + 1, error, memo))
                 return false;
             struct value_t *raw = nested.release();
             value = value_owner(ok ? newresultok(raw)
@@ -886,7 +986,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
                 value_set_readonly(value.get(), true);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner item;
-                if (!read_value(in, item, depth + 1, error))
+                if (!read_value_ctx(in, item, depth + 1, error, memo))
                     return false;
                 list->payload->items.push_back(item.release());
             }
@@ -911,8 +1011,8 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner key;
                 value_owner item;
-                if (!read_value(in, key, depth + 1, error) ||
-                    !read_value(in, item, depth + 1, error)) {
+                if (!read_value_ctx(in, key, depth + 1, error, memo) ||
+                    !read_value_ctx(in, item, depth + 1, error, memo)) {
                     return false;
                 }
                 dict_append_item(dict, key.release(), item.release());
@@ -932,7 +1032,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             std::size_t size = 0;
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner item;
-                if (!read_value(in, item, depth + 1, error))
+                if (!read_value_ctx(in, item, depth + 1, error, memo))
                     return false;
                 bool added = false;
                 root = set_insert(root, item.get(), added);
@@ -957,7 +1057,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             std::shared_ptr<deque_payload> payload = deque->payload;
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner item;
-                if (!read_value(in, item, depth + 1, error))
+                if (!read_value_ctx(in, item, depth + 1, error, memo))
                     return false;
                 payload = deque_push_back_payload(payload, item.get());
             }
@@ -974,7 +1074,10 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             return true;
         }
         case value_tag::Heap:
-            return read_heap_value(in, value, depth, error);
+            return read_heap_value(in, value, depth, error, memo);
+        case value_tag::BackRef:
+            error = "unexpected thread payload backreference";
+            return false;
         case value_tag::Struct: {
             std::string source;
             std::string name;
@@ -1002,7 +1105,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             payload->fields.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner field;
-                if (!read_value(in, field, depth + 1, error))
+                if (!read_value_ctx(in, field, depth + 1, error, memo))
                     return false;
                 payload->fields.push_back(field.release());
             }
@@ -1055,7 +1158,7 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
             payload->fields.reserve(count);
             for (uint32_t i = 0; i < count; ++i) {
                 value_owner field;
-                if (!read_value(in, field, depth + 1, error))
+                if (!read_value_ctx(in, field, depth + 1, error, memo))
                     return false;
                 payload->fields.push_back(field.release());
             }
@@ -1082,9 +1185,61 @@ bool read_value_inner(reader &in, value_owner &value, int depth,
     return false;
 }
 
+bool read_value_ctx(reader &in, value_owner &value, int depth,
+                    std::string &error, value_read_memo &memo) {
+    if (depth > kMaxDepth) {
+        error = "thread payload value nesting is too deep";
+        return false;
+    }
+    uint8_t raw_tag = 0;
+    if (!in.u8(raw_tag)) {
+        error = in.error;
+        return false;
+    }
+    const value_tag tag = (value_tag)raw_tag;
+    if (tag == value_tag::BackRef) {
+        uint32_t index = 0;
+        uint8_t flags = 0;
+        if (!in.u32(index) || !in.u8(flags)) {
+            error = in.error;
+            return false;
+        }
+        if (flags & ~1u) {
+            error = "invalid thread payload backreference flags";
+            return false;
+        }
+        if (index >= memo.values.size() || !memo.values[index]) {
+            error = "invalid thread payload backreference";
+            return false;
+        }
+        struct value_t *copy = dupval(memo.values[index]);
+        if (!copy) {
+            error = "cannot copy backreferenced thread payload value";
+            return false;
+        }
+        value_set_readonly(copy, (flags & 1u) != 0);
+        value = value_owner(copy);
+        return true;
+    }
+    if ((uint8_t)tag > (uint8_t)value_tag::Heap) {
+        error = "invalid thread payload value tag";
+        return false;
+    }
+    const bool memoized = value_tag_is_memoized(tag);
+    const std::size_t slot =
+        memoized ? memo.values.size() : (std::size_t)0;
+    if (memoized)
+        memo.values.push_back(nullptr);
+    const bool ok = read_value_body(in, tag, value, depth, error, memo);
+    if (ok && memoized)
+        memo.values[slot] = value.get();
+    return ok;
+}
+
 bool read_value(reader &in, value_owner &value, int depth,
                 std::string &error) {
-    return read_value_inner(in, value, depth, error);
+    value_read_memo memo;
+    return read_value_ctx(in, value, depth, error, memo);
 }
 
 

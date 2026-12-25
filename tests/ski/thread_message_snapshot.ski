@@ -69,6 +69,32 @@ check.test("Large Message payload snapshot", func() {
   check.equal(payload["tail"], 42);
 });
 
+check.test("Shared DAG payload snapshot stays linear", func() {
+  let node = {"v": 1};
+  for (let i = 0; i < 32; i++) {
+    node = {"a": node, "b": node};
+  }
+  let msg = std.thread.Message.from(node);
+  let view = msg.payload;
+  let cursor = view;
+  for (let i = 0; i < 32; i++) {
+    cursor = cursor["a"];
+  }
+  check.equal(cursor["v"], 1);
+  cursor["v"] = 9;
+  check.equal(cursor["v"], 9);
+  let branch = view;
+  for (let i = 0; i < 32; i++) {
+    branch = branch["b"];
+  }
+  check.equal(branch["v"], 1);
+  let other = msg.payload;
+  for (let i = 0; i < 32; i++) {
+    other = other["b"];
+  }
+  check.equal(other["v"], 1);
+});
+
 struct SnapshotBox { n: int; label: string; }
 
 func mutate_worker(ctx) {
