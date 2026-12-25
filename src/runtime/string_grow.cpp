@@ -31,8 +31,9 @@ bool string_append_in_place(struct value_t *target,
     }
     /* The caller holds one reference (the target variable), plus the
      * references it declared through `extra_owners`. */
-    if (text->storage.use_count() >
-        static_cast<long>(extra_owners) + 1) {
+    const std::size_t owners =
+        static_cast<std::size_t>(text->storage.use_count());
+    if (owners > extra_owners + 1) {
         text->storage = ski::make_intrusive<string_storage>(*text->storage);
         if (ski_value_stats_enabled) {
             ski_value_stats_note_shared_make(T_string);

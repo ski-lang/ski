@@ -2811,9 +2811,15 @@ bool reduce_extra_axis(const tensor_storage &src,
                        const std::vector<std::size_t> &lane_coords,
                        tensor_storage &dst, std::size_t dst_flat,
                        tensor_error *error) {
+    if (dim >= src.shape.size() ||
+        lane_coords.size() + 1 != src.shape.size()) {
+        fail(error, "tensor.index", "invalid reduction axis");
+        return false;
+    }
     const std::size_t extent = src.shape[dim];
-    std::vector<std::size_t> coords = lane_coords;
-    coords.insert(coords.begin() + static_cast<std::ptrdiff_t>(dim), 0);
+    std::vector<std::size_t> coords(lane_coords.size() + 1, 0);
+    for (std::size_t i = 0; i < lane_coords.size(); ++i)
+        coords[i < dim ? i : i + 1] = lane_coords[i];
     bool any_truth = false;
     bool all_truth = true;
     std::int64_t integer_product = 1;
@@ -3095,10 +3101,12 @@ bool tensor_reduce_extra(const tensor_storage_ptr &src,
     std::vector<std::size_t> out_coords(out_shape.size(), 0);
     for (std::size_t lane = 0; lane < lanes; ++lane) {
         decode_flat(out_shape, lane, &out_coords);
-        std::vector<std::size_t> lane_coords = out_coords;
-        if (keepdim)
-            lane_coords.erase(lane_coords.begin() +
-                              static_cast<std::ptrdiff_t>(axis));
+        std::vector<std::size_t> lane_coords;
+        lane_coords.reserve(out_coords.size());
+        for (std::size_t i = 0; i < out_coords.size(); ++i) {
+            if (!keepdim || i != axis)
+                lane_coords.push_back(out_coords[i]);
+        }
         if (!reduce_extra_axis(*src, op, axis, lane_coords, *dst, lane,
                                error))
             return false;
