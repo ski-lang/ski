@@ -84,6 +84,13 @@ std.console.write_line(str(rw2["ok"]) + ":" + str(rw2["value"]["v"]) + ":" +
                        str(rw2["value"]["bumped"]));
 std.console.write_line(str(std.process.worker_ping(worker, 10000)));
 std.console.write_line(str(std.process.worker_shutdown(worker, 10000)));
+func noisy(ctx) {
+  std.console.write_line("worker-stdout-noise");
+  return {"v": 9};
+}
+let noisy_blob = std.entry.encode(noisy);
+let rn = std.process.run_entry(noisy_blob, msg);
+std.console.write_line("NOISY=" + str(rn["ok"]) + ":" + str(rn["value"]["v"]));
 func broken(ctx) { return missing_native_entry(); }
 let bad_blob = std.entry.encode(broken);
 let rb = std.process.run_entry(bad_blob, msg);
@@ -92,7 +99,8 @@ let rpb = std.process.result(pb, 10000);
 std.console.write_line(str(rb["ok"]) + ":" + str(rpb["ok"]));
 """
 
-EXPECTED = ("true:191:7\n" * 7) + "true\ntrue\nfalse:false\n"
+EXPECTED = (("true:191:7\n" * 7) + "true\ntrue\n" +
+            "NOISY=true:9\n" + "false:false\n")
 TIMEOUT = 120
 
 

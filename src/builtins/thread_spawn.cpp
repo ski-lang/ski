@@ -43,7 +43,13 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fcntl.h>
 #include <limits>
+#ifndef _WIN32
+#include <unistd.h>
+#else
+#include <io.h>
+#endif
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1880,7 +1886,85 @@ bool worker_read_frame(FILE *stream, std::string &frame, bool &eof) {
     return true;
 }
 
-bool worker_send_error(std::uint32_t request_id, ski::ipc::ErrorCode code,
+bool worker_detach_stdio(FILE *&worker_in, FILE *&worker_out,
+                         std::string &error) {
+    worker_in = stdin;
+    worker_out = stdout;
+#if defined(_WIN32)
+    const int in_fd = _dup(_fileno(stdin));
+    const int out_fd = _dup(_fileno(stdout));
+    if (in_fd < 0 || out_fd < 0) {
+        if (in_fd >= 0)
+            _close(in_fd);
+        if (out_fd >= 0)
+            _close(out_fd);
+        error = "native worker: cannot duplicate stdio handles";
+        return false;
+    }
+    FILE *in_file = _fdopen(in_fd, "rb");
+    FILE *out_file = _fdopen(out_fd, "wb");
+    if (!in_file || !out_file) {
+        if (in_file)
+            std::fclose(in_file);
+        else
+            _close(in_fd);
+        if (out_file)
+            std::fclose(out_file);
+        else
+            _close(out_fd);
+        error = "native worker: cannot open protocol streams";
+        return false;
+    }
+    const int null_fd = _open("NUL", _O_RDONLY);
+    if (null_fd >= 0) {
+        _dup2(null_fd, _fileno(stdin));
+        _close(null_fd);
+    }
+    _dup2(_fileno(stderr), _fileno(stdout));
+    worker_in = in_file;
+    worker_out = out_file;
+    return true;
+#else
+    const int in_fd = dup(STDIN_FILENO);
+    const int out_fd = dup(STDOUT_FILENO);
+    if (in_fd < 0 || out_fd < 0) {
+        if (in_fd >= 0)
+            close(in_fd);
+        if (out_fd >= 0)
+            close(out_fd);
+        error = "native worker: cannot duplicate protocol descriptors";
+        return false;
+    }
+    FILE *in_file = fdopen(in_fd, "rb");
+    FILE *out_file = fdopen(out_fd, "wb");
+    if (!in_file || !out_file) {
+        if (in_file)
+            std::fclose(in_file);
+        else
+            close(in_fd);
+        if (out_file)
+            std::fclose(out_file);
+        else
+            close(out_fd);
+        error = "native worker: cannot open protocol streams";
+        return false;
+    }
+    const int null_fd = open("/dev/null", O_RDONLY);
+    if (null_fd >= 0) {
+        dup2(null_fd, STDIN_FILENO);
+        close(null_fd);
+    }
+    /* Keep script stdout away from the protocol stream; diagnostics and
+     * script prints go to the worker's stderr instead. */
+    dup2(STDERR_FILENO, STDOUT_FILENO);
+    worker_in = in_file;
+    worker_out = out_file;
+    return true;
+#endif
+}
+
+bool worker_send_error(FILE *worker_out, std::uint32_t request_id,
+                       ski::ipc::ErrorCode code,
                        const std::string &message) {
     ski::ipc::ErrorMessage failure;
     failure.code = code;
@@ -1889,15 +1973,19 @@ bool worker_send_error(std::uint32_t request_id, ski::ipc::ErrorCode code,
     std::string encode_error;
     if (!ski::ipc::encode_error(request_id, failure, frame, encode_error))
         return false;
-    return worker_write_all(stdout, frame);
+    return worker_write_all(worker_out, frame);
 }
 
 } // namespace
 
 bool thread_native_worker_run(std::string &error) {
+    FILE *worker_in = stdin;
+    FILE *worker_out = stdout;
+    if (!worker_detach_stdio(worker_in, worker_out, error))
+        return false;
     std::string hello_frame;
     bool eof = false;
-    if (!worker_read_frame(stdin, hello_frame, eof) || eof) {
+    if (!worker_read_frame(worker_in, hello_frame, eof) || eof) {
         error = eof ? "native worker: missing HELLO frame"
                     : "native worker: cannot read HELLO frame";
         return false;
@@ -1917,7 +2005,7 @@ bool thread_native_worker_run(std::string &error) {
     std::shared_ptr<void> provider_session;
     if (!ski_vm_native_worker_open_providers(hello.providers,
                                              provider_session, error)) {
-        worker_send_error(0, ski::ipc::ErrorCode::MissingProvider, error);
+        worker_send_error(worker_out, 0, ski::ipc::ErrorCode::MissingProvider, error);
         return false;
     }
     ski::ipc::HelloAckMessage ack;
@@ -1931,7 +2019,7 @@ bool thread_native_worker_run(std::string &error) {
     std::string ack_frame;
     if (!ski::ipc::encode_hello_ack(0, ack, ack_frame, error))
         return false;
-    if (!worker_write_all(stdout, ack_frame)) {
+    if (!worker_write_all(worker_out, ack_frame)) {
         error = "native worker: cannot write HELLO_ACK";
         return false;
     }
@@ -1939,7 +2027,7 @@ bool thread_native_worker_run(std::string &error) {
     bool draining = false;
     for (;;) {
         std::string frame;
-        if (!worker_read_frame(stdin, frame, eof)) {
+        if (!worker_read_frame(worker_in, frame, eof)) {
             error = "native worker: malformed or truncated frame";
             return false;
         }
@@ -1951,14 +2039,14 @@ bool thread_native_worker_run(std::string &error) {
         switch (header.type) {
             case ski::ipc::FrameType::Invoke: {
                 if (draining) {
-                    worker_send_error(request_id,
+                    worker_send_error(worker_out, request_id,
                                       ski::ipc::ErrorCode::RuntimeError,
                                       "native worker is draining");
                     break;
                 }
                 ski::ipc::InvokeMessage invoke;
                 if (!ski::ipc::decode_invoke(frame, invoke, error)) {
-                    worker_send_error(request_id,
+                    worker_send_error(worker_out, request_id,
                                       ski::ipc::ErrorCode::InvalidFrame,
                                       error);
                     break;
@@ -1985,7 +2073,7 @@ bool thread_native_worker_run(std::string &error) {
                 if (!ski_vm_native_worker_decode_invoke(
                         descriptor, message_value, entry, globals, modules,
                         types, payload, error)) {
-                    worker_send_error(request_id,
+                    worker_send_error(worker_out, request_id,
                                       ski::ipc::ErrorCode::InvalidValue,
                                       error);
                     freeval(payload);
@@ -2008,7 +2096,7 @@ bool thread_native_worker_run(std::string &error) {
                     std::move(decoded), message, envelope, error);
                 freeval(message);
                 if (!executed) {
-                    worker_send_error(request_id,
+                    worker_send_error(worker_out, request_id,
                                       ski::ipc::ErrorCode::RuntimeError,
                                       error);
                     break;
@@ -2017,7 +2105,7 @@ bool thread_native_worker_run(std::string &error) {
                 if (!ski_vm_native_worker_encode_result(
                         envelope, result.value, result.types, error)) {
                     freeval(envelope);
-                    worker_send_error(request_id,
+                    worker_send_error(worker_out, request_id,
                                       ski::ipc::ErrorCode::RuntimeError,
                                       error);
                     break;
@@ -2026,7 +2114,7 @@ bool thread_native_worker_run(std::string &error) {
                 std::string result_frame;
                 if (!ski::ipc::encode_result(request_id, result,
                                              result_frame, error) ||
-                    !worker_write_all(stdout, result_frame)) {
+                    !worker_write_all(worker_out, result_frame)) {
                     error = error.empty()
                                 ? "native worker: cannot write RESULT frame"
                                 : error;
@@ -2043,7 +2131,7 @@ bool thread_native_worker_run(std::string &error) {
                 if (!ski::ipc::encode_frame(pong, std::string_view(),
                                             std::string_view(), pong_frame,
                                             error) ||
-                    !worker_write_all(stdout, pong_frame))
+                    !worker_write_all(worker_out, pong_frame))
                     return false;
                 break;
             }
@@ -2061,12 +2149,12 @@ bool thread_native_worker_run(std::string &error) {
                 if (!ski::ipc::encode_frame(ack_header, std::string_view(),
                                             std::string_view(), ack_out,
                                             error) ||
-                    !worker_write_all(stdout, ack_out))
+                    !worker_write_all(worker_out, ack_out))
                     return false;
                 return true;
             }
             default:
-                worker_send_error(request_id,
+                worker_send_error(worker_out, request_id,
                                   ski::ipc::ErrorCode::InvalidFrame,
                                   "unsupported native worker frame");
                 break;
