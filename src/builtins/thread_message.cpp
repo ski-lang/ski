@@ -35,13 +35,13 @@ bool is_handle_value(struct value_t *value) {
     if (!value || value->type != T_userdata)
         return false;
     struct userdata_value_t *userdata = (struct userdata_value_t *)value;
-    int pipe_fd = -1;
+    std::intptr_t pipe_handle = 0;
     return userdata->meta == &kEndpointType ||
            is_endpoint_handle_value(value) ||
            is_mutex_handle_value(value) ||
            is_file_value(value) ||
            capability_is_value(value) ||
-           process_pipe_fd(value, pipe_fd);
+           process_pipe_native_handle(value, pipe_handle);
 }
 
 /* Messages store weak capability ids, not strong endpoint owners. */

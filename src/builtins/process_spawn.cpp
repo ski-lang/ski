@@ -28,6 +28,7 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <csignal>
 #include <cstdint>
@@ -58,10 +59,12 @@
 
 namespace {
 
-/* Internal-only inheritance channel for native IPC capability handles.  A
- * value >= 0 is passed to the spawned child as fd 3; this never comes from
+/* Internal-only inheritance channel for native IPC capability handles.  On
+ * POSIX a value >= 0 is passed to the spawned child as fd 3; on Windows the
+ * child connects to the named pipe by name.  These never come from
  * script-controlled spawn options. */
 thread_local int g_internal_inherit_fd = -1;
+thread_local std::string g_internal_handle_pipe_name;
 
 struct process_resource;
 struct process_pipe;
@@ -133,18 +136,25 @@ struct process_resource {
     bool persistent_worker_draining = false;
     std::uint32_t persistent_worker_request_id = 1;
     std::unordered_map<std::uint32_t, std::string> pending_results;
-    /* POSIX out-of-band capability handle side channel (parent end). */
-    int handle_fd = -1;
+    /* Out-of-band capability handle side channel (parent end). */
+    capability_channel_handle handle_channel = kInvalidCapabilityChannel;
+#ifdef _WIN32
+    void *handle_target_process = nullptr; /* child process HANDLE */
+#endif
     bool handle_pass_enabled = false;
 
     ~process_resource() {
         delete stdin_pipe;
         delete stdout_pipe;
         delete stderr_pipe;
-#ifndef _WIN32
-        if (handle_fd >= 0)
-            ::close(handle_fd);
-        handle_fd = -1;
+        if (capability_channel_valid(handle_channel))
+            capability_close_channel(handle_channel);
+        handle_channel = kInvalidCapabilityChannel;
+#ifdef _WIN32
+        if (handle_target_process) {
+            CloseHandle((HANDLE)handle_target_process);
+            handle_target_process = nullptr;
+        }
 #endif
     }
 };
@@ -1055,7 +1065,7 @@ bool process_option_terminate_on_timeout(value_t *options, bool &value) {
 
 struct encoded_process_handles {
     std::vector<native_ipc_handle_binding> bindings;
-    std::vector<int> fds;
+    std::vector<capability_native_handle> handles;
 };
 
 bool collect_process_handles(value_t *message,
@@ -1080,12 +1090,12 @@ bool collect_process_handles(value_t *message,
             return false;
         }
         ski::ipc::HandleKind kind = ski::ipc::HandleKind::Stream;
-        int fd = -1;
-        if (!capability_export_value(entry.second, kind, fd, error)) {
+        capability_native_handle handle = kInvalidCapabilityHandle;
+        if (!capability_export_value(entry.second, kind, handle, error)) {
             freeval(handles);
             return false;
         }
-        if (out.fds.size() >= 64) {
+        if (out.handles.size() >= 64) {
             freeval(handles);
             error = "too many capability handles in one request";
             return false;
@@ -1094,14 +1104,13 @@ bool collect_process_handles(value_t *message,
         binding.name = ((string_value_t *)entry.first)->value;
         binding.kind = static_cast<std::uint32_t>(kind);
         out.bindings.push_back(std::move(binding));
-        out.fds.push_back(fd);
+        out.handles.push_back(handle);
     }
     freeval(handles);
     return true;
 }
 
-value_t *spawn_worker_child(value_t *options, int &parent_handle_fd,
-                            std::string &error);
+value_t *spawn_worker_child(value_t *options, std::string &error);
 
 value_t *spawn_entry_process(const value_t *entry, const value_t *message,
                                value_t *options, std::string &error) {
@@ -1140,9 +1149,7 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
         }
         freeval(payload);
 
-        int parent_handle_fd = -1;
-        value_t *process =
-            spawn_worker_child(options, parent_handle_fd, error);
+        value_t *process = spawn_worker_child(options, error);
         if (!process) {
             error = "cannot spawn encoded process";
             return nullptr;
@@ -1194,16 +1201,21 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
                                     : ack.error_message);
         const bool handle_pass =
             (ack.capabilities & ski::ipc::kCapHandlePass) != 0 &&
-            resource->handle_fd >= 0;
+            capability_channel_valid(resource->handle_channel);
         resource->handle_pass_enabled = handle_pass;
-        if (!handles.fds.empty() && !handle_pass)
+        if (!handles.handles.empty() && !handle_pass)
             return fail_process(
                 "native worker did not negotiate capability handle passing");
         if (!pipe_write_bytes(stdin_pipe, invoke_frame, 0))
             return fail_process("cannot write native worker INVOKE");
-        if (!handles.fds.empty() &&
-            !capability_send_fds(resource->handle_fd, 1, handles.fds,
-                                 frame_error))
+        if (!handles.handles.empty() &&
+            !capability_send_handles(resource->handle_channel,
+#ifdef _WIN32
+                                     resource->handle_target_process,
+#else
+                                     nullptr,
+#endif
+                                     1, handles.handles, frame_error))
             return fail_process(frame_error);
         std::vector<value_t *> close_args{dupval(stdin_pipe)};
         value_t *closed = call_io_builtin(B_io_close, close_args);
@@ -1373,9 +1385,7 @@ value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
     return envelope;
 }
 
-value_t *spawn_worker_child(value_t *options, int &parent_handle_fd,
-                            std::string &error) {
-    parent_handle_fd = -1;
+value_t *spawn_worker_child(value_t *options, std::string &error) {
     value_t *spawn_options = (value_t *)newdictval();
     value_t *arguments = (value_t *)newlistval();
     ((list_value_t *)arguments)->payload->items.push_back(
@@ -1419,46 +1429,121 @@ value_t *spawn_worker_child(value_t *options, int &parent_handle_fd,
     }
     ::fcntl(sockets[0], F_SETFD, FD_CLOEXEC);
 #else
-    (void)sockets;
+    static std::atomic<unsigned long long> pipe_counter{1};
+    std::string pipe_name =
+        "\\\\.\\pipe\\ski-ipc-" +
+        std::to_string((unsigned long long)GetCurrentProcessId()) + "-" +
+        std::to_string((unsigned long long)GetTickCount64()) + "-" +
+        std::to_string(pipe_counter.fetch_add(1));
+    std::wstring wide_pipe_name;
+    if (!platform_utf8_to_wide(pipe_name, wide_pipe_name)) {
+        freeval(spawn_options);
+        error = "cannot encode capability handle pipe name";
+        return nullptr;
+    }
+    DWORD pipe_open_mode = PIPE_ACCESS_DUPLEX;
+    DWORD pipe_type = PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT;
+#ifdef PIPE_REJECT_REMOTE_CLIENTS
+    pipe_type |= PIPE_REJECT_REMOTE_CLIENTS;
+#endif
+    HANDLE pipe = CreateNamedPipeW(
+        wide_pipe_name.c_str(), pipe_open_mode, pipe_type, 1, 64 * 1024,
+        64 * 1024, 0, nullptr);
+    if (pipe == INVALID_HANDLE_VALUE) {
+        freeval(spawn_options);
+        error = "cannot create capability handle channel (windows error " +
+                std::to_string((unsigned long long)GetLastError()) + ")";
+        return nullptr;
+    }
+    sockets[0] = -1;
 #endif
     struct inherit_guard {
-        int previous;
-        ~inherit_guard() { g_internal_inherit_fd = previous; }
-    } guard{g_internal_inherit_fd};
+#ifndef _WIN32
+        int previous_fd;
+        ~inherit_guard() { g_internal_inherit_fd = previous_fd; }
+#else
+        std::string previous_pipe;
+        ~inherit_guard() { g_internal_handle_pipe_name = previous_pipe; }
+#endif
+    } guard{
+#ifndef _WIN32
+        g_internal_inherit_fd
+#else
+        g_internal_handle_pipe_name
+#endif
+    };
 #ifndef _WIN32
     g_internal_inherit_fd = sockets[1];
+#else
+    g_internal_handle_pipe_name = pipe_name;
 #endif
     value_t *file = newstrval(executable.c_str());
     std::vector<value_t *> spawn_args{file, spawn_options};
     value_t *process =
         call_process_spawn_builtin(B_process_spawn_command, spawn_args);
     free_value_list(spawn_args);
-    g_internal_inherit_fd = guard.previous;
 #ifndef _WIN32
+    g_internal_inherit_fd = guard.previous_fd;
     if (sockets[1] >= 0) {
         ::close(sockets[1]);
         sockets[1] = -1;
     }
-#endif
     if (!process) {
-#ifndef _WIN32
         if (sockets[0] >= 0)
             ::close(sockets[0]);
-#endif
         error = "cannot spawn native worker";
         return nullptr;
     }
-#ifndef _WIN32
     {
         std::shared_ptr<process_resource> resource;
         if (get_process(process, resource) && resource) {
-            resource->handle_fd = sockets[0];
+            resource->handle_channel = sockets[0];
             sockets[0] = -1;
-            parent_handle_fd = resource->handle_fd;
         }
     }
     if (sockets[0] >= 0)
         ::close(sockets[0]);
+#else
+    g_internal_handle_pipe_name = guard.previous_pipe;
+    if (!process) {
+        CloseHandle(pipe);
+        error = "cannot spawn native worker";
+        return nullptr;
+    }
+    auto fail_process = [&](const std::string &message) -> value_t * {
+        std::vector<value_t *> kill{dupval(process)};
+        call_process_spawn_builtin(B_process_kill, kill);
+        free_value_list(kill);
+        freeval(process);
+        error = message;
+        return nullptr;
+    };
+    std::shared_ptr<process_resource> resource;
+    if (!get_process(process, resource) || !resource) {
+        CloseHandle(pipe);
+        return fail_process("invalid native worker resource");
+    }
+    const BOOL connected = ConnectNamedPipe(pipe, nullptr);
+    const DWORD connect_error = connected ? 0 : GetLastError();
+    if (!connected && connect_error != ERROR_PIPE_CONNECTED) {
+        CloseHandle(pipe);
+        return fail_process("cannot connect capability handle channel "
+                            "(windows error " +
+                            std::to_string((unsigned long long)connect_error) +
+                            ")");
+    }
+    HANDLE child =
+        OpenProcess(PROCESS_DUP_HANDLE, FALSE, (DWORD)resource->process.pid);
+    if (!child) {
+        CloseHandle(pipe);
+        return fail_process("cannot open child process for handle passing "
+                            "(windows error " +
+                            std::to_string((unsigned long long)GetLastError()) +
+                            ")");
+    }
+    resource->handle_channel = (capability_channel_handle)pipe;
+    resource->handle_target_process = (void *)child;
+    (void)sockets;
 #endif
     return process;
 }
@@ -1517,9 +1602,7 @@ value_t *spawn_worker_process(const value_t *entry, value_t *options,
     if (!ski_vm_native_worker_prepare_frames(
             entry_bytes, nullptr, 1, hello_frame, ignored_invoke, error))
         return nullptr;
-    int parent_handle_fd = -1;
-    value_t *process =
-        spawn_worker_child(options, parent_handle_fd, error);
+    value_t *process = spawn_worker_child(options, error);
     if (!process)
         return nullptr;
     auto fail_process = [&](const std::string &message) -> value_t * {
@@ -1552,8 +1635,7 @@ value_t *spawn_worker_process(const value_t *entry, value_t *options,
     resource->persistent_worker_request_id = 1;
     resource->handle_pass_enabled =
         (ack_capabilities & ski::ipc::kCapHandlePass) != 0 &&
-        resource->handle_fd >= 0;
-    (void)parent_handle_fd;
+        capability_channel_valid(resource->handle_channel);
     return process;
 }
 
@@ -1610,8 +1692,9 @@ value_t *worker_submit_process(value_t *worker, const value_t *entry,
         freeval(payload);
         return nullptr;
     }
-    if (!handles.fds.empty()) {
-        if (!resource->handle_pass_enabled || resource->handle_fd < 0) {
+    if (!handles.handles.empty()) {
+        if (!resource->handle_pass_enabled ||
+            !capability_channel_valid(resource->handle_channel)) {
             freeval(payload);
             error = "native worker does not support capability handle passing";
             return nullptr;
@@ -1637,9 +1720,14 @@ value_t *worker_submit_process(value_t *worker, const value_t *entry,
         error = "cannot write native worker INVOKE";
         return nullptr;
     }
-    if (!handles.fds.empty() &&
-        !capability_send_fds(resource->handle_fd, request_id, handles.fds,
-                             error)) {
+    if (!handles.handles.empty() &&
+        !capability_send_handles(resource->handle_channel,
+#ifdef _WIN32
+                                 resource->handle_target_process,
+#else
+                                 nullptr,
+#endif
+                                 request_id, handles.handles, error)) {
         return nullptr;
     }
     return newboolval(true);
@@ -1884,10 +1972,13 @@ value_t *worker_shutdown_process(value_t *worker, long long timeout_ms,
         freeval(closed);
     }
     wait_worker_exit(worker, timeout_ms);
-#ifndef _WIN32
-    if (resource->handle_fd >= 0) {
-        ::close(resource->handle_fd);
-        resource->handle_fd = -1;
+    if (capability_channel_valid(resource->handle_channel))
+        capability_close_channel(resource->handle_channel);
+    resource->handle_channel = kInvalidCapabilityChannel;
+#ifdef _WIN32
+    if (resource->handle_target_process) {
+        CloseHandle((HANDLE)resource->handle_target_process);
+        resource->handle_target_process = nullptr;
     }
 #endif
     resource->handle_pass_enabled = false;
@@ -1896,9 +1987,13 @@ value_t *worker_shutdown_process(value_t *worker, long long timeout_ms,
 }
 }  // namespace
 
-bool process_pipe_fd(struct value_t *value, int &fd) {
-    fd = -1;
-#ifndef _WIN32
+bool process_pipe_native_handle(struct value_t *value,
+                                std::intptr_t &handle) {
+#ifdef _WIN32
+    handle = 0;
+#else
+    handle = -1;
+#endif
     if (!value || value->type != T_userdata)
         return false;
     const userdata_value_t *userdata =
@@ -1908,16 +2003,19 @@ bool process_pipe_fd(struct value_t *value, int &fd) {
     pipe_owner *owner = static_cast<pipe_owner *>(userdata->data.get());
     if (!owner || !owner->pipe || !owner->pipe->open)
         return false;
-    uv_os_fd_t raw = -1;
-    if (uv_fileno((uv_handle_t *)&owner->pipe->handle, &raw) != 0 ||
-        raw < 0)
+    uv_os_fd_t raw{};
+    if (uv_fileno((uv_handle_t *)&owner->pipe->handle, &raw) != 0)
         return false;
-    fd = (int)raw;
-    return true;
+#ifdef _WIN32
+    if (!raw || raw == INVALID_HANDLE_VALUE)
+        return false;
+    handle = reinterpret_cast<std::intptr_t>(raw);
 #else
-    (void)value;
-    return false;
+    if (raw < 0)
+        return false;
+    handle = raw;
 #endif
+    return true;
 }
 
 bool process_try_wait(struct value_t *value, long long &status) {
@@ -2080,25 +2178,36 @@ value_t *call_process_spawn_builtin(
             environment.reserve(merged.size() + 1);
             for (const auto &entry : merged)
                 environment.push_back(entry.first + "=" + entry.second);
-            if (g_internal_inherit_fd >= 0) {
+            auto remove_env = [&](const char *prefix) {
+                environment.erase(
+                    std::remove_if(environment.begin(), environment.end(),
+                                   [prefix](const std::string &entry) {
+                                       return entry.rfind(prefix, 0) == 0;
+                                   }),
+                    environment.end());
+            };
+            auto replace_env = [&](const char *prefix, const std::string &value) {
                 bool replaced = false;
                 for (std::string &entry : environment) {
-                    if (entry.rfind("SKI_IPC_HANDLE_FD=", 0) == 0) {
-                        entry = "SKI_IPC_HANDLE_FD=3";
+                    if (entry.rfind(prefix, 0) == 0) {
+                        entry = prefix + value;
                         replaced = true;
                         break;
                     }
                 }
                 if (!replaced)
-                    environment.push_back("SKI_IPC_HANDLE_FD=3");
+                    environment.push_back(prefix + value);
+            };
+            if (g_internal_inherit_fd >= 0) {
+                replace_env("SKI_IPC_HANDLE_FD=", "3");
+                remove_env("SKI_IPC_HANDLE_PIPE=");
+            } else if (!g_internal_handle_pipe_name.empty()) {
+                replace_env("SKI_IPC_HANDLE_PIPE=",
+                            g_internal_handle_pipe_name);
+                remove_env("SKI_IPC_HANDLE_FD=");
             } else {
-                environment.erase(
-                    std::remove_if(environment.begin(), environment.end(),
-                                   [](const std::string &entry) {
-                                       return entry.rfind(
-                                                  "SKI_IPC_HANDLE_FD=", 0) == 0;
-                                   }),
-                    environment.end());
+                remove_env("SKI_IPC_HANDLE_FD=");
+                remove_env("SKI_IPC_HANDLE_PIPE=");
             }
         }
         if (cwd.empty())

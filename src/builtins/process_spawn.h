@@ -3,6 +3,7 @@
 
 #include "valuetype.h"
 
+#include <cstdint>
 #include <vector>
 
 struct value_t *call_process_spawn_builtin(
@@ -11,8 +12,8 @@ struct value_t *call_process_spawn_builtin(
 /* Poll a process without waiting or killing it. Returns true when it exited. */
 bool process_try_wait(struct value_t *process, long long &status);
 
-/* Return the OS descriptor backing a process pipe stream value. */
-bool process_pipe_fd(struct value_t *value, int &fd);
+/* Return the native OS handle backing a process pipe stream value. */
+bool process_pipe_native_handle(struct value_t *value, std::intptr_t &handle);
 
 void process_spawn_shutdown();
 void process_spawn_finish();

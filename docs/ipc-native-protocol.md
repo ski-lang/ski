@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 实施中（2026-12-25）：N0/N1/N2 核心已落地（manifest v3 元数据、native-image 跨进程/线程入口、SKNP 流式 worker、多 provider、并发多路复用与协作取消、POSIX capability 句柄带外传递）；source-script 旧路径已有严格切换与 provider 策略，Windows 句柄传递仍待补齐 |
+| 状态 | 实施中（2026-12-25）：N0/N1/N2 核心已落地（manifest v3 元数据、native-image 跨进程/线程入口、SKNP 流式 worker、多 provider、并发多路复用与协作取消、POSIX/Windows capability 句柄带外传递）；source-script 旧路径已有严格切换与 provider 策略 |
 | 定位 | 替换跨进程 `std.entry.encode` / `std.process.*_entry` 中以 Proto 字节码作为 IPC 负载的方案，改为 Native AOT-first 的代码引用 + 数据/实例传输协议 |
 | 关联 | [`thread-transfer.md`](thread-transfer.md)、[`aot-plan.md`](aot-plan.md)、[`building.md`](building.md)、[`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md) |
 
@@ -245,8 +245,11 @@ ModuleBinding {
 
 - **Capability / handle 表**：
   - `InvokeMessage.handles` 保存 `HandleKind` 列表，`handle_names` 保存与 `Message.handles` 字典键一一对应的绑定名；帧内仍不出现任何裸指针或 fd 数字。`WireValue::Handle` 仅作为保留的 payload 引用 tag。
-  - 实际 OS handle 由独立侧通道带外传递：父进程为每个 native worker 创建 `socketpair(AF_UNIX, SOCK_STREAM)`，通过 `UV_INHERIT_FD` 把子端映射到 fd 3（环境变量 `SKI_IPC_HANDLE_FD=3`），主 SKNP 帧仍走 stdin/stdout。发送端在写完 `INVOKE` 后对侧通道 `sendmsg`，携带 8 字节批次头（`u32 request_id`、`u32 count`）与 `SCM_RIGHTS` 控制数据；每批最多 64 个 fd。接收端 `recvmsg` 校验 request_id、数量和 fd 数，并使用 `MSG_CMSG_CLOEXEC`/`FD_CLOEXEC` 防止继承泄漏。
-  - 句柄种类显式枚举：`stream`、`file`、`pipe`、`process`、`channel`、`mutex`、`shared_state`；当前 POSIX 可传递 `file`（`std.fs.open`）与 `pipe`（`std.process.spawn_command` 返回的 process pipe），以及转发已接收的 capability。接收端按 kind 做 `fstat` 校验（`file` 要求普通文件，`pipe` 要求 FIFO/socket）；标准流与进程内 thread endpoint/mutex 句柄不能跨进程，返回 `handle_unsupported`。Windows 目前显式返回 `handle_unsupported`（后续使用 `DuplicateHandle` + 命名管道/继承白名单）。
+  - 实际 OS handle 由独立侧通道带外传递，主 SKNP 帧仍走 stdin/stdout：
+    - POSIX：父进程创建 `socketpair(AF_UNIX, SOCK_STREAM)`，通过 `UV_INHERIT_FD` 把子端映射到 fd 3（环境变量 `SKI_IPC_HANDLE_FD=3`）。发送端写完 `INVOKE` 后用 `sendmsg` 发送 8 字节批次头（`u32 request_id`、`u32 count`）与 `SCM_RIGHTS` 控制数据；接收端 `recvmsg` 校验 request_id/数量并使用 `MSG_CMSG_CLOEXEC`/`FD_CLOEXEC`。
+    - Windows：父进程创建唯一命名管道（`\\.\pipe\ski-ipc-...`），通过环境变量 `SKI_IPC_HANDLE_PIPE` 让子进程连接；父端 `ConnectNamedPipe` 后以 `OpenProcess(PROCESS_DUP_HANDLE)` 打开子进程。发送端用 `DuplicateHandle` 把每个句柄复制到子进程，再通过命名管道发送 8 字节批次头与子进程内的句柄值（只走带外通道，不进入 SKNP meta）；接收端校验并包装为 `capability`。发送失败时会通过 `DUPLICATE_CLOSE_SOURCE` 清理已复制到子进程的句柄。
+    - 两种平台每批最多 64 个句柄；未协商 `handle_pass` 时拒绝带句柄的 `INVOKE`。
+  - 句柄种类显式枚举：`stream`、`file`、`pipe`、`process`、`channel`、`mutex`、`shared_state`；当前可传递 `file`（`std.fs.open`）与 `pipe`（`std.process.spawn_command` 返回的 process pipe），以及转发已接收的 capability。POSIX 接收端按 kind 做 `fstat` 校验（`file` 要求普通文件，`pipe` 要求 FIFO/socket）；Windows 用 `GetHandleInformation` + `GetFileType` 校验（`file` 要求 `FILE_TYPE_DISK`，`pipe` 要求 `FILE_TYPE_PIPE`）。标准流与进程内 thread endpoint/mutex 句柄不能跨进程，返回 `handle_unsupported`。
 
 ### 4.5 调用与错误语义
 
@@ -357,7 +360,7 @@ INVOKE {
     - **多 provider bundle**：`native_provider` 支持有序组件集合，`NativeProviderSession` 按 HELLO/EntryDescriptor 的 provider 顺序加载多个 File/EmbeddedSelf provider；`CodeRef.provider_index` 严格绑定对应组件，代码/metadata 解析按 provider index 隔离；直接 worker 测试覆盖 provider_index=1 路径。
     - **多路复用与真实 CANCEL**：常驻 worker 每个 `INVOKE` 在独立线程执行，协议输出加锁；主循环在请求执行期间仍处理 `PING`、`CANCEL`、后续 `INVOKE` 与 `DRAIN`。每请求独立 `exec_cancel_token` 接入 VM/AST/JIT/AOT `gc_safepoint` 及阻塞 I/O/sleep 检查；取消返回 `ERROR(canceled)`，VM 侧同时映射为 `{ok:false,error:canceled}`。父端新增 `worker_submit` / `worker_result` / `worker_cancel` / `worker_drain`，`worker_call` 保持阻塞便捷语义；`worker_result` 按 `request_id` 取帧并缓存乱序响应。
     - **AOT safepoint helper 升级**：`gc_safepoint` 返回取消/预算状态，生成代码在循环回边分支到现有失败/清理路径；`kSkiAotHelpersVersion` 升至 68。
-    - **Capability 句柄带外传递（POSIX）**：native worker 增加 Unix socketpair 侧通道（继承 fd 3），`INVOKE` 携带句柄 kind/绑定名，父端通过 `SCM_RIGHTS` 发送 `std.fs.open` 文件与 `std.process.spawn_command` 管道描述符；接收端构造 `capability` stream userdata，按 kind 校验并在关闭/释放时关闭 fd。`HELLO_ACK` 仅在侧通道可用时协商 `handle_pass`；未协商或传输不支持时返回 `handle_unsupported`。`tests/native_ipc.py` 覆盖一次性 `run_entry` 与常驻 `worker_call` 文件句柄传递、`kind`/关闭语义、非 OS 句柄拒绝以及直连 worker 未协商拒绝。
+    - **Capability 句柄带外传递（POSIX + Windows）**：native worker 增加私有句柄侧通道（POSIX 为继承 fd 3 的 Unix socketpair，Windows 为命名管道 + `DuplicateHandle` 到子进程）；`INVOKE` 携带句柄 kind/绑定名，父端把 `std.fs.open` 文件与 `std.process.spawn_command` 管道描述符带外传给子进程，接收端构造 `capability` stream userdata，按 kind 校验并在关闭/释放时释放内核句柄。`HELLO_ACK` 仅在侧通道可用时协商 `handle_pass`；未协商或传输不支持时返回 `handle_unsupported`。`tests/native_ipc.py` 覆盖一次性 `run_entry` 与常驻 `worker_call` 文件句柄传递、`kind`/关闭语义、非 OS 句柄拒绝以及直连 worker 未协商拒绝。
     - **Native runtime 裁剪**：`SKI_NO_SOURCE_FALLBACK` 构建中编译掉 legacy thread payload Proto 编解码与 statement cache Proto 写入，保留 native manifest/metadata 路径；跨进程旧 Proto serializer 不再进入 native runtime。
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖/错误结果场景、`run_entry`/`spawn_entry`/`run_function`/`spawn_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
@@ -368,7 +371,7 @@ INVOKE {
 - **下一步（尚未实现）**
   - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
   - N3 收尾：默认关闭 source-script legacy Proto 路径（当前严格模式开关已实现，默认 CLI 仍为 dev 兼容）；补齐多 provider 支持。
-  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 legacy serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义与父端多路复用 API 已落地；继续补齐 Windows 句柄传递、预算审计，最终删除旧跨进程字节码路径。
+  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 legacy serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义与父端多路复用 API 已落地；继续补齐预算审计，最终删除旧跨进程字节码路径。
 
 ## 10. 关键决策摘要
 

@@ -8373,7 +8373,7 @@ std.thread.broadcast
   以及 struct / enum（字段本身也必须 data-only）；
 - 不支持 ref / weak / 闭包 / native handle；需要共享可变状态时通过 handles
   传 `std.thread.mutex`、Channel 等句柄；
-- 跨进程 `Message.from(payload, handles)` 支持带外传递 OS capability：`std.fs.open` 打开的 `file` 与 `std.process.spawn_command` 返回的 process pipe（POSIX 经 `SCM_RIGHTS` 侧通道，每请求最多 64 个）；接收端 `ctx.handles[name]` 是 `capability` 值，可使用 `std.io` 流接口并读取 `.kind`（`file`/`pipe` 等）与 `.closed`，关闭或释放时关闭描述符。标准流与进程内 thread endpoint/mutex 句柄不能跨进程；Windows 当前返回 `handle_unsupported`；
+- 跨进程 `Message.from(payload, handles)` 支持带外传递 OS capability：`std.fs.open` 打开的 `file` 与 `std.process.spawn_command` 返回的 process pipe（POSIX 经 `socketpair` + `SCM_RIGHTS`，Windows 经命名管道 + `DuplicateHandle`，每请求最多 64 个）；接收端 `ctx.handles[name]` 是 `capability` 值，可使用 `std.io` 流接口并读取 `.kind`（`file`/`pipe` 等）与 `.closed`，关闭或释放时关闭内核句柄。标准流与进程内 thread endpoint/mutex 句柄不能跨进程；
 - struct / enum 的类型必须能在接收方解析。进程入口会把 entry 和 Message
   payload 的类型表一起发送，接收方先注册类型再解码 payload；同名类型的字段、
   变体与泛型元数据必须完全一致，否则拒绝；

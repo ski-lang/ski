@@ -2090,7 +2090,7 @@ void native_worker_execute_invoke(
     native_ipc_thread_env native_env,
     std::shared_ptr<void> provider_session,
     std::vector<ski::ipc::ProviderRef> providers,
-    std::vector<int> handle_fds) {
+    std::vector<capability_native_handle> handle_fds) {
     /* Declared first so it is destroyed last: the main worker loop may exit
      * as soon as the request is marked inactive. */
     struct active_scope {
@@ -2102,8 +2102,8 @@ void native_worker_execute_invoke(
         ~value_pool_cleanup() { value_runtime_thread_shutdown(); }
     } value_pool_cleanup_instance;
     struct fd_cleanup {
-        std::vector<int> &fds;
-        ~fd_cleanup() { capability_close_fds(fds); }
+        std::vector<capability_native_handle> &handles;
+        ~fd_cleanup() { capability_close_handles(handles); }
     } fd_cleanup_instance{handle_fds};
     struct cancel_scope {
         bool active;
@@ -2230,10 +2230,11 @@ bool thread_native_worker_run(std::string &error) {
     if (!worker_detach_stdio(worker_in, worker_out, error))
         return false;
     std::string handle_error;
-    const int handle_fd = capability_open_channel(handle_error);
+    const capability_channel_handle handle_channel =
+        capability_open_channel(handle_error);
     auto cleanup_streams = [&]() {
-        if (handle_fd >= 0)
-            capability_close_channel(handle_fd);
+        if (capability_channel_valid(handle_channel))
+            capability_close_channel(handle_channel);
         if (worker_in != stdin)
             std::fclose(worker_in);
         if (worker_out != stdout)
@@ -2284,7 +2285,7 @@ bool thread_native_worker_run(std::string &error) {
         ski::ipc::kCapNativeOnly | ski::ipc::kCapCrc32 |
         ski::ipc::kCapBodySlicing | ski::ipc::kCapWorkerReuse |
         ski::ipc::kCapCancel;
-    if (handle_fd >= 0)
+    if (capability_channel_valid(handle_channel))
         supported_capabilities |= ski::ipc::kCapHandlePass;
     ack.capabilities = hello.capabilities & supported_capabilities;
     ack.error_code = 0;
@@ -2335,9 +2336,9 @@ bool thread_native_worker_run(std::string &error) {
                                         error);
                     break;
                 }
-                std::vector<int> handle_fds;
+                std::vector<capability_native_handle> handle_fds;
                 if (!invoke.handles.empty()) {
-                    if (handle_fd < 0 ||
+                    if (!capability_channel_valid(handle_channel) ||
                         (ack.capabilities & ski::ipc::kCapHandlePass) == 0) {
                         context->send_error(
                             request_id,
@@ -2345,9 +2346,9 @@ bool thread_native_worker_run(std::string &error) {
                             "capability handle passing was not negotiated");
                         break;
                     }
-                    if (!capability_recv_fds(handle_fd, request_id,
-                                             invoke.handles.size(),
-                                             handle_fds, error)) {
+                    if (!capability_recv_handles(
+                            handle_channel, request_id,
+                            invoke.handles.size(), handle_fds, error)) {
                         context->send_error(
                             request_id,
                             ski::ipc::ErrorCode::HandleUnsupported, error);
@@ -2359,7 +2360,7 @@ bool thread_native_worker_run(std::string &error) {
                 std::string register_error;
                 if (!context->register_request(request_id, cancel_token,
                                                register_error)) {
-                    capability_close_fds(handle_fds);
+                    capability_close_handles(handle_fds);
                     context->send_error(request_id,
                                         ski::ipc::ErrorCode::InvalidFrame,
                                         register_error);
@@ -2376,7 +2377,7 @@ bool thread_native_worker_run(std::string &error) {
                     worker.detach();
                     handle_fds.clear(); /* thread's copy owns the descriptors */
                 } catch (const std::exception &) {
-                    capability_close_fds(handle_fds);
+                    capability_close_handles(handle_fds);
                     context->finish_request(request_id);
                     context->send_error(request_id,
                                         ski::ipc::ErrorCode::RuntimeError,
