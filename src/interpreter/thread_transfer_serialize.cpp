@@ -22,7 +22,9 @@
 #include "platform.h"
 #include "sha256.h"
 #include "typecheck.h"
+#ifndef SKI_NATIVE_AOT_RUNTIME
 #include "proto_codec.h"
+#endif
 
 #include <cstdint>
 #include <cstring>
@@ -52,10 +54,12 @@ thread_local std::unordered_map<
     std::shared_ptr<thread_transfer_function>>
     g_inline_function_payloads;
 
+#ifndef SKI_NATIVE_AOT_RUNTIME
 bool write_proto(writer &out, const ski::bc::Proto &proto,
                  std::string &error);
 bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
                 std::string &error);
+#endif
 
 struct type_record {
     bool is_enum = false;
@@ -83,6 +87,12 @@ struct type_collect_context {
 
 void collect_used_upvalues(const ski::bc::Proto &proto,
                            std::vector<bool> &used) {
+    if (proto.native_metadata_present &&
+        proto.native_upvalue_used.size() == used.size()) {
+        for (std::size_t i = 0; i < used.size(); ++i)
+            used[i] = proto.native_upvalue_used[i] != 0;
+        return;
+    }
     for (const ski::bc::Instr &ins : proto.code) {
         switch ((ski::bc::Op)ins.op) {
         case ski::bc::Op::LoadUpvalue:
@@ -151,6 +161,11 @@ void collect_used_globals(const ski::bc::Proto &proto,
         if (seen.insert(name).second)
             names.push_back(name);
     };
+    if (proto.native_metadata_present) {
+        for (const std::string &name : proto.native_global_names)
+            note(name);
+        return;
+    }
     auto is_upvalue_name = [&](const std::string &name) {
         for (const std::string &upvalue : proto.upvalues) {
             if (upvalue == name)
@@ -1253,6 +1268,7 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
 }
 
 
+#ifndef SKI_NATIVE_AOT_RUNTIME
 bool write_transfer(
     writer &out, const thread_transfer_value &value,
     const std::unordered_map<const thread_transfer_function *, uint32_t> &ids,
@@ -1538,6 +1554,8 @@ bool read_transfer(
     }
 }
 
+#endif
+
 bool build_decl_function(const std::shared_ptr<function_code> &code,
                          const char *what,
                          std::shared_ptr<thread_transfer_function> &out,
@@ -1623,6 +1641,7 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
     return true;
 }
 
+#ifndef SKI_NATIVE_AOT_RUNTIME
 bool write_default_protos(writer &out,
                           const std::vector<ski::bc::ProtoPtr> &defaults,
                           std::string &error) {
@@ -1859,6 +1878,8 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
                                       error);
 }
 
+#endif
+
 void collect_transfer(
     const thread_transfer_value &value,
     std::unordered_map<const thread_transfer_function *, uint32_t> &ids,
@@ -2094,7 +2115,7 @@ bool build_thread_payload_types(
 
 } // namespace
 
-#ifndef SKI_NO_SOURCE_FALLBACK
+#ifndef SKI_NATIVE_AOT_RUNTIME
 bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
                                  std::string &bytes, std::string &error) {
     g_inline_function_payloads.clear();
@@ -2110,7 +2131,6 @@ bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
     return true;
 }
 
-#endif
 
 bool ski_vm_decode_proto_payload(std::string_view bytes,
                                  std::shared_ptr<ski::bc::Proto> &proto,
@@ -2124,6 +2144,7 @@ bool ski_vm_decode_proto_payload(std::string_view bytes,
     }
     return true;
 }
+#endif
 
 #ifndef SKI_NO_SOURCE_FALLBACK
 bool ski_vm_serialize_thread_payload(
@@ -2770,7 +2791,12 @@ bool encode_native_function_ref(
         error = "native IPC function graph is too deep";
         return false;
     }
-    const CodeId id = ski::ipc::code_id_from_proto(*function->proto);
+    CodeId id;
+    if (function->proto->has_native_code_id) {
+        id.bytes = function->proto->native_code_id;
+    } else {
+        id = ski::ipc::code_id_from_proto(*function->proto);
+    }
     if (!context.provider->find_code(id)) {
         error = "function has no native entry in the active provider: " +
                 function->name;

@@ -51,6 +51,10 @@ void write_image_header(transfer_codec::writer &out,
     out.u32((std::uint32_t)image.entry.protos.size());
     for (std::string_view proto : image.entry.protos)
         out.str(proto);
+    out.u32((std::uint32_t)image.entry.native_code_ids.size());
+    for (const auto &id : image.entry.native_code_ids)
+        out.raw(std::string(reinterpret_cast<const char *>(id.data()),
+                            id.size()));
     out.str(image.native_provider);
     out.u32((std::uint32_t)image.modules.size());
     for (const image_module &module : image.modules) {
@@ -62,6 +66,11 @@ void write_image_header(transfer_codec::writer &out,
         out.u8(has_artifact ? 1 : 2);
         out.u32((std::uint32_t)(has_artifact ? module.payload.size()
                                             : module.source.size()));
+        out.u8(module.has_native_code_id ? 1 : 0);
+        if (module.has_native_code_id)
+            out.raw(std::string(
+                reinterpret_cast<const char *>(module.native_code_id.data()),
+                module.native_code_id.size()));
     }
 }
 
@@ -74,6 +83,10 @@ bool encode_image(const application_image &image,
     error.clear();
     if (image.modules.size() > kMaxModules)
         return fail(error, "too many modules in application image");
+    if (!image.entry.native_code_ids.empty() &&
+        image.entry.native_code_ids.size() != image.entry.protos.size())
+        return fail(error, "application image entry code ids do not match "
+                           "entry protos");
 #ifdef SKI_ENABLE_ZLIB
 #else
     if (options.compress)
@@ -190,6 +203,18 @@ bool decode_image(std::string_view data,
                 return fail(error,
                             "truncated application image entry table");
         }
+        std::uint32_t entry_code_count = 0;
+        if (!in.u32(entry_code_count) || entry_code_count > kMaxModules ||
+            (entry_code_count != 0 &&
+             entry_code_count != entry_proto_count))
+            return fail(error,
+                        "invalid application image entry code id table");
+        for (std::uint32_t i = 0; i < entry_code_count; ++i) {
+            if (!in.need(16))
+                return fail(error,
+                            "truncated application image entry code id table");
+            in.pos += 16;
+        }
         if (!in.str_view(ignored))
             return fail(error, "truncated application image provider");
         if (format != kImageFormatVersion)
@@ -221,6 +246,18 @@ bool decode_image(std::string_view data,
                             "truncated application image module table");
             if (kind != 1 && kind != 2)
                 return fail(error, "invalid application image module kind");
+            std::uint8_t has_code_id = 0;
+            if (!in.u8(has_code_id) || has_code_id > 1)
+                return fail(error, "invalid application image module code id");
+            if (has_code_id) {
+                if (!in.need(16))
+                    return fail(error,
+                                "truncated application image module code id");
+                std::memcpy(module.native_code_id.data(),
+                            in.data.data() + in.pos, 16);
+                in.pos += 16;
+                module.has_native_code_id = true;
+            }
             module.stored_kind = kind;
             module.stored_size = size;
             total += size;
@@ -298,6 +335,21 @@ bool decode_image(std::string_view data,
                             "truncated application image entry table");
             image.entry.protos.push_back(proto);
         }
+        std::uint32_t entry_code_count = 0;
+        if (!in.u32(entry_code_count) || entry_code_count > kMaxModules ||
+            (entry_code_count != 0 &&
+             entry_code_count != entry_proto_count))
+            return fail(error,
+                        "invalid application image entry code id table");
+        image.entry.native_code_ids.resize(entry_code_count);
+        for (std::uint32_t i = 0; i < entry_code_count; ++i) {
+            if (!in.need(16))
+                return fail(error,
+                            "truncated application image entry code id table");
+            std::memcpy(image.entry.native_code_ids[i].data(),
+                        in.data.data() + in.pos, 16);
+            in.pos += 16;
+        }
         std::string_view provider;
         if (!in.str_view(provider))
             return fail(error, "truncated application image provider");
@@ -346,6 +398,15 @@ bool image_has_native_provider(std::string_view data) {
         if (!in.str_view(ignored))
             return false;
     }
+    std::uint32_t entry_code_count = 0;
+    if (!in.u32(entry_code_count) || entry_code_count > kMaxModules ||
+        (entry_code_count != 0 && entry_code_count != proto_count))
+        return false;
+    const std::size_t code_id_bytes =
+        static_cast<std::size_t>(entry_code_count) * 16u;
+    if (!in.need(code_id_bytes))
+        return false;
+    in.pos += code_id_bytes;
     std::string_view provider;
     return in.str_view(provider) && !provider.empty();
 }

@@ -3801,6 +3801,100 @@ std::string metadata_key(const ski::ipc::CodeId &id) {
     return metadata_key(id.bytes);
 }
 
+std::vector<std::uint8_t> proto_upvalue_use(const ski::bc::Proto &proto) {
+    std::vector<std::uint8_t> used(proto.upvalues.size(), 0);
+    std::unordered_map<std::string, std::size_t> by_name;
+    for (std::size_t i = 0; i < proto.upvalues.size(); ++i)
+        by_name.emplace(proto.upvalues[i], i);
+    auto note_name = [&](const std::string &name) {
+        auto it = by_name.find(name);
+        if (it != by_name.end())
+            used[it->second] = 1;
+    };
+    for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        switch (op) {
+            case ski::bc::Op::LoadUpvalue:
+            case ski::bc::Op::StoreUpvalue:
+            case ski::bc::Op::CompoundUpvalue:
+            case ski::bc::Op::IncDecUpvalue:
+                if (ins.b < used.size())
+                    used[ins.b] = 1;
+                break;
+            case ski::bc::Op::LoadName:
+            case ski::bc::Op::StoreName:
+            case ski::bc::Op::CompoundName:
+            case ski::bc::Op::IncDecName:
+                if (ins.b < proto.consts.size() &&
+                    proto.consts[ins.b].kind ==
+                        ski::bc::ConstantKind::Name)
+                    note_name(proto.consts[ins.b].name);
+                break;
+            default:
+                break;
+        }
+    }
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind != ski::bc::ConstantKind::Function ||
+            !constant.function)
+            continue;
+        std::vector<std::string> nested;
+        ski_vm_collect_nested_upvalue_names(constant.function, nested);
+        for (const std::string &name : nested)
+            note_name(name);
+    }
+    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+        if (index.base_kind == ski::bc::IndexBaseKind::Upvalue &&
+            index.base_index < used.size())
+            used[index.base_index] = 1;
+        else if (index.base_kind == ski::bc::IndexBaseKind::Name)
+            note_name(index.base_name);
+    }
+    return used;
+}
+
+std::vector<std::string> proto_global_use(const ski::bc::Proto &proto) {
+    std::vector<std::string> names;
+    std::unordered_set<std::string> seen;
+    auto is_upvalue = [&](const std::string &name) {
+        for (const std::string &upvalue : proto.upvalues)
+            if (upvalue == name)
+                return true;
+        return false;
+    };
+    auto note = [&](const std::string &name) {
+        if (name.empty() || name == "std" || is_upvalue(name))
+            return;
+        if (seen.insert(name).second)
+            names.push_back(name);
+    };
+    for (const ski::bc::Instr &ins : proto.code) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        switch (op) {
+            case ski::bc::Op::LoadGlobal:
+            case ski::bc::Op::StoreGlobal:
+            case ski::bc::Op::CompoundGlobal:
+            case ski::bc::Op::IncDecGlobal:
+            case ski::bc::Op::LoadName:
+            case ski::bc::Op::StoreName:
+            case ski::bc::Op::CompoundName:
+            case ski::bc::Op::IncDecName:
+                if (ins.b < proto.consts.size() &&
+                    proto.consts[ins.b].kind ==
+                        ski::bc::ConstantKind::Name)
+                    note(proto.consts[ins.b].name);
+                break;
+            default:
+                break;
+        }
+    }
+    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+        if (index.base_kind == ski::bc::IndexBaseKind::Global)
+            note(index.base_name);
+    }
+    return names;
+}
+
 } // namespace
 
 void native_module_builder::note_function_code(
@@ -3814,6 +3908,8 @@ void native_module_builder::note_function_code(
     collect_metadata(*body);
     function_meta meta;
     meta.upvalue_slots = code->upvalue_slots;
+    meta.upvalue_used = proto_upvalue_use(*body);
+    meta.global_names = proto_global_use(*body);
     const std::vector<ski::bc::ProtoPtr> defaults =
         ski_vm_default_protos(code.get());
     meta.default_present.assign(defaults.size(), 0);
@@ -3964,7 +4060,7 @@ std::string native_module_builder::text() {
 
     ski::transfer_codec::writer manifest;
     manifest.data.append("SKAM", 4);
-    manifest.u32(2u); /* manifest version */
+    manifest.u32(3u); /* manifest version */
     manifest.u32(static_cast<std::uint32_t>(kSkiAotHelpersVersion));
     manifest.u32(static_cast<std::uint32_t>(kSkiAotEntryTableVersion));
     manifest.u32(static_cast<std::uint32_t>(entries_.size()));
@@ -4008,6 +4104,14 @@ std::string native_module_builder::text() {
             static_cast<std::uint32_t>(item.second.pattern_roots.size()));
         for (std::uint32_t root : item.second.pattern_roots)
             manifest.u32(root);
+        manifest.u32(
+            static_cast<std::uint32_t>(item.second.upvalue_used.size()));
+        for (std::uint8_t used : item.second.upvalue_used)
+            manifest.u8(used);
+        manifest.u32(
+            static_cast<std::uint32_t>(item.second.global_names.size()));
+        for (const std::string &name : item.second.global_names)
+            manifest.str(name);
     }
 
     std::string ir;

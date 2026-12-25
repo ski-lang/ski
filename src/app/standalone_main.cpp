@@ -298,6 +298,44 @@ int main(int argc, char **argv) {
     ski::startup_profile::mark("eval_init");
 
     int status = 0;
+#ifdef SKI_NATIVE_AOT_RUNTIME
+    if (!native_holder || image.entry.native_code_ids.empty() ||
+        image.entry.native_code_ids.size() != image.entry.protos.size()) {
+        std::fprintf(stderr,
+                     "%s: image entry has no native implementation\n",
+                     kRuntimeName);
+        status = 1;
+    } else {
+        using entry_type = value_t *(*)(void *, value_t **);
+        for (const std::array<std::uint8_t, 16> &bytes :
+             image.entry.native_code_ids) {
+            ski::ipc::CodeId id;
+            id.bytes = bytes;
+            const ski_aot_entry *native_entry =
+                native_holder->find_code(id);
+            ski::aot::native_metadata_function metadata;
+            if (!native_entry || !native_entry->entry ||
+                !native_holder->find_metadata(id, metadata) ||
+                !metadata.proto) {
+                std::fprintf(stderr,
+                             "%s: image entry has no native implementation\n",
+                             kRuntimeName);
+                status = 1;
+                break;
+            }
+            ski::aot::native_call_scope scope(metadata.proto.get(), nullptr,
+                                              true);
+            value_t *native_value =
+                ((entry_type)native_entry->entry)(native_holder->helpers(),
+                                                  nullptr);
+            freeval(native_value);
+            if (diag_error_count() > 0) {
+                status = 1;
+                break;
+            }
+        }
+    }
+#else
     for (std::string_view payload : image.entry.protos) {
         std::shared_ptr<ski::bc::Proto> proto;
         std::string decode_error;
@@ -324,13 +362,6 @@ int main(int argc, char **argv) {
             }
             continue;
         }
-#ifdef SKI_NATIVE_AOT_RUNTIME
-        std::fprintf(stderr,
-                     "%s: image entry has no native implementation\n",
-                     kRuntimeName);
-        status = 1;
-        break;
-#else
         if (native_holder) {
             std::fprintf(stderr,
                          "%s: image entry has no native implementation\n",
@@ -344,8 +375,8 @@ int main(int argc, char **argv) {
             status = 1;
             break;
         }
-#endif
     }
+#endif
     ski::startup_profile::mark("parse_eval");
 
     eval_run_root_defers();

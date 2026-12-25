@@ -421,7 +421,35 @@ bool parse_package_source(const std::string &source_text,
                 store::artifact_key(cache_header));
         }
     }
-    auto load_cached_payload = [&](std::string_view payload) -> bool {
+    auto load_cached_payload =
+        [&](const store::image_module *module,
+            std::string_view payload) -> bool {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+        (void)payload;
+        ski::aot::native_provider *provider =
+            ski::aot::active_native_provider();
+        ski::aot::native_metadata_function metadata;
+        if (!module || !module->has_native_code_id || !provider) {
+            yyerror("native-AOT runtime cannot execute a non-native cached "
+                    "package body");
+            return false;
+        }
+        ski::ipc::CodeId id;
+        id.bytes = module->native_code_id;
+        if (!provider->find_metadata(id, metadata) || !metadata.proto) {
+            yyerror("application image module has no native metadata");
+            return false;
+        }
+        bool native_handled = false;
+        value_t *value = ski::aot::execute_native_proto(
+            *metadata.proto, nullptr, 0, true, native_handled);
+        if (!native_handled) {
+            yyerror("native-AOT runtime cannot execute a non-native cached "
+                    "package body");
+            return false;
+        }
+#else
+        (void)module;
         std::shared_ptr<ski::bc::Proto> cached_proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(payload, cached_proto,
@@ -431,14 +459,9 @@ bool parse_package_source(const std::string &source_text,
         value_t *value = ski::aot::execute_native_proto(
             *cached_proto, nullptr, 0, true, native_handled);
         if (!native_handled) {
-#ifdef SKI_NATIVE_AOT_RUNTIME
-            yyerror("native-AOT runtime cannot execute a non-native cached "
-                    "package body");
-            return false;
-#else
             value = ski_vm_execute_proto(*cached_proto);
-#endif
         }
+#endif
         if (!value)
             return false;
         if (load_stack.back().result)
@@ -453,7 +476,7 @@ bool parse_package_source(const std::string &source_text,
         const store::image_module *module =
             store::find_image_module(package_name);
         if (module && !module->payload.empty())
-            cache_hit = load_cached_payload(module->payload);
+            cache_hit = load_cached_payload(module, module->payload);
     }
     if (!cache_hit && !cache_path.empty()) {
         std::vector<std::pair<store::Section, std::string>> sections;
@@ -483,8 +506,16 @@ bool parse_package_source(const std::string &source_text,
                     break;
                 }
             }
-            if (payload)
-                cache_hit = load_cached_payload(*payload);
+            if (payload) {
+                const store::image_module *cached_module = nullptr;
+                if (store::image_active()) {
+                    const store::image_module *found =
+                        store::find_image_module(package_name);
+                    if (found && !found->payload.empty())
+                        cached_module = found;
+                }
+                cache_hit = load_cached_payload(cached_module, *payload);
+            }
         }
     }
     const bool cache_write =
@@ -831,9 +862,29 @@ bool load_package_file(const resolved_package &resolved,
             return false;
         }
         if (!module->payload.empty()) {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+            std::shared_ptr<const ski::bc::Proto> proto;
+            ski::aot::native_provider *provider =
+                ski::aot::active_native_provider();
+            ski::aot::native_metadata_function metadata;
+            if (!module->has_native_code_id || !provider) {
+                error = "application image module has no native code id: " +
+                        resolved.package;
+                return false;
+            }
+            ski::ipc::CodeId id;
+            id.bytes = module->native_code_id;
+            if (!provider->find_metadata(id, metadata) || !metadata.proto) {
+                error = "application image module has no native metadata: " +
+                        resolved.package;
+                return false;
+            }
+            proto = metadata.proto;
+#else
             std::shared_ptr<ski::bc::Proto> proto;
             if (!ski_vm_decode_proto_payload(module->payload, proto, error))
                 return false;
+#endif
 
             package_load_context context;
             context.expected_name = expected_name;

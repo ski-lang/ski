@@ -42,6 +42,8 @@ class native_module_builder {
         bool has_pattern = false;
         std::array<std::uint8_t, 16> pattern_id{};
         std::vector<std::uint32_t> pattern_roots;
+        std::vector<std::uint8_t> upvalue_used;
+        std::vector<std::string> global_names;
     };
     void collect_metadata(const ski::bc::Proto &proto);
     void note_function_code(const std::shared_ptr<function_code> &code);

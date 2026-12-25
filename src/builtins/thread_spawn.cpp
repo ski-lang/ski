@@ -112,6 +112,12 @@ struct value_t *thread_error_envelope(struct value_t *error) {
 
 static void collect_upvalue_use(const ski::bc::Proto &proto,
                                 std::vector<bool> &used) {
+    if (proto.native_metadata_present &&
+        proto.native_upvalue_used.size() == used.size()) {
+        for (std::size_t i = 0; i < used.size(); ++i)
+            used[i] = proto.native_upvalue_used[i] != 0;
+        return;
+    }
     for (const ski::bc::Instr &ins : proto.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadUpvalue:
@@ -180,6 +186,11 @@ static void collect_global_names(const ski::bc::Proto &proto,
         if (seen.insert(name).second)
             names.push_back(name);
     };
+    if (proto.native_metadata_present) {
+        for (const std::string &name : proto.native_global_names)
+            note(name);
+        return;
+    }
     auto is_upvalue_name = [&](const std::string &name) {
         for (const std::string &upvalue : proto.upvalues) {
             if (upvalue == name)
@@ -643,7 +654,7 @@ struct thread_payload_builder {
         out.function = payload;
         if (!fill_captures(payload, def))
             return false;
-        if (!collect_globals(payload))
+        if (!collect_globals(payload, def))
             return false;
         return collect_imports(payload);
     }
@@ -686,13 +697,24 @@ struct thread_payload_builder {
     }
 
     bool collect_globals(
-        const std::shared_ptr<thread_transfer_function> &payload) {
+        const std::shared_ptr<thread_transfer_function> &payload,
+        const ski::intrusive_ptr<function_def> &def = nullptr) {
         std::vector<std::string> names;
         collect_global_names(*payload->proto, names);
         for (const std::string &name : names) {
             if (!global_names.insert(name).second)
                 continue;
             struct value_t *value = lookup_global_symbol(name.c_str());
+            if (!value && def && def->closure) {
+                for (scope_t *scope = def->closure.get();
+                     scope && !scope->is_global;
+                     scope = scope->parent.get()) {
+                    if (struct symbol *sym = scope->syms.find(name.c_str())) {
+                        value = sym->val;
+                        break;
+                    }
+                }
+            }
             if (!value)
                 continue;
             std::string what = "global " + name;
@@ -777,7 +799,7 @@ struct thread_payload_builder {
         functions.emplace(def.get(), payload);
         if (!fill_captures(payload, def))
             return false;
-        if (!collect_globals(payload))
+        if (!collect_globals(payload, def))
             return false;
         if (!collect_imports(payload))
             return false;

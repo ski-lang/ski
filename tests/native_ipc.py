@@ -8,6 +8,7 @@ in-process threads, full CLI image runs and the CLI-free native runtime.
 
 import argparse
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -493,6 +494,19 @@ def main():
         if native.exists():
             proc = run([native, "--image", image], temp)
             check("native-runtime-image", proc)
+            nm = shutil.which("nm")
+            if nm:
+                symbols = subprocess.run(
+                    [nm, "-C", str(native)], capture_output=True,
+                    text=True, timeout=TIMEOUT).stdout
+                for legacy in ("ski_vm_decode_proto_payload(",
+                               "ski_vm_encode_proto_payload(",
+                               "anonymous namespace)::read_proto(",
+                               "anonymous namespace)::write_proto("):
+                    if legacy in symbols:
+                        failures.append(
+                            f"native runtime still links legacy Proto IPC "
+                            f"symbol: {legacy}")
         else:
             print(f"native runtime unavailable; skipped: {native}",
                   file=sys.stderr)

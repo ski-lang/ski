@@ -145,6 +145,245 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
         mix((std::uint64_t)op.rhs_kind);
         mix((std::uint64_t)op.result_kind);
     }
+    auto mix_type = [&](const struct type_constraint *type) {
+        if (!type) {
+            mix(0);
+            return;
+        }
+        mix(1);
+        mix((std::uint64_t)type->kind);
+        mix(type->nullable ? 1ull : 0ull);
+        mix((std::uint64_t)type->arity);
+        mix_text(type->name ? std::string(type->name) : std::string());
+        mix_text(type->source ? std::string(type->source) : std::string());
+        mix_text(type->display ? std::string(type->display) : std::string());
+        mix(type->member_mask);
+        mix(type->exact_mask);
+    };
+    auto mix_type_args = [&](const std::vector<
+                             std::shared_ptr<const struct type_constraint>> &args) {
+        mix(args.size());
+        for (const auto &arg : args)
+            mix_type(arg.get());
+    };
+    auto mix_flags = [&](bool value) { mix(value ? 1ull : 0ull); };
+
+    mix_flags(proto.checks_return_type);
+    mix_flags(proto.param_patterns_bound);
+    mix_flags(proto.suppress_inout_capture);
+    mix_flags(proto.inout_self_unchanged);
+    mix_flags(proto.has_closures);
+    mix_flags(proto.uses_names);
+    mix_flags(proto.uses_params);
+    mix_flags(proto.uses_defers);
+    mix_flags(proto.uses_slots);
+    mix_flags(proto.uses_handlers);
+    mix_flags(proto.params_direct);
+    mix_flags(proto.slots_direct_safe);
+    mix_flags(proto.may_need_type_env);
+    mix_type(&proto.return_type);
+    for (const struct type_constraint &type : proto.param_types)
+        mix_type(&type);
+    for (const std::string &constraint : proto.generic_constraints)
+        mix_text(constraint);
+    for (const std::uint32_t pattern : proto.param_patterns)
+        mix(pattern);
+
+    for (const ski::bc::ImportDesc &import : proto.imports) {
+        mix_text(import.path);
+        mix_text(import.alias);
+        mix_text(import.base);
+        mix(import.selections.size());
+        for (const ski::bc::ImportSelectionDesc &selection :
+             import.selections) {
+            mix_text(selection.name);
+            mix_text(selection.alias);
+            mix(selection.slot);
+        }
+    }
+    for (const ski::bc::IterDesc &iter : proto.iters) {
+        mix_text(iter.key_name);
+        mix_text(iter.value_name);
+        mix_flags(iter.two_vars);
+        mix(iter.key_slot);
+        mix(iter.value_slot);
+    }
+    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+        mix_text(index.base_name);
+        mix(index.fields.size());
+        for (bool field : index.fields)
+            mix_flags(field);
+        mix(index.slices.size());
+        for (bool slice : index.slices)
+            mix_flags(slice);
+        mix((std::uint64_t)index.base_kind);
+        mix(index.base_index);
+        mix(index.read_cache);
+        mix(index.const_key);
+    }
+    for (const ski::bc::StoreBackDesc &place : proto.store_back_descs) {
+        mix(place.index_desc);
+        mix(place.index_slots.size());
+        for (std::uint32_t slot : place.index_slots)
+            mix(slot);
+    }
+    for (const ski::bc::ConstructDesc &construct : proto.constructs) {
+        mix_text(construct.source);
+        mix_text(construct.name);
+        mix_text(construct.variant);
+        mix_flags(construct.is_ref);
+        for (const std::string &field : construct.fields)
+            mix_text(field);
+        for (bool spread : construct.spread)
+            mix_flags(spread);
+        mix_type_args(construct.type_args);
+    }
+    for (const ski::bc::FieldOrEnumDesc &field : proto.field_or_enum) {
+        mix_text(field.source);
+        mix_text(field.base);
+        mix_text(field.field);
+    }
+    for (const ski::bc::CallDesc &call : proto.call_descs) {
+        for (bool spread : call.spread)
+            mix_flags(spread);
+        mix_type_args(call.type_args);
+        mix_text(call.method_name);
+        mix_flags(call.method_write_back);
+        mix(call.static_args);
+    }
+    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+        mix((std::uint64_t)pattern.kind);
+        mix_text(pattern.name);
+        mix_text(pattern.source);
+        mix_text(pattern.type_name);
+        mix_text(pattern.variant);
+        mix_type(&pattern.type);
+        mix((std::uint64_t)pattern.range_start);
+        mix((std::uint64_t)pattern.range_end);
+        if (pattern.literal_value) {
+            mix(1);
+            mix((std::uint64_t)pattern.literal_value->type);
+            mix_text(value_to_string(pattern.literal_value.get()));
+        } else {
+            mix(0);
+        }
+        if (pattern.literal_expr) {
+            mix(1);
+            mix(pattern.literal_expr->code.size());
+        } else {
+            mix(0);
+        }
+        for (std::uint32_t item : pattern.items)
+            mix(item);
+        mix(pattern.child);
+        for (const ski::bc::PatternFieldDesc &field : pattern.fields) {
+            mix_text(field.key);
+            mix_text(field.rest_name);
+            mix(field.pattern);
+            mix_flags(field.rest);
+        }
+        for (const ski::bc::PatternSlotDesc &slot : pattern.binding_slots) {
+            mix_text(slot.name);
+            mix(slot.slot);
+        }
+        mix_flags(pattern.is_dict);
+        mix_flags(pattern.qualified);
+    }
+    for (const auto &arms : proto.match_arms) {
+        mix(arms.size());
+        for (const ski::bc::MatchArmDesc &arm : arms) {
+            mix(arm.pattern);
+            mix_flags(arm.has_guard);
+        }
+    }
+    for (const ski::bc::SlotDesc &slot : proto.slots) {
+        mix_text(slot.name);
+        mix_type(&slot.type);
+        mix_flags(slot.is_const);
+    }
+    for (const ski::bc::DeclDesc &decl : proto.decls) {
+        mix_text(decl.name);
+        mix_type(&decl.type);
+        mix_flags(decl.exported);
+        mix_flags(decl.is_const);
+    }
+    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        mix_text(decl.source);
+        mix_text(decl.module);
+        mix_text(decl.name);
+        mix_flags(decl.exported);
+        for (const std::string &param : decl.generic_params)
+            mix_text(param);
+        for (const std::string &value : decl.generic_defaults)
+            mix_text(value);
+        for (const std::string &value : decl.generic_constraints)
+            mix_text(value);
+        for (const ski::bc::DeclFieldMeta &field : decl.fields) {
+            mix_text(field.name);
+            mix_type(&field.type);
+            mix_flags(field.implicit_default);
+            mix_flags(field.type_omitted);
+        }
+    }
+    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        mix_text(decl.source);
+        mix_text(decl.module);
+        mix_text(decl.name);
+        mix_flags(decl.exported);
+        for (const std::string &param : decl.generic_params)
+            mix_text(param);
+        for (const std::string &value : decl.generic_defaults)
+            mix_text(value);
+        for (const std::string &value : decl.generic_constraints)
+            mix_text(value);
+        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+            mix_text(variant.name);
+            for (const ski::bc::DeclFieldMeta &field : variant.fields) {
+                mix_text(field.name);
+                mix_type(&field.type);
+                mix_flags(field.implicit_default);
+                mix_flags(field.type_omitted);
+            }
+        }
+    }
+    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        mix_text(decl.source);
+        mix_text(decl.module);
+        mix_text(decl.name);
+        mix_flags(decl.exported);
+        for (const std::string &param : decl.generic_params)
+            mix_text(param);
+        for (const std::string &value : decl.generic_constraints)
+            mix_text(value);
+        for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
+            mix_text(method.name);
+            for (const ski::bc::ProtocolParamMeta &param : method.params) {
+                mix_text(param.name);
+                mix_type(&param.type);
+                mix_flags(param.variadic);
+                mix_flags(param.has_default);
+                mix_flags(param.inout_receiver);
+            }
+            mix_type(method.return_type.get());
+        }
+    }
+    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        mix_text(decl.source);
+        mix_text(decl.type_name);
+        mix_text(decl.protocol_name);
+        mix_flags(decl.has_protocol);
+        for (const ski::bc::DeclMethodMeta &method : decl.methods)
+            mix_text(method.name);
+    }
+    for (const ski::bc::PackageDesc &package : proto.packages) {
+        mix_text(package.name);
+        mix_flags(package.body != nullptr);
+    }
+    for (const auto &defer : proto.defer_protos) {
+        mix_flags(defer != nullptr);
+        if (defer)
+            mix(defer->code.size());
+    }
     return hash;
 }
 
@@ -3737,7 +3976,7 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         error = "native provider manifest is truncated";
         return false;
     }
-    if (version != 2u || helper_version != kSkiAotHelpersVersion ||
+    if (version != 3u || helper_version != kSkiAotHelpersVersion ||
         table_version != kSkiAotEntryTableVersion) {
         error = "native provider manifest version mismatch";
         return false;
@@ -3939,6 +4178,8 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         bool has_pattern = false;
         ski::ipc::CodeId pattern_id;
         std::vector<std::uint32_t> pattern_roots;
+        std::vector<std::uint8_t> upvalue_used;
+        std::vector<std::string> global_names;
     };
     std::unordered_map<std::string, raw_function_meta> raw_functions;
     std::uint32_t function_count = 0;
@@ -4021,6 +4262,34 @@ bool native_provider::load_manifest_metadata(std::string &error) {
             }
             meta.pattern_roots.push_back(root);
         }
+        std::uint32_t used_count = 0;
+        if (!in.u32(used_count) || used_count > 1024u) {
+            error = "native provider manifest upvalue use table is invalid";
+            return false;
+        }
+        meta.upvalue_used.reserve(used_count);
+        for (std::uint32_t j = 0; j < used_count; ++j) {
+            std::uint8_t used = 0;
+            if (!in.u8(used) || used > 1) {
+                error = "native provider manifest upvalue use byte is invalid";
+                return false;
+            }
+            meta.upvalue_used.push_back(used);
+        }
+        std::uint32_t global_count = 0;
+        if (!in.u32(global_count) || global_count > 1024u) {
+            error = "native provider manifest global use table is invalid";
+            return false;
+        }
+        meta.global_names.reserve(global_count);
+        for (std::uint32_t j = 0; j < global_count; ++j) {
+            std::string name;
+            if (!in.str(name)) {
+                error = "native provider manifest global name is truncated";
+                return false;
+            }
+            meta.global_names.push_back(std::move(name));
+        }
         raw_functions.emplace(key, std::move(meta));
     }
     if (in.pos != std::string_view(bytes).size() - 4) {
@@ -4034,9 +4303,12 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         native_metadata_function meta;
         meta.name = item.second->name;
         meta.proto = item.second;
+        item.second->native_metadata_present = true;
         auto found_meta = raw_functions.find(item.first);
         if (found_meta != raw_functions.end()) {
             const raw_function_meta &raw = found_meta->second;
+            item.second->native_upvalue_used = raw.upvalue_used;
+            item.second->native_global_names = raw.global_names;
             meta.upvalue_slots = raw.upvalue_slots;
             meta.defaults.reserve(raw.default_present.size());
             for (std::size_t i = 0; i < raw.default_present.size(); ++i) {

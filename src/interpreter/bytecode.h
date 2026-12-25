@@ -847,6 +847,11 @@ struct Proto {
      * instead of hashing the (absent) bytecode. */
     std::array<std::uint8_t, 16> native_code_id{};
     bool has_native_code_id = false;
+    /* Cached flow facts from the provider manifest for metadata-only Protos
+     * whose instruction stream is intentionally absent. */
+    bool native_metadata_present = false;
+    std::vector<std::uint8_t> native_upvalue_used;
+    std::vector<std::string> native_global_names;
 };
 
 using ProtoPtr = std::shared_ptr<const Proto>;

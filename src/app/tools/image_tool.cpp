@@ -1,6 +1,7 @@
 #include "image_tool.h"
 
 #include "image_store.h"
+#include "ipc_native_protocol.h"
 #include "aot_lower.h"
 #include "binding_registry.h"
 #include "native_artifact.h"
@@ -936,12 +937,15 @@ bool visit_native_proto(const ski::bc::Proto &proto,
  * linker is invoked. */
 bool collect_native_provider(
     const ski::bc::store::application_image &image, std::string &output,
+    std::vector<std::array<std::uint8_t, 16>> &entry_ids,
+    std::vector<std::array<std::uint8_t, 16>> &module_ids,
     std::string &error) {
     ski::aot::native_module_builder builder;
     std::unordered_set<const ski::bc::Proto *> seen;
     std::vector<std::shared_ptr<ski::bc::Proto>> roots;
     std::size_t added = 0;
-    auto visit_payload = [&](std::string_view payload) -> bool {
+    auto visit_payload = [&](std::string_view payload,
+                             std::array<std::uint8_t, 16> *out_id) -> bool {
         std::shared_ptr<ski::bc::Proto> proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(std::string(payload), proto,
@@ -951,14 +955,23 @@ bool collect_native_provider(
             return false;
         }
         roots.push_back(proto);
+        if (out_id)
+            *out_id = ski::ipc::code_id_from_proto(*proto).bytes;
         return visit_native_proto(*proto, builder, seen, added, error);
     };
+    entry_ids.clear();
+    entry_ids.reserve(image.entry.protos.size());
     for (std::string_view payload : image.entry.protos) {
-        if (!visit_payload(payload))
+        std::array<std::uint8_t, 16> id{};
+        if (!visit_payload(payload, &id))
             return false;
+        entry_ids.push_back(id);
     }
-    for (const ski::bc::store::image_module &module : image.modules) {
-        if (!module.payload.empty() && !visit_payload(module.payload))
+    module_ids.assign(image.modules.size(), {});
+    for (std::size_t i = 0; i < image.modules.size(); ++i) {
+        const ski::bc::store::image_module &module = image.modules[i];
+        if (!module.payload.empty() &&
+            !visit_payload(module.payload, &module_ids[i]))
             return false;
     }
     if (added == 0) {
@@ -1320,12 +1333,21 @@ int build_image(const std::vector<std::string> &args,
         image.entry.source = std::string_view();
     if (native) {
         std::string native_error;
-        if (!collect_native_provider(image, image.native_provider,
-                                     native_error)) {
+        std::vector<std::array<std::uint8_t, 16>> entry_ids;
+        std::vector<std::array<std::uint8_t, 16>> module_ids;
+        if (!collect_native_provider(image, image.native_provider, entry_ids,
+                                     module_ids, native_error)) {
             std::fprintf(stderr, "%s: %s\n", program.c_str(),
                          native_error.c_str());
             fs::remove_all(cache, ec);
             return 1;
+        }
+        image.entry.native_code_ids = std::move(entry_ids);
+        for (std::size_t i = 0; i < image.modules.size(); ++i) {
+            if (image.modules[i].payload.empty())
+                continue;
+            image.modules[i].native_code_id = module_ids[i];
+            image.modules[i].has_native_code_id = true;
         }
     }
     fs::remove_all(cache, ec);

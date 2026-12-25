@@ -3,6 +3,7 @@
 
 #include "proto_store.h"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -33,6 +34,10 @@ struct image_module {
      * "<std.nn>" or a script path).  Reinstalled while its Proto runs so
      * named types register against the same module. */
     std::string source_name{};
+    /* Provider code id of the module's top-level Proto, when built with a
+     * native provider. */
+    std::array<std::uint8_t, 16> native_code_id{};
+    bool has_native_code_id = false;
 };
 
 /* Entry script.  `protos` are the recorded top-level statement payloads in
@@ -47,6 +52,8 @@ struct image_entry {
     /* Entry statement payloads, in execution order, as slices of
      * application_image::payload_storage. */
     std::vector<std::string_view> protos;
+    /* Parallel to protos when built with a native provider. */
+    std::vector<std::array<std::uint8_t, 16>> native_code_ids;
     std::uint32_t source_size = 0;
     std::uint32_t proto_count = 0;
     std::uint32_t line_count = 0;
@@ -68,7 +75,7 @@ struct application_image {
     std::string native_provider;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 8u;
+inline constexpr std::uint16_t kImageFormatVersion = 9u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skim";
