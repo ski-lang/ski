@@ -331,7 +331,8 @@ println(str(total));          // 6
   对已有 task 用 `t.wait()`；`launch f().wait()` 因后缀优先级启动的是 `f().wait()`；
 - `std.task.scope(fn)` 等待所有未 detach 的子任务并传播错误；顶层 `launch` 默认 detached；
 - `std.thread.Channel` 返回有方向端点对（有界/无界/rendezvous lane，`select` / `broadcast`）；
-  跨线程仅传 data-only 值，不共享可变值；共享带锁单元用 `std.thread.mutex`（`lock!` / `lock_as!` / guard）；
+  跨线程仅传 data-only 值快照，不共享可变值；显式共享用 `std.thread.Shared`（不可变 copy-out
+  `get()` / `load()`）或 `std.thread.Locked`（`lock!` / `lock_as!` / guard / `wait` / `notify`）；
 - `*_async` 是普通函数，返回同步版本的值类型；只能在 fiber 内通过 `launch` / `await` 调用，
   fiber 外直接调用报 `async.requires_fiber`；HTTP/IO 等调用见 `docs/stdlib.md`；
 - 服务端 `std.server.new` 的 `model` 用 `std.server.Model.Fiber` / `Threads` / `Processes`；

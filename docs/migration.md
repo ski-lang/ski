@@ -290,6 +290,8 @@ let s = std.string.format("{} + {}", 1, 2);
 | `std.process.wait(p, timeout_ms)` 超时 SIGTERM | 超时只报错，默认不杀进程 | 需要旧行为时传第三个 options：`{"terminate_on_timeout": true}`；也可显式 `kill` 后 `wait` |
 | `std.thread.capabilities()` | `std.sys.capabilities()` | 返回字段不变；只追加 key，不重命名、不删除 |
 | `std.thread.spawn_script_with_channel(script, msg, capacity[, options])` | `std.thread.spawn_script(script, msg, {"channel": capacity[, "entry": ...]})` | 子端仍注入 `ctx.handles["channel"]`，父端仍是 `thread.channel` |
+| `std.thread.mutex(value)` | `std.thread.Locked(value)` | 显式锁保护的 data-only 共享单元；`get/set/lock/lock_timeout/acquire/wait/notify/notify_all`、guard 与 `lock!` / `Lockable` 语义保留，构造和写回校验 data-only；handles 为强引用 |
+| —（新增） | `std.thread.Shared(value)` | 不可变共享快照能力；`get()` / `load()` 每次返回独立私有副本，无锁；handles 为强引用 |
 | `std.thread.Channel.unbounded()` | 同名保留 | 现在是注册式静态成员，等价于 `Channel(-1)` |
 
 ### 静态类型
@@ -297,7 +299,8 @@ let s = std.string.format("{} + {}", 1, 2);
 - `process` / `process_io` / `process_pipe` 是具体类型，`process_handle` 是能力类型；
 - `process` 可赋给 `process_handle`，反向不允许；
 - `process_pipe` 属于 `stream`，`process_io` 不属于 `stream`；
-- `thread_endpoint` 属于 `endpoint`；`thread_future` / `worker_job` 属于 `job`。
+- `thread_endpoint` 属于 `endpoint`；`thread_future` / `worker_job` 属于 `job`；
+- `Shared[T]` / `Locked[T]` 是显式跨线程共享能力类型；`Locked[T]` 运行时满足 `Lockable`，`Shared[T].get()` / `load()` 返回 `T` 的独立副本。
 
 ### 迁移示例
 
@@ -309,6 +312,8 @@ piped.write("hello");
 piped.wait();
 let caps = std.thread.capabilities();
 let t = std.thread.spawn_script_with_channel("worker.ski", msg, 1);
+let m = std.thread.mutex(0);
+let v = m.lock(func(old) { return old + 1; });
 ```
 
 新代码：
@@ -320,7 +325,14 @@ std.process.wait(piped["process"]);
 let caps = std.sys.capabilities();
 let t = std.thread.spawn_script("worker.ski", msg, {"channel": 1});
 let reply = t.channel.recv(1000);
+let m: Locked[int] = std.thread.Locked(0);
+let v = m.lock(func(old) { return old + 1; });
+let snap = std.thread.Shared({"items": [1, 2]});
+let copy = snap.get();
 ```
+
+`Locked` 继续沿用 `thread.mutex_reentrant` / `thread.mutex_timeout` / `thread.mutex_wait` 错误
+kind，避免破坏现有错误处理代码。
 
 ## GC 触发与线程 handle 语义
 
@@ -329,8 +341,11 @@ let reply = t.channel.recv(1000);
 - 默认预算为 `scopes=8192`、`cells=8192`、`refs=256`；可用
   `SKI_GC_SCOPE_BUDGET` / `SKI_GC_CELL_BUDGET` 调整，
   `SKI_GC_STATS=1` 输出诊断计数。
-- Message 的 handles 现在是 weak capability：Endpoint 不再由 Message 保活；
-  Endpoint 失效后访问返回 `thread.handle_stale`。
+- Message 的 handles 使用线程中立能力描述符：Endpoint 仍是弱 capability，不再由 Message
+  保活，失效后访问返回 `thread.handle_stale`；`Shared` / `Locked` handle 持有强引用，
+  独立于发送方存活。
+- Message payload 在 `Message.from` 时形成不可变快照，接收方每次解码独立值图；
+  `Shared` / `Locked` 内部同样使用不可变 payload 快照进行 copy-out。
 - `std.thread.collect()` 已删除；`std.thread.debug_counts()` 不再返回
   `collected` 字段。
 

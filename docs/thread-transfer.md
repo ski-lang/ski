@@ -38,7 +38,9 @@
 
 - `ref` / `weak`（需要跨线程时用 `std.ref.snapshot()` 或 owner 线程协议）；
 - 闭包 / 裸函数值；
-- native handle / userdata。`Message.from(payload, handles)` 的 handles 单独传递 `std.thread.Locked`、Channel、Endpoint 等能力句柄。
+- native handle / userdata。`Message.from(payload, handles)` 的 handles 单独传递
+  `std.thread.Shared`、`std.thread.Locked`、Channel、Endpoint 等能力句柄；`Shared` / `Locked`
+  句柄在进程内强引用存活，Endpoint 保持弱引用失效语义，当前不跨进程传递。
 
 容器出现环时拒绝传输。
 

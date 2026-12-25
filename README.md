@@ -105,7 +105,7 @@ let copy = xs;              // 值语义 / COW：读取共享，写入分离
 - **共享与生命周期**：`ref T` / `weak T` 显式建模共享与弱观察；`?.` 可选链、`ref` / `weak` 不能跨线程传递、`std.ref.snapshot()` 与 owner 线程消息协议保护并发边界。
 - **对象与协议**：`struct` / `impl` / `proto` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`。
 - **语法抽象**： hygienic 用户宏 `name!(...)`、`macro` / `postfix macro`、内置 `try!` / `catch!` / `wait!` / `lock!` 等；`|>` 管道、模式匹配、结构化 `on error` 错误恢复。
-- **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由作用域标记 / 环回收器清理，不是移动式 tracing GC；线程之间通过 Channel / Message 传 data-only 值，共享带锁单元用 `std.thread.mutex`，跨进程用 `std.ipc`。
+- **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由作用域标记 / 环回收器清理，不是移动式 tracing GC；线程之间通过 Channel / Message 传 data-only 值快照，显式共享用 `std.thread.Shared`（不可变快照）或 `std.thread.Locked`（带锁共享单元），跨进程用 `std.ipc`。
 
 完整规则见 [SYNTAX.md](SYNTAX.md) 与 [docs/tutorial.md](docs/tutorial.md)。
 
