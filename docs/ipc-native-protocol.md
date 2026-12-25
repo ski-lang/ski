@@ -350,6 +350,7 @@ INVOKE {
     - **Worker 协议通道隔离**：`--ipc-native-worker` 启动时复制原 stdin/stdout 作为私有协议流，再将 stdin 重定向到空设备、stdout 重定向到 stderr；脚本 `std.console`/标准输出不再污染 SKNP 协议帧。
     - **source-script 严格模式**：`SKI_IPC_NATIVE_ONLY=1` / `SKI_IPC_STRICT_NATIVE=1` / `SKI_IPC_PROTO_FALLBACK=0` 禁用旧 Proto 跨进程回退，`std.entry.encode` 与 legacy entry blob 返回 `ipc.native_code_unavailable`；`SKI_NO_SOURCE_FALLBACK`（bytecode/native runtime）始终禁用回退。默认 CLI 开发模式仍保留 legacy 路径用于迁移测试。
     - **Provider 策略**：`ProviderRef` 增加 runtime ABI、helper table 版本与平台字段，父端自动填写 image 文件的 `artifact_sha256`；子端强制要求并校验哈希/profile。`SKI_IPC_ALLOW_FILE_PROVIDERS=0` 可禁用外部文件 provider，`SKI_IPC_ALLOWED_PROVIDER_PATHS` 提供路径白名单。
+    - **多 provider bundle**：`native_provider` 支持有序组件集合，`NativeProviderSession` 按 HELLO/EntryDescriptor 的 provider 顺序加载多个 File/EmbeddedSelf provider；`CodeRef.provider_index` 严格绑定对应组件，代码/metadata 解析按 provider index 隔离；直接 worker 测试覆盖 provider_index=1 路径。
     - **Native runtime 裁剪**：`SKI_NO_SOURCE_FALLBACK` 构建中编译掉 legacy thread payload Proto 编解码与 statement cache Proto 写入，保留 native manifest/metadata 路径；跨进程旧 Proto serializer 不再进入 native runtime。
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖/错误结果场景、`run_entry`/`spawn_entry`/`run_function`/`spawn_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
@@ -360,7 +361,7 @@ INVOKE {
 - **下一步（尚未实现）**
   - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
   - N3 收尾：默认关闭 source-script legacy Proto 路径（当前严格模式开关已实现，默认 CLI 仍为 dev 兼容）；补齐多 provider 支持。
-  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 legacy serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；继续补齐并发在途请求、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径（`std.ipc Protocol.Native` 基础与父端常驻 worker 复用 API 已落地）。
+  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 legacy serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle 与按 `provider_index` 隔离已落地；继续补齐并发在途请求、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径（`std.ipc Protocol.Native` 基础与父端常驻 worker 复用 API 已落地）。
 
 ## 10. 关键决策摘要
 

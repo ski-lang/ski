@@ -412,6 +412,50 @@ def _run_direct_worker_test(binary, image):
             proc.wait()
 
     failures = []
+    # Multi-provider bundle: duplicate the same provider artifact and route
+    # the entry through provider index 1.
+    multi_hello = _frame(1, 0, _hello_meta(providers + providers))
+    multi_invoke = _frame(3, 77, _invoke_meta(1, code_id,
+                                               upvalue_names, captures))
+    multi_shutdown = _frame(8, 78, b"")
+    multi = subprocess.Popen(
+        [str(binary), "--ipc-native-worker"], cwd=temp,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE)
+    try:
+        multi.stdin.write(multi_hello)
+        multi.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(multi.stdout)
+        if frame_type != 2 or request_id != 0:
+            failures.append(
+                f"multi-provider HELLO_ACK mismatch: "
+                f"{frame_type}/{request_id}")
+        else:
+            multi.stdin.write(multi_invoke)
+            multi.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame(multi.stdout)
+            if frame_type != 4 or request_id != 77:
+                failures.append(
+                    f"multi-provider INVOKE mismatch: "
+                    f"{frame_type}/{request_id}")
+            multi.stdin.write(multi_shutdown)
+            multi.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame(multi.stdout)
+            if frame_type != 9 or request_id != 78:
+                failures.append(
+                    f"multi-provider SHUTDOWN mismatch: "
+                    f"{frame_type}/{request_id}")
+            multi.stdin.close()
+            rc = multi.wait(timeout=TIMEOUT)
+            if rc != 0:
+                failures.append(
+                    f"multi-provider worker exited with {rc}: "
+                    f"{multi.stderr.read()!r}")
+    finally:
+        if multi.poll() is None:
+            multi.kill()
+            multi.wait()
+
     provider = providers[0]
     if provider[1] != 1:
         failures.append(f"expected File provider, got kind {provider[1]}")

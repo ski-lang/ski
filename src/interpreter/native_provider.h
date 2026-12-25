@@ -117,6 +117,21 @@ class native_provider {
     const ski::ipc::ProviderId &provider_id() const { return provider_id_; }
     const std::string &manifest() const { return manifest_; }
 
+    /* Multi-provider bundle support: a provider may host an ordered set of
+     * components loaded from separate artifacts. */
+    void add_borrowed_component(native_provider *provider,
+                                const ski::ipc::ProviderId &id);
+    void add_owned_component(std::unique_ptr<native_provider> provider,
+                             const ski::ipc::ProviderId &id);
+    std::size_t provider_count() const;
+    const ski::ipc::ProviderId &component_provider_id(
+        std::size_t index) const;
+    const ski_aot_entry *find_code_at(std::size_t index,
+                                      const ski::ipc::CodeId &code_id) const;
+    bool find_metadata_at(std::size_t index,
+                          const ski::ipc::CodeId &code_id,
+                          native_metadata_function &out) const;
+
   private:
     bool load_manifest_metadata(std::string &error);
     void clear_manifest_metadata();
@@ -125,6 +140,12 @@ class native_provider {
     const ski_aot_entry_table *entries_ = nullptr;
     ski::ipc::ProviderId provider_id_{};
     std::string manifest_;
+    struct bundle_component {
+        native_provider *provider = nullptr;
+        std::unique_ptr<native_provider> owned;
+        ski::ipc::ProviderId id;
+    };
+    std::vector<bundle_component> components_;
     std::unordered_map<std::string, std::shared_ptr<ski::bc::Proto>>
         metadata_protos_;
     std::unordered_map<std::string, native_metadata_function> metadata_functions_;

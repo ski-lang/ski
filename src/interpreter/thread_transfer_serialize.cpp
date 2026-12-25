@@ -2658,101 +2658,136 @@ bool provider_file_policy_allows(const std::string &path,
 }
 
 struct NativeProviderSession {
-    std::unique_ptr<ski::bc::store::application_image> owned_image;
+    std::vector<std::unique_ptr<ski::bc::store::application_image>>
+        owned_images;
     std::unique_ptr<ski::aot::native_provider> owned_provider;
     bool installed_image = false;
     bool installed_provider = false;
+    ski::aot::native_provider *previous_provider = nullptr;
+    const ski::bc::store::application_image *previous_image = nullptr;
+    std::string previous_image_path;
 
     ~NativeProviderSession() {
         if (installed_provider) {
-            ski::aot::set_active_native_provider(nullptr);
+            ski::aot::set_active_native_provider(previous_provider);
             installed_provider = false;
         }
         if (installed_image) {
             ski::bc::store::uninstall_active_image();
+            if (previous_image)
+                ski::bc::store::install_active_image(*previous_image);
+            ski::bc::store::set_active_image_path(previous_image_path);
             installed_image = false;
         }
     }
 
     bool open(const ProviderRef &ref, std::string &error) {
-        if (!provider_profile_compatible(ref, error))
+        std::vector<ProviderRef> refs{ref};
+        return open_all(refs, error);
+    }
+
+    bool open_all(const std::vector<ProviderRef> &refs, std::string &error) {
+        if (refs.empty()) {
+            error = "native provider list is empty";
             return false;
-        switch (ref.kind) {
-            case ProviderKind::EmbeddedSelf:
-            case ProviderKind::Preloaded: {
-                ski::aot::native_provider *provider =
-                    ski::aot::active_native_provider();
-                if (!provider) {
-                    error = "embedded native provider is not loaded";
-                    return false;
-                }
-                if (provider->provider_id() != ref.provider_id) {
-                    error = "native provider id mismatch";
-                    return false;
-                }
-                if (!ski::bc::store::active_image()) {
-                    error = "native provider has no active image";
-                    return false;
-                }
-                return true;
-            }
-            case ProviderKind::File: {
-                if (ref.path.empty()) {
-                    error = "native provider file path is empty";
-                    return false;
-                }
-                if (!ref.has_artifact_sha256) {
-                    error = "native provider artifact hash is required";
-                    return false;
-                }
-                if (!provider_file_policy_allows(ref.path, error))
-                    return false;
-                std::string image_bytes;
-                if (!platform_read_file(ref.path, image_bytes, error))
-                    return false;
-                {
-                    const std::string digest = ski_sha256_bytes(image_bytes);
-                    if (digest.size() != ref.artifact_sha256.size() ||
-                        std::memcmp(digest.data(), ref.artifact_sha256.data(),
-                                    digest.size()) != 0) {
-                        error = "native provider artifact hash mismatch";
+        }
+        previous_provider = ski::aot::active_native_provider();
+        previous_image = ski::bc::store::active_image();
+        previous_image_path = ski::bc::store::active_image_path();
+        auto composite = std::make_unique<ski::aot::native_provider>();
+        std::string first_file_path;
+        for (const ProviderRef &ref : refs) {
+            if (!provider_profile_compatible(ref, error))
+                return false;
+            switch (ref.kind) {
+                case ProviderKind::EmbeddedSelf:
+                case ProviderKind::Preloaded: {
+                    ski::aot::native_provider *provider = previous_provider;
+                    if (!provider) {
+                        error = "embedded native provider is not loaded";
                         return false;
                     }
+                    if (provider->provider_id() != ref.provider_id) {
+                        error = "native provider id mismatch";
+                        return false;
+                    }
+                    if (!previous_image) {
+                        error = "native provider has no active image";
+                        return false;
+                    }
+                    composite->add_borrowed_component(provider,
+                                                      ref.provider_id);
+                    break;
                 }
-                owned_image =
-                    std::make_unique<ski::bc::store::application_image>();
-                ski::bc::store::artifact_header expected;
-                ski::bc::store::apply_runtime_profile(expected);
-                expected.typecheck_mode =
-                    static_cast<std::uint32_t>(ski::typecheck::mode());
-                if (!ski::bc::store::decode_image(image_bytes, expected,
-                                                  *owned_image, error))
-                    return false;
-                if (owned_image->native_provider.empty()) {
-                    error = "application image has no native provider";
-                    return false;
+                case ProviderKind::File: {
+                    if (ref.path.empty()) {
+                        error = "native provider file path is empty";
+                        return false;
+                    }
+                    if (!ref.has_artifact_sha256) {
+                        error = "native provider artifact hash is required";
+                        return false;
+                    }
+                    if (!provider_file_policy_allows(ref.path, error))
+                        return false;
+                    std::string image_bytes;
+                    if (!platform_read_file(ref.path, image_bytes, error))
+                        return false;
+                    {
+                        const std::string digest =
+                            ski_sha256_bytes(image_bytes);
+                        if (digest.size() != ref.artifact_sha256.size() ||
+                            std::memcmp(digest.data(),
+                                        ref.artifact_sha256.data(),
+                                        digest.size()) != 0) {
+                            error = "native provider artifact hash mismatch";
+                            return false;
+                        }
+                    }
+                    auto image = std::make_unique<
+                        ski::bc::store::application_image>();
+                    ski::bc::store::artifact_header expected;
+                    ski::bc::store::apply_runtime_profile(expected);
+                    expected.typecheck_mode =
+                        static_cast<std::uint32_t>(ski::typecheck::mode());
+                    if (!ski::bc::store::decode_image(image_bytes, expected,
+                                                      *image, error))
+                        return false;
+                    if (image->native_provider.empty()) {
+                        error = "application image has no native provider";
+                        return false;
+                    }
+                    auto child =
+                        std::make_unique<ski::aot::native_provider>();
+                    if (!child->load_from_bytes(image->native_provider,
+                                                error))
+                        return false;
+                    if (child->provider_id() != ref.provider_id) {
+                        error = "native provider id mismatch";
+                        return false;
+                    }
+                    if (first_file_path.empty())
+                        first_file_path = ref.path;
+                    composite->add_owned_component(std::move(child),
+                                                   ref.provider_id);
+                    owned_images.push_back(std::move(image));
+                    break;
                 }
-                owned_provider = std::make_unique<ski::aot::native_provider>();
-                if (!owned_provider->load_from_bytes(
-                        owned_image->native_provider, error))
+                case ProviderKind::InheritedHandle:
+                    error = "inherited native provider handles are not "
+                            "supported";
                     return false;
-                if (owned_provider->provider_id() != ref.provider_id) {
-                    error = "native provider id mismatch";
-                    return false;
-                }
-                ski::bc::store::install_active_image(*owned_image);
-                installed_image = true;
-                ski::bc::store::set_active_image_path(ref.path);
-                ski::aot::set_active_native_provider(owned_provider.get());
-                installed_provider = true;
-                return true;
             }
-            case ProviderKind::InheritedHandle:
-                error = "inherited native provider handles are not supported";
-                return false;
         }
-        error = "invalid native provider kind";
-        return false;
+        owned_provider = std::move(composite);
+        if (!owned_images.empty()) {
+            ski::bc::store::install_active_image(*owned_images.front());
+            installed_image = true;
+            ski::bc::store::set_active_image_path(first_file_path);
+        }
+        ski::aot::set_active_native_provider(owned_provider.get());
+        installed_provider = true;
+        return true;
     }
 };
 
@@ -3235,17 +3270,21 @@ bool resolve_native_function(
     const ProviderRef &provider_ref =
         context.descriptor->providers[ref.code.provider_index];
     if (!context.provider ||
-        context.provider->provider_id() != provider_ref.provider_id) {
+        ref.code.provider_index >= context.provider->provider_count() ||
+        context.provider->component_provider_id(ref.code.provider_index) !=
+            provider_ref.provider_id) {
         error = "native function provider does not match the active provider";
         return false;
     }
-    if (!context.provider->find_code(ref.code.code_id)) {
+    if (!context.provider->find_code_at(ref.code.provider_index,
+                                        ref.code.code_id)) {
         error = "native code is missing from the active provider: " +
                 ski::ipc::code_id_hex(ref.code.code_id);
         return false;
     }
     ski::aot::native_metadata_function meta;
-    if (!context.provider->find_metadata(ref.code.code_id, meta) ||
+    if (!context.provider->find_metadata_at(ref.code.provider_index,
+                                            ref.code.code_id, meta) ||
         !meta.proto) {
         error = "native function metadata is missing from the provider "
                 "manifest: " + ski::ipc::code_id_hex(ref.code.code_id);
@@ -3754,19 +3793,22 @@ bool decode_native_descriptor_payload(
         error = "native entry descriptor has no provider";
         return false;
     }
-    if (descriptor.providers.size() != 1) {
-        error = "multi-provider native IPC is not supported yet";
-        return false;
-    }
     if (!provider) {
         error = "native entry provider is not loaded";
         return false;
     }
-    if (provider->provider_id() != descriptor.providers[0].provider_id) {
-        error = "native entry provider mismatch";
+    if (descriptor.providers.size() != provider->provider_count()) {
+        error = "native entry provider table mismatch";
         return false;
     }
-    if (descriptor.entry.code.provider_index != 0) {
+    for (std::size_t i = 0; i < descriptor.providers.size(); ++i) {
+        if (provider->component_provider_id(i) !=
+            descriptor.providers[i].provider_id) {
+            error = "native entry provider mismatch";
+            return false;
+        }
+    }
+    if (descriptor.entry.code.provider_index >= descriptor.providers.size()) {
         error = "invalid native entry provider index";
         return false;
     }
@@ -3998,12 +4040,8 @@ bool ski_vm_prepare_native_entry_provider(
         error = "native entry descriptor has no provider";
         return false;
     }
-    if (descriptor.providers.size() != 1) {
-        error = "multi-provider native IPC is not supported yet";
-        return false;
-    }
     auto opened = std::make_shared<NativeProviderSession>();
-    if (!opened->open(descriptor.providers[0], error))
+    if (!opened->open_all(descriptor.providers, error))
         return false;
     session = std::move(opened);
     return true;
@@ -4178,12 +4216,8 @@ bool ski_vm_native_worker_open_providers(
         error = "native worker hello has no provider";
         return false;
     }
-    if (providers.size() != 1) {
-        error = "multi-provider native IPC is not supported yet";
-        return false;
-    }
     auto opened = std::make_shared<NativeProviderSession>();
-    if (!opened->open(providers[0], error))
+    if (!opened->open_all(providers, error))
         return false;
     session = std::move(opened);
     return true;

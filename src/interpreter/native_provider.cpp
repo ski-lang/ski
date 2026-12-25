@@ -3941,10 +3941,16 @@ void native_provider::clear_manifest_metadata() {
 bool native_provider::find_metadata(const ski::ipc::CodeId &code_id,
                                     native_metadata_function &out) const {
     auto found = metadata_functions_.find(provider_metadata_key(code_id));
-    if (found == metadata_functions_.end())
-        return false;
-    out = found->second;
-    return true;
+    if (found != metadata_functions_.end()) {
+        out = found->second;
+        return true;
+    }
+    for (const bundle_component &component : components_) {
+        if (component.provider &&
+            component.provider->find_metadata(code_id, out))
+            return true;
+    }
+    return false;
 }
 
 bool native_provider::load_manifest_metadata(std::string &error) {
@@ -4445,6 +4451,7 @@ void native_provider::unload() {
     }
 #endif
     object_symbols_.clear();
+    components_.clear();
     helpers_ = ski_aot_helpers{};
     entries_ = nullptr;
     provider_id_ = ski::ipc::ProviderId{};
@@ -4457,20 +4464,108 @@ void native_provider::unload() {
     }
 }
 
+void native_provider::add_borrowed_component(native_provider *provider,
+                                            const ski::ipc::ProviderId &id) {
+    if (!provider)
+        return;
+    if (components_.empty()) {
+        if (helpers_.version == 0)
+            helpers_ = *provider->helpers();
+        provider_id_ = id;
+    }
+    bundle_component component;
+    component.provider = provider;
+    component.id = id;
+    components_.push_back(std::move(component));
+}
+
+void native_provider::add_owned_component(
+    std::unique_ptr<native_provider> provider,
+    const ski::ipc::ProviderId &id) {
+    if (!provider)
+        return;
+    native_provider *raw = provider.get();
+    if (components_.empty()) {
+        if (helpers_.version == 0)
+            helpers_ = *provider->helpers();
+        provider_id_ = id;
+    }
+    bundle_component component;
+    component.provider = raw;
+    component.owned = std::move(provider);
+    component.id = id;
+    components_.push_back(std::move(component));
+}
+
+std::size_t native_provider::provider_count() const {
+    return components_.empty() ? 1u : components_.size();
+}
+
+const ski::ipc::ProviderId &native_provider::component_provider_id(
+    std::size_t index) const {
+    static const ski::ipc::ProviderId zero{};
+    if (components_.empty())
+        return index == 0 ? provider_id_ : zero;
+    if (index >= components_.size())
+        return zero;
+    return components_[index].id;
+}
+
+const ski_aot_entry *native_provider::find_code_at(
+    std::size_t index, const ski::ipc::CodeId &code_id) const {
+    if (components_.empty())
+        return index == 0 ? find_code(code_id) : nullptr;
+    if (index >= components_.size() || !components_[index].provider)
+        return nullptr;
+    native_provider *child = components_[index].provider;
+    return child->components_.empty()
+               ? child->find_code(code_id)
+               : child->find_code_at(0, code_id);
+}
+
+bool native_provider::find_metadata_at(
+    std::size_t index, const ski::ipc::CodeId &code_id,
+    native_metadata_function &out) const {
+    if (components_.empty())
+        return index == 0 && find_metadata(code_id, out);
+    if (index >= components_.size() || !components_[index].provider)
+        return false;
+    return components_[index].provider->find_metadata(code_id, out);
+}
+
 const ski_aot_entry *native_provider::find(
     std::uint64_t proto_hash) const {
-    if (!entries_)
+    if (!entries_ && components_.empty())
         return nullptr;
-    for (std::uint64_t i = 0; i < entries_->count; ++i) {
-        const ski_aot_entry &entry = entries_->entries[i];
-        if (entry.proto_hash == proto_hash && entry.entry)
-            return &entry;
+    if (entries_) {
+        for (std::uint64_t i = 0; i < entries_->count; ++i) {
+            const ski_aot_entry &entry = entries_->entries[i];
+            if (entry.proto_hash == proto_hash && entry.entry)
+                return &entry;
+        }
+    }
+    for (const bundle_component &component : components_) {
+        if (component.provider) {
+            if (const ski_aot_entry *entry =
+                    component.provider->find(proto_hash))
+                return entry;
+        }
     }
     return nullptr;
 }
 
 const ski_aot_entry *native_provider::find_code(
     const ski::ipc::CodeId &code_id) const {
+    if (!entries_ && !components_.empty()) {
+        for (const bundle_component &component : components_) {
+            if (!component.provider)
+                continue;
+            if (const ski_aot_entry *entry =
+                    component.provider->find_code(code_id))
+                return entry;
+        }
+        return nullptr;
+    }
     if (!entries_)
         return nullptr;
     std::uint64_t low = 0;
