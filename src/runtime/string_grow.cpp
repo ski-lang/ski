@@ -23,14 +23,22 @@ bool string_append_in_place(struct value_t *target,
         return false;
     }
     struct string_value_t *text = (struct string_value_t *)target;
-    if (!text->storage)
+    if (!text->storage) {
         text->storage = std::make_shared<string_storage>(
             std::string(text->value ? text->value : ""));
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_shared_make(T_string);
+    }
     /* The caller holds one reference (the target variable), plus the
      * references it declared through `extra_owners`. */
     if (text->storage.use_count() >
-        static_cast<long>(extra_owners) + 1)
+        static_cast<long>(extra_owners) + 1) {
         text->storage = std::make_shared<string_storage>(*text->storage);
+        if (ski_value_stats_enabled) {
+            ski_value_stats_note_shared_make(T_string);
+            ski_value_stats_note_cow_detach(T_string);
+        }
+    }
     text->storage->data.append(addition);
     text->value = text->storage->data.data();
     string_index_invalidate(text);

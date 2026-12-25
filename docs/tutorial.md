@@ -1992,6 +1992,7 @@ apply(std.math.sqrt, 16)
 - 运行时使用**作用域粒度的标记式环回收器**（`gc.cpp`）：从全局作用域、当前作用域链和恢复栈出发，标记可达 scope，再清理不可达 scope 的符号表；
 - 回收由 scope / upvalue cell / `ref` 预算和顶层语句计数触发；VM 指令循环、AST 循环、JIT 循环 header、worker job、server 请求循环和 native async / FFI callback 都有安全点，长语句内也会收集；
 - 默认预算为 `scopes=8192`、`cells=8192`、`refs=256`，可用 `SKI_GC_SCOPE_BUDGET` / `SKI_GC_CELL_BUDGET` 调整；`SKI_GC_STATS=1` 输出 live/sweep 计数；`SKI_GC_STRESS=1` 在 VM / AST / JIT 安全点强制收集；
+- `SKI_VALUE_STATS=1` 在范围/线程退出时向 stderr 输出一行 `[value-stats]`：按类型的 `dup` / `free` 次数、wrapper 池的 `hits/misses/recycles/drops`（string / list / dict / func / int）、以及 wrapper 级 `shared_ptr` 的 `shared_make` / `shared_copy` / `shared_release` 和 `cow_detach` 热点；默认关闭，仅在测量构建/运行时增加分支；
 - 值遍历覆盖 `list` / `dict` / `struct` / `enum` / `result` / `method`，所以闭包即使只被 enum、LRU（struct）或 result 持有，也不会被误回收；
 - 这不是完整的逐值 tracing GC：值本身仍由引用计数管理，没有压缩、移动或 finalizer；
 - 线程 Message handles 是 weak capability：Endpoint 由用户值 / thread_state / pool job 保活，失效后访问返回 `thread.handle_stale`。

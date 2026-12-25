@@ -55,7 +55,261 @@ struct free_depth_guard {
 constinit thread_local SKI_VT_TLS_MODEL struct upvalue_cell *gc_cell_head = nullptr;
 constinit thread_local SKI_VT_TLS_MODEL std::size_t gc_cell_allocations_since_collect = 0;
 constinit thread_local SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
+
+/*
+ * Opt-in value-runtime instrumentation (SKI_VALUE_STATS=1).  Counters are
+ * thread-local and printed on thread shutdown so the hot paths only pay a
+ * predictable branch when disabled.  Counts distinguish dup/free by type,
+ * wrapper pool hits/misses/recycles/drops, and wrapper-level shared_ptr
+ * make/copy/release operations plus COW detaches.
+ */
+constexpr int kValueStatsTypeCount = 32;
+constexpr int kPoolString = 0;
+constexpr int kPoolList = 1;
+constexpr int kPoolDict = 2;
+constexpr int kPoolFunc = 3;
+constexpr int kPoolInt = 4;
+constexpr int kPoolCount = 5;
+
+struct ValuePoolCounters {
+    unsigned long long hits = 0;
+    unsigned long long misses = 0;
+    unsigned long long recycles = 0;
+    unsigned long long drops = 0;
+};
+
+struct ValueRuntimeStatsTLS {
+    unsigned long long dup_total = 0;
+    unsigned long long free_total = 0;
+    unsigned long long dup[kValueStatsTypeCount] = {};
+    unsigned long long fr[kValueStatsTypeCount] = {};
+    unsigned long long shared_make_total = 0;
+    unsigned long long shared_copy_total = 0;
+    unsigned long long shared_release_total = 0;
+    unsigned long long shared_make[kValueStatsTypeCount] = {};
+    unsigned long long shared_copy[kValueStatsTypeCount] = {};
+    unsigned long long shared_release[kValueStatsTypeCount] = {};
+    unsigned long long cow_detach_total = 0;
+    unsigned long long cow_detach[kValueStatsTypeCount] = {};
+    ValuePoolCounters pools[kPoolCount];
+    bool reported = false;
+};
+
+thread_local SKI_VT_TLS_MODEL ValueRuntimeStatsTLS value_stats_tls;
+
+bool value_stats_env_enabled() {
+    const char *raw = std::getenv("SKI_VALUE_STATS");
+    if (!raw || !*raw)
+        return false;
+    return !(std::strcmp(raw, "0") == 0 || std::strcmp(raw, "false") == 0 ||
+             std::strcmp(raw, "off") == 0 || std::strcmp(raw, "no") == 0);
+}
+
+int value_stats_type_index(int type) {
+    return type > 0 && type < kValueStatsTypeCount ? type : 0;
+}
+
+const char *value_stats_type_name(int type) {
+    switch (type) {
+        case T_int: return "int";
+        case T_float: return "float";
+        case T_bool: return "bool";
+        case T_string: return "string";
+        case T_char: return "char";
+        case T_byte: return "byte";
+        case T_bytes: return "bytes";
+        case T_tensor: return "tensor";
+        case T_list: return "list";
+        case T_dict: return "dict";
+        case T_func: return "func";
+        case T_builtin: return "builtin";
+        case T_userdata: return "userdata";
+        case T_result: return "result";
+        case T_error: return "error";
+        case T_struct: return "struct";
+        case T_enum: return "enum";
+        case T_deque: return "deque";
+        case T_heap: return "heap";
+        case T_set: return "set";
+        case T_method: return "method";
+        case T_native: return "native";
+        case T_null: return "null";
+        case T_class: return "class";
+        case T_return: return "return";
+        case T_break: return "break";
+        case T_continue: return "continue";
+        case T_goto: return "goto";
+        default: return "other";
+    }
+}
+
+void value_stats_note_dup(int type) {
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    ++s.dup_total;
+    ++s.dup[value_stats_type_index(type)];
+}
+
+void value_stats_note_free(int type) {
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    ++s.free_total;
+    ++s.fr[value_stats_type_index(type)];
+}
+
+void value_stats_note_shared_make(int type, unsigned long long count = 1) {
+    if (!count)
+        return;
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    const int index = value_stats_type_index(type);
+    s.shared_make_total += count;
+    s.shared_make[index] += count;
+}
+
+void value_stats_note_shared_copy(int type, unsigned long long count = 1) {
+    if (!count)
+        return;
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    const int index = value_stats_type_index(type);
+    s.shared_copy_total += count;
+    s.shared_copy[index] += count;
+}
+
+void value_stats_note_shared_release(int type,
+                                     unsigned long long count = 1) {
+    if (!count)
+        return;
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    const int index = value_stats_type_index(type);
+    s.shared_release_total += count;
+    s.shared_release[index] += count;
+}
+
+void value_stats_note_cow_detach(int type) {
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    const int index = value_stats_type_index(type);
+    ++s.cow_detach_total;
+    ++s.cow_detach[index];
+}
+
+void value_stats_note_pool_alloc(int pool, bool hit) {
+    if (hit)
+        ++value_stats_tls.pools[pool].hits;
+    else
+        ++value_stats_tls.pools[pool].misses;
+}
+
+void value_stats_note_pool_recycle(int pool, bool drop) {
+    if (drop)
+        ++value_stats_tls.pools[pool].drops;
+    else
+        ++value_stats_tls.pools[pool].recycles;
+}
+
+void print_value_stats() {
+    ValueRuntimeStatsTLS &s = value_stats_tls;
+    std::string line = "[value-stats]";
+    line += " dup=" + std::to_string(s.dup_total);
+    line += " free=" + std::to_string(s.free_total);
+    line += " shared_make=" + std::to_string(s.shared_make_total);
+    line += " shared_copy=" + std::to_string(s.shared_copy_total);
+    line += " shared_release=" + std::to_string(s.shared_release_total);
+    line += " cow_detach=" + std::to_string(s.cow_detach_total);
+    line += " dup_types=";
+    bool first = true;
+    for (int i = 0; i < kValueStatsTypeCount; ++i) {
+        if (!s.dup[i])
+            continue;
+        if (!first)
+            line += ",";
+        line += value_stats_type_name(i);
+        line += ":";
+        line += std::to_string(s.dup[i]);
+        first = false;
+    }
+    if (first)
+        line += "none";
+    line += " free_types=";
+    first = true;
+    for (int i = 0; i < kValueStatsTypeCount; ++i) {
+        if (!s.fr[i])
+            continue;
+        if (!first)
+            line += ",";
+        line += value_stats_type_name(i);
+        line += ":";
+        line += std::to_string(s.fr[i]);
+        first = false;
+    }
+    if (first)
+        line += "none";
+    line += " shared_types=";
+    first = true;
+    for (int i = 0; i < kValueStatsTypeCount; ++i) {
+        if (!s.shared_make[i] && !s.shared_copy[i] &&
+            !s.shared_release[i])
+            continue;
+        if (!first)
+            line += ",";
+        line += value_stats_type_name(i);
+        line += ":m" + std::to_string(s.shared_make[i]);
+        line += "/c" + std::to_string(s.shared_copy[i]);
+        line += "/r" + std::to_string(s.shared_release[i]);
+        first = false;
+    }
+    if (first)
+        line += "none";
+    line += " cow_detach_types=";
+    first = true;
+    for (int i = 0; i < kValueStatsTypeCount; ++i) {
+        if (!s.cow_detach[i])
+            continue;
+        if (!first)
+            line += ",";
+        line += value_stats_type_name(i);
+        line += ":";
+        line += std::to_string(s.cow_detach[i]);
+        first = false;
+    }
+    if (first)
+        line += "none";
+    static const char *const pool_names[kPoolCount] = {"string", "list", "dict",
+                                                       "func", "int"};
+    line += " pools=";
+    for (int i = 0; i < kPoolCount; ++i) {
+        const ValuePoolCounters &p = s.pools[i];
+        if (i)
+            line += ",";
+        line += pool_names[i];
+        line += ":h" + std::to_string(p.hits);
+        line += "/m" + std::to_string(p.misses);
+        line += "/r" + std::to_string(p.recycles);
+        line += "/d" + std::to_string(p.drops);
+    }
+    line += "\n";
+    std::fputs(line.c_str(), stderr);
+}
 } // namespace
+
+bool ski_value_stats_enabled = value_stats_env_enabled();
+
+void ski_value_stats_note_int_hit() {
+    if (!ski_value_stats_enabled)
+        return;
+    value_stats_note_pool_alloc(kPoolInt, true);
+}
+
+void ski_value_stats_note_shared_make(int type,
+                                      unsigned long long count) {
+    if (!ski_value_stats_enabled)
+        return;
+    value_stats_note_shared_make(type, count);
+}
+
+void ski_value_stats_note_cow_detach(int type) {
+    if (!ski_value_stats_enabled)
+        return;
+    value_stats_note_cow_detach(type);
+}
+
 
 constinit thread_local SKI_VT_TLS_MODEL const std::string *current_private_package = nullptr;
 
@@ -164,8 +418,12 @@ func_value_t *alloc_func_value() {
         func_value_t *value = free_func_head;
         free_func_head = value->next;
         --free_func_count;
+        if (ski_value_stats_enabled)
+            value_stats_note_pool_alloc(kPoolFunc, true);
         return new (value) func_value_t;
     }
+    if (ski_value_stats_enabled)
+        value_stats_note_pool_alloc(kPoolFunc, false);
     return new func_value_t;
 }
 
@@ -177,15 +435,19 @@ void recycle_func_value(func_value_t *value) {
         value->next = free_func_head;
         free_func_head = value;
         ++free_func_count;
+        if (ski_value_stats_enabled)
+            value_stats_note_pool_recycle(kPoolFunc, false);
     } else {
         ::operator delete(value);
+        if (ski_value_stats_enabled)
+            value_stats_note_pool_recycle(kPoolFunc, true);
     }
 }
 
 /* Recycle small runtime value wrappers whose heap lifetime dominates literal
  * construction/destruction in hot loops.  The link is stored in the first
  * pointer-sized bytes of the destroyed object. */
-template <typename T, size_t MaxEntries>
+template <typename T, size_t MaxEntries, int PoolId>
 struct ValueRecyclePool {
     void *head = nullptr;
     size_t count = 0;
@@ -195,8 +457,12 @@ struct ValueRecyclePool {
             void *raw = head;
             std::memcpy(&head, raw, sizeof(head));
             --count;
+            if (ski_value_stats_enabled)
+                value_stats_note_pool_alloc(PoolId, true);
             return new (raw) T;
         }
+        if (ski_value_stats_enabled)
+            value_stats_note_pool_alloc(PoolId, false);
         return new T;
     }
 
@@ -207,8 +473,12 @@ struct ValueRecyclePool {
                         sizeof(head));
             head = value;
             ++count;
+            if (ski_value_stats_enabled)
+                value_stats_note_pool_recycle(PoolId, false);
         } else {
             ::operator delete(value);
+            if (ski_value_stats_enabled)
+                value_stats_note_pool_recycle(PoolId, true);
         }
     }
 
@@ -222,9 +492,12 @@ struct ValueRecyclePool {
     }
 };
 
-thread_local ValueRecyclePool<string_value_t, 4096> free_string_values;
-thread_local ValueRecyclePool<list_value_t, 4096> free_list_values;
-thread_local ValueRecyclePool<dict_value_t, 4096> free_dict_values;
+thread_local ValueRecyclePool<string_value_t, 4096, kPoolString>
+    free_string_values;
+thread_local ValueRecyclePool<list_value_t, 4096, kPoolList>
+    free_list_values;
+thread_local ValueRecyclePool<dict_value_t, 4096, kPoolDict>
+    free_dict_values;
 
 bool_value_t &bool_singleton(bool value) {
     static bool_value_t false_value{T_bool, false};
@@ -246,6 +519,10 @@ value_t *ski_small_int_value(long long i) {
 }
 
 void value_runtime_thread_shutdown() {
+    if (ski_value_stats_enabled && !value_stats_tls.reported) {
+        value_stats_tls.reported = true;
+        print_value_stats();
+    }
     while (free_int_head) {
         int_value_t *value = free_int_head;
         free_int_head = reinterpret_cast<int_value_t *>(value->value);
@@ -273,9 +550,13 @@ struct value_t *newintval(long long i) {
         struct int_value_t *v = free_int_head;
         free_int_head = reinterpret_cast<int_value_t *>(v->value);
         --free_int_count;
+        if (ski_value_stats_enabled)
+            value_stats_note_pool_alloc(kPoolInt, true);
         v->value = i;
         return (struct value_t *)v;
     }
+    if (ski_value_stats_enabled)
+        value_stats_note_pool_alloc(kPoolInt, false);
     struct int_value_t *v = new int_value_t;
     v->type = T_int;
     v->value = i;
@@ -299,6 +580,8 @@ struct value_t *newstrval(const char *s) {
     v->type = T_string;
     v->storage = std::make_shared<string_storage>(
         std::string(s ? s : ""));
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_string);
     v->value = v->storage->data.data();
     return (struct value_t *)v;
 }
@@ -310,6 +593,8 @@ struct value_t *newstrval(const char *s, size_t len) {
         len = 0;
     v->storage = std::make_shared<string_storage>(
         s ? std::string(s, len) : std::string());
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_string);
     v->value = v->storage->data.data();
     return (struct value_t *)v;
 }
@@ -329,7 +614,10 @@ struct value_t *newbyteval(unsigned int value) {
 }
 
 bytes_buffer::bytes_buffer(std::string data)
-    : storage(std::make_shared<std::string>(std::move(data))) {}
+    : storage(std::make_shared<std::string>(std::move(data))) {
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_bytes);
+}
 
 const std::string &bytes_buffer::read() const {
     static const std::string empty;
@@ -339,8 +627,14 @@ const std::string &bytes_buffer::read() const {
 std::string &bytes_buffer::write() {
     if (!storage) {
         storage = std::make_shared<std::string>();
+        if (ski_value_stats_enabled)
+            value_stats_note_shared_make(T_bytes);
     } else if (storage.use_count() > 1) {
         storage = std::make_shared<std::string>(*storage);
+        if (ski_value_stats_enabled) {
+            value_stats_note_shared_make(T_bytes);
+            value_stats_note_cow_detach(T_bytes);
+        }
     }
     return *storage;
 }
@@ -521,6 +815,8 @@ struct value_t *newfuncval(
     struct func_value_t *v = alloc_func_value();
     v->type = T_func;
     v->def = std::make_shared<function_def>();
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_func);
     v->def->code = code;
     v->def->closure = closure;
     v->def->upvalues = std::move(upvalues);
@@ -552,6 +848,8 @@ struct list_value_t *newlistval() {
     struct list_value_t *v = free_list_values.alloc();
     v->type = T_list;
     v->payload = std::make_shared<list_payload>();
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_list);
     v->payload_raw = v->payload.get();
     return v;
 }
@@ -566,6 +864,8 @@ struct dict_value_t *newdictval() {
     struct dict_value_t *v = free_dict_values.alloc();
     v->type = T_dict;
     v->payload = std::make_shared<dict_payload>();
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_dict);
     v->payload_raw = v->payload.get();
     return v;
 }
@@ -574,6 +874,8 @@ struct deque_value_t *newdequeval() {
     struct deque_value_t *v = new deque_value_t;
     v->type = T_deque;
     v->payload = std::make_shared<deque_payload>();
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_deque);
     return v;
 }
 
@@ -581,6 +883,8 @@ struct heap_value_t *newheapval(struct value_t *less) {
     struct heap_value_t *v = new heap_value_t;
     v->type = T_heap;
     v->payload = std::make_shared<heap_payload>();
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_heap);
     v->payload->less = less;
     return v;
 }
@@ -590,6 +894,10 @@ struct set_value_t *newsetval() {
     v->type = T_set;
     v->payload = std::make_shared<set_payload>();
     v->payload->order = std::make_shared<deque_payload>();
+    if (ski_value_stats_enabled) {
+        value_stats_note_shared_make(T_set);
+        value_stats_note_shared_make(T_deque);
+    }
     return v;
 }
 
@@ -986,6 +1294,9 @@ void set_values_in_order(const struct set_payload *payload,
 
 struct value_t *dupval(struct value_t *v) {
     if (!v) return NULL;
+    const bool stats = ski_value_stats_enabled;
+    if (stats)
+        value_stats_note_dup((int)v->type);
     switch (v->type) {
         case T_int:
             return newintval_fast(((struct int_value_t *)v)->value);
@@ -1001,6 +1312,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->type = T_string;
             dst->value = src->value;
             dst->storage = src->storage;
+            if (stats)
+                value_stats_note_shared_copy(T_string);
             return (struct value_t *)dst;
         }
         case T_char:
@@ -1013,6 +1326,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->type = T_bytes;
             dst->value = src->value;
             dst->readonly = src->readonly;
+            if (stats && src->value.storage)
+                value_stats_note_shared_copy(T_bytes);
             return (struct value_t *)dst;
         }
         case T_tensor: {
@@ -1021,6 +1336,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->type = T_tensor;
             dst->value = src->value;
             dst->readonly = src->readonly;
+            if (stats && src->value.storage)
+                value_stats_note_shared_copy(T_tensor);
             return (struct value_t *)dst;
         }
         case T_list: {
@@ -1030,6 +1347,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->payload = src->payload;
             dst->payload_raw = dst->payload.get();
             dst->readonly = src->readonly;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_list);
             return (struct value_t *)dst;
         }
         case T_dict: {
@@ -1039,6 +1358,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->payload = src->payload;
             dst->payload_raw = dst->payload.get();
             dst->readonly = src->readonly;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_dict);
             return (struct value_t *)dst;
         }
         case T_func: {
@@ -1048,6 +1369,12 @@ struct value_t *dupval(struct value_t *v) {
             dst->def = src->def;
             if (!src->type_args.empty())
                 dst->type_args = src->type_args;
+            if (stats) {
+                const unsigned long long count =
+                    (src->def ? 1ull : 0ull) + src->type_args.size();
+                if (count)
+                    value_stats_note_shared_copy(T_func, count);
+            }
             return (struct value_t *)dst;
         }
         case T_builtin: {
@@ -1064,6 +1391,8 @@ struct value_t *dupval(struct value_t *v) {
             struct value_t *copy = newnativeval(src->call, src->owner);
             struct native_function_value *dst =
                 (struct native_function_value *)copy;
+            if (stats && src->owner)
+                value_stats_note_shared_copy(T_native);
             dst->children.reserve(src->children.size());
             for (struct value_t *child : src->children)
                 dst->children.push_back(dupval(child));
@@ -1073,6 +1402,8 @@ struct value_t *dupval(struct value_t *v) {
             struct userdata_value_t *src = (struct userdata_value_t *)v;
             struct value_t *copy = newuserdataval(src->meta, src->data);
             ((struct userdata_value_t *)copy)->readonly = src->readonly;
+            if (stats && src->data)
+                value_stats_note_shared_copy(T_userdata);
             return copy;
         }
         case T_error: {
@@ -1097,6 +1428,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->payload_raw = dst->payload.get();
             dst->instance = src->instance;
             dst->readonly = src->readonly;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_struct);
             return (struct value_t *)dst;
         }
         case T_enum: {
@@ -1108,6 +1441,8 @@ struct value_t *dupval(struct value_t *v) {
             dst->payload = src->payload;
             dst->payload_raw = dst->payload.get();
             dst->instance = src->instance;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_enum);
             return (struct value_t *)dst;
         }
         case T_deque: {
@@ -1115,6 +1450,8 @@ struct value_t *dupval(struct value_t *v) {
             struct deque_value_t *dst = new deque_value_t;
             dst->type = T_deque;
             dst->payload = src->payload;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_deque);
             return (struct value_t *)dst;
         }
         case T_heap: {
@@ -1122,6 +1459,8 @@ struct value_t *dupval(struct value_t *v) {
             struct heap_value_t *dst = new heap_value_t;
             dst->type = T_heap;
             dst->payload = src->payload;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_heap);
             return (struct value_t *)dst;
         }
         case T_set: {
@@ -1129,6 +1468,8 @@ struct value_t *dupval(struct value_t *v) {
             struct set_value_t *dst = new set_value_t;
             dst->type = T_set;
             dst->payload = src->payload;
+            if (stats && src->payload)
+                value_stats_note_shared_copy(T_set);
             return (struct value_t *)dst;
         }
         case T_method: {
@@ -1138,6 +1479,12 @@ struct value_t *dupval(struct value_t *v) {
             dst->receiver = src->receiver ? dupval(src->receiver) : NULL;
             dst->method = src->method;
             dst->type_args = src->type_args;
+            if (stats) {
+                const unsigned long long count =
+                    (src->method ? 1ull : 0ull) + src->type_args.size();
+                if (count)
+                    value_stats_note_shared_copy(T_method, count);
+            }
             return (struct value_t *)dst;
         }
         case T_null:
@@ -1228,6 +1575,9 @@ void value_propagate_readonly(const struct value_t *parent,
 
 void freeval(struct value_t *v) {
     if (!v) return;
+    const bool stats = ski_value_stats_enabled;
+    if (stats)
+        value_stats_note_free((int)v->type);
     if (v->type == T_int) {
         struct int_value_t *integer = (struct int_value_t *)v;
         if (!integer->interned) {
@@ -1236,8 +1586,12 @@ void freeval(struct value_t *v) {
                     reinterpret_cast<long long>(free_int_head);
                 free_int_head = integer;
                 ++free_int_count;
+                if (stats)
+                    value_stats_note_pool_recycle(kPoolInt, false);
             } else {
                 delete integer;
+                if (stats)
+                    value_stats_note_pool_recycle(kPoolInt, true);
             }
         }
         return;
@@ -1245,6 +1599,101 @@ void freeval(struct value_t *v) {
     if (free_depth > 1000)
         return; /* avoid C++ stack overflow on very deep values */
     free_depth_guard guard;
+    if (stats) {
+        switch (v->type) {
+            case T_string: {
+                struct string_value_t *s = (struct string_value_t *)v;
+                if (s->storage)
+                    value_stats_note_shared_release(T_string);
+                break;
+            }
+            case T_bytes: {
+                struct bytes_value_t *s = (struct bytes_value_t *)v;
+                if (s->value.storage)
+                    value_stats_note_shared_release(T_bytes);
+                break;
+            }
+            case T_tensor: {
+                struct tensor_value_t *s = (struct tensor_value_t *)v;
+                if (s->value.storage)
+                    value_stats_note_shared_release(T_tensor);
+                break;
+            }
+            case T_list: {
+                struct list_value_t *s = (struct list_value_t *)v;
+                if (s->payload)
+                    value_stats_note_shared_release(T_list);
+                break;
+            }
+            case T_dict: {
+                struct dict_value_t *s = (struct dict_value_t *)v;
+                if (s->payload)
+                    value_stats_note_shared_release(T_dict);
+                break;
+            }
+            case T_func: {
+                struct func_value_t *f = (struct func_value_t *)v;
+                const unsigned long long count =
+                    (f->def ? 1ull : 0ull) + f->type_args.size();
+                if (count)
+                    value_stats_note_shared_release(T_func, count);
+                break;
+            }
+            case T_native: {
+                struct native_function_value *n =
+                    (struct native_function_value *)v;
+                if (n->owner)
+                    value_stats_note_shared_release(T_native);
+                break;
+            }
+            case T_userdata: {
+                struct userdata_value_t *u = (struct userdata_value_t *)v;
+                if (u->data)
+                    value_stats_note_shared_release(T_userdata);
+                break;
+            }
+            case T_struct: {
+                struct struct_value_t *s = (struct struct_value_t *)v;
+                if (s->payload)
+                    value_stats_note_shared_release(T_struct);
+                break;
+            }
+            case T_enum: {
+                struct enum_value_t *e = (struct enum_value_t *)v;
+                if (e->payload)
+                    value_stats_note_shared_release(T_enum);
+                break;
+            }
+            case T_deque: {
+                struct deque_value_t *d = (struct deque_value_t *)v;
+                if (d->payload)
+                    value_stats_note_shared_release(T_deque);
+                break;
+            }
+            case T_heap: {
+                struct heap_value_t *h = (struct heap_value_t *)v;
+                if (h->payload)
+                    value_stats_note_shared_release(T_heap);
+                break;
+            }
+            case T_set: {
+                struct set_value_t *s = (struct set_value_t *)v;
+                if (s->payload)
+                    value_stats_note_shared_release(T_set);
+                break;
+            }
+            case T_method: {
+                struct method_value_t *m = (struct method_value_t *)v;
+                const unsigned long long count =
+                    (m->method ? 1ull : 0ull) + m->type_args.size();
+                if (count)
+                    value_stats_note_shared_release(T_method, count);
+                break;
+            }
+            default:
+                break;
+        }
+    }
     switch (v->type) {
         case T_int:
             break;

@@ -1011,6 +1011,13 @@ constexpr size_t kMaxFreeInts = 4096;
 extern constinit thread_local SKI_VALUE_TLS_MODEL int_value_t *free_int_head;
 extern constinit thread_local SKI_VALUE_TLS_MODEL size_t free_int_count;
 extern int_value_t *const g_small_int_values;
+/* Value-runtime measurement switch (SKI_VALUE_STATS).  When false the
+ * instrumentation branches are predicted not-taken. */
+extern bool ski_value_stats_enabled;
+void ski_value_stats_note_int_hit();
+void ski_value_stats_note_shared_make(int type,
+                                      unsigned long long count = 1);
+void ski_value_stats_note_cow_detach(int type);
 value_t *ski_small_int_value(long long i);
 struct value_t *newintval(long long i);
 SKI_VALUE_ALWAYS_INLINE struct value_t *newintval_fast(long long i) {
@@ -1023,6 +1030,8 @@ SKI_VALUE_ALWAYS_INLINE struct value_t *newintval_fast(long long i) {
         struct int_value_t *v = free_int_head;
         free_int_head = reinterpret_cast<int_value_t *>(v->value);
         --free_int_count;
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_int_hit();
         /* Free-list entries are recycled int wrappers; type/interned bits
          * stay T_int/false across release. */
         v->value = i;

@@ -809,6 +809,8 @@ static void make_read_result(const struct value_t *container,
 static void ensure_unique_list(struct list_value_t *list) {
     if (!list->payload) {
         list->payload = std::make_shared<list_payload>();
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_shared_make(T_list);
         list->payload_raw = list->payload.get();
         return;
     }
@@ -816,6 +818,10 @@ static void ensure_unique_list(struct list_value_t *list) {
         return;
 
     std::shared_ptr<list_payload> copy = std::make_shared<list_payload>();
+    if (ski_value_stats_enabled) {
+        ski_value_stats_note_shared_make(T_list);
+        ski_value_stats_note_cow_detach(T_list);
+    }
     copy->frozen = list->payload->frozen;
     copy->hash = list->payload->hash;
     copy->hash_valid = list->payload->hash_valid;
@@ -832,6 +838,8 @@ static void ensure_unique_list(struct list_value_t *list) {
 static void ensure_unique_dict(struct dict_value_t *dict) {
     if (!dict->payload) {
         dict->payload = std::make_shared<dict_payload>();
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_shared_make(T_dict);
         dict->payload_raw = dict->payload.get();
         return;
     }
@@ -839,6 +847,10 @@ static void ensure_unique_dict(struct dict_value_t *dict) {
         return;
 
     std::shared_ptr<dict_payload> copy = std::make_shared<dict_payload>();
+    if (ski_value_stats_enabled) {
+        ski_value_stats_note_shared_make(T_dict);
+        ski_value_stats_note_cow_detach(T_dict);
+    }
     copy->is_namespace = dict->payload->is_namespace;
     copy->logical_package = dict->payload->logical_package;
     const size_t count = dict->payload->items.size();
