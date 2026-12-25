@@ -2266,6 +2266,24 @@ if(BUILD_TESTING)
         RUN_SERIAL TRUE
         TIMEOUT 300
       )
+      set(SKI_BACKEND_SWITCHES_COMMAND
+        ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_backend_switches.py
+        $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      if(NOT WIN32 AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
+         AND SKI_LLC_EXECUTABLE)
+        list(APPEND SKI_BACKEND_SWITCHES_COMMAND --require-aot)
+      endif()
+      add_test(
+        NAME backend_switches_test
+        COMMAND ${SKI_BACKEND_SWITCHES_COMMAND}
+      )
+      set_tests_properties(backend_switches_test PROPERTIES
+        LABELS "core;differential"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
       add_test(
         NAME value_stats_test
         COMMAND ${Python3_EXECUTABLE}

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路、U7 AOT / JIT / VM 标量自递归与 tail self-call 未装箱内部调用、AOT / JIT / VM 跨函数标量直接调用（含 direct tail）已落地；U7 AArch64 CI 实际运行与 U8 继续推进 |
+| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路、U7 AOT / JIT / VM 标量自递归与 tail self-call 未装箱内部调用、AOT / JIT / VM 跨函数标量直接调用（含 direct tail）已落地，U7 双架构 CI 已全绿；U8 回归门禁（后端开关矩阵 / mimalloc opt-in CI / RSS 观测）已开始落地，默认启用决策与自举前置验收继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -474,4 +474,4 @@ CI 策略：
   - U5 后续：对未装箱标量帧做轻量槽位寄存器化 / 窥孔合并，并在 AArch64 CI 上验证新标量 JIT 后端；
   - U6 后续：按需评估通用 VM（非 eligible 帧）的低风险 opcode 快路，并补充 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 组合回归门禁；
   - U7 后续：补齐 AArch64 CI 实际运行 / GC 细节，并评估跨模块 / 动态 scalar 目标是否需要额外 guard 缓存（当前仍走 boxed wrapper）；
-  - U8：默认启用决策、CI 性能门禁与自举前置验收。
+  - U8：默认启用决策、CI 性能门禁与自举前置验收；当前已加入 `backend_switches_test`（VM/JIT/AOT × scalar/param-pool/slot-pool/static-fastpath 开关矩阵 + 错误诊断开关一致性）、mimalloc 独立 CI job、`bench_backends.py --rss`；`SKI_USE_MIMALLOC` 仍保持 opt-in，待长跑 RSS / 版本基线确认后再决定默认值。
