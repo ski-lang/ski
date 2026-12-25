@@ -12802,7 +12802,7 @@ JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
                 a.ldr(x12, ptr(x12));
                 a.cbz(x12, alloc_slow);
                 a.add(x10, x10, x10, asmjit::a64::lsl(1));
-                a.ldr(x0, ptr(x12, x10, asmjit::a64::lsl(3)));
+                a.add(x0, x12, x10, asmjit::a64::lsl(3));
                 a.b(alloc_done);
                 a.bind(alloc_big);
                 frame_load(x12, -kTsOff);
