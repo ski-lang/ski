@@ -5,7 +5,7 @@
 | 状态 | 已实现（类型表、预算与校验）；source 校验未实现 |
 | 关联 | [`stdlib.md`](stdlib.md)、[`bytecode.md`](bytecode.md)、[`aot-plan.md`](aot-plan.md)、[`architecture.md`](architecture.md) |
 
-本文描述 `Message` / Channel / entry 在运行时之间传输值的实现约束。AOT 与部署形态见 [`aot-plan.md`](aot-plan.md)。
+本文描述 `Message` / Channel / entry 在运行时之间传输值的实现约束。跨进程 entry 在本文件描述的 `STTH` payload 外层使用 **SKPR Bytecode Entry Transport** 兼容路径；带 native provider 的路径使用 **SKNP Native Entry Protocol**（`code_id` + manifest），两者不混用。AOT 与部署形态见 [`aot-plan.md`](aot-plan.md)。
 
 ## 1. 信任模型
 
@@ -52,7 +52,7 @@ payload 版本是格式的一部分，任何布局变化都会递增；不支持
 
 ### 3.2 Message payload
 
-`ski_vm_serialize_message_payload` 只写值本身，不写类型表。进程入口的请求格式（`src/builtins/process_spawn.cpp` 写、`src/builtins/thread_spawn.cpp` 读）为：
+`ski_vm_serialize_message_payload` 只写值本身，不写类型表。**SKPR Bytecode Entry Transport** 的进程入口请求格式（`src/builtins/process_spawn.cpp` 写、`src/builtins/thread_spawn.cpp` 读）为：
 
 ```text
 magic "SKPR"

@@ -16,13 +16,14 @@ bool thread_entry_encode(struct value_t *function, std::string &bytes,
                          std::string &error);
 
 /* Run a `std.entry.encode` blob synchronously with the given Message.
- * Used by process IPC (`--run-entry`) and std.process.run_entry. */
+ * Used by SKPR Bytecode Entry Transport (`--run-entry`) and
+ * std.process.run_entry. */
 bool thread_run_entry_blocking(const std::string &bytes,
                                  struct value_t *message,
                                  struct value_t *&result,
                                  std::string &error);
 
-/* Parse a process request (entry blob + serialized Message payload), run it,
+/* Parse an SKPR request (entry blob + serialized Message payload), run it,
  * and serialize the result envelope as data values.  The entry is decoded
  * before the payload so the types it registers are visible to payload
  * values. */

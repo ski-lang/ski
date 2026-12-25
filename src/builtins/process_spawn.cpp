@@ -128,7 +128,7 @@ struct process_resource {
     process_pipe *stdout_pipe = nullptr;
     process_pipe *stderr_pipe = nullptr;
     /* Result channel uses the streaming SKNP worker framing instead of the
-     * legacy SKPR all-of-stdout envelope. */
+     * SKPR bytecode-entry all-of-stdout envelope. */
     bool native_worker_result = false;
     /* Long-lived SKNP worker (std.process.spawn_worker). */
     bool persistent_worker = false;
@@ -1126,10 +1126,11 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
     const std::string &entry_bytes =
         ((const bytes_value_t *)entry)->value.read();
     const bool native_entry = thread_entry_is_native(entry_bytes);
-    if (!native_entry && !ski_vm_native_ipc_source_fallback_allowed()) {
+    if (!native_entry && !ski_vm_skpr_bytecode_entry_allowed()) {
         freeval(payload);
-        error = "ipc.native_code_unavailable: legacy Proto IPC entry blobs "
-                "are disabled; build a --level=native entry descriptor";
+        error = "ipc.native_code_unavailable: SKPR Bytecode Entry "
+                "Transport entry blobs are disabled; build a --level=native "
+                "entry descriptor";
         return nullptr;
     }
 
@@ -1225,7 +1226,8 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
         return process;
     }
 
-    /* Legacy SKPR fallback for source-script development mode. */
+    /* SKPR Bytecode Entry Transport compatibility path (bytecode images and
+     * source CLI development mode). */
     {
         std::string payload_bytes;
         if (!ski_vm_serialize_message_payload(payload, payload_bytes,

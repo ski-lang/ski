@@ -732,7 +732,8 @@ def main():
                 failures.append(
                     "entry descriptor is not a SKNP EntryDescriptor frame")
             if b"STTH" in blob:
-                failures.append("entry descriptor still contains STTH Proto bytes")
+                failures.append(
+                    "SKNP entry descriptor still contains SKPR/STTH payload")
 
         native = (Path(args.native_runtime).resolve()
                   if args.native_runtime else binary.parent / "ski_native_runtime")
@@ -744,14 +745,14 @@ def main():
                 symbols = subprocess.run(
                     [nm, "-C", str(native)], capture_output=True,
                     text=True, timeout=TIMEOUT).stdout
-                for legacy in ("ski_vm_decode_proto_payload(",
+                for forbidden in ("ski_vm_decode_proto_payload(",
                                "ski_vm_encode_proto_payload(",
                                "anonymous namespace)::read_proto(",
                                "anonymous namespace)::write_proto("):
-                    if legacy in symbols:
+                    if forbidden in symbols:
                         failures.append(
-                            f"native runtime still links legacy Proto IPC "
-                            f"symbol: {legacy}")
+                            f"native runtime still links SKPR/STTH symbol: "
+                            f"{forbidden}")
         else:
             print(f"native runtime unavailable; skipped: {native}",
                   file=sys.stderr)
@@ -759,6 +760,76 @@ def main():
         direct = _run_direct_worker_test(binary, image)
         if direct:
             failures.append(f"direct-worker: {direct}")
+
+        bytecode_runtime = binary.parent / (
+            "ski_bytecode_runtime.exe" if os.name == "nt"
+            else "ski_bytecode_runtime")
+        if bytecode_runtime.exists():
+            bytecode_script = temp / "bytecode_compat.ski"
+            bytecode_script.write_text(
+                "import std;\n"
+                "func make(k: int) {\n"
+                "  func helper(v: int = 2): int { return v * k; }\n"
+                "  func worker(ctx) {\n"
+                "    let xs = [1, 2];\n"
+                "    return {\"v\": ctx.payload[\"n\"] + helper() + "
+                "xs[0] + xs[1]};\n"
+                "  }\n"
+                "  return worker;\n"
+                "}\n"
+                "let w = make(5);\n"
+                "let msg = std.thread.Message.from({\"n\": 7});\n"
+                "let blob = std.entry.encode(w);\n"
+                "let r = std.process.run_entry(blob, msg);\n"
+                "std.console.write_line(\"RUN=\" + str(r[\"ok\"]) + "
+                "\":\" + str(r[\"value\"][\"v\"]));\n"
+                "let p = std.process.spawn_entry(blob, msg);\n"
+                "let rp = std.process.result(p, 10000);\n"
+                "std.console.write_line(\"SPAWN=\" + str(rp[\"ok\"]) + "
+                "\":\" + str(rp[\"value\"][\"v\"]));\n"
+                "let rf = std.process.run_function(w, msg);\n"
+                "std.console.write_line(\"FUNC=\" + str(rf[\"ok\"]) + "
+                "\":\" + str(rf[\"value\"][\"v\"]));\n"
+                "let t = std.thread.spawn_entry(blob, msg);\n"
+                "let rt = t.join();\n"
+                "std.console.write_line(\"THREAD=\" + str(rt[\"ok\"]) + "
+                "\":\" + str(rt[\"value\"][\"v\"]));\n",
+                encoding="utf-8")
+            bc_built = run([binary, "image", "build", "--level=bytecode",
+                            bytecode_script.name, "-o", "bytecode_app"], temp)
+            bc_images = sorted(temp.glob("bytecode_app*.skim"))
+            bc_expected = ("RUN=true:20\nSPAWN=true:20\n"
+                           "FUNC=true:20\nTHREAD=true:20\n")
+            if bc_built.returncode != 0 or not bc_images:
+                failures.append(
+                    f"bytecode-compat build failed: "
+                    f"{bc_built.stderr[-1000:]!r}")
+            else:
+                bc_image = bc_images[0]
+                bc_cli = run([binary, "image", "run", bc_image], temp)
+                if bc_cli.returncode != 0 or bc_cli.stdout != bc_expected:
+                    failures.append(
+                        f"bytecode-compat CLI: rc={bc_cli.returncode} "
+                        f"out={bc_cli.stdout!r} err={bc_cli.stderr[-1000:]!r}")
+                bc_host = run([bytecode_runtime, "--image", bc_image], temp)
+                if bc_host.returncode != 0 or bc_host.stdout != bc_expected:
+                    failures.append(
+                        f"bytecode-compat standalone: rc={bc_host.returncode} "
+                        f"out={bc_host.stdout!r} err={bc_host.stderr[-1000:]!r}")
+                for env_key in ("SKI_IPC_NATIVE_ONLY",
+                                "SKI_IPC_BYTECODE_FALLBACK",
+                                "SKI_IPC_PROTO_FALLBACK"):
+                    bc_strict = run(
+                        [bytecode_runtime, "--image", bc_image], temp,
+                        env={env_key: "1" if env_key == "SKI_IPC_NATIVE_ONLY"
+                             else "0"})
+                    if (bc_strict.returncode == 0 or
+                            "ipc.native_code_unavailable" not in
+                            bc_strict.stderr):
+                        failures.append(
+                            f"bytecode-compat {env_key}: "
+                            f"rc={bc_strict.returncode} "
+                            f"err={bc_strict.stderr[-1000:]!r}")
 
         strict_script = temp / "strict_source.ski"
         strict_script.write_text(
@@ -774,7 +845,7 @@ def main():
         if (strict.returncode == 0 or
                 "ipc.native_code_unavailable" not in strict.stderr):
             failures.append(
-                f"strict-source-fallback: rc={strict.returncode} "
+                f"strict-bytecode-fallback: rc={strict.returncode} "
                 f"err={strict.stderr[-1000:]!r}")
 
     if failures:

@@ -41,9 +41,9 @@ using namespace ski::transfer_codec;
 
 namespace {
 
-constexpr uint32_t kPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kPayloadVersion = 24u;
-constexpr uint32_t kEndianMarker = 0x01020304u;
+constexpr uint32_t kStthPayloadMagic = 0x48545453u; /* "STTH" */
+constexpr uint32_t kStthPayloadVersion = 24u;
+constexpr uint32_t kStthEndianMarker = 0x01020304u;
 constexpr int kMaxDepth = 64;
 /* Cumulative budget for one serialized type table (entry or payload). */
 constexpr uint32_t kMaxTypeRecords = 65536u;
@@ -2146,15 +2146,16 @@ bool ski_vm_decode_proto_payload(std::string_view bytes,
 }
 #endif
 
-#ifndef SKI_NO_SOURCE_FALLBACK
+#ifndef SKI_NATIVE_AOT_RUNTIME
+/* SKPR Bytecode Entry Transport payload encoder (STTH format). */
 bool ski_vm_serialize_thread_payload(
     const std::shared_ptr<struct thread_transfer_function> &entry,
     const std::vector<std::pair<std::string, thread_transfer_value>> &globals,
     const std::vector<struct thread_transfer_module> &modules,
     std::string &bytes, std::string &error) {
-    if (!ski_vm_native_ipc_source_fallback_allowed()) {
-        error = "ipc.native_code_unavailable: source-script Proto IPC "
-                "fallback is disabled; build a --level=native image";
+    if (!ski_vm_skpr_bytecode_entry_allowed()) {
+        error = "ipc.native_code_unavailable: SKPR Bytecode Entry "
+                "Transport is disabled; build a --level=native image";
         return false;
     }
     if (!entry || !entry->proto) {
@@ -2174,9 +2175,9 @@ bool ski_vm_serialize_thread_payload(
         return false;
 
     writer out;
-    out.u32(kPayloadMagic);
-    out.u32(kPayloadVersion);
-    out.u32(kEndianMarker);
+    out.u32(kStthPayloadMagic);
+    out.u32(kStthPayloadVersion);
+    out.u32(kStthEndianMarker);
     if (!write_type_metadata(out, type_order, ids, error))
         return false;
     out.u32((uint32_t)order.size());
@@ -2240,8 +2241,8 @@ bool ski_vm_serialize_thread_payload(
     (void)globals;
     (void)modules;
     bytes.clear();
-    error = "ipc.native_code_unavailable: source-script Proto IPC "
-            "fallback is disabled in this runtime; build a --level=native "
+    error = "ipc.native_code_unavailable: SKPR Bytecode Entry "
+            "Transport is disabled in this runtime; build a --level=native "
             "image";
     return false;
 }
@@ -2326,7 +2327,8 @@ bool ski_vm_collect_thread_types(
     return true;
 }
 
-#ifndef SKI_NO_SOURCE_FALLBACK
+#ifndef SKI_NATIVE_AOT_RUNTIME
+/* SKPR Bytecode Entry Transport payload decoder (STTH format). */
 bool ski_vm_deserialize_thread_payload(
     const std::string &bytes,
     std::shared_ptr<struct thread_transfer_function> &entry,
@@ -2334,9 +2336,10 @@ bool ski_vm_deserialize_thread_payload(
     std::vector<struct thread_transfer_module> &modules,
     std::vector<struct thread_transfer_type> &types,
     std::string &error) {
-    if (!ski_vm_native_ipc_source_fallback_allowed()) {
-        error = "ipc.native_code_unavailable: legacy Proto IPC payloads are "
-                "disabled; use a native --level=native entry descriptor";
+    if (!ski_vm_skpr_bytecode_entry_allowed()) {
+        error = "ipc.native_code_unavailable: SKPR Bytecode Entry "
+                "Transport payloads are disabled; use a native --level=native "
+                "entry descriptor";
         return false;
     }
     reader in(bytes);
@@ -2347,15 +2350,15 @@ bool ski_vm_deserialize_thread_payload(
         error = in.error;
         return false;
     }
-    if (magic != kPayloadMagic) {
+    if (magic != kStthPayloadMagic) {
         error = "invalid thread payload header";
         return false;
     }
-    if (version != kPayloadVersion) {
+    if (version != kStthPayloadVersion) {
         error = "unsupported thread payload version";
         return false;
     }
-    if (endian != kEndianMarker) {
+    if (endian != kStthEndianMarker) {
         error = "unsupported thread payload byte order";
         return false;
     }
@@ -2523,9 +2526,9 @@ bool ski_vm_deserialize_thread_payload(
     globals.clear();
     modules.clear();
     types.clear();
-    error = "ipc.native_code_unavailable: legacy Proto IPC payloads are "
-            "disabled in this runtime; use a native --level=native entry "
-            "descriptor";
+    error = "ipc.native_code_unavailable: SKPR Bytecode Entry Transport "
+            "payloads are disabled in this runtime; use a native "
+            "--level=native entry descriptor";
     return false;
 }
 #endif
@@ -3915,8 +3918,8 @@ bool ski_vm_native_ipc_available() {
     return provider && !is_zero_provider_id(provider->provider_id());
 }
 
-bool ski_vm_native_ipc_source_fallback_allowed() {
-#ifdef SKI_NO_SOURCE_FALLBACK
+bool ski_vm_skpr_bytecode_entry_allowed() {
+#ifdef SKI_NATIVE_AOT_RUNTIME
     return false;
 #else
     auto enabled = [](const char *value) {
@@ -3925,15 +3928,19 @@ bool ski_vm_native_ipc_source_fallback_allowed() {
                std::strcmp(value, "off") != 0 &&
                std::strcmp(value, "no") != 0;
     };
+    auto disabled = [](const char *value) {
+        return value && *value &&
+               (std::strcmp(value, "0") == 0 ||
+                std::strcmp(value, "false") == 0 ||
+                std::strcmp(value, "off") == 0 ||
+                std::strcmp(value, "no") == 0);
+    };
     if (enabled(std::getenv("SKI_IPC_NATIVE_ONLY")) ||
         enabled(std::getenv("SKI_IPC_STRICT_NATIVE")))
         return false;
-    const char *fallback = std::getenv("SKI_IPC_PROTO_FALLBACK");
-    if (fallback && *fallback &&
-        (std::strcmp(fallback, "0") == 0 ||
-         std::strcmp(fallback, "false") == 0 ||
-         std::strcmp(fallback, "off") == 0 ||
-         std::strcmp(fallback, "no") == 0))
+    /* Canonical switch plus the legacy spelling retained as an alias. */
+    if (disabled(std::getenv("SKI_IPC_BYTECODE_FALLBACK")) ||
+        disabled(std::getenv("SKI_IPC_PROTO_FALLBACK")))
         return false;
     return true;
 #endif

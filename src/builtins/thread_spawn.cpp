@@ -1376,10 +1376,10 @@ struct value_t *thread_spawn_entry(
         decoded = ski_vm_deserialize_thread_payload_native(
             bytes, entry, globals, modules, types, error);
     } else {
-        if (!ski_vm_native_ipc_source_fallback_allowed()) {
+        if (!ski_vm_skpr_bytecode_entry_allowed()) {
             yyerror("std.thread.spawn_entry: ipc.native_code_unavailable: "
-                    "legacy Proto IPC payloads are disabled; use a native "
-                    "--level=native entry descriptor");
+                    "SKPR Bytecode Entry Transport payloads are disabled; "
+                    "use a native --level=native entry descriptor");
             return nullptr;
         }
         decoded = ski_vm_deserialize_thread_payload(bytes, entry, globals,
@@ -1604,9 +1604,9 @@ using namespace ski::thread_internal;
 
 namespace {
 
-constexpr uint32_t kProcessRequestMagic = 0x52504B53u; /* "SKPR" */
+constexpr uint32_t kSkprRequestMagic = 0x52504B53u; /* "SKPR" */
 /* Version 2 appends the Message payload's type table after the entry. */
-constexpr uint32_t kProcessRequestVersion = 2u;
+constexpr uint32_t kSkprRequestVersion = 2u;
 
 bool take_u32(const std::string &data, std::size_t &pos, uint32_t &value) {
     if (pos + 4 > data.size())
@@ -1635,9 +1635,10 @@ bool thread_entry_encode(struct value_t *value, std::string &bytes,
         return false;
     }
     if (!ski_vm_native_ipc_available() &&
-        !ski_vm_native_ipc_source_fallback_allowed()) {
-        error = "ipc.native_code_unavailable: function transfer requires a "
-                "native provider; build the application with --level=native";
+        !ski_vm_skpr_bytecode_entry_allowed()) {
+        error = "ipc.native_code_unavailable: SKPR Bytecode Entry "
+                "Transport is disabled; build a --level=native image for "
+                "SKNP";
         return false;
     }
     thread_payload_builder builder;
@@ -1679,9 +1680,10 @@ bool thread_entry_decode(const std::string &bytes,
             bytes, decoded.entry, decoded.globals, decoded.modules,
             decoded.types, error);
     }
-    if (!ski_vm_native_ipc_source_fallback_allowed()) {
-        error = "ipc.native_code_unavailable: legacy Proto IPC payloads are "
-                "disabled; use a native --level=native entry descriptor";
+    if (!ski_vm_skpr_bytecode_entry_allowed()) {
+        error = "ipc.native_code_unavailable: SKPR Bytecode Entry "
+                "Transport payloads are disabled; use a native --level=native "
+                "entry descriptor";
         return false;
     }
     return ski_vm_deserialize_thread_payload(
@@ -1743,21 +1745,21 @@ bool thread_run_entry_request(const std::string &request,
     uint32_t magic = 0;
     uint32_t version = 0;
     if (!take_u32(request, pos, magic) || !take_u32(request, pos, version)) {
-        error = "truncated process request";
+        error = "truncated SKPR request";
         return false;
     }
-    if (magic != kProcessRequestMagic) {
-        error = "invalid process request header";
+    if (magic != kSkprRequestMagic) {
+        error = "invalid SKPR request header";
         return false;
     }
-    if (version != 1u && version != kProcessRequestVersion) {
-        error = "unsupported process request version";
+    if (version != 1u && version != kSkprRequestVersion) {
+        error = "unsupported SKPR request version";
         return false;
     }
     uint32_t entry_size = 0;
     if (!take_u32(request, pos, entry_size) ||
         entry_size > request.size() - pos) {
-        error = "truncated process entry payload";
+        error = "truncated SKPR entry payload";
         return false;
     }
     std::string entry_bytes = request.substr(pos, entry_size);
@@ -1767,7 +1769,7 @@ bool thread_run_entry_request(const std::string &request,
         uint32_t type_size = 0;
         if (!take_u32(request, pos, type_size) ||
             type_size > request.size() - pos) {
-            error = "truncated process type payload";
+            error = "truncated SKPR type payload";
             return false;
         }
         type_bytes = request.substr(pos, type_size);

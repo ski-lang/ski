@@ -1217,7 +1217,8 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
 
   # Proto / .skim runtime: runs compiled Proto images through the VM (and the
   # JIT when the main build has SKI_ENABLE_JIT=ON).  The source frontend is
-  # compiled out with SKI_NO_SOURCE_FALLBACK.
+  # compiled out with SKI_NO_SOURCE_FALLBACK; the SKPR Bytecode Entry
+  # Transport compatibility path remains available unless disabled by env.
   add_executable(ski_bytecode_runtime
     src/app/standalone_main.cpp
     src/app/packed_image.cpp
