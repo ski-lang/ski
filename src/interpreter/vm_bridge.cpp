@@ -1049,7 +1049,8 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
     }
     ski_vm_eval_push_closure_scope(def->closure);
 
-    ski::intrusive_ptr<function_def> def_ref(def);
+    ski::intrusive_ptr<function_def> def_ref =
+        ski::intrusive_ptr<function_def>::retain(def);
     /* When the compiled body binds destructuring parameters into slots, the
      * JIT frame stores those slots directly after the parameters and the body
      * reads them from there.  Otherwise the body resolves the bound names
@@ -3149,7 +3150,7 @@ struct thread_transfer_context {
             struct func_value_t *function = (struct func_value_t *)entry.second;
             if (!function->def)
                 continue;
-            for (const std::shared_ptr<upvalue_cell> &cell :
+            for (const ski::intrusive_ptr<upvalue_cell> &cell :
                  function->def->upvalues) {
                 if (cell && cell->value) {
                     freeval(cell->value);
@@ -3505,7 +3506,8 @@ bool materialize_thread_function(
                                       error)) {
             return false;
         }
-        std::shared_ptr<upvalue_cell> cell = std::make_shared<upvalue_cell>();
+        ski::intrusive_ptr<upvalue_cell> cell =
+            ski::make_intrusive<upvalue_cell>();
         cell->value = capture;
         if (i < payload->proto->upvalues.size())
             cell->name = payload->proto->upvalues[i];

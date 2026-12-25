@@ -213,7 +213,7 @@ struct value_t *find_captured_value(const ski::intrusive_ptr<function_def> &def,
                                     const std::string &name, std::size_t index) {
     struct value_t *captured = nullptr;
     if (index < def->upvalues.size() && def->upvalues[index]) {
-        const std::shared_ptr<upvalue_cell> &cell = def->upvalues[index];
+        const ski::intrusive_ptr<upvalue_cell> &cell = def->upvalues[index];
         captured = cell->slot ? *cell->slot : cell->value;
     }
     if (!captured && def->closure) {

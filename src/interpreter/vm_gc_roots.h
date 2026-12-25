@@ -19,7 +19,7 @@ struct VmRootView {
     const ski::frame_values *param_values = nullptr;
     const std::vector<struct symbol *> *slot_symbols = nullptr;
     const ski::frame_values *slot_values = nullptr;
-    const std::vector<std::shared_ptr<struct upvalue_cell>> *open_upvalues =
+    const std::vector<ski::intrusive_ptr<struct upvalue_cell>> *open_upvalues =
         nullptr;
     const ski::intrusive_ptr<function_def> *current_def = nullptr;
     const std::vector<iterator_state> *iterators = nullptr;

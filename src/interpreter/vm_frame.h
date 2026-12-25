@@ -41,7 +41,7 @@ struct VmFrameView {
     std::vector<struct symbol *> *slot_symbols = nullptr;
     ski::frame_values *slot_values = nullptr;
     std::vector<uint8_t> *slot_const = nullptr;
-    std::vector<std::shared_ptr<struct upvalue_cell>> *open_upvalues = nullptr;
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> *open_upvalues = nullptr;
     std::vector<iterator_state> *iterators = nullptr;
     std::vector<std::vector<defer_record>> *defer_scopes = nullptr;
     std::vector<handler_state> *handlers = nullptr;

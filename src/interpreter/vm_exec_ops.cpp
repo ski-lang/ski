@@ -111,7 +111,7 @@ Executor::OpResult Executor::run_handler_defer_op(Op op, const Instr &ins) {
                         proto().defer_captures[ins.b];
                     record.upvalues.reserve(captures.size());
                     for (const ski::bc::DeferCapture &capture : captures) {
-                        std::shared_ptr<struct upvalue_cell> cell =
+                        ski::intrusive_ptr<struct upvalue_cell> cell =
                             capture_defer_cell(capture);
                         if (!cell)
                             return OpResult::Abort;
@@ -821,7 +821,7 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
                 std::shared_ptr<scope_t> closure = current_scope();
                 if (closure && closure->is_global)
                     closure.reset();
-                std::vector<std::shared_ptr<struct upvalue_cell>> upvalues;
+                std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues;
                 upvalues.reserve(c->function->upvalues.size());
                 for (std::size_t i = 0; i < c->function->upvalues.size();
                      ++i) {

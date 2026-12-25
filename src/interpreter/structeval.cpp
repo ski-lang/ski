@@ -854,7 +854,7 @@ bool declare_protocol_meta(
     const std::vector<std::string> &generic_params,
     const std::vector<std::string> &generic_constraints,
     const std::shared_ptr<scope_t> &closure, std::string &error,
-    const std::function<std::shared_ptr<struct upvalue_cell>(
+    const std::function<ski::intrusive_ptr<struct upvalue_cell>(
         const std::string &)> &capture_upvalue) {
     std::vector<method_sig> signatures;
     std::vector<std::pair<std::string, ski::intrusive_ptr<function_def>>>
@@ -946,7 +946,7 @@ bool declare_impl_meta(
     const std::vector<
         std::pair<std::string, std::shared_ptr<function_code>>> &methods,
     const std::shared_ptr<scope_t> &closure, std::string &error,
-    const std::function<std::shared_ptr<struct upvalue_cell>(
+    const std::function<ski::intrusive_ptr<struct upvalue_cell>(
         const std::string &)> &capture_upvalue) {
     type_def *owner = find_declared_type(source, package, type_name);
     if (!owner) {

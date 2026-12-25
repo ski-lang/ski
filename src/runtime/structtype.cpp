@@ -2166,7 +2166,7 @@ struct value_t *structtype_constructor_value(const type_def *def) {
     ski::intrusive_ptr<function_def> method = structtype_constructor(def);
     if (!method || !method->code)
         return NULL;
-    std::vector<std::shared_ptr<struct upvalue_cell>> upvalues =
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues =
         method->upvalues;
     return newfuncval(method->code, method->closure, std::move(upvalues));
 }

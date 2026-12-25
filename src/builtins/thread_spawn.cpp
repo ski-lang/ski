@@ -631,7 +631,7 @@ struct thread_payload_builder {
                 continue;
             struct value_t *captured = nullptr;
             if (i < def->upvalues.size()) {
-                const std::shared_ptr<upvalue_cell> &cell = def->upvalues[i];
+                const ski::intrusive_ptr<upvalue_cell> &cell = def->upvalues[i];
                 if (cell)
                     captured = cell->slot ? *cell->slot : cell->value;
             }

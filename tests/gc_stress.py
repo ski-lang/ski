@@ -489,6 +489,73 @@ def check_ref_lifetime():
     return ok
 
 
+LIVE_GRAPH_SOURCE = """
+import std;
+import std.dict_key;
+struct User { id: int; cache: list[int]; }
+impl User {
+  func dict_hash(self) { return self.id; }
+  func key_eq(self, other) { return self.id == other.id; }
+}
+let d = {};
+let i = 0;
+while (i < 3000) { d[User { id: i, cache: [] }] = i; i = i + 1; }
+let s = 0;
+i = 0;
+while (i < 30000) {
+  s = s + d[User { id: i % 3000, cache: [i] }];
+  i = i + 1;
+}
+std.console.write(s);
+"""
+
+
+def check_live_graph_budget():
+    """A large live root graph must not be scanned every base scope budget."""
+    env = os.environ.copy()
+    env.pop("SKI_GC_SCOPE_BUDGET", None)
+    env.pop("SKI_GC_CELL_BUDGET", None)
+    env.pop("SKI_GC_STRESS", None)
+    env["SKI_GC_STATS"] = "1"
+    env["SKI_VM"] = "1"
+    env["SKI_JIT"] = "0"
+    proc = subprocess.run(
+        [BIN],
+        input=LIVE_GRAPH_SOURCE,
+        text=True,
+        encoding="utf-8",
+        capture_output=True,
+        env=env,
+        timeout=120,
+    )
+    if proc.returncode != 0 or "44985000" not in proc.stdout:
+        sys.stderr.write(
+            f"live-graph: exit {proc.returncode} stdout={proc.stdout!r}\n"
+            f"{proc.stderr}")
+        return False
+    max_budget = 0
+    saw_gc = False
+    for line in proc.stderr.splitlines():
+        if not line.startswith("[gc]"):
+            continue
+        saw_gc = True
+        for token in line.split()[1:]:
+            key, _, value = token.partition("=")
+            if key == "budget":
+                try:
+                    max_budget = max(max_budget, int(value))
+                except ValueError:
+                    pass
+    if not saw_gc:
+        sys.stderr.write(f"live-graph: no [gc] stats\n{proc.stderr}")
+        return False
+    if max_budget <= 8192:
+        sys.stderr.write(
+            f"live-graph: GC budget never grew (max={max_budget})\n")
+        return False
+    return True
+
+
 def check_native_stress():
     if not all(shutil.which(tool) for tool in ("opt", "llc")):
         return True
@@ -547,5 +614,6 @@ proc = run({"SKI_JIT": "0"}, ["--no-vm"])
 ok = check(proc, "ast-stress") and ok
 ok = check_cell_lifetime() and ok
 ok = check_ref_lifetime() and ok
+ok = check_live_graph_budget() and ok
 ok = check_native_stress() and ok
 sys.exit(0 if ok else 1)

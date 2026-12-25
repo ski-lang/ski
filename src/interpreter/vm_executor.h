@@ -144,6 +144,15 @@ public:
         } else if (proto.uses_slots) {
             slot_symbols_.assign(proto.slots.size(), NULL);
         }
+        const bool direct_params =
+            proto.params_direct && vm_param_pool_enabled();
+        const bool direct_frame =
+            (direct_slots_ || proto.slots.empty()) &&
+            (proto.nparams == 0 || direct_params) &&
+            !proto.uses_defers && !proto.uses_handlers;
+        block_scopes_ = !(direct_frame && !proto.uses_block_scope_names &&
+                          proto.param_patterns.empty() &&
+                          proto.patterns.empty() && proto.iters.empty());
         scalar_frame_ = false;
         gc_root_mark_ = gc_roots_push_visitor(
             context_.scopes, this, &Executor::gc_root_visit);
@@ -1853,13 +1862,13 @@ private:
      */
     void close_scope_upvalues(scope_t *scope);
 
-    std::shared_ptr<struct upvalue_cell> open_cell(
+    ski::intrusive_ptr<struct upvalue_cell> open_cell(
         value_t **storage, const struct type_constraint *type,
         const std::string &name, bool is_const) {
         return open_upvalues_.open(storage, type, name, is_const);
     }
 
-    std::shared_ptr<struct upvalue_cell> capture_defer_cell(
+    ski::intrusive_ptr<struct upvalue_cell> capture_defer_cell(
         const ski::bc::DeferCapture &capture) {
         switch (capture.kind) {
             case ski::bc::DeferCaptureKind::Slot: {
@@ -1931,7 +1940,7 @@ private:
      * function scope); the closure parent is a different function. */
     struct symbol *local_symbol_for_capture(const char *name);
 
-    std::shared_ptr<struct upvalue_cell> capture_upvalue(
+    ski::intrusive_ptr<struct upvalue_cell> capture_upvalue(
         const std::string &name) {
         if (direct_params_) {
             for (size_t i = 0; i < proto().param_names.size(); ++i) {

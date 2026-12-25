@@ -111,8 +111,9 @@ void Executor::setup_frame_scopes(){
      * slots (no name lookups, closures, handlers, patterns or iterators
      * can observe it). */
     const bool direct_frame = (direct_slots_ || p.slots.empty()) &&
-                              direct_params_ && slot_pool_safe_;
-    block_scopes_ = !(direct_frame && !p.uses_names &&
+                              (p.nparams == 0 || direct_params_) &&
+                              !p.uses_defers && !p.uses_handlers;
+    block_scopes_ = !(direct_frame && !p.uses_block_scope_names &&
                       p.param_patterns.empty() && p.patterns.empty() &&
                       p.iters.empty());
     skipped_scopes_ = 0;

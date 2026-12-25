@@ -111,6 +111,7 @@ struct cycle_collector {
     std::size_t root_value_marks = 0;
     std::size_t parent_scope_marks = 0;
     std::size_t closure_scope_marks = 0;
+    std::size_t value_mark_calls = 0;
 
     void mark_scope(scope_t *s) {
         if (s)
@@ -118,11 +119,13 @@ struct cycle_collector {
     }
 
     void mark_value(value_t *v) {
-        if (v)
+        if (v) {
+            ++value_mark_calls;
             value_work.push_back(v);
+        }
     }
 
-    void mark_cell(const std::shared_ptr<struct upvalue_cell> &cell) {
+    void mark_cell(const ski::intrusive_ptr<struct upvalue_cell> &cell) {
         if (!cell)
             return;
         cell->gc_epoch = gc_cell_epoch;
@@ -410,9 +413,12 @@ void collect_cycles(scope_context &context) {
     gc_swept_refs_total += swept_refs;
 
     /* If almost nothing was reclaimed but the live set is large, scanning it
-     * every base budget is wasted work.  Grow the next budget; shrink back
-     * when collection is actually productive. */
-    if (live_scopes > 4096 && cleared_scopes * 2 < live_scopes) {
+     * every base budget is wasted work.  A large root graph can live behind a
+     * handful of scopes (for example a big dictionary held by the global
+     * scope), so count value-marking work as well.  Grow the next budget;
+     * shrink back when collection is actually productive. */
+    if ((live_scopes > 4096 || collector.value_mark_calls > 4096) &&
+        cleared_scopes * 2 < live_scopes) {
         gc_scope_budget = std::min(
             std::max(gc_scope_budget * 2, live_scopes / 4),
             gc_scope_base * 8);

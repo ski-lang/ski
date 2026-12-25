@@ -29,8 +29,7 @@ public:
     }
 
     void ref_release() const noexcept {
-        if (ref_count_.fetch_sub(1, std::memory_order_release) == 1) {
-            std::atomic_thread_fence(std::memory_order_acquire);
+        if (ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
             delete const_cast<Derived *>(static_cast<const Derived *>(this));
         }
     }
@@ -47,9 +46,19 @@ private:
 template <typename T>
 class intrusive_ptr {
 public:
+    struct adopt_tag {};
+
     intrusive_ptr() noexcept = default;
     intrusive_ptr(std::nullptr_t) noexcept {}
-    explicit intrusive_ptr(T *ptr) noexcept : ptr_(ptr) {}
+    /* Adopt a freshly allocated payload whose initial count is already 1. */
+    intrusive_ptr(T *ptr, adopt_tag) noexcept : ptr_(ptr) {}
+
+    /* Take an additional owning reference to an existing payload. */
+    static intrusive_ptr<T> retain(T *ptr) noexcept {
+        if (ptr)
+            ptr->ref_retain();
+        return intrusive_ptr<T>(ptr, adopt_tag{});
+    }
 
     intrusive_ptr(const intrusive_ptr &other) noexcept : ptr_(other.ptr_) {
         if (ptr_)
@@ -110,7 +119,8 @@ private:
 
 template <typename T, typename... Args>
 intrusive_ptr<T> make_intrusive(Args &&...args) {
-    return intrusive_ptr<T>(new T(std::forward<Args>(args)...));
+    return intrusive_ptr<T>(new T(std::forward<Args>(args)...),
+                            typename intrusive_ptr<T>::adopt_tag{});
 }
 
 template <typename T>

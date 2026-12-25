@@ -879,7 +879,7 @@ struct value_t *newnull() {
 struct value_t *newfuncval(
     std::shared_ptr<function_code> code,
     std::shared_ptr<struct scope_t> closure,
-    std::vector<std::shared_ptr<struct upvalue_cell>> upvalues,
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues,
     std::vector<std::shared_ptr<const struct type_constraint>> type_args) {
     struct func_value_t *v = alloc_func_value();
     v->type = T_func;

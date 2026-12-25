@@ -133,7 +133,7 @@ bool private_member_access_allowed(const char *name,
  * closed and takes ownership of the value.  Closures only hold cells, never
  * raw frame/symbol pointers.
  */
-struct upvalue_cell {
+struct upvalue_cell : ski::intrusive_ref_counted<upvalue_cell> {
     struct value_t **slot = nullptr;
     struct value_t *value = nullptr;
     const struct type_constraint *type = nullptr;
@@ -198,7 +198,7 @@ struct function_def : ski::intrusive_ref_counted<function_def> {
 
     std::shared_ptr<function_code> code;
     std::shared_ptr<scope_t> closure;
-    std::vector<std::shared_ptr<upvalue_cell>> upvalues;
+    std::vector<ski::intrusive_ptr<upvalue_cell>> upvalues;
     /* Type-parameter bindings visible where this closure was created.
      * Restored beneath the callee's own bindings on every call. */
     std::vector<type_env_capture> type_env;
@@ -1097,7 +1097,7 @@ struct value_t *newnull();
 struct value_t *newfuncval(
     std::shared_ptr<function_code> code,
     std::shared_ptr<struct scope_t> closure,
-    std::vector<std::shared_ptr<struct upvalue_cell>> upvalues = {},
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues = {},
     std::vector<std::shared_ptr<const struct type_constraint>> type_args = {});
 void free_function_code(struct function_code *code);
 struct value_t *dupval(struct value_t *v);

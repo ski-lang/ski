@@ -136,7 +136,7 @@ struct thread_state {
      * a mark (header slot) and closes the cells it created before freeing its
      * frame values.
      */
-    std::vector<std::shared_ptr<struct upvalue_cell>> open_cells;
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> open_cells;
 
     /*
      * Handlers pushed by JIT frames on this thread.  Each frame stores a mark
@@ -162,7 +162,7 @@ struct thread_state {
      */
     struct defer_record {
         ski::bc::ProtoPtr proto;
-        std::vector<std::shared_ptr<struct upvalue_cell>> upvalues;
+        std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues;
     };
     std::vector<std::vector<defer_record>> defer_scopes;
     size_t frame_defer_mark = 0;

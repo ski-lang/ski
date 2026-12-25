@@ -34,7 +34,7 @@ struct handler_state {
 
 struct defer_record {
     std::shared_ptr<const ski::bc::Proto> proto;
-    std::vector<std::shared_ptr<struct upvalue_cell>> upvalues;
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues;
 };
 
 struct iterator_state {
@@ -100,7 +100,7 @@ struct SavedVmState {
     std::vector<struct symbol *> slot_symbols;
     ski::frame_values slot_values;
     std::vector<uint8_t> slot_const;
-    std::vector<std::shared_ptr<struct upvalue_cell>> open_upvalues;
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> open_upvalues;
     std::vector<iterator_state> iterators;
     std::vector<std::vector<defer_record>> defer_scopes;
     std::vector<handler_state> handlers;

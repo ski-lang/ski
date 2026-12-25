@@ -496,7 +496,7 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
         if (value)
             mark(mark_ctx, value);
     }
-    for (const std::shared_ptr<struct upvalue_cell> &cell :
+    for (const ski::intrusive_ptr<struct upvalue_cell> &cell :
          frame->upvalues.cells()) {
         struct value_t *value = upvalue_cell_value(cell.get());
         if (value)
@@ -504,7 +504,7 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
     }
     for (const std::vector<defer_record> &scope : frame->defer_scopes) {
         for (const defer_record &record : scope) {
-            for (const std::shared_ptr<struct upvalue_cell> &cell :
+            for (const ski::intrusive_ptr<struct upvalue_cell> &cell :
                  record.upvalues) {
                 if (!cell)
                     continue;
@@ -1416,8 +1416,8 @@ void *make_closure(void *pointer, long long index) {
             /* Declared locals are added to every nested function's capture
              * list even when unused.  Keep a detached cell so unused
              * captures do not reject an otherwise valid closure. */
-            std::shared_ptr<struct upvalue_cell> cell =
-                std::make_shared<struct upvalue_cell>();
+            ski::intrusive_ptr<struct upvalue_cell> cell =
+                ski::make_intrusive<struct upvalue_cell>();
             cell->name = name;
             cell->owner = &active_scope_context();
             def->upvalues.push_back(std::move(cell));
@@ -1461,7 +1461,7 @@ void *declare_struct(long long index) {
     return newnull();
 }
 
-std::shared_ptr<struct upvalue_cell> capture_upvalue(
+ski::intrusive_ptr<struct upvalue_cell> capture_upvalue(
     const std::string &name) {
     native_frame *frame =
         g_frame_stack.empty() ? nullptr : g_frame_stack.back();
@@ -1480,7 +1480,7 @@ std::shared_ptr<struct upvalue_cell> capture_upvalue(
         }
     }
     if (g_current_def) {
-        for (const std::shared_ptr<struct upvalue_cell> &cell :
+        for (const ski::intrusive_ptr<struct upvalue_cell> &cell :
              g_current_def->upvalues) {
             if (cell && cell->name == name)
                 return cell;
@@ -1890,7 +1890,7 @@ void defer_push(void *pointer, long long proto_index) {
     if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
              g_current_proto->defer_captures[(std::size_t)proto_index]) {
-            std::shared_ptr<struct upvalue_cell> cell;
+            ski::intrusive_ptr<struct upvalue_cell> cell;
             if (capture.kind == ski::bc::DeferCaptureKind::Slot) {
                 if (capture.index < frame->slots.size()) {
                     const struct type_constraint *type =

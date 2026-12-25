@@ -2451,7 +2451,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_push_frame_scope(
 
 namespace {
 
-std::shared_ptr<upvalue_cell> jit_open_cell(
+ski::intrusive_ptr<upvalue_cell> jit_open_cell(
     ski::jit::thread_state *ts, value_t **storage,
     const struct type_constraint *type, const std::string &name, bool is_const) {
     if (ts) {
@@ -2459,7 +2459,7 @@ std::shared_ptr<upvalue_cell> jit_open_cell(
             if (cell->slot == storage)
                 return cell;
     }
-    std::shared_ptr<upvalue_cell> cell = std::make_shared<upvalue_cell>();
+    ski::intrusive_ptr<upvalue_cell> cell = ski::make_intrusive<upvalue_cell>();
     cell->slot = storage;
     cell->type = type;
     cell->owner = &active_scope_context();
@@ -2481,7 +2481,7 @@ const struct type_constraint *jit_param_type(function_def *def, uint32_t index) 
     return nullptr;
 }
 
-std::shared_ptr<upvalue_cell> jit_capture_slot(
+ski::intrusive_ptr<upvalue_cell> jit_capture_slot(
     ski::jit::thread_state *ts, function_def *def,
     const ski::bc::Proto *proto, value_t **frame_values,
     uint32_t slot, const std::string &name) {
@@ -2493,7 +2493,7 @@ std::shared_ptr<upvalue_cell> jit_capture_slot(
                          &desc.type, name, desc.is_const);
 }
 
-std::shared_ptr<upvalue_cell> jit_capture_upvalue(
+ski::intrusive_ptr<upvalue_cell> jit_capture_upvalue(
     ski::jit::thread_state *ts, function_def *def,
     const ski::bc::Proto *proto, value_t **frame_values,
     const std::string &name) {
@@ -2565,7 +2565,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_closure(
     std::shared_ptr<scope_t> closure = current_scope();
     if (closure && closure->is_global)
         closure.reset();
-    std::vector<std::shared_ptr<upvalue_cell>> upvalues;
+    std::vector<ski::intrusive_ptr<upvalue_cell>> upvalues;
     upvalues.reserve(constant.function->upvalues.size());
     for (std::size_t i = 0; i < constant.function->upvalues.size(); ++i) {
         const std::string &name = constant.function->upvalues[i];
@@ -3122,7 +3122,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_defer_push(
     if (index < proto->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
              proto->defer_captures[index]) {
-            std::shared_ptr<upvalue_cell> cell;
+            ski::intrusive_ptr<upvalue_cell> cell;
             switch (capture.kind) {
                 case ski::bc::DeferCaptureKind::Slot: {
                     if (capture.index >= proto->slots.size()) {

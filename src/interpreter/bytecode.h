@@ -781,6 +781,10 @@ struct Proto {
     ScalarPlan scalar_plan;
     std::vector<DeclDesc> decls;
     bool uses_names = false;
+    /* True when a block scope is observable by name/symbol operations.  A
+     * frame-level Import/GetField in the function scope alone does not force
+     * every nested loop/block to allocate a runtime scope. */
+    bool uses_block_scope_names = false;
     bool uses_params = false;
     bool uses_defers = false;
     bool uses_slots = false;

@@ -71,7 +71,7 @@ int main() {
     add_symbol(context, captured, "captured", newintval(2));
 
     value_t *captured_fn = newfuncval(nullptr, captured, {});
-    auto cell = std::make_shared<upvalue_cell>();
+    auto cell = ski::make_intrusive<upvalue_cell>();
     cell->value = captured_fn;
     value_t *root_fn = newfuncval(nullptr, outer, {cell});
 

@@ -86,6 +86,34 @@ def main():
         if "[value-stats]" in quiet.stderr:
             sys.stderr.write("value stats emitted while disabled\n")
             return 1
+
+        scope_script = Path(tmp) / "scope_loop.ski"
+        scope_script.write_text(
+            "import std;\n"
+            "let total = 0;\n"
+            "let i = 0;\n"
+            "while (i < 1000) {\n"
+            "  total += i;\n"
+            "  i += 1;\n"
+            "}\n"
+            "std.console.write_line(str(total));\n",
+            encoding="utf-8",
+        )
+        env["SKI_VALUE_STATS"] = "1"
+        scope_proc = subprocess.run(
+            [BIN, str(scope_script)], env=env, text=True, encoding="utf-8",
+            capture_output=True, timeout=60,
+        )
+        if scope_proc.returncode != 0 or scope_proc.stdout.strip() != "499500":
+            sys.stderr.write(scope_proc.stderr)
+            return 1
+        scope_lines = [line for line in scope_proc.stderr.splitlines()
+                       if line.startswith("[value-stats]")]
+        match = re.search(r"scope:m(\d+)/", scope_lines[0]) if scope_lines else None
+        if not match or int(match.group(1)) > 64:
+            sys.stderr.write(
+                f"VM loop still materializes block scopes: {scope_lines!r}\n")
+            return 1
     return 0
 
 

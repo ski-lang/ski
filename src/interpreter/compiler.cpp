@@ -264,6 +264,8 @@ struct Compiler {
              * the frame still needs one. */
             case Op::DefineName:
                 proto.uses_names = true;
+                if (scope_depth > 0)
+                    proto.uses_block_scope_names = true;
                 break;
             case Op::LoadParam:
             case Op::StoreParam:
@@ -276,6 +278,8 @@ struct Compiler {
                 break;
             case Op::Closure:
                 proto.has_closures = true;
+                if (scope_depth > 0)
+                    proto.uses_block_scope_names = true;
                 break;
             case Op::PushFailHandler:
             case Op::PushRecoverHandler:
@@ -290,6 +294,8 @@ struct Compiler {
             case Op::GetFieldOrEnum:
             case Op::Import:
                 proto.uses_names = true;
+                if (scope_depth > 0)
+                    proto.uses_block_scope_names = true;
                 break;
             /* These define or capture symbols in the current block scope. */
             case Op::BindFunc:
@@ -299,6 +305,8 @@ struct Compiler {
             case Op::DeclareProtocol:
             case Op::DeclareImpl:
                 proto.uses_names = true;
+                if (scope_depth > 0)
+                    proto.uses_block_scope_names = true;
                 break;
             case Op::DefineSlot:
             case Op::LoadSlot:
@@ -637,8 +645,11 @@ struct Compiler {
                 }
             }
         }
-        if (kind == ski::bc::IndexBaseKind::Name)
+        if (kind == ski::bc::IndexBaseKind::Name) {
             proto.uses_names = true;
+            if (scope_depth > 0)
+                proto.uses_block_scope_names = true;
+        }
         return kind;
     }
 

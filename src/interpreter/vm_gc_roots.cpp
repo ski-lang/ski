@@ -22,7 +22,7 @@ void gc_mark_symbols(const std::vector<struct symbol *> &symbols,
 }
 
 void gc_mark_cells(
-    const std::vector<std::shared_ptr<struct upvalue_cell>> &cells,
+    const std::vector<ski::intrusive_ptr<struct upvalue_cell>> &cells,
     gc_mark_fn mark, void *ctx) {
     for (const auto &cell : cells) {
         if (!cell)

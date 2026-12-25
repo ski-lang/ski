@@ -20,15 +20,15 @@ namespace ski {
  */
 class upvalue_registry {
   public:
-    std::shared_ptr<struct upvalue_cell> open(
+    ski::intrusive_ptr<struct upvalue_cell> open(
         struct value_t **storage, const struct type_constraint *type,
         const std::string &name, bool is_const) {
-        for (const std::shared_ptr<struct upvalue_cell> &cell : cells_) {
+        for (const ski::intrusive_ptr<struct upvalue_cell> &cell : cells_) {
             if (cell->slot == storage)
                 return cell;
         }
-        std::shared_ptr<struct upvalue_cell> cell =
-            std::make_shared<struct upvalue_cell>();
+        ski::intrusive_ptr<struct upvalue_cell> cell =
+            ski::make_intrusive<struct upvalue_cell>();
         cell->slot = storage;
         cell->type = type;
         cell->owner = &active_scope_context();
@@ -50,7 +50,7 @@ class upvalue_registry {
     }
 
     void close_all() {
-        for (const std::shared_ptr<struct upvalue_cell> &cell : cells_)
+        for (const ski::intrusive_ptr<struct upvalue_cell> &cell : cells_)
             close_upvalue_cell(*cell);
         cells_.clear();
     }
@@ -64,17 +64,17 @@ class upvalue_registry {
         }
     }
 
-    const std::vector<std::shared_ptr<struct upvalue_cell>> &cells() const {
+    const std::vector<ski::intrusive_ptr<struct upvalue_cell>> &cells() const {
         return cells_;
     }
 
     /* Frame save/restore moves the whole cell list out and back. */
-    std::vector<std::shared_ptr<struct upvalue_cell>> &mutable_cells() {
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> &mutable_cells() {
         return cells_;
     }
 
   private:
-    std::vector<std::shared_ptr<struct upvalue_cell>> cells_;
+    std::vector<ski::intrusive_ptr<struct upvalue_cell>> cells_;
 };
 
 } // namespace ski
