@@ -210,6 +210,8 @@ int main(int argc, char **argv) {
      * belong to the embedded script. */
     ski::app::packed_image packed_image;
     const bool packed = packed_image.open();
+    const bool native_ipc_worker =
+        args.size() > 1 && args[1] == "--ipc-native-worker";
     std::vector<std::string> packed_args;
     if (packed) {
         for (std::size_t i = 1; i < args.size(); ++i)
@@ -258,6 +260,51 @@ int main(int argc, char **argv) {
 
     const char *program =
         args.empty() || args[0].empty() ? "ski" : args[0].c_str();
+
+    if (native_ipc_worker) {
+        std::unique_ptr<ski::bc::store::application_image> worker_image;
+        std::unique_ptr<ski::aot::native_provider> worker_provider;
+        if (packed) {
+            std::string image_error;
+            worker_image =
+                std::make_unique<ski::bc::store::application_image>();
+            ski::bc::store::artifact_header expected;
+            ski::bc::store::apply_runtime_profile(expected);
+            expected.typecheck_mode =
+                static_cast<std::uint32_t>(ski::typecheck::mode());
+            if (!ski::bc::store::decode_image(
+                    packed_image.view(), expected, *worker_image,
+                    image_error)) {
+                std::fprintf(stderr, "ski: %s\n", image_error.c_str());
+                return 2;
+            }
+            ski::bc::store::install_active_image(*worker_image);
+            ski::bc::store::set_active_image_path(std::string());
+            if (!worker_image->native_provider.empty()) {
+                worker_provider =
+                    std::make_unique<ski::aot::native_provider>();
+                if (!worker_provider->load_from_bytes(
+                        worker_image->native_provider, image_error)) {
+                    std::fprintf(stderr,
+                                 "ski: cannot load native provider: %s\n",
+                                 image_error.c_str());
+                    return 2;
+                }
+                ski::aot::set_active_native_provider(worker_provider.get());
+            }
+        }
+        std::string worker_error;
+        const bool worker_ok =
+            thread_native_worker_run(worker_error);
+        ski_vm_shutdown();
+        ski::aot::set_active_native_provider(nullptr);
+        ski::bc::store::uninstall_active_image();
+        if (!worker_ok) {
+            std::fprintf(stderr, "ski: %s\n", worker_error.c_str());
+            return 1;
+        }
+        return 0;
+    }
 
     if (args.size() > 1 && args[1] == "get")
         return run_get_tool(args, program);

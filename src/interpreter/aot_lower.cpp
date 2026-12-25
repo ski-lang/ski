@@ -3,8 +3,12 @@
 #include "aot_scalar_lower.h"
 #include "ipc_native_protocol.h"
 #include "native_provider.h"
+#include "proto_codec.h"
 #include "static_type.h"
+#include "thread_transfer_codec.h"
 #include "valuetype.h"
+#include "vm.h"
+#include "vm_internal.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -3787,9 +3791,103 @@ bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
     return true;
 }
 
+namespace {
+
+std::string metadata_key(const std::array<std::uint8_t, 16> &id) {
+    return std::string(reinterpret_cast<const char *>(id.data()), id.size());
+}
+
+std::string metadata_key(const ski::ipc::CodeId &id) {
+    return metadata_key(id.bytes);
+}
+
+} // namespace
+
+void native_module_builder::note_function_code(
+    const std::shared_ptr<function_code> &code) {
+    if (!code)
+        return;
+    const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+    if (!body)
+        return;
+    const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(*body);
+    collect_metadata(*body);
+    function_meta meta;
+    meta.upvalue_slots = code->upvalue_slots;
+    const std::vector<ski::bc::ProtoPtr> defaults =
+        ski_vm_default_protos(code.get());
+    meta.default_present.assign(defaults.size(), 0);
+    meta.default_ids.assign(defaults.size(), {});
+    for (std::size_t i = 0; i < defaults.size(); ++i) {
+        if (!defaults[i])
+            continue;
+        collect_metadata(*defaults[i]);
+        meta.default_present[i] = 1;
+        meta.default_ids[i] =
+            ski::ipc::code_id_from_proto(*defaults[i]).bytes;
+    }
+    ski::bc::ProtoPtr pattern;
+    std::vector<std::uint32_t> roots;
+    if (ski_vm_cached_param_pattern_proto(code.get(), pattern, roots)) {
+        if (pattern) {
+            collect_metadata(*pattern);
+            meta.has_pattern = true;
+            meta.pattern_id = ski::ipc::code_id_from_proto(*pattern).bytes;
+            meta.pattern_roots = std::move(roots);
+        }
+    }
+    function_meta_[metadata_key(id)] = std::move(meta);
+}
+
+void native_module_builder::collect_metadata(const ski::bc::Proto &proto) {
+    const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(proto);
+    const std::string key = metadata_key(id);
+    if (!metadata_protos_.count(key)) {
+        metadata_protos_[key] = std::make_shared<ski::bc::Proto>(proto);
+    }
+    if (!scanned_metadata_.insert(key).second)
+        return;
+    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+        if (pattern.literal_expr)
+            collect_metadata(*pattern.literal_expr);
+    }
+    for (const std::shared_ptr<const ski::bc::Proto> &defer :
+         proto.defer_protos) {
+        if (defer)
+            collect_metadata(*defer);
+    }
+    for (const ski::bc::PackageDesc &package : proto.packages) {
+        if (package.body)
+            collect_metadata(*package.body);
+    }
+    for (const ski::bc::Constant &constant : proto.consts) {
+        if (constant.kind == ski::bc::ConstantKind::Function)
+            note_function_code(constant.function);
+    }
+    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        for (const ski::bc::DeclFieldMeta &field : decl.fields)
+            note_function_code(field.default_code);
+    }
+    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+            for (const ski::bc::DeclFieldMeta &field : variant.fields)
+                note_function_code(field.default_code);
+        }
+    }
+    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        for (const ski::bc::ProtocolMethodMeta &method : decl.methods)
+            note_function_code(method.code);
+    }
+    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        for (const ski::bc::DeclMethodMeta &method : decl.methods)
+            note_function_code(method.code);
+    }
+}
+
 bool native_module_builder::add(const ski::bc::Proto &proto,
                                 std::uint64_t &hash, std::string &error) {
     hash = proto_fingerprint(proto);
+    collect_metadata(proto);
     for (const entry &existing : entries_) {
         if (existing.hash == hash)
             return true;
@@ -3809,10 +3907,64 @@ bool native_module_builder::add(const ski::bc::Proto &proto,
     return true;
 }
 
-std::string native_module_builder::text() const {
+std::string native_module_builder::text() {
+    std::vector<std::pair<std::string, std::string>> metadata_blobs;
+    metadata_blobs.reserve(metadata_protos_.size());
+    ski::bc::codec::proto_codec_hooks hooks;
+    hooks.write_value =
+        [](ski::transfer_codec::writer &out, const struct value_t *value,
+           int depth, std::string &error) {
+            return ski::transfer_codec::write_value(out, value, depth, error);
+        };
+    hooks.write_type =
+        [](ski::transfer_codec::writer &out,
+           const struct type_constraint *type) {
+            return ski::transfer_codec::write_type(out, type);
+        };
+    hooks.write_function =
+        [](ski::transfer_codec::writer &out,
+           const std::shared_ptr<function_code> &code, const char *,
+           std::string &error) {
+            if (!code) {
+                out.u8(0);
+                return true;
+            }
+            const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+            if (!body) {
+                out.u8(0);
+                return true;
+            }
+            const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(*body);
+            out.u8(1);
+            out.data.append(
+                reinterpret_cast<const char *>(id.bytes.data()),
+                id.bytes.size());
+            (void)error;
+            return true;
+        };
+    hooks.is_declaration_function =
+        [](const ski::bc::Proto &, const function_code *) { return false; };
+    hooks.write_proto_ref =
+        [](ski::transfer_codec::writer &out, const ski::bc::Proto &proto,
+           std::string &) {
+            const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(proto);
+            out.data.append(
+                reinterpret_cast<const char *>(id.bytes.data()),
+                id.bytes.size());
+            return true;
+        };
+    for (const auto &item : metadata_protos_) {
+        ski::transfer_codec::writer blob;
+        std::string error;
+        if (!ski::bc::codec::write_proto_metadata(blob, *item.second,
+                                                  hooks, error))
+            return std::string();
+        metadata_blobs.emplace_back(item.first, std::move(blob.data));
+    }
+
     ski::transfer_codec::writer manifest;
     manifest.data.append("SKAM", 4);
-    manifest.u32(1u); /* manifest version */
+    manifest.u32(2u); /* manifest version */
     manifest.u32(static_cast<std::uint32_t>(kSkiAotHelpersVersion));
     manifest.u32(static_cast<std::uint32_t>(kSkiAotEntryTableVersion));
     manifest.u32(static_cast<std::uint32_t>(entries_.size()));
@@ -3822,6 +3974,40 @@ std::string native_module_builder::text() const {
             item.code_id.size());
         manifest.u64(item.hash);
         manifest.str(item.name);
+    }
+    manifest.u32(static_cast<std::uint32_t>(metadata_blobs.size()));
+    for (const auto &item : metadata_blobs) {
+        manifest.data.append(item.first.data(), item.first.size());
+        manifest.u32(static_cast<std::uint32_t>(item.second.size()));
+        manifest.data.append(item.second);
+    }
+    manifest.u32(static_cast<std::uint32_t>(function_meta_.size()));
+    for (const auto &item : function_meta_) {
+        manifest.data.append(item.first.data(), item.first.size());
+        manifest.u32(
+            static_cast<std::uint32_t>(item.second.upvalue_slots.size()));
+        for (std::uint32_t slot : item.second.upvalue_slots)
+            manifest.u32(slot);
+        manifest.u32(
+            static_cast<std::uint32_t>(item.second.default_present.size()));
+        for (std::size_t i = 0; i < item.second.default_present.size(); ++i) {
+            manifest.u8(item.second.default_present[i]);
+            if (item.second.default_present[i])
+                manifest.data.append(
+                    reinterpret_cast<const char *>(
+                        item.second.default_ids[i].data()),
+                    item.second.default_ids[i].size());
+        }
+        manifest.u8(item.second.has_pattern ? 1 : 0);
+        if (item.second.has_pattern)
+            manifest.data.append(
+                reinterpret_cast<const char *>(
+                    item.second.pattern_id.data()),
+                item.second.pattern_id.size());
+        manifest.u32(
+            static_cast<std::uint32_t>(item.second.pattern_roots.size()));
+        for (std::uint32_t root : item.second.pattern_roots)
+            manifest.u32(root);
     }
 
     std::string ir;

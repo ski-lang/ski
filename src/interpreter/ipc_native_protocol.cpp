@@ -305,6 +305,48 @@ struct ValueEncoder {
                 }
                 return true;
             }
+            case ValueKind::Error: {
+                if (value.error_trace_sources.size() !=
+                        value.error_trace_functions.size() ||
+                    value.error_trace_sources.size() !=
+                        value.error_trace_lines.size() ||
+                    value.error_trace_sources.size() !=
+                        value.error_trace_columns.size() ||
+                    value.error_trace_sources.size() > limits.max_values) {
+                    error = "protocol error trace table is invalid";
+                    return false;
+                }
+                if (!write_string(meta, value.error_kind) ||
+                    !write_string(meta, value.error_message) ||
+                    !write_string(meta, value.error_source)) {
+                    error = "protocol error string is too large";
+                    return false;
+                }
+                meta.i64(value.error_line);
+                meta.i64(value.error_column);
+                meta.u32(static_cast<std::uint32_t>(
+                    value.error_trace_sources.size()));
+                for (std::size_t i = 0;
+                     i < value.error_trace_sources.size(); ++i) {
+                    if (!write_string(meta, value.error_trace_sources[i]) ||
+                        !write_string(meta,
+                                      value.error_trace_functions[i])) {
+                        error = "protocol error trace string is too large";
+                        return false;
+                    }
+                    meta.i64(value.error_trace_lines[i]);
+                    meta.i64(value.error_trace_columns[i]);
+                }
+                return true;
+            }
+            case ValueKind::Result: {
+                if (value.items.size() != 1) {
+                    error = "protocol result must carry one value";
+                    return false;
+                }
+                meta.u8(value.result_ok ? 1 : 0);
+                return write_value(value.items[0], depth + 1);
+            }
         }
         error = "unknown protocol value kind";
         return false;
@@ -353,7 +395,7 @@ struct ValueDecoder {
             error = meta.error;
             return false;
         }
-        if (raw_kind > static_cast<std::uint8_t>(ValueKind::Namespace)) {
+        if (raw_kind > static_cast<std::uint8_t>(ValueKind::Result)) {
             error = "invalid protocol value tag";
             return false;
         }
@@ -537,6 +579,60 @@ struct ValueDecoder {
                     value.field_names.push_back(std::move(name));
                     value.items.push_back(std::move(item));
                 }
+                return true;
+            }
+            case ValueKind::Error: {
+                if (!read_string_limited(value.error_kind) ||
+                    !read_string_limited(value.error_message) ||
+                    !read_string_limited(value.error_source)) {
+                    error = "protocol error string is invalid";
+                    return false;
+                }
+                std::uint32_t trace_count = 0;
+                if (!meta.i64(value.error_line) ||
+                    !meta.i64(value.error_column) ||
+                    !meta.u32(trace_count) ||
+                    trace_count > limits.max_values) {
+                    error = meta.error.empty()
+                                ? "protocol error trace exceeds budget"
+                                : meta.error;
+                    return false;
+                }
+                value.error_trace_sources.reserve(trace_count);
+                value.error_trace_functions.reserve(trace_count);
+                value.error_trace_lines.reserve(trace_count);
+                value.error_trace_columns.reserve(trace_count);
+                for (std::uint32_t i = 0; i < trace_count; ++i) {
+                    std::string source;
+                    std::string function;
+                    std::int64_t line = 0;
+                    std::int64_t column = 0;
+                    if (!read_string_limited(source) ||
+                        !read_string_limited(function) ||
+                        !meta.i64(line) || !meta.i64(column)) {
+                        error = "protocol error trace is invalid";
+                        return false;
+                    }
+                    value.error_trace_sources.push_back(std::move(source));
+                    value.error_trace_functions.push_back(std::move(function));
+                    value.error_trace_lines.push_back(line);
+                    value.error_trace_columns.push_back(column);
+                }
+                return true;
+            }
+            case ValueKind::Result: {
+                std::uint8_t ok = 0;
+                if (!meta.u8(ok) || ok > 1) {
+                    error = meta.error.empty()
+                                ? "protocol result flag is invalid"
+                                : meta.error;
+                    return false;
+                }
+                value.result_ok = ok != 0;
+                WireValue item;
+                if (!read_value(item, depth + 1))
+                    return false;
+                value.items.push_back(std::move(item));
                 return true;
             }
         }
@@ -1290,6 +1386,20 @@ bool encode_invoke(std::uint32_t request_id, const InvokeMessage &message,
         error = "invalid invoke entry code ref";
         return false;
     }
+    encoder.meta.u32(static_cast<std::uint32_t>(
+        message.entry_upvalue_names.size()));
+    for (const std::string &name : message.entry_upvalue_names) {
+        if (!write_string(encoder.meta, name)) {
+            error = "invoke entry upvalue name is too large";
+            return false;
+        }
+    }
+    encoder.meta.u32(
+        static_cast<std::uint32_t>(message.entry_captures.size()));
+    for (const WireValue &capture : message.entry_captures) {
+        if (!encoder.write_value(capture, 0))
+            return false;
+    }
     if (message.args.size() > limits.max_values) {
         error = "too many invoke arguments";
         return false;
@@ -1380,7 +1490,40 @@ bool decode_invoke(std::string_view bytes, InvokeMessage &message,
         error = meta.error.empty() ? "invalid invoke entry" : meta.error;
         return false;
     }
+    std::uint32_t entry_upvalue_count = 0;
+    if (!meta.u32(entry_upvalue_count) ||
+        entry_upvalue_count > limits.max_captures) {
+        error = meta.error.empty()
+                    ? "invoke entry upvalue count exceeds budget"
+                    : meta.error;
+        return false;
+    }
+    message.entry_upvalue_names.reserve(entry_upvalue_count);
+    for (std::uint32_t i = 0; i < entry_upvalue_count; ++i) {
+        std::string name;
+        if (!read_string(meta, name, limits.max_meta_bytes)) {
+            error = meta.error.empty() ? "invalid invoke entry upvalue name"
+                                       : meta.error;
+            return false;
+        }
+        message.entry_upvalue_names.push_back(std::move(name));
+    }
     ValueDecoder decoder(limits, meta, body, error);
+    std::uint32_t entry_capture_count = 0;
+    if (!meta.u32(entry_capture_count) ||
+        entry_capture_count > limits.max_captures) {
+        error = meta.error.empty()
+                    ? "invoke entry capture count exceeds budget"
+                    : meta.error;
+        return false;
+    }
+    message.entry_captures.reserve(entry_capture_count);
+    for (std::uint32_t i = 0; i < entry_capture_count; ++i) {
+        WireValue capture;
+        if (!decoder.read_value(capture, 0))
+            return false;
+        message.entry_captures.push_back(std::move(capture));
+    }
     std::uint32_t count = 0;
     if (!meta.u32(count) || count > limits.max_values) {
         error = meta.error.empty() ? "invoke argument count exceeds budget"
@@ -1484,6 +1627,15 @@ bool encode_result(std::uint32_t request_id, const ResultMessage &message,
     ValueEncoder encoder(limits, error);
     if (!encoder.write_value(message.value, 0))
         return false;
+    if (message.types.size() > limits.max_types) {
+        error = "too many result type descriptors";
+        return false;
+    }
+    encoder.meta.u32(static_cast<std::uint32_t>(message.types.size()));
+    for (const TypeDesc &type : message.types) {
+        if (!write_type_desc(encoder, type, error))
+            return false;
+    }
     if (encoder.meta.data.size() > limits.max_meta_bytes ||
         encoder.body.size() > limits.max_body_bytes) {
         error = "result message exceeds protocol limits";
@@ -1506,6 +1658,19 @@ bool decode_result(std::string_view bytes, ResultMessage &message,
     ValueDecoder decoder(limits, meta, body, error);
     if (!decoder.read_value(message.value, 0))
         return false;
+    std::uint32_t type_count = 0;
+    if (!meta.u32(type_count) || type_count > limits.max_types) {
+        error = meta.error.empty() ? "result type count exceeds budget"
+                                   : meta.error;
+        return false;
+    }
+    message.types.reserve(type_count);
+    for (std::uint32_t i = 0; i < type_count; ++i) {
+        TypeDesc type;
+        if (!read_type_desc(decoder, limits, type, error))
+            return false;
+        message.types.push_back(std::move(type));
+    }
     return finish_meta(meta, error);
 }
 

@@ -108,6 +108,8 @@ enum class ValueKind : std::uint8_t {
     Function = 15,
     Handle = 16,
     Namespace = 17,
+    Error = 18,
+    Result = 19,
 };
 
 struct CodeId {
@@ -215,6 +217,19 @@ struct WireValue {
     /* Capability table index. */
     std::uint32_t handle_index = 0;
     FunctionRef function;
+    /* Result values use a single nested item and `result_ok` to select the
+     * success or error branch. */
+    bool result_ok = true;
+    /* Error value payload. */
+    std::string error_kind;
+    std::string error_message;
+    std::string error_source;
+    std::int64_t error_line = 0;
+    std::int64_t error_column = 0;
+    std::vector<std::string> error_trace_sources;
+    std::vector<std::string> error_trace_functions;
+    std::vector<std::int64_t> error_trace_lines;
+    std::vector<std::int64_t> error_trace_columns;
 };
 
 struct TypeFieldDesc {
@@ -295,6 +310,8 @@ struct ModuleBinding {
 
 struct InvokeMessage {
     CodeRef entry;
+    std::vector<std::string> entry_upvalue_names;
+    std::vector<WireValue> entry_captures;
     std::vector<WireValue> args;
     std::vector<TypeDesc> types;
     std::vector<GlobalBinding> globals;
@@ -304,6 +321,7 @@ struct InvokeMessage {
 
 struct ResultMessage {
     WireValue value;
+    std::vector<TypeDesc> types;
 };
 
 struct ErrorMessage {

@@ -889,6 +889,17 @@ bool visit_native_proto(const ski::bc::Proto &proto,
                 !visit_native_proto(*fallback, builder, seen, added, error))
                 return false;
         }
+        ski::bc::ProtoPtr pattern;
+        std::vector<std::uint32_t> roots;
+        if (ski_vm_cached_param_pattern_proto(code.get(), pattern, roots) &&
+            pattern) {
+            for (const ski::bc::PatternDesc &item : pattern->patterns) {
+                if (item.literal_expr &&
+                    !visit_native_proto(*item.literal_expr, builder, seen,
+                                        added, error))
+                    return false;
+            }
+        }
         return true;
     };
     for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {

@@ -8,9 +8,11 @@ in-process threads, full CLI image runs and the CLI-free native runtime.
 
 import argparse
 import os
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 from pathlib import Path
 
 HELPER_PROGRAM = """package ipc_helper {
@@ -64,13 +66,23 @@ std.console.write_line(str(r2["ok"]) + ":" + str(r2["value"]["v"]) + ":" +
 let rf = std.process.run_function(w, msg);
 std.console.write_line(str(rf["ok"]) + ":" + str(rf["value"]["v"]) + ":" +
                        str(rf["value"]["bumped"]));
+let pf = std.process.spawn_function(w, msg);
+let rpf = std.process.result(pf, 10000);
+std.console.write_line(str(rpf["ok"]) + ":" + str(rpf["value"]["v"]) + ":" +
+                       str(rpf["value"]["bumped"]));
 let t = std.thread.spawn_entry(blob, msg);
 let tr = t.join();
 std.console.write_line(str(tr["ok"]) + ":" + str(tr["value"]["v"]) + ":" +
                        str(tr["value"]["bumped"]));
+func broken(ctx) { return missing_native_entry(); }
+let bad_blob = std.entry.encode(broken);
+let rb = std.process.run_entry(bad_blob, msg);
+let pb = std.process.spawn_entry(bad_blob, msg);
+let rpb = std.process.result(pb, 10000);
+std.console.write_line(str(rb["ok"]) + ":" + str(rpb["ok"]));
 """
 
-EXPECTED = ("true:191:7\n" * 4)
+EXPECTED = ("true:191:7\n" * 5) + "false:false\n"
 TIMEOUT = 120
 
 
@@ -92,6 +104,264 @@ def run(command, cwd, env=None):
         capture_output=True,
         timeout=TIMEOUT,
     )
+
+
+def _u32(data, pos):
+    return struct.unpack_from("<I", data, pos)[0], pos + 4
+
+
+def _frame(frame_type, request_id, meta, body=b""):
+    header = (
+        b"SKNP"
+        + struct.pack("<HHBBHI", 1, 0, frame_type, 0, 32, request_id)
+        + struct.pack("<IIQ", len(meta), zlib.crc32(meta) & 0xFFFFFFFF,
+                      len(body))
+    )
+    return header + meta + body
+
+
+def _read_exact(stream, count):
+    chunks = []
+    total = 0
+    while total < count:
+        chunk = stream.read(count - total)
+        if not chunk:
+            raise EOFError("short protocol read")
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
+def _read_frame(stream):
+    header = _read_exact(stream, 32)
+    if header[:4] != b"SKNP":
+        raise ValueError("bad frame magic")
+    meta_len = struct.unpack_from("<I", header, 16)[0]
+    body_len = struct.unpack_from("<Q", header, 24)[0]
+    meta = _read_exact(stream, meta_len)
+    body = _read_exact(stream, body_len)
+    frame_type = header[8]
+    request_id = struct.unpack_from("<I", header, 12)[0]
+    return frame_type, request_id, meta, body
+
+
+def _read_u32(data, pos):
+    return struct.unpack_from("<I", data, pos)[0], pos + 4
+
+
+def _parse_provider_ref(data, pos):
+    provider_id = data[pos:pos + 32]
+    pos += 32
+    kind = data[pos]
+    pos += 1
+    length, pos = _read_u32(data, pos)
+    path = data[pos:pos + length]
+    pos += length
+    has_hash = data[pos] != 0
+    pos += 1
+    digest = data[pos:pos + 32] if has_hash else b""
+    if has_hash:
+        pos += 32
+    return (provider_id, kind, path, has_hash, digest), pos
+
+
+def _encode_provider_ref(provider):
+    provider_id, kind, path, has_hash, digest = provider
+    out = bytearray(provider_id)
+    out.append(kind)
+    out += struct.pack("<I", len(path))
+    out += path
+    out.append(1 if has_hash else 0)
+    if has_hash:
+        out += digest
+    return bytes(out)
+
+
+def _skip_wire(data, pos):
+    tag = data[pos]
+    pos += 1
+    if tag in (0, 1, 2):
+        return pos
+    if tag in (3, 4):
+        return pos + 8
+    if tag == 5:
+        return pos + 4
+    if tag == 6:
+        return pos + 1
+    if tag in (7, 8):
+        return pos + 16
+    if tag in (9, 11, 12):
+        count, pos = _read_u32(data, pos)
+        for _ in range(count):
+            pos = _skip_wire(data, pos)
+        return pos
+    if tag == 10:
+        count, pos = _read_u32(data, pos)
+        for _ in range(count):
+            pos = _skip_wire(data, pos)
+            pos = _skip_wire(data, pos)
+        return pos
+    if tag in (13, 14):
+        pos += 8
+        count, pos = _read_u32(data, pos)
+        for _ in range(count):
+            length, pos = _read_u32(data, pos)
+            pos += length
+            pos = _skip_wire(data, pos)
+        return pos
+    if tag == 15:
+        pos += 20
+        count, pos = _read_u32(data, pos)
+        for _ in range(count):
+            length, pos = _read_u32(data, pos)
+            pos += length
+        count, pos = _read_u32(data, pos)
+        for _ in range(count):
+            pos = _skip_wire(data, pos)
+        return pos
+    if tag == 16:
+        return pos + 4
+    if tag == 17:
+        count, pos = _read_u32(data, pos)
+        for _ in range(count):
+            length, pos = _read_u32(data, pos)
+            pos += length
+            pos = _skip_wire(data, pos)
+        return pos
+    raise ValueError(f"unsupported wire tag {tag}")
+
+
+def _parse_entry_descriptor(blob):
+    if blob[:4] != b"SKNP" or blob[8] != 12:
+        raise ValueError("entry blob is not a SKNP EntryDescriptor")
+    meta_len = struct.unpack_from("<I", blob, 16)[0]
+    meta = blob[32:32 + meta_len]
+    pos = 0
+    provider_count, pos = _read_u32(meta, pos)
+    providers = []
+    for _ in range(provider_count):
+        provider, pos = _parse_provider_ref(meta, pos)
+        providers.append(provider)
+    provider_index, pos = _read_u32(meta, pos)
+    code_id = meta[pos:pos + 16]
+    pos += 16
+    upvalue_count, pos = _read_u32(meta, pos)
+    upvalue_names = []
+    for _ in range(upvalue_count):
+        length, pos = _read_u32(meta, pos)
+        upvalue_names.append(meta[pos:pos + length])
+        pos += length
+    capture_count, pos = _read_u32(meta, pos)
+    captures = []
+    for _ in range(capture_count):
+        start = pos
+        pos = _skip_wire(meta, pos)
+        captures.append(meta[start:pos])
+    return providers, provider_index, code_id, upvalue_names, captures
+
+
+def _hello_meta(providers):
+    out = bytearray()
+    out += struct.pack("<HHI", 1, 0, 1 | 4 | 8 | 32)
+    limits = [16 * 1024 * 1024, 64 * 1024 * 1024, 64, 1000000, 1024,
+              65536, 65536, 65536, 65536, 65536]
+    for value in limits:
+        out += struct.pack("<I", value)
+    out += struct.pack("<I", len(providers))
+    for provider in providers:
+        out += _encode_provider_ref(provider)
+    return bytes(out)
+
+
+def _invoke_meta(provider_index, code_id, upvalue_names, captures,
+                 null_message=True):
+    out = bytearray()
+    out += struct.pack("<I", provider_index)
+    out += code_id
+    out += struct.pack("<I", len(upvalue_names))
+    for name in upvalue_names:
+        out += struct.pack("<I", len(name))
+        out += name
+    out += struct.pack("<I", len(captures))
+    for capture in captures:
+        out += capture
+    # args: one null payload placeholder for the Message
+    out += struct.pack("<I", 1 if null_message else 0)
+    if null_message:
+        out += b"\x00"
+    out += struct.pack("<III", 0, 0, 0)  # types, globals, modules
+    out += struct.pack("<I", 0)  # handles
+    return bytes(out)
+
+
+def _run_direct_worker_test(binary, image):
+    temp = image.parent
+    simple = temp / "simple_worker.ski"
+    simple.write_text(
+        "import std;\n"
+        "func ping(ctx) { return 42; }\n"
+        "let blob = std.entry.encode(ping);\n"
+        'std.fs.write_bytes("simple.bin", blob);\n',
+        encoding="utf-8")
+    built = run([binary, "image", "build", "--level=native",
+                 "simple_worker.ski", "-o", "simple_app"], temp)
+    if built.returncode != 0:
+        return f"simple worker image build failed: {built.stderr[-1000:]!r}"
+    simple_image = sorted(temp.glob("simple_app*.skim"))[0]
+    produced = run([binary, "image", "run", simple_image], temp)
+    if produced.returncode != 0 or not (temp / "simple.bin").exists():
+        return f"simple worker image run failed: {produced.stderr[-1000:]!r}"
+    providers, provider_index, code_id, upvalue_names, captures = \
+        _parse_entry_descriptor((temp / "simple.bin").read_bytes())
+    if captures or upvalue_names:
+        return "simple worker entry unexpectedly captured values"
+    hello = _frame(1, 0, _hello_meta(providers))
+    invoke1 = _frame(3, 7, _invoke_meta(provider_index, code_id,
+                                        upvalue_names, captures))
+    invoke2 = _frame(3, 9, _invoke_meta(provider_index, code_id,
+                                        upvalue_names, captures))
+    ping = _frame(10, 8, b"")
+    shutdown = _frame(8, 10, b"")
+
+    proc = subprocess.Popen(
+        [str(binary), "--ipc-native-worker"], cwd=temp,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE)
+    try:
+        proc.stdin.write(hello)
+        proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        if frame_type != 2 or request_id != 0:
+            return f"worker HELLO_ACK mismatch: {frame_type}/{request_id}"
+        proc.stdin.write(invoke1)
+        proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        if frame_type != 4 or request_id != 7:
+            return f"worker first INVOKE mismatch: {frame_type}/{request_id}"
+        proc.stdin.write(ping)
+        proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        if frame_type != 11 or request_id != 8:
+            return f"worker PING mismatch: {frame_type}/{request_id}"
+        proc.stdin.write(invoke2)
+        proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        if frame_type != 4 or request_id != 9:
+            return f"worker second INVOKE mismatch: {frame_type}/{request_id}"
+        proc.stdin.write(shutdown)
+        proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        if frame_type != 9 or request_id != 10:
+            return f"worker SHUTDOWN mismatch: {frame_type}/{request_id}"
+        proc.stdin.close()
+        rc = proc.wait(timeout=TIMEOUT)
+        if rc != 0:
+            return f"worker exited with {rc}: {proc.stderr.read()!r}"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    return None
 
 
 def main():
@@ -152,6 +422,10 @@ def main():
         else:
             print(f"native runtime unavailable; skipped: {native}",
                   file=sys.stderr)
+
+        direct = _run_direct_worker_test(binary, image)
+        if direct:
+            failures.append(f"direct-worker: {direct}")
 
     if failures:
         for failure in failures:

@@ -2485,11 +2485,6 @@ bool is_zero_provider_id(const ProviderId &id) {
     return true;
 }
 
-std::string native_code_key(const CodeId &id) {
-    return std::string(reinterpret_cast<const char *>(id.bytes.data()),
-                       id.bytes.size());
-}
-
 bool get_current_provider_ref(ProviderRef &out, std::string &error) {
     ski::aot::native_provider *provider = ski::aot::active_native_provider();
     if (!provider) {
@@ -2761,6 +2756,33 @@ bool encode_native_data(const struct value_t *value, WireValue &out,
             }
             return true;
         }
+        case T_error: {
+            const error_value_t *error = (const error_value_t *)value;
+            out.kind = ValueKind::Error;
+            out.error_kind = error->kind;
+            out.error_message = error->message;
+            out.error_source = error->source;
+            out.error_line = error->line;
+            out.error_column = error->column;
+            for (const struct error_frame &frame : error->trace) {
+                out.error_trace_sources.push_back(frame.source);
+                out.error_trace_functions.push_back(frame.function);
+                out.error_trace_lines.push_back(frame.line);
+                out.error_trace_columns.push_back(frame.column);
+            }
+            return true;
+        }
+        case T_result: {
+            const result_value_t *result = (const result_value_t *)value;
+            out.kind = ValueKind::Result;
+            out.result_ok = result->ok;
+            WireValue child;
+            if (!encode_native_data(result->ok ? result->value : result->error,
+                                    child, context, depth + 1, error))
+                return false;
+            out.items.push_back(std::move(child));
+            return true;
+        }
         case T_struct: {
             const struct_value_t *structure =
                 (const struct_value_t *)value;
@@ -3025,166 +3047,8 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
 struct NativeDecodeContext {
     const EntryDescriptorMessage *descriptor = nullptr;
     ski::aot::native_provider *provider = nullptr;
-    std::unordered_map<std::string,
-                       std::shared_ptr<thread_transfer_function>>
-        code_templates;
-    /* Keep every decoded image Proto alive so pointer-keyed visited sets
-     * cannot alias a freed/reused Proto across payloads. */
-    std::vector<std::shared_ptr<ski::bc::Proto>> decoded_roots;
-    std::unordered_set<const ski::bc::Proto *> seen_protos;
-    std::unordered_set<const function_code *> seen_codes;
 };
 
-bool index_native_function_code(
-    const std::shared_ptr<function_code> &code, NativeDecodeContext &context,
-    int depth, std::string &error);
-bool index_native_proto(const ski::bc::Proto &proto,
-                        NativeDecodeContext &context, int depth,
-                        std::string &error);
-
-bool index_native_function_code(
-    const std::shared_ptr<function_code> &code, NativeDecodeContext &context,
-    int depth, std::string &error) {
-    if (!code)
-        return true;
-    if (!context.seen_codes.insert(code.get()).second)
-        return true;
-    if (depth > kMaxDepth) {
-        error = "native image code graph is too deep";
-        return false;
-    }
-    ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
-    if (!body) {
-        /* Declaration helpers that were never compiled into a body carry no
-         * transferable function value; callers resolve them by code id. */
-        return true;
-    }
-    auto tmpl = std::make_shared<thread_transfer_function>();
-    tmpl->name = code->name;
-    tmpl->proto = body;
-    tmpl->defaults = ski_vm_default_protos(code.get());
-    tmpl->upvalue_slots = code->upvalue_slots;
-    ski::bc::ProtoPtr pattern_proto;
-    std::vector<std::uint32_t> pattern_roots;
-    if (ski_vm_cached_param_pattern_proto(code.get(), pattern_proto,
-                                          pattern_roots)) {
-        tmpl->pattern_proto = std::move(pattern_proto);
-        tmpl->pattern_roots = std::move(pattern_roots);
-    }
-    tmpl->captures.assign(body->upvalues.size(), thread_transfer_value());
-    const CodeId id = ski::ipc::code_id_from_proto(*body);
-    context.code_templates.emplace(native_code_key(id), tmpl);
-    if (!index_native_proto(*body, context, depth + 1, error))
-        return false;
-    for (const ski::bc::ProtoPtr &default_proto : tmpl->defaults) {
-        if (default_proto &&
-            !index_native_proto(*default_proto, context, depth + 1, error))
-            return false;
-    }
-    if (tmpl->pattern_proto &&
-        !index_native_proto(*tmpl->pattern_proto, context, depth + 1,
-                            error))
-        return false;
-    return true;
-}
-
-bool index_native_proto(const ski::bc::Proto &proto,
-                        NativeDecodeContext &context, int depth,
-                        std::string &error) {
-    if (depth > kMaxDepth) {
-        error = "native image Proto graph is too deep";
-        return false;
-    }
-    if (!context.seen_protos.insert(&proto).second)
-        return true;
-    for (const ski::bc::Constant &constant : proto.consts) {
-        if (constant.kind == ski::bc::ConstantKind::Function &&
-            constant.function &&
-            !index_native_function_code(constant.function, context,
-                                        depth + 1, error))
-            return false;
-    }
-    for (const ski::bc::ProtoPtr &defer : proto.defer_protos) {
-        if (defer && !index_native_proto(*defer, context, depth + 1, error))
-            return false;
-    }
-    for (const ski::bc::PackageDesc &package : proto.packages) {
-        if (package.body &&
-            !index_native_proto(*package.body, context, depth + 1, error))
-            return false;
-    }
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
-        if (pattern.literal_expr &&
-            !index_native_proto(*pattern.literal_expr, context, depth + 1,
-                                error))
-            return false;
-    }
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
-        for (const ski::bc::DeclFieldMeta &field : decl.fields) {
-            if (!index_native_function_code(field.default_code, context,
-                                            depth + 1, error))
-                return false;
-        }
-    }
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
-        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
-            for (const ski::bc::DeclFieldMeta &field : variant.fields) {
-                if (!index_native_function_code(field.default_code, context,
-                                                depth + 1, error))
-                    return false;
-            }
-        }
-    }
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
-        for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
-            if (!index_native_function_code(method.code, context, depth + 1,
-                                            error))
-                return false;
-        }
-    }
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
-        for (const ski::bc::DeclMethodMeta &method : decl.methods) {
-            if (!index_native_function_code(method.code, context, depth + 1,
-                                            error))
-                return false;
-        }
-    }
-    return true;
-}
-
-bool build_native_code_registry(NativeDecodeContext &context,
-                                std::string &error) {
-    const ski::bc::store::application_image *image =
-        ski::bc::store::active_image();
-    if (!image) {
-        error = "native IPC entry requires an active application image";
-        return false;
-    }
-    auto visit_payload = [&](std::string_view payload) -> bool {
-        std::shared_ptr<ski::bc::Proto> proto;
-        std::string decode_error;
-        if (!ski_vm_decode_proto_payload(std::string(payload), proto,
-                                         decode_error)) {
-            error = "cannot decode image Proto: " + decode_error;
-            return false;
-        }
-        context.decoded_roots.push_back(proto);
-        return index_native_proto(*proto, context, 0, error);
-    };
-    for (std::string_view payload : image->entry.protos) {
-        if (!visit_payload(payload))
-            return false;
-    }
-    for (const ski::bc::store::image_module &module : image->modules) {
-        if (!module.payload.empty() && !visit_payload(module.payload))
-            return false;
-    }
-    return true;
-}
-
-bool resolve_native_function(
-    const FunctionRef &ref, std::shared_ptr<thread_transfer_function> &out,
-    NativeDecodeContext &context, int depth, std::string &error);
 bool decode_native_transfer(const WireValue &value,
                             thread_transfer_value &out,
                             NativeDecodeContext &context, int depth,
@@ -3217,16 +3081,11 @@ bool resolve_native_function(
                 ski::ipc::code_id_hex(ref.code.code_id);
         return false;
     }
-    auto found = context.code_templates.find(
-        native_code_key(ref.code.code_id));
-    if (found == context.code_templates.end()) {
-        error = "native code is not present in the loaded image: " +
-                ski::ipc::code_id_hex(ref.code.code_id);
-        return false;
-    }
-    const std::shared_ptr<thread_transfer_function> &tmpl = found->second;
-    if (!tmpl || !tmpl->proto) {
-        error = "native function template is invalid";
+    ski::aot::native_metadata_function meta;
+    if (!context.provider->find_metadata(ref.code.code_id, meta) ||
+        !meta.proto) {
+        error = "native function metadata is missing from the provider "
+                "manifest: " + ski::ipc::code_id_hex(ref.code.code_id);
         return false;
     }
     if (ref.captures.size() > ref.upvalue_names.size()) {
@@ -3234,23 +3093,23 @@ bool resolve_native_function(
                 std::to_string(ref.captures.size()) +
                 ") exceeds upvalue layout (" +
                 std::to_string(ref.upvalue_names.size()) + ") for " +
-                tmpl->name;
+                meta.name;
         return false;
     }
-    ski::bc::ProtoPtr effective_proto = tmpl->proto;
+    ski::bc::ProtoPtr effective_proto = meta.proto;
     if (!effective_proto ||
         effective_proto->upvalues != ref.upvalue_names) {
-        auto copy = std::make_shared<ski::bc::Proto>(*tmpl->proto);
+        auto copy = std::make_shared<ski::bc::Proto>(*meta.proto);
         copy->upvalues = ref.upvalue_names;
         effective_proto = std::move(copy);
     }
     out = std::make_shared<thread_transfer_function>();
-    out->name = tmpl->name;
+    out->name = meta.name.empty() ? effective_proto->name : meta.name;
     out->proto = std::move(effective_proto);
-    out->defaults = tmpl->defaults;
-    out->pattern_proto = tmpl->pattern_proto;
-    out->pattern_roots = tmpl->pattern_roots;
-    out->upvalue_slots = tmpl->upvalue_slots;
+    out->defaults = std::move(meta.defaults);
+    out->pattern_proto = std::move(meta.pattern_proto);
+    out->pattern_roots = std::move(meta.pattern_roots);
+    out->upvalue_slots = std::move(meta.upvalue_slots);
     out->captures.reserve(ref.captures.size());
     for (const WireValue &capture : ref.captures) {
         thread_transfer_value transfer;
@@ -3261,7 +3120,6 @@ bool resolve_native_function(
     }
     return true;
 }
-
 bool decode_native_value(const WireValue &value, struct value_t *&out,
                          NativeDecodeContext &context, int depth,
                          std::string &error) {
@@ -3374,6 +3232,48 @@ bool decode_native_value(const WireValue &value, struct value_t *&out,
                 freeval(child);
             }
             out = (value_t *)deque;
+            return true;
+        }
+        case ValueKind::Error: {
+            if (value.error_trace_sources.size() !=
+                    value.error_trace_functions.size() ||
+                value.error_trace_sources.size() !=
+                    value.error_trace_lines.size() ||
+                value.error_trace_sources.size() !=
+                    value.error_trace_columns.size()) {
+                error = "native error trace table is inconsistent";
+                return false;
+            }
+            error_value_t *result =
+                (error_value_t *)newerrorval(value.error_kind,
+                                             value.error_message);
+            result->source = value.error_source;
+            result->line = static_cast<int>(value.error_line);
+            result->column = static_cast<int>(value.error_column);
+            for (std::size_t i = 0;
+                 i < value.error_trace_sources.size(); ++i) {
+                struct error_frame frame;
+                frame.source = value.error_trace_sources[i];
+                frame.function = value.error_trace_functions[i];
+                frame.line = static_cast<int>(value.error_trace_lines[i]);
+                frame.column =
+                    static_cast<int>(value.error_trace_columns[i]);
+                result->trace.push_back(std::move(frame));
+            }
+            out = (value_t *)result;
+            return true;
+        }
+        case ValueKind::Result: {
+            if (value.items.size() != 1) {
+                error = "native result value must carry one item";
+                return false;
+            }
+            value_t *child = nullptr;
+            if (!decode_native_value(value.items[0], child, context,
+                                     depth + 1, error))
+                return false;
+            out = value.result_ok ? newresultok(child)
+                                  : newresulterr(child);
             return true;
         }
         case ValueKind::Struct:
@@ -3549,6 +3449,8 @@ bool decode_native_transfer(const WireValue &value,
         case ValueKind::Byte:
         case ValueKind::String:
         case ValueKind::Bytes:
+        case ValueKind::Error:
+        case ValueKind::Result:
         case ValueKind::Struct:
         case ValueKind::Enum: {
             value_t *raw = nullptr;
@@ -3673,6 +3575,130 @@ bool attach_native_type_functions(
         if (transfer.function)
             transfer.function->is_method_hint = true;
         out.methods[m].second = transfer.function;
+    }
+    return true;
+}
+
+bool decode_native_descriptor_payload(
+    const EntryDescriptorMessage &descriptor,
+    ski::aot::native_provider *provider,
+    std::shared_ptr<struct thread_transfer_function> &entry,
+    std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    std::vector<struct thread_transfer_module> &modules,
+    std::vector<struct thread_transfer_type> &types,
+    std::string &error) {
+    if (descriptor.providers.empty()) {
+        error = "native entry descriptor has no provider";
+        return false;
+    }
+    if (descriptor.providers.size() != 1) {
+        error = "multi-provider native IPC is not supported yet";
+        return false;
+    }
+    if (!provider) {
+        error = "native entry provider is not loaded";
+        return false;
+    }
+    if (provider->provider_id() != descriptor.providers[0].provider_id) {
+        error = "native entry provider mismatch";
+        return false;
+    }
+    if (descriptor.entry.code.provider_index != 0) {
+        error = "invalid native entry provider index";
+        return false;
+    }
+
+    NativeDecodeContext context;
+    context.descriptor = &descriptor;
+    context.provider = provider;
+
+    std::vector<thread_transfer_type> decoded_types;
+    decoded_types.reserve(descriptor.types.size());
+    for (const TypeDesc &wire_type : descriptor.types) {
+        thread_transfer_type type;
+        if (!decode_native_type_shape(wire_type, type, error))
+            return false;
+        decoded_types.push_back(std::move(type));
+    }
+    if (!register_thread_types(decoded_types, error))
+        return false;
+    for (std::size_t i = 0; i < decoded_types.size(); ++i) {
+        if (!attach_native_type_functions(descriptor.types[i],
+                                          decoded_types[i], context, error))
+            return false;
+    }
+    types = std::move(decoded_types);
+
+    if (!resolve_native_function(descriptor.entry, entry, context, 0, error))
+        return false;
+    globals.clear();
+    globals.reserve(descriptor.globals.size());
+    for (const GlobalBinding &binding : descriptor.globals) {
+        thread_transfer_value value;
+        if (!decode_native_transfer(binding.value, value, context, 0, error))
+            return false;
+        globals.emplace_back(binding.name, std::move(value));
+    }
+    modules.clear();
+    modules.reserve(descriptor.modules.size());
+    for (const ModuleBinding &wire_module : descriptor.modules) {
+        if (wire_module.export_names.size() != wire_module.exports.size()) {
+            error = "native module export table is inconsistent";
+            return false;
+        }
+        thread_transfer_module module;
+        module.key = wire_module.key;
+        module.path = wire_module.path;
+        module.base = wire_module.base;
+        module.value.kind = thread_transfer_value::Kind::Namespace;
+        for (std::size_t i = 0; i < wire_module.exports.size(); ++i) {
+            thread_transfer_field field;
+            field.name = wire_module.export_names[i];
+            field.value = std::make_shared<thread_transfer_value>();
+            if (!decode_native_transfer(wire_module.exports[i], *field.value,
+                                        context, 0, error))
+                return false;
+            module.value.fields.push_back(std::move(field));
+        }
+        modules.push_back(std::move(module));
+    }
+    return true;
+}
+
+bool encode_native_wire_data(
+    const struct value_t *value, ski::aot::native_provider *provider,
+    std::uint32_t provider_index, std::uint32_t type_index_base,
+    std::vector<TypeDesc> &appended_types, WireValue &out,
+    std::string &error) {
+    if (!provider) {
+        error = "native IPC requires an active native provider";
+        return false;
+    }
+    type_map type_map_value;
+    std::vector<type_record> type_order;
+    if (!collect_value_types(value, type_map_value, type_order, 0, error))
+        return false;
+    NativeEncodeContext context;
+    context.types = &type_order;
+    context.provider = provider;
+    context.provider_index = provider_index;
+    for (std::uint32_t i = 0; i < type_order.size(); ++i) {
+        const std::uint32_t index = type_index_base + i;
+        if (type_order[i].is_enum) {
+            if (type_order[i].enumeration)
+                context.enum_indices.emplace(type_order[i].enumeration,
+                                             index);
+        } else if (type_order[i].structure) {
+            context.struct_indices.emplace(type_order[i].structure, index);
+        }
+    }
+    if (!encode_native_data(value, out, context, 0, error))
+        return false;
+    for (const type_record &record : type_order) {
+        TypeDesc wire;
+        if (!encode_native_type_desc(record, wire, context, error))
+            return false;
+        appended_types.push_back(std::move(wire));
     }
     return true;
 }
@@ -3806,85 +3832,9 @@ bool ski_vm_deserialize_thread_payload_native(
     EntryDescriptorMessage descriptor;
     if (!ski::ipc::decode_entry_descriptor(bytes, descriptor, error))
         return false;
-    if (descriptor.providers.empty()) {
-        error = "native entry descriptor has no provider";
-        return false;
-    }
-    if (descriptor.providers.size() != 1) {
-        error = "multi-provider native IPC is not supported yet";
-        return false;
-    }
-    ski::aot::native_provider *provider = ski::aot::active_native_provider();
-    if (!provider) {
-        error = "native entry provider is not loaded";
-        return false;
-    }
-    if (provider->provider_id() != descriptor.providers[0].provider_id) {
-        error = "native entry provider mismatch";
-        return false;
-    }
-    if (descriptor.entry.code.provider_index != 0) {
-        error = "invalid native entry provider index";
-        return false;
-    }
-
-    NativeDecodeContext context;
-    context.descriptor = &descriptor;
-    context.provider = provider;
-    if (!build_native_code_registry(context, error))
-        return false;
-
-    std::vector<thread_transfer_type> decoded_types;
-    decoded_types.reserve(descriptor.types.size());
-    for (const TypeDesc &wire_type : descriptor.types) {
-        thread_transfer_type type;
-        if (!decode_native_type_shape(wire_type, type, error))
-            return false;
-        decoded_types.push_back(std::move(type));
-    }
-    if (!register_thread_types(decoded_types, error))
-        return false;
-    for (std::size_t i = 0; i < decoded_types.size(); ++i) {
-        if (!attach_native_type_functions(descriptor.types[i],
-                                          decoded_types[i], context, error))
-            return false;
-    }
-    types = std::move(decoded_types);
-
-    if (!resolve_native_function(descriptor.entry, entry, context, 0, error))
-        return false;
-    globals.clear();
-    globals.reserve(descriptor.globals.size());
-    for (const GlobalBinding &binding : descriptor.globals) {
-        thread_transfer_value value;
-        if (!decode_native_transfer(binding.value, value, context, 0, error))
-            return false;
-        globals.emplace_back(binding.name, std::move(value));
-    }
-    modules.clear();
-    modules.reserve(descriptor.modules.size());
-    for (const ModuleBinding &wire_module : descriptor.modules) {
-        if (wire_module.export_names.size() != wire_module.exports.size()) {
-            error = "native module export table is inconsistent";
-            return false;
-        }
-        thread_transfer_module module;
-        module.key = wire_module.key;
-        module.path = wire_module.path;
-        module.base = wire_module.base;
-        module.value.kind = thread_transfer_value::Kind::Namespace;
-        for (std::size_t i = 0; i < wire_module.exports.size(); ++i) {
-            thread_transfer_field field;
-            field.name = wire_module.export_names[i];
-            field.value = std::make_shared<thread_transfer_value>();
-            if (!decode_native_transfer(wire_module.exports[i], *field.value,
-                                        context, 0, error))
-                return false;
-            module.value.fields.push_back(std::move(field));
-        }
-        modules.push_back(std::move(module));
-    }
-    return true;
+    return decode_native_descriptor_payload(
+        descriptor, ski::aot::active_native_provider(), entry, globals,
+        modules, types, error);
 }
 
 native_ipc_thread_env ski_vm_capture_native_ipc_env() {
@@ -3963,4 +3913,136 @@ bool ski_vm_register_message_types(
     if (!read_type_metadata(in, types, error))
         return false;
     return register_thread_types(types, error);
+}
+
+
+bool ski_vm_native_worker_prepare_frames(
+    const std::string &entry_bytes,
+    const struct value_t *message_payload,
+    std::uint32_t request_id,
+    std::string &hello_frame,
+    std::string &invoke_frame,
+    std::string &error) {
+    EntryDescriptorMessage descriptor;
+    if (!ski::ipc::decode_entry_descriptor(entry_bytes, descriptor, error))
+        return false;
+    if (descriptor.providers.empty()) {
+        error = "native entry descriptor has no provider";
+        return false;
+    }
+    hello_frame.clear();
+    invoke_frame.clear();
+    ski::ipc::HelloMessage hello;
+    hello.capabilities = ski::ipc::kCapNativeOnly |
+                         ski::ipc::kCapCrc32 |
+                         ski::ipc::kCapBodySlicing |
+                         ski::ipc::kCapWorkerReuse;
+    hello.providers = descriptor.providers;
+    if (!ski::ipc::encode_hello(0, hello, hello_frame, error))
+        return false;
+
+    ski::ipc::InvokeMessage invoke;
+    invoke.entry = descriptor.entry.code;
+    invoke.entry_upvalue_names = descriptor.entry.upvalue_names;
+    invoke.entry_captures = descriptor.entry.captures;
+    invoke.types = descriptor.types;
+    if (message_payload) {
+        ski::ipc::WireValue message_wire;
+        std::vector<ski::ipc::TypeDesc> extra_types;
+        if (!encode_native_wire_data(
+                message_payload, ski::aot::active_native_provider(), 0,
+                static_cast<std::uint32_t>(invoke.types.size()), extra_types,
+                message_wire, error))
+            return false;
+        invoke.args.push_back(std::move(message_wire));
+        for (ski::ipc::TypeDesc &type : extra_types)
+            invoke.types.push_back(std::move(type));
+    } else {
+        ski::ipc::WireValue null_message;
+        null_message.kind = ski::ipc::ValueKind::Null;
+        invoke.args.push_back(std::move(null_message));
+    }
+    invoke.globals = descriptor.globals;
+    invoke.modules = descriptor.modules;
+    return ski::ipc::encode_invoke(request_id, invoke, invoke_frame, error);
+}
+
+bool ski_vm_native_worker_open_providers(
+    const std::vector<ski::ipc::ProviderRef> &providers,
+    std::shared_ptr<void> &session, std::string &error) {
+    if (providers.empty()) {
+        error = "native worker hello has no provider";
+        return false;
+    }
+    if (providers.size() != 1) {
+        error = "multi-provider native IPC is not supported yet";
+        return false;
+    }
+    auto opened = std::make_shared<NativeProviderSession>();
+    if (!opened->open(providers[0], error))
+        return false;
+    session = std::move(opened);
+    return true;
+}
+
+bool ski_vm_native_worker_decode_invoke(
+    const ski::ipc::EntryDescriptorMessage &descriptor,
+    const ski::ipc::WireValue &message_value,
+    std::shared_ptr<struct thread_transfer_function> &entry,
+    std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    std::vector<struct thread_transfer_module> &modules,
+    std::vector<struct thread_transfer_type> &types,
+    struct value_t *&message_payload, std::string &error) {
+    ski::aot::native_provider *provider = ski::aot::active_native_provider();
+    if (!provider) {
+        error = "native worker has no active provider";
+        return false;
+    }
+    if (!decode_native_descriptor_payload(descriptor, provider, entry, globals,
+                                          modules, types, error))
+        return false;
+    NativeDecodeContext context;
+    context.descriptor = &descriptor;
+    context.provider = provider;
+    return decode_native_value(message_value, message_payload, context, 0,
+                               error);
+}
+
+bool ski_vm_native_worker_encode_result(
+    const struct value_t *value, ski::ipc::WireValue &wire,
+    std::vector<ski::ipc::TypeDesc> &types, std::string &error) {
+    types.clear();
+    wire = ski::ipc::WireValue{};
+    return encode_native_wire_data(
+        value, ski::aot::active_native_provider(), 0, 0, types, wire, error);
+}
+
+bool ski_vm_native_worker_decode_result_frame(
+    const std::string &frame, struct value_t *&envelope, std::string &error) {
+    ski::ipc::FrameHeader header;
+    std::string_view meta;
+    std::string_view body;
+    if (!ski::ipc::decode_frame(frame, header, meta, body, error))
+        return false;
+    if (header.type == ski::ipc::FrameType::Error) {
+        ski::ipc::ErrorMessage message;
+        if (!ski::ipc::decode_error(frame, message, error))
+            return false;
+        error = message.message.empty() ? "native worker reported an error"
+                                        : message.message;
+        return false;
+    }
+    if (header.type != ski::ipc::FrameType::Result) {
+        error = "unexpected native worker response frame";
+        return false;
+    }
+    ski::ipc::ResultMessage result;
+    if (!ski::ipc::decode_result(frame, result, error))
+        return false;
+    EntryDescriptorMessage descriptor;
+    descriptor.types = std::move(result.types);
+    NativeDecodeContext context;
+    context.descriptor = &descriptor;
+    context.provider = ski::aot::active_native_provider();
+    return decode_native_value(result.value, envelope, context, 0, error);
 }

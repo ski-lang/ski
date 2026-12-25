@@ -78,6 +78,18 @@ struct value_t *try_native_call(
         *type_args,
     bool &handled, bool allow_generator = false);
 
+/* Call metadata reconstructed from the provider manifest.  The receiver can
+ * build a transferred function from this without decoding the local image's
+ * Proto payloads. */
+struct native_metadata_function {
+    std::string name;
+    ski::bc::ProtoPtr proto;
+    std::vector<ski::bc::ProtoPtr> defaults;
+    ski::bc::ProtoPtr pattern_proto;
+    std::vector<std::uint32_t> pattern_roots;
+    std::vector<std::uint32_t> upvalue_slots;
+};
+
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and
  * owns the helper table handed to it.  The provider is an optional runtime
@@ -100,16 +112,22 @@ class native_provider {
     ski_aot_helpers *helpers() { return &helpers_; }
     const ski_aot_entry *find(std::uint64_t proto_hash) const;
     const ski_aot_entry *find_code(const ski::ipc::CodeId &code_id) const;
+    bool find_metadata(const ski::ipc::CodeId &code_id,
+                       native_metadata_function &out) const;
     const ski::ipc::ProviderId &provider_id() const { return provider_id_; }
     const std::string &manifest() const { return manifest_; }
 
   private:
     bool load_manifest_metadata(std::string &error);
+    void clear_manifest_metadata();
     void *handle_ = nullptr;
     ski_aot_helpers helpers_{};
     const ski_aot_entry_table *entries_ = nullptr;
     ski::ipc::ProviderId provider_id_{};
     std::string manifest_;
+    std::unordered_map<std::string, std::shared_ptr<ski::bc::Proto>>
+        metadata_protos_;
+    std::unordered_map<std::string, native_metadata_function> metadata_functions_;
     std::string temporary_root_;
 #if defined(__linux__)
     void *object_mapping_ = nullptr;

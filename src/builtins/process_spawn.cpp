@@ -1,5 +1,6 @@
 #include "process_spawn.h"
 #include "io_options.h"
+#include "ipc_native_protocol.h"
 
 #include "ast.h"
 #include "async_support.h"
@@ -24,6 +25,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -109,6 +111,9 @@ struct process_resource {
     process_pipe *stdin_pipe = nullptr;
     process_pipe *stdout_pipe = nullptr;
     process_pipe *stderr_pipe = nullptr;
+    /* Result channel uses the streaming SKNP worker framing instead of the
+     * legacy SKPR all-of-stdout envelope. */
+    bool native_worker_result = false;
 
     ~process_resource() {
         delete stdin_pipe;
@@ -876,6 +881,98 @@ void free_value_list(std::vector<value_t *> &values) {
     values.clear();
 }
 
+bool pipe_write_bytes(value_t *pipe, const std::string &data,
+                      long long timeout_ms) {
+    std::vector<value_t *> args{dupval(pipe), newbytesval(data),
+                                io_timeout_options(timeout_ms)};
+    value_t *result = call_io_builtin(B_io_write_all, args);
+    free_value_list(args);
+    if (!result)
+        return false;
+    freeval(result);
+    return true;
+}
+
+bool pipe_read_exact_bytes(value_t *pipe, std::size_t count,
+                           std::string &out, long long timeout_ms) {
+    out.clear();
+    std::vector<value_t *> args{dupval(pipe), newintval((long long)count),
+                                io_timeout_options(timeout_ms)};
+    value_t *result = call_io_builtin(B_io_read_exact, args);
+    free_value_list(args);
+    if (!result)
+        return false;
+    if (result->type != T_bytes) {
+        freeval(result);
+        return false;
+    }
+    out = ((bytes_value_t *)result)->value.read();
+    freeval(result);
+    return out.size() == count;
+}
+
+std::uint32_t frame_le32(const char *data) {
+    std::uint32_t value = 0;
+    for (int i = 0; i < 4; ++i)
+        value |= static_cast<std::uint32_t>(
+                     static_cast<unsigned char>(data[i]))
+                 << (8 * i);
+    return value;
+}
+
+std::uint64_t frame_le64(const char *data) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < 8; ++i)
+        value |= static_cast<std::uint64_t>(
+                     static_cast<unsigned char>(data[i]))
+                 << (8 * i);
+    return value;
+}
+
+bool read_process_frame(value_t *pipe, std::string &frame,
+                        long long timeout_ms, std::string &error) {
+    frame.clear();
+    std::string header;
+    if (!pipe_read_exact_bytes(pipe, ski::ipc::kFrameHeaderSize, header,
+                               timeout_ms)) {
+        error = "native worker closed before sending a response frame";
+        return false;
+    }
+    if (std::memcmp(header.data(), ski::ipc::kFrameMagic,
+                    sizeof(ski::ipc::kFrameMagic)) != 0) {
+        error = "native worker sent an invalid protocol frame";
+        return false;
+    }
+    const std::uint32_t meta_len = frame_le32(header.data() + 16);
+    const std::uint64_t body_len = frame_le64(header.data() + 24);
+    if (meta_len > ski::ipc::kDefaultMaxMetaBytes ||
+        body_len > ski::ipc::kDefaultMaxBodyBytes ||
+        body_len > static_cast<std::uint64_t>(
+                       std::numeric_limits<std::size_t>::max())) {
+        error = "native worker response exceeds protocol limits";
+        return false;
+    }
+    frame = header;
+    if (meta_len != 0) {
+        std::string meta;
+        if (!pipe_read_exact_bytes(pipe, meta_len, meta, timeout_ms)) {
+            error = "native worker response metadata is truncated";
+            return false;
+        }
+        frame += meta;
+    }
+    if (body_len != 0) {
+        std::string body;
+        if (!pipe_read_exact_bytes(pipe, static_cast<std::size_t>(body_len),
+                                   body, timeout_ms)) {
+            error = "native worker response body is truncated";
+            return false;
+        }
+        frame += body;
+    }
+    return true;
+}
+
 #if defined(_WIN32)
 constexpr int kForceKillSignal = 9;
 #else
@@ -932,34 +1029,46 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
         error = "expected a Message";
         return nullptr;
     }
-    std::string payload_bytes;
-    if (!ski_vm_serialize_message_payload(payload, payload_bytes, error)) {
-        freeval(payload);
-        return nullptr;
-    }
-    std::string type_bytes;
-    if (!ski_vm_serialize_message_types(payload, type_bytes, error)) {
-        freeval(payload);
-        return nullptr;
-    }
-    freeval(payload);
-
     const std::string &entry_bytes =
         ((const bytes_value_t *)entry)->value.read();
+    const bool native_entry = thread_entry_is_native(entry_bytes);
     std::string request;
-    append_u32(request, 0x52504B53u); /* SKPR */
-    append_u32(request, 2u);
-    append_u32(request, (uint32_t)entry_bytes.size());
-    request += entry_bytes;
-    append_u32(request, (uint32_t)type_bytes.size());
-    request += type_bytes;
-    append_u32(request, (uint32_t)payload_bytes.size());
-    request += payload_bytes;
+    std::string hello_frame;
+    std::string invoke_frame;
+    if (native_entry) {
+        if (!ski_vm_native_worker_prepare_frames(
+                entry_bytes, payload, 1, hello_frame, invoke_frame, error)) {
+            freeval(payload);
+            return nullptr;
+        }
+        freeval(payload);
+    } else {
+        std::string payload_bytes;
+        if (!ski_vm_serialize_message_payload(payload, payload_bytes,
+                                              error)) {
+            freeval(payload);
+            return nullptr;
+        }
+        std::string type_bytes;
+        if (!ski_vm_serialize_message_types(payload, type_bytes, error)) {
+            freeval(payload);
+            return nullptr;
+        }
+        freeval(payload);
+        append_u32(request, 0x52504B53u); /* SKPR */
+        append_u32(request, 2u);
+        append_u32(request, (uint32_t)entry_bytes.size());
+        request += entry_bytes;
+        append_u32(request, (uint32_t)type_bytes.size());
+        request += type_bytes;
+        append_u32(request, (uint32_t)payload_bytes.size());
+        request += payload_bytes;
+    }
 
     value_t *spawn_options = (value_t *)newdictval();
     value_t *arguments = (value_t *)newlistval();
     ((list_value_t *)arguments)->payload->items.push_back(
-        newstrval("--run-entry"));
+        newstrval(native_entry ? "--ipc-native-worker" : "--run-entry"));
     process_dict_set(spawn_options, "args", arguments);
     bool has_stderr = false;
     if (options && options->type == T_dict) {
@@ -998,41 +1107,113 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
         return nullptr;
     }
 
-    value_t *stdin_pipe = process_dict_get(process, "stdin");
-    if (!stdin_pipe) {
-        value_t *kill_args[] = {dupval(process)};
-        std::vector<value_t *> kill{kill_args[0]};
-        call_process_spawn_builtin(B_process_kill, kill);
-        free_value_list(kill);
-        freeval(process);
-        error = "encoded process has no stdin pipe";
-        return nullptr;
-    }
-    std::vector<value_t *> write_args{dupval(stdin_pipe),
-                                     newbytesval(request),
-                                     io_timeout_options(0)};
-    value_t *written = call_io_builtin(B_io_write_all, write_args);
-    free_value_list(write_args);
-    if (!written) {
+    auto fail_process = [&](const std::string &message) -> value_t * {
         std::vector<value_t *> kill{dupval(process)};
         call_process_spawn_builtin(B_process_kill, kill);
         free_value_list(kill);
         freeval(process);
-        error = "cannot write encoded process request";
+        error = message;
         return nullptr;
+    };
+
+    value_t *stdin_pipe = process_dict_get(process, "stdin");
+    if (!stdin_pipe)
+        return fail_process("encoded process has no stdin pipe");
+    if (native_entry) {
+        value_t *stdout_pipe = process_dict_get(process, "stdout");
+        if (!stdout_pipe)
+            return fail_process("encoded process has no stdout pipe");
+        if (!pipe_write_bytes(stdin_pipe, hello_frame, 0))
+            return fail_process("cannot write native worker HELLO");
+        std::string ack_frame;
+        std::string frame_error;
+        if (!read_process_frame(stdout_pipe, ack_frame, 0, frame_error))
+            return fail_process(frame_error);
+        ski::ipc::FrameHeader ack_header;
+        std::string_view ack_meta;
+        std::string_view ack_body;
+        if (!ski::ipc::decode_frame(ack_frame, ack_header, ack_meta,
+                                    ack_body, frame_error))
+            return fail_process(frame_error);
+        if (ack_header.type == ski::ipc::FrameType::Error) {
+            ski::ipc::ErrorMessage message;
+            if (ski::ipc::decode_error(ack_frame, message, frame_error))
+                return fail_process(message.message);
+            return fail_process("native worker rejected HELLO");
+        }
+        if (ack_header.type != ski::ipc::FrameType::HelloAck)
+            return fail_process("native worker sent an unexpected handshake "
+                                "frame");
+        ski::ipc::HelloAckMessage ack;
+        if (!ski::ipc::decode_hello_ack(ack_frame, ack, frame_error))
+            return fail_process(frame_error);
+        if (ack.error_code != 0 || !ack.error_message.empty())
+            return fail_process(ack.error_message.empty()
+                                    ? "native worker handshake failed"
+                                    : ack.error_message);
+        if (!pipe_write_bytes(stdin_pipe, invoke_frame, 0))
+            return fail_process("cannot write native worker INVOKE");
+    } else {
+        std::vector<value_t *> write_args{dupval(stdin_pipe),
+                                         newbytesval(request),
+                                         io_timeout_options(0)};
+        value_t *written = call_io_builtin(B_io_write_all, write_args);
+        free_value_list(write_args);
+        if (!written)
+            return fail_process("cannot write encoded process request");
+        freeval(written);
     }
-    freeval(written);
     std::vector<value_t *> close_args{dupval(stdin_pipe)};
     value_t *closed = call_io_builtin(B_io_close, close_args);
     free_value_list(close_args);
     freeval(closed);
+    if (native_entry) {
+        std::shared_ptr<process_resource> resource;
+        if (!get_process(process, resource) || !resource)
+            return fail_process("invalid encoded process resource");
+        resource->native_worker_result = true;
+    }
     return process;
 }
 
 value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
+    std::shared_ptr<process_resource> resource;
+    const bool native_worker =
+        get_process(process, resource) && resource &&
+        resource->native_worker_result;
     value_t *stdout_pipe = process_dict_get(process, "stdout");
     if (!stdout_pipe)
         return newerrorval("process", "process has no stdout pipe");
+    if (native_worker) {
+        std::string frame;
+        std::string frame_error;
+        if (!read_process_frame(stdout_pipe, frame, timeout_ms,
+                                frame_error)) {
+            std::vector<value_t *> wait_args{dupval(process)};
+            if (timeout_ms > 0)
+                wait_args.push_back(newintval(timeout_ms));
+            value_t *status =
+                call_process_spawn_builtin(B_process_wait, wait_args);
+            free_value_list(wait_args);
+            freeval(status);
+            return newerrorval("process", frame_error.c_str());
+        }
+        struct value_t *envelope = nullptr;
+        std::string decode_error;
+        const bool decoded = ski_vm_native_worker_decode_result_frame(
+            frame, envelope, decode_error);
+        std::vector<value_t *> wait_args{dupval(process)};
+        if (timeout_ms > 0)
+            wait_args.push_back(newintval(timeout_ms));
+        value_t *status = call_process_spawn_builtin(B_process_wait, wait_args);
+        free_value_list(wait_args);
+        freeval(status);
+        if (!decoded) {
+            freeval(envelope);
+            return newerrorval("process", decode_error.c_str());
+        }
+        return envelope;
+    }
     std::vector<value_t *> read_args{dupval(stdout_pipe),
                                      io_limit_options(64 * 1024 * 1024)};
     value_t *data = call_io_builtin(B_io_read_all, read_args);
@@ -1057,7 +1238,6 @@ value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
         return newerrorval("process", error.c_str());
     return envelope;
 }
-
 }  // namespace
 
 bool process_try_wait(struct value_t *value, long long &status) {

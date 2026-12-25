@@ -4,6 +4,7 @@
 #include "pattern.h"
 #include "valuetype.h"
 #include "bytecode.h"
+#include "ipc_native_protocol.h"
 
 #include <memory>
 #include <string>
@@ -322,6 +323,35 @@ bool ski_vm_serialize_message_types(const struct value_t *value,
 bool ski_vm_register_message_types(
     const std::string &bytes,
     std::vector<struct thread_transfer_type> &types, std::string &error);
+
+/* Streaming native worker protocol helpers. */
+bool ski_vm_native_worker_prepare_frames(
+    const std::string &entry_bytes,
+    const struct value_t *message_payload,
+    std::uint32_t request_id,
+    std::string &hello_frame,
+    std::string &invoke_frame,
+    std::string &error);
+bool ski_vm_native_worker_open_providers(
+    const std::vector<ski::ipc::ProviderRef> &providers,
+    std::shared_ptr<void> &session, std::string &error);
+bool ski_vm_native_worker_decode_invoke(
+    const ski::ipc::EntryDescriptorMessage &descriptor,
+    const ski::ipc::WireValue &message_value,
+    std::shared_ptr<struct thread_transfer_function> &entry,
+    std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    std::vector<struct thread_transfer_module> &modules,
+    std::vector<struct thread_transfer_type> &types,
+    struct value_t *&message_payload,
+    std::string &error);
+bool ski_vm_native_worker_encode_result(
+    const struct value_t *value,
+    ski::ipc::WireValue &wire,
+    std::vector<ski::ipc::TypeDesc> &types,
+    std::string &error);
+bool ski_vm_native_worker_decode_result_frame(
+    const std::string &frame, struct value_t *&envelope,
+    std::string &error);
 
 /* Deserialize a thread payload previously produced by
  * ski_vm_serialize_thread_payload. */

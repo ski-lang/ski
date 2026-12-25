@@ -199,7 +199,8 @@ void test_wire_values() {
     root.kind = ValueKind::Struct;
     root.type_index = 3;
     root.field_names = {"i", "f", "s", "b", "c", "y", "list", "dict",
-                        "set", "deque", "fn", "ns", "handle", "enum"};
+                        "set", "deque", "fn", "ns", "handle", "enum",
+                        "error", "result"};
     root.items.resize(root.field_names.size());
     root.items[0] = scalar_int(-1234567890123LL);
     root.items[1].kind = ValueKind::Float;
@@ -233,6 +234,19 @@ void test_wire_values() {
     root.items[13].variant_index = 1;
     root.items[13].field_names = {"n"};
     root.items[13].items = {scalar_int(64)};
+    root.items[14].kind = ValueKind::Error;
+    root.items[14].error_kind = "runtime";
+    root.items[14].error_message = "boom";
+    root.items[14].error_source = "app.ski";
+    root.items[14].error_line = 12;
+    root.items[14].error_column = 3;
+    root.items[14].error_trace_sources = {"app.ski"};
+    root.items[14].error_trace_functions = {"worker"};
+    root.items[14].error_trace_lines = {12};
+    root.items[14].error_trace_columns = {3};
+    root.items[15].kind = ValueKind::Result;
+    root.items[15].result_ok = false;
+    root.items[15].items = {root.items[14]};
 
     std::string meta;
     std::string body;
@@ -275,6 +289,17 @@ void test_wire_values() {
           "namespace round-trip");
     CHECK(decoded.items[12].handle_index == 4 && decoded.items[13].variant_index == 1,
           "handle and enum round-trip");
+    CHECK(decoded.items[14].kind == ValueKind::Error &&
+              decoded.items[14].error_kind == "runtime" &&
+              decoded.items[14].error_message == "boom" &&
+              decoded.items[14].error_trace_functions.size() == 1 &&
+              decoded.items[14].error_trace_functions[0] == "worker",
+          "error value round-trip");
+    CHECK(decoded.items[15].kind == ValueKind::Result &&
+              !decoded.items[15].result_ok &&
+              decoded.items[15].items.size() == 1 &&
+              decoded.items[15].items[0].kind == ValueKind::Error,
+          "result value round-trip");
 
     /* Budget rejection: excessive nesting. */
     WireValue deep;
@@ -313,11 +338,31 @@ void test_wire_values() {
     bad_tag_meta[0] = static_cast<char>(0x7F);
     CHECK(!decode_wire_value(bad_tag_meta, body, rejected, error),
           "invalid value tag rejected");
+
+    WireValue error_value;
+    error_value.kind = ValueKind::Error;
+    error_value.error_kind = "runtime";
+    error_value.error_message = "boom";
+    std::string error_meta;
+    std::string error_body;
+    CHECK(encode_wire_value(error_value, error_meta, error_body, error),
+          "encode error wire value");
+    WireValue error_decoded;
+    CHECK(decode_wire_value(error_meta, error_body, error_decoded, error) &&
+              error_decoded.kind == ValueKind::Error &&
+              error_decoded.error_message == "boom",
+          "decode error wire value");
+    std::string future_tag = error_meta;
+    future_tag[0] = static_cast<char>(20);
+    CHECK(!decode_wire_value(future_tag, error_body, rejected, error),
+          "tag past Result rejected");
 }
 
 void test_invoke_and_messages() {
     InvokeMessage invoke;
     invoke.entry = make_code_ref(0, 0x11);
+    invoke.entry_upvalue_names = {"captured"};
+    invoke.entry_captures = {make_string("entry-capture")};
     invoke.args = {scalar_int(5), make_string("arg")};
 
     TypeDesc provider_type;
@@ -380,6 +425,10 @@ void test_invoke_and_messages() {
     InvokeMessage decoded;
     CHECK(decode_invoke(bytes, decoded, error), "decode invoke");
     CHECK(decoded.entry == invoke.entry, "invoke entry");
+    CHECK(decoded.entry_upvalue_names == invoke.entry_upvalue_names &&
+              decoded.entry_captures.size() == 1 &&
+              decoded.entry_captures[0].text == "entry-capture",
+          "invoke entry closure layout");
     CHECK(decoded.args.size() == 2 &&
               decoded.args[0].int_value == 5 &&
               decoded.args[1].text == "arg",
@@ -421,6 +470,11 @@ void test_invoke_and_messages() {
 
     ResultMessage result;
     result.value = scalar_int(123);
+    TypeDesc result_type;
+    result_type.kind = TypeDescKind::InlineStruct;
+    result_type.source = "app.ski";
+    result_type.name = "Point";
+    result.types.push_back(result_type);
     std::string result_bytes;
     CHECK(encode_result(99, result, result_bytes, error),
           "encode result");
@@ -428,6 +482,9 @@ void test_invoke_and_messages() {
     CHECK(decode_result(result_bytes, result_decoded, error),
           "decode result");
     CHECK(result_decoded.value.int_value == 123, "result round-trip");
+    CHECK(result_decoded.types.size() == 1 &&
+              result_decoded.types[0].name == "Point",
+          "result type table round-trip");
 
     ErrorMessage failure;
     failure.code = ErrorCode::MissingCode;

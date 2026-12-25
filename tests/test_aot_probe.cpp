@@ -271,6 +271,14 @@ bool run_native(const ski::bc::Proto &proto,
             error = "native provider manifest/id is invalid";
             return false;
         }
+        ski::aot::native_metadata_function metadata;
+        if (!compiled.provider->find_metadata(expected, metadata) ||
+            !metadata.proto || !metadata.proto->has_native_code_id ||
+            metadata.proto->native_code_id != expected.bytes ||
+            !metadata.proto->code.empty()) {
+            error = "native provider manifest metadata is invalid";
+            return false;
+        }
     }
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     entry_type entry = (entry_type)registered->entry;

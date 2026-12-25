@@ -5,7 +5,10 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ski {
@@ -21,7 +24,7 @@ class native_module_builder {
      * fingerprint even when an identical Proto was already added. */
     bool add(const ski::bc::Proto &proto, std::uint64_t &hash,
              std::string &error);
-    std::string text() const;
+    std::string text();
     std::size_t size() const { return entries_.size(); }
 
   private:
@@ -32,8 +35,21 @@ class native_module_builder {
         std::string scalar_abi;
         std::array<std::uint8_t, 16> code_id{};
     };
+    struct function_meta {
+        std::vector<std::uint32_t> upvalue_slots;
+        std::vector<std::uint8_t> default_present;
+        std::vector<std::array<std::uint8_t, 16>> default_ids;
+        bool has_pattern = false;
+        std::array<std::uint8_t, 16> pattern_id{};
+        std::vector<std::uint32_t> pattern_roots;
+    };
+    void collect_metadata(const ski::bc::Proto &proto);
+    void note_function_code(const std::shared_ptr<function_code> &code);
     std::vector<entry> entries_;
     std::string functions_;
+    std::map<std::string, std::shared_ptr<ski::bc::Proto>> metadata_protos_;
+    std::map<std::string, function_meta> function_meta_;
+    std::unordered_set<std::string> scanned_metadata_;
 };
 
 /*

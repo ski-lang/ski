@@ -100,6 +100,50 @@ int main(int argc, char **argv) {
         platform_command_line_args(argc, argv);
     const std::string executable = platform_executable_path();
     ski::app::packed_image packed;
+    if (command_line.size() > 1 &&
+        command_line[1] == "--ipc-native-worker") {
+        std::unique_ptr<ski::bc::store::application_image> worker_image;
+        std::unique_ptr<ski::aot::native_provider> worker_provider;
+        if (packed.open()) {
+            std::string image_error;
+            worker_image =
+                std::make_unique<ski::bc::store::application_image>();
+            ski::bc::store::artifact_header expected;
+            ski::bc::store::apply_runtime_profile(expected);
+            expected.typecheck_mode = static_cast<std::uint32_t>(mode);
+            if (!ski::bc::store::decode_image(
+                    packed.view(), expected, *worker_image, image_error)) {
+                std::fprintf(stderr, "%s: %s\n", kRuntimeName,
+                             image_error.c_str());
+                return 2;
+            }
+            ski::bc::store::install_active_image(*worker_image);
+            ski::bc::store::set_active_image_path(std::string());
+            if (!worker_image->native_provider.empty()) {
+                worker_provider =
+                    std::make_unique<ski::aot::native_provider>();
+                if (!worker_provider->load_from_bytes(
+                        worker_image->native_provider, image_error)) {
+                    std::fprintf(stderr,
+                                 "%s: cannot load native provider: %s\n",
+                                 kRuntimeName, image_error.c_str());
+                    return 2;
+                }
+                ski::aot::set_active_native_provider(worker_provider.get());
+            }
+        }
+        std::string worker_error;
+        const bool worker_ok = thread_native_worker_run(worker_error);
+        ski_vm_shutdown();
+        ski::aot::set_active_native_provider(nullptr);
+        ski::bc::store::uninstall_active_image();
+        if (!worker_ok) {
+            std::fprintf(stderr, "%s: %s\n", kRuntimeName,
+                         worker_error.c_str());
+            return 1;
+        }
+        return 0;
+    }
     if (command_line.size() > 1 && command_line[1] == "--run-entry") {
         std::unique_ptr<ski::bc::store::application_image> worker_image;
         std::unique_ptr<ski::aot::native_provider> worker_provider;

@@ -4,6 +4,7 @@
 #include "valuetype.h"
 #include "symbol.h"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -840,6 +841,12 @@ struct Proto {
     bool is_method = false;
 
     uint32_t version = 1;
+
+    /* Provider-assigned identity for metadata-only Protos reconstructed from
+     * a native manifest.  When set, native dispatch resolves by code id
+     * instead of hashing the (absent) bytecode. */
+    std::array<std::uint8_t, 16> native_code_id{};
+    bool has_native_code_id = false;
 };
 
 using ProtoPtr = std::shared_ptr<const Proto>;

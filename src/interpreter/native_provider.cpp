@@ -1,5 +1,6 @@
 #include "native_provider.h"
 
+#include "proto_codec.h"
 #include "scalar_contract.h"
 
 #include "pattern.h"
@@ -25,6 +26,7 @@
 #include "control_runtime.h"
 #include "vm_eval.h"
 #include "value_runtime.h"
+#include "vm.h"
 #include "vm_internal.h"
 #include "import_runtime.h"
 #include "package.h"
@@ -144,6 +146,21 @@ std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
         mix((std::uint64_t)op.result_kind);
     }
     return hash;
+}
+
+/* Resolve a Proto against the active provider.  Manifest-backed Protos carry
+ * a provider-assigned code id and have no bytecode to hash; ordinary image
+ * Protos keep the legacy fingerprint path for now. */
+static const ski_aot_entry *find_proto_entry(native_provider *provider,
+                                             const ski::bc::Proto &proto) {
+    if (!provider)
+        return nullptr;
+    if (proto.has_native_code_id) {
+        ski::ipc::CodeId id;
+        id.bytes = proto.native_code_id;
+        return provider->find_code(id);
+    }
+    return provider->find(proto_fingerprint(proto));
 }
 
 namespace {
@@ -1021,8 +1038,7 @@ void run_native_defer_scope(native_frame *frame,
         struct value_t *result = nullptr;
         native_provider *provider = active_native_provider();
         const ski_aot_entry *entry =
-            provider ? provider->find(proto_fingerprint(*defers[i - 1].proto))
-                     : nullptr;
+            find_proto_entry(provider, *defers[i - 1].proto);
         if (entry && entry->entry) {
             using entry_type =
                 struct value_t *(*)(void *, struct value_t **);
@@ -2206,7 +2222,7 @@ static bool validate_scalar_direct_graph(
         code->package != root_code->package ||
         code->source != root_code->source)
         return false;
-    const ski_aot_entry *entry = provider->find(proto_fingerprint(proto));
+    const ski_aot_entry *entry = find_proto_entry(provider, proto);
     if (!entry || !entry->scalar_abi)
         return false;
     if (!visited.insert(&proto).second)
@@ -2331,7 +2347,7 @@ void *scalar_direct_resolve_op(long long slot, const char *name,
     native_provider *provider = active_native_provider();
     if (!provider)
         return nullptr;
-    const ski_aot_entry *entry = provider->find(proto_fingerprint(*proto));
+    const ski_aot_entry *entry = find_proto_entry(provider, *proto);
     return entry && entry->scalar_abi ? entry->scalar_abi : nullptr;
 }
 
@@ -3670,8 +3686,31 @@ bool native_provider::load_from_bytes(const std::string &bytes,
     return true;
 }
 
+static std::string provider_metadata_key(const void *bytes) {
+    return std::string(static_cast<const char *>(bytes), 16);
+}
+
+static std::string provider_metadata_key(const ski::ipc::CodeId &id) {
+    return provider_metadata_key(id.bytes.data());
+}
+
+void native_provider::clear_manifest_metadata() {
+    metadata_functions_.clear();
+    metadata_protos_.clear();
+}
+
+bool native_provider::find_metadata(const ski::ipc::CodeId &code_id,
+                                    native_metadata_function &out) const {
+    auto found = metadata_functions_.find(provider_metadata_key(code_id));
+    if (found == metadata_functions_.end())
+        return false;
+    out = found->second;
+    return true;
+}
+
 bool native_provider::load_manifest_metadata(std::string &error) {
     manifest_.clear();
+    clear_manifest_metadata();
     void *symbol = lookup(kSkiAotManifestSymbol);
     if (!symbol)
         return true;
@@ -3698,7 +3737,7 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         error = "native provider manifest is truncated";
         return false;
     }
-    if (version != 1u || helper_version != kSkiAotHelpersVersion ||
+    if (version != 2u || helper_version != kSkiAotHelpersVersion ||
         table_version != kSkiAotEntryTableVersion) {
         error = "native provider manifest version mismatch";
         return false;
@@ -3707,6 +3746,7 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         error = "native provider manifest entry count mismatch";
         return false;
     }
+    std::unordered_set<std::string> entry_keys;
     for (std::uint32_t i = 0; i < count; ++i) {
         std::array<std::uint8_t, 16> code_id{};
         std::uint64_t hash = 0;
@@ -3744,11 +3784,373 @@ bool native_provider::load_manifest_metadata(std::string &error) {
             error = "native provider manifest name mismatch";
             return false;
         }
+        entry_keys.insert(provider_metadata_key(code_id.data()));
+    }
+
+    std::uint32_t metadata_count = 0;
+    if (!in.u32(metadata_count)) {
+        error = "native provider manifest is truncated";
+        return false;
+    }
+    if (metadata_count > 1000000u) {
+        error = "native provider manifest metadata table is too large";
+        return false;
+    }
+    struct raw_metadata {
+        std::string key;
+        ski::ipc::CodeId id;
+        std::string_view blob;
+    };
+    std::vector<raw_metadata> raw_records;
+    raw_records.reserve(metadata_count);
+    std::unordered_map<std::string, std::shared_ptr<ski::bc::Proto>> protos;
+    for (std::uint32_t i = 0; i < metadata_count; ++i) {
+        ski::ipc::CodeId id;
+        if (!in.need(id.bytes.size())) {
+            error = "native provider manifest is truncated";
+            return false;
+        }
+        std::memcpy(id.bytes.data(), in.data.data() + in.pos,
+                    id.bytes.size());
+        in.pos += id.bytes.size();
+        std::uint32_t blob_size = 0;
+        if (!in.u32(blob_size) || !in.need(blob_size)) {
+            error = "native provider manifest metadata is truncated";
+            return false;
+        }
+        const std::string key = provider_metadata_key(id);
+        if (protos.count(key)) {
+            error = "native provider manifest has duplicate metadata";
+            return false;
+        }
+        auto placeholder = std::make_shared<ski::bc::Proto>();
+        placeholder->native_code_id = id.bytes;
+        placeholder->has_native_code_id = true;
+        protos.emplace(key, std::move(placeholder));
+        raw_metadata record;
+        record.key = key;
+        record.id = id;
+        record.blob = std::string_view(in.data.data() + in.pos, blob_size);
+        in.pos += blob_size;
+        raw_records.push_back(std::move(record));
+    }
+    for (const std::string &key : entry_keys) {
+        if (!protos.count(key)) {
+            error = "native provider manifest entry has no metadata";
+            return false;
+        }
+    }
+
+    std::unordered_map<const function_code *, ski::ipc::CodeId> pending;
+    for (const raw_metadata &record : raw_records) {
+        ski::bc::codec::proto_codec_hooks hooks;
+        hooks.read_value =
+            [](transfer_codec::reader &reader_value,
+               transfer_codec::value_owner &value, int depth,
+               std::string &hook_error) {
+                return transfer_codec::read_value(reader_value, value, depth,
+                                                  hook_error);
+            };
+        hooks.read_type =
+            [](transfer_codec::reader &reader_value,
+               transfer_codec::owned_type &type,
+               std::string &hook_error) {
+                return transfer_codec::read_type_ptr(reader_value, type,
+                                                     hook_error);
+            };
+        hooks.read_type_value =
+            [](transfer_codec::reader &reader_value,
+               struct type_constraint &type, std::string &hook_error) {
+                return transfer_codec::read_type_value(reader_value, type,
+                                                       hook_error);
+            };
+        hooks.read_function =
+            [&](transfer_codec::reader &reader_value,
+                std::shared_ptr<function_code> &code,
+                std::string &hook_error) {
+                std::uint8_t marker = 0;
+                if (!reader_value.u8(marker)) {
+                    hook_error = reader_value.error;
+                    return false;
+                }
+                if (marker == 0) {
+                    code.reset();
+                    return true;
+                }
+                if (marker != 1 || !reader_value.need(16)) {
+                    hook_error = "invalid manifest function reference";
+                    return false;
+                }
+                ski::ipc::CodeId id;
+                std::memcpy(id.bytes.data(),
+                            reader_value.data.data() + reader_value.pos, 16);
+                reader_value.pos += 16;
+                std::shared_ptr<function_code> placeholder(
+                    new function_code(), free_function_code);
+                pending.emplace(placeholder.get(), id);
+                code = std::move(placeholder);
+                return true;
+            };
+        hooks.read_proto_ref =
+            [&](transfer_codec::reader &reader_value,
+                std::shared_ptr<ski::bc::Proto> &proto,
+                std::string &hook_error) {
+                if (!reader_value.need(16)) {
+                    hook_error = "truncated manifest Proto reference";
+                    return false;
+                }
+                ski::ipc::CodeId id;
+                std::memcpy(id.bytes.data(),
+                            reader_value.data.data() + reader_value.pos, 16);
+                reader_value.pos += 16;
+                auto found = protos.find(provider_metadata_key(id));
+                if (found == protos.end()) {
+                    hook_error = "manifest Proto reference is missing: " +
+                                 ski::ipc::code_id_hex(id);
+                    return false;
+                }
+                proto = found->second;
+                return true;
+            };
+        hooks.is_declaration_function =
+            [](const ski::bc::Proto &, const function_code *) {
+                return false;
+            };
+        transfer_codec::reader blob(record.blob);
+        std::shared_ptr<ski::bc::Proto> parsed;
+        if (!ski::bc::codec::read_proto_metadata(blob, parsed, hooks,
+                                                 error))
+            return false;
+        if (blob.pos != blob.data.size()) {
+            error = "native provider manifest Proto metadata has trailing bytes";
+            return false;
+        }
+        auto target = protos.find(record.key);
+        const std::array<std::uint8_t, 16> identity = target->second->native_code_id;
+        *target->second = std::move(*parsed);
+        target->second->native_code_id = identity;
+        target->second->has_native_code_id = true;
+    }
+
+    struct raw_function_meta {
+        std::vector<std::uint32_t> upvalue_slots;
+        std::vector<std::uint8_t> default_present;
+        std::vector<ski::ipc::CodeId> default_ids;
+        bool has_pattern = false;
+        ski::ipc::CodeId pattern_id;
+        std::vector<std::uint32_t> pattern_roots;
+    };
+    std::unordered_map<std::string, raw_function_meta> raw_functions;
+    std::uint32_t function_count = 0;
+    if (!in.u32(function_count) || function_count > 1000000u) {
+        error = "native provider manifest function table is invalid";
+        return false;
+    }
+    for (std::uint32_t i = 0; i < function_count; ++i) {
+        if (!in.need(16)) {
+            error = "native provider manifest function table is truncated";
+            return false;
+        }
+        const std::string key = provider_metadata_key(in.data.data() + in.pos);
+        in.pos += 16;
+        raw_function_meta meta;
+        std::uint32_t slot_count = 0;
+        if (!in.u32(slot_count) || slot_count > 1024u) {
+            error = "native provider manifest upvalue table is invalid";
+            return false;
+        }
+        meta.upvalue_slots.reserve(slot_count);
+        for (std::uint32_t j = 0; j < slot_count; ++j) {
+            std::uint32_t slot = 0;
+            if (!in.u32(slot)) {
+                error = "native provider manifest upvalue table is truncated";
+                return false;
+            }
+            meta.upvalue_slots.push_back(slot);
+        }
+        std::uint32_t default_count = 0;
+        if (!in.u32(default_count) || default_count > 1024u) {
+            error = "native provider manifest default table is invalid";
+            return false;
+        }
+        meta.default_present.reserve(default_count);
+        meta.default_ids.reserve(default_count);
+        for (std::uint32_t j = 0; j < default_count; ++j) {
+            std::uint8_t present = 0;
+            if (!in.u8(present) || present > 1) {
+                error = "native provider manifest default table is invalid";
+                return false;
+            }
+            meta.default_present.push_back(present);
+            ski::ipc::CodeId id;
+            if (present) {
+                if (!in.need(16)) {
+                    error = "native provider manifest default id is truncated";
+                    return false;
+                }
+                std::memcpy(id.bytes.data(), in.data.data() + in.pos, 16);
+                in.pos += 16;
+            }
+            meta.default_ids.push_back(id);
+        }
+        std::uint8_t has_pattern = 0;
+        if (!in.u8(has_pattern) || has_pattern > 1) {
+            error = "native provider manifest pattern flag is invalid";
+            return false;
+        }
+        meta.has_pattern = has_pattern != 0;
+        if (meta.has_pattern) {
+            if (!in.need(16)) {
+                error = "native provider manifest pattern id is truncated";
+                return false;
+            }
+            std::memcpy(meta.pattern_id.bytes.data(),
+                        in.data.data() + in.pos, 16);
+            in.pos += 16;
+        }
+        std::uint32_t root_count = 0;
+        if (!in.u32(root_count) || root_count > 1024u) {
+            error = "native provider manifest pattern table is invalid";
+            return false;
+        }
+        for (std::uint32_t j = 0; j < root_count; ++j) {
+            std::uint32_t root = 0;
+            if (!in.u32(root)) {
+                error = "native provider manifest pattern table is truncated";
+                return false;
+            }
+            meta.pattern_roots.push_back(root);
+        }
+        raw_functions.emplace(key, std::move(meta));
     }
     if (in.pos != std::string_view(bytes).size() - 4) {
         error = "native provider manifest has trailing bytes";
         return false;
     }
+
+    metadata_protos_ = std::move(protos);
+    metadata_functions_.reserve(metadata_protos_.size());
+    for (const auto &item : metadata_protos_) {
+        native_metadata_function meta;
+        meta.name = item.second->name;
+        meta.proto = item.second;
+        auto found_meta = raw_functions.find(item.first);
+        if (found_meta != raw_functions.end()) {
+            const raw_function_meta &raw = found_meta->second;
+            meta.upvalue_slots = raw.upvalue_slots;
+            meta.defaults.reserve(raw.default_present.size());
+            for (std::size_t i = 0; i < raw.default_present.size(); ++i) {
+                if (!raw.default_present[i]) {
+                    meta.defaults.push_back(nullptr);
+                    continue;
+                }
+                auto proto = metadata_protos_.find(
+                    provider_metadata_key(raw.default_ids[i]));
+                if (proto == metadata_protos_.end()) {
+                    error = "native provider manifest default metadata is missing";
+                    clear_manifest_metadata();
+                    return false;
+                }
+                meta.defaults.push_back(proto->second);
+            }
+            if (raw.has_pattern) {
+                auto pattern = metadata_protos_.find(
+                    provider_metadata_key(raw.pattern_id));
+                if (pattern == metadata_protos_.end()) {
+                    error = "native provider manifest pattern metadata is missing";
+                    clear_manifest_metadata();
+                    return false;
+                }
+                meta.pattern_proto = pattern->second;
+                meta.pattern_roots = raw.pattern_roots;
+            }
+        }
+        metadata_functions_.emplace(item.first, std::move(meta));
+    }
+
+    std::unordered_map<std::string, std::shared_ptr<function_code>> resolved;
+    auto resolve_code =
+        [&](const ski::ipc::CodeId &id,
+            std::shared_ptr<function_code> &out) -> bool {
+            const std::string key = provider_metadata_key(id);
+            auto cached = resolved.find(key);
+            if (cached != resolved.end()) {
+                out = cached->second;
+                return true;
+            }
+            auto found = metadata_functions_.find(key);
+            if (found == metadata_functions_.end()) {
+                error = "native provider manifest function metadata is missing: " +
+                        ski::ipc::code_id_hex(id);
+                return false;
+            }
+            const native_metadata_function &meta = found->second;
+            thread_transfer_function payload;
+            payload.name = meta.proto ? meta.proto->name : meta.name;
+            payload.proto = meta.proto;
+            payload.defaults = meta.defaults;
+            payload.pattern_proto = meta.pattern_proto;
+            payload.pattern_roots = meta.pattern_roots;
+            payload.upvalue_slots = meta.upvalue_slots;
+            std::string resolve_error;
+            std::shared_ptr<function_code> code =
+                ski_vm_make_transferred_function_code(payload, resolve_error);
+            if (!code) {
+                error = "cannot materialize native function metadata: " +
+                        resolve_error;
+                return false;
+            }
+            resolved.emplace(key, code);
+            out = std::move(code);
+            return true;
+        };
+    auto replace_code = [&](std::shared_ptr<function_code> &slot) -> bool {
+        if (!slot)
+            return true;
+        auto found = pending.find(slot.get());
+        if (found == pending.end())
+            return true;
+        std::shared_ptr<function_code> code;
+        if (!resolve_code(found->second, code))
+            return false;
+        slot = std::move(code);
+        return true;
+    };
+    for (auto &item : metadata_protos_) {
+        ski::bc::Proto &proto = *item.second;
+        for (ski::bc::Constant &constant : proto.consts) {
+            if (constant.kind == ski::bc::ConstantKind::Function &&
+                !replace_code(constant.function))
+                return false;
+        }
+        for (ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+            for (ski::bc::DeclFieldMeta &field : decl.fields) {
+                if (!replace_code(field.default_code))
+                    return false;
+            }
+        }
+        for (ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+            for (ski::bc::EnumVariantMeta &variant : decl.variants) {
+                for (ski::bc::DeclFieldMeta &field : variant.fields) {
+                    if (!replace_code(field.default_code))
+                        return false;
+                }
+            }
+        }
+        for (ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+            for (ski::bc::ProtocolMethodMeta &method : decl.methods) {
+                if (!replace_code(method.code))
+                    return false;
+            }
+        }
+        for (ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+            for (ski::bc::DeclMethodMeta &method : decl.methods) {
+                if (!replace_code(method.code))
+                    return false;
+            }
+        }
+    }
+
     manifest_ = std::move(bytes);
     provider_id_ = ski::ipc::provider_id_from_bytes(manifest_);
     return true;
@@ -3775,6 +4177,7 @@ void native_provider::unload() {
     entries_ = nullptr;
     provider_id_ = ski::ipc::ProviderId{};
     manifest_.clear();
+    clear_manifest_metadata();
     if (!temporary_root_.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(temporary_root_, ec);
@@ -3895,8 +4298,7 @@ struct value_t *try_native_call(
         !(function->def && function->def->out_token) &&
         !(argc > 0 && args[0] && is_ref_like_value(args[0])))
         return nullptr;
-    const std::uint64_t hash = proto_fingerprint(*proto);
-    const ski_aot_entry *entry = provider->find(hash);
+    const ski_aot_entry *entry = find_proto_entry(provider, *proto);
     if (!entry || !entry->entry)
         return nullptr;
     using entry_type = struct value_t *(*)(void *, struct value_t **);
@@ -4020,8 +4422,7 @@ struct value_t *execute_native_proto(const ski::bc::Proto &proto,
     native_provider *provider = active_native_provider();
     if (!provider)
         return nullptr;
-    const std::uint64_t hash = proto_fingerprint(proto);
-    const ski_aot_entry *entry = provider->find(hash);
+    const ski_aot_entry *entry = find_proto_entry(provider, proto);
     if (!entry || !entry->entry)
         return nullptr;
     native_call_scope scope(&proto, nullptr, top_level);

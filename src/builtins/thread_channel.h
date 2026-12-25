@@ -29,6 +29,13 @@ bool thread_run_entry_blocking(const std::string &bytes,
 bool thread_run_entry_request(const std::string &request,
                                 std::string &result, std::string &error);
 
+/* True when an entry blob is a SKNP native EntryDescriptor frame. */
+bool thread_entry_is_native(const std::string &bytes);
+
+/* Long-lived SKNP streaming worker loop (--ipc-native-worker).  Handles
+ * HELLO/HELLO_ACK, INVOKE/RESULT/ERROR, PING/PONG, DRAIN and SHUTDOWN. */
+bool thread_native_worker_run(std::string &error);
+
 /* Borrowed payload for process IPC; returns a duplicated value. */
 struct value_t *thread_message_payload(struct value_t *message);
 

@@ -38,10 +38,12 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1745,6 +1747,293 @@ bool thread_run_entry_request(const std::string &request,
     ok = ski_vm_serialize_message_payload(envelope, result, error);
     freeval(envelope);
     return ok;
+}
+
+bool thread_entry_is_native(const std::string &bytes) {
+    return is_native_entry_blob(bytes);
+}
+
+namespace {
+
+bool worker_read_exact(FILE *stream, std::size_t count, std::string &out) {
+    out.resize(count);
+    std::size_t done = 0;
+    while (done < count) {
+        const std::size_t got =
+            std::fread(out.data() + done, 1, count - done, stream);
+        if (got == 0)
+            return false;
+        done += got;
+    }
+    return true;
+}
+
+bool worker_write_all(FILE *stream, const std::string &bytes) {
+    std::size_t done = 0;
+    while (done < bytes.size()) {
+        const std::size_t wrote =
+            std::fwrite(bytes.data() + done, 1, bytes.size() - done, stream);
+        if (wrote == 0)
+            return false;
+        done += wrote;
+    }
+    return std::fflush(stream) == 0;
+}
+
+std::uint32_t worker_read_u32(const char *data) {
+    std::uint32_t value = 0;
+    for (int i = 0; i < 4; ++i)
+        value |= static_cast<std::uint32_t>(
+                     static_cast<unsigned char>(data[i]))
+                 << (8 * i);
+    return value;
+}
+
+std::uint64_t worker_read_u64(const char *data) {
+    std::uint64_t value = 0;
+    for (int i = 0; i < 8; ++i)
+        value |= static_cast<std::uint64_t>(
+                     static_cast<unsigned char>(data[i]))
+                 << (8 * i);
+    return value;
+}
+
+bool worker_read_frame(FILE *stream, std::string &frame, bool &eof) {
+    eof = false;
+    frame.clear();
+    char header[ski::ipc::kFrameHeaderSize];
+    std::size_t first = 0;
+    while (first < sizeof(header)) {
+        const std::size_t got =
+            std::fread(header + first, 1, sizeof(header) - first, stream);
+        if (got == 0) {
+            if (first == 0)
+                eof = true;
+            return first == 0;
+        }
+        first += got;
+    }
+    if (std::memcmp(header, ski::ipc::kFrameMagic,
+                    sizeof(ski::ipc::kFrameMagic)) != 0)
+        return false;
+    const std::uint32_t meta_len = worker_read_u32(header + 16);
+    const std::uint64_t body_len = worker_read_u64(header + 24);
+    if (meta_len > ski::ipc::kDefaultMaxMetaBytes ||
+        body_len > ski::ipc::kDefaultMaxBodyBytes)
+        return false;
+    frame.assign(header, sizeof(header));
+    if (meta_len != 0) {
+        std::string meta;
+        if (!worker_read_exact(stream, meta_len, meta))
+            return false;
+        frame += meta;
+    }
+    if (body_len != 0) {
+        if (body_len > static_cast<std::uint64_t>(
+                           std::numeric_limits<std::size_t>::max()))
+            return false;
+        std::string body;
+        if (!worker_read_exact(stream, static_cast<std::size_t>(body_len),
+                               body))
+            return false;
+        frame += body;
+    }
+    return true;
+}
+
+bool worker_send_error(std::uint32_t request_id, ski::ipc::ErrorCode code,
+                       const std::string &message) {
+    ski::ipc::ErrorMessage failure;
+    failure.code = code;
+    failure.message = message;
+    std::string frame;
+    std::string encode_error;
+    if (!ski::ipc::encode_error(request_id, failure, frame, encode_error))
+        return false;
+    return worker_write_all(stdout, frame);
+}
+
+} // namespace
+
+bool thread_native_worker_run(std::string &error) {
+    std::string hello_frame;
+    bool eof = false;
+    if (!worker_read_frame(stdin, hello_frame, eof) || eof) {
+        error = eof ? "native worker: missing HELLO frame"
+                    : "native worker: cannot read HELLO frame";
+        return false;
+    }
+    ski::ipc::FrameHeader header;
+    std::string_view meta;
+    std::string_view body;
+    if (!ski::ipc::decode_frame(hello_frame, header, meta, body, error))
+        return false;
+    if (header.type != ski::ipc::FrameType::Hello) {
+        error = "native worker expected HELLO frame";
+        return false;
+    }
+    ski::ipc::HelloMessage hello;
+    if (!ski::ipc::decode_hello(hello_frame, hello, error))
+        return false;
+    std::shared_ptr<void> provider_session;
+    if (!ski_vm_native_worker_open_providers(hello.providers,
+                                             provider_session, error)) {
+        worker_send_error(0, ski::ipc::ErrorCode::MissingProvider, error);
+        return false;
+    }
+    ski::ipc::HelloAckMessage ack;
+    ack.selected_major = ski::ipc::kProtocolMajor;
+    ack.selected_minor = ski::ipc::kProtocolMinor;
+    ack.capabilities =
+        hello.capabilities &
+        (ski::ipc::kCapNativeOnly | ski::ipc::kCapCrc32 |
+         ski::ipc::kCapBodySlicing | ski::ipc::kCapWorkerReuse);
+    ack.error_code = 0;
+    std::string ack_frame;
+    if (!ski::ipc::encode_hello_ack(0, ack, ack_frame, error))
+        return false;
+    if (!worker_write_all(stdout, ack_frame)) {
+        error = "native worker: cannot write HELLO_ACK";
+        return false;
+    }
+
+    bool draining = false;
+    for (;;) {
+        std::string frame;
+        if (!worker_read_frame(stdin, frame, eof)) {
+            error = "native worker: malformed or truncated frame";
+            return false;
+        }
+        if (eof)
+            break;
+        if (!ski::ipc::decode_frame(frame, header, meta, body, error))
+            return false;
+        const std::uint32_t request_id = header.request_id;
+        switch (header.type) {
+            case ski::ipc::FrameType::Invoke: {
+                if (draining) {
+                    worker_send_error(request_id,
+                                      ski::ipc::ErrorCode::RuntimeError,
+                                      "native worker is draining");
+                    break;
+                }
+                ski::ipc::InvokeMessage invoke;
+                if (!ski::ipc::decode_invoke(frame, invoke, error)) {
+                    worker_send_error(request_id,
+                                      ski::ipc::ErrorCode::InvalidFrame,
+                                      error);
+                    break;
+                }
+                ski::ipc::EntryDescriptorMessage descriptor;
+                descriptor.providers = hello.providers;
+                descriptor.entry.code = invoke.entry;
+                descriptor.entry.upvalue_names =
+                    std::move(invoke.entry_upvalue_names);
+                descriptor.entry.captures =
+                    std::move(invoke.entry_captures);
+                descriptor.types = std::move(invoke.types);
+                descriptor.globals = std::move(invoke.globals);
+                descriptor.modules = std::move(invoke.modules);
+                ski::ipc::WireValue message_value;
+                if (!invoke.args.empty())
+                    message_value = std::move(invoke.args[0]);
+                std::shared_ptr<thread_transfer_function> entry;
+                std::vector<std::pair<std::string, thread_transfer_value>>
+                    globals;
+                std::vector<thread_transfer_module> modules;
+                std::vector<thread_transfer_type> types;
+                struct value_t *payload = nullptr;
+                if (!ski_vm_native_worker_decode_invoke(
+                        descriptor, message_value, entry, globals, modules,
+                        types, payload, error)) {
+                    worker_send_error(request_id,
+                                      ski::ipc::ErrorCode::InvalidValue,
+                                      error);
+                    freeval(payload);
+                    break;
+                }
+                std::shared_ptr<message_state> message_state =
+                    make_message_state();
+                message_state->payload = payload;
+                message_state->handles = (struct value_t *)newdictval();
+                struct value_t *message =
+                    new_message_value(std::move(message_state));
+                thread_entry_decoded decoded;
+                decoded.entry = std::move(entry);
+                decoded.globals = std::move(globals);
+                decoded.modules = std::move(modules);
+                decoded.types = std::move(types);
+                decoded.native_provider_session = provider_session;
+                struct value_t *envelope = nullptr;
+                const bool executed = thread_entry_execute(
+                    std::move(decoded), message, envelope, error);
+                freeval(message);
+                if (!executed) {
+                    worker_send_error(request_id,
+                                      ski::ipc::ErrorCode::RuntimeError,
+                                      error);
+                    break;
+                }
+                ski::ipc::ResultMessage result;
+                if (!ski_vm_native_worker_encode_result(
+                        envelope, result.value, result.types, error)) {
+                    freeval(envelope);
+                    worker_send_error(request_id,
+                                      ski::ipc::ErrorCode::RuntimeError,
+                                      error);
+                    break;
+                }
+                freeval(envelope);
+                std::string result_frame;
+                if (!ski::ipc::encode_result(request_id, result,
+                                             result_frame, error) ||
+                    !worker_write_all(stdout, result_frame)) {
+                    error = error.empty()
+                                ? "native worker: cannot write RESULT frame"
+                                : error;
+                    return false;
+                }
+                break;
+            }
+            case ski::ipc::FrameType::Ping: {
+                ski::ipc::FrameHeader pong;
+                pong.type = ski::ipc::FrameType::Pong;
+                pong.flags = ski::ipc::kFrameFlagResponse;
+                pong.request_id = request_id;
+                std::string pong_frame;
+                if (!ski::ipc::encode_frame(pong, std::string_view(),
+                                            std::string_view(), pong_frame,
+                                            error) ||
+                    !worker_write_all(stdout, pong_frame))
+                    return false;
+                break;
+            }
+            case ski::ipc::FrameType::Drain:
+                draining = true;
+                break;
+            case ski::ipc::FrameType::Cancel:
+                break;
+            case ski::ipc::FrameType::Shutdown: {
+                ski::ipc::FrameHeader ack_header;
+                ack_header.type = ski::ipc::FrameType::ShutdownAck;
+                ack_header.flags = ski::ipc::kFrameFlagResponse;
+                ack_header.request_id = request_id;
+                std::string ack_out;
+                if (!ski::ipc::encode_frame(ack_header, std::string_view(),
+                                            std::string_view(), ack_out,
+                                            error) ||
+                    !worker_write_all(stdout, ack_out))
+                    return false;
+                return true;
+            }
+            default:
+                worker_send_error(request_id,
+                                  ski::ipc::ErrorCode::InvalidFrame,
+                                  "unsupported native worker frame");
+                break;
+        }
+    }
+    return true;
 }
 
 struct value_t *thread_message_payload(struct value_t *message) {

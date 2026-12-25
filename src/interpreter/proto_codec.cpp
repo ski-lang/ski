@@ -28,6 +28,7 @@ constexpr uint32_t kMaxCount = 1000000u;
  * Proto nodes single-instance and makes cycles terminate. */
 struct codec_state {
     const proto_codec_hooks *hooks = nullptr;
+    bool metadata_only = false;
     std::unordered_map<const Proto *, uint32_t> write_ids;
     uint32_t next_id = 0;
     std::vector<std::shared_ptr<Proto>> read_objects;
@@ -56,6 +57,13 @@ bool read_proto_body(reader &in, const std::shared_ptr<ski::bc::Proto> &proto,
  * an already emitted node, otherwise a new-object marker and its body. */
 bool write_proto_ref(writer &out, const ski::bc::Proto &proto,
                      std::string &error) {
+    if (g_state->metadata_only) {
+        if (!active_hooks().write_proto_ref) {
+            error = "metadata codec requires a Proto reference hook";
+            return false;
+        }
+        return active_hooks().write_proto_ref(out, proto, error);
+    }
     auto found = g_state->write_ids.find(&proto);
     if (found != g_state->write_ids.end()) {
         out.u8(1);
@@ -69,6 +77,13 @@ bool write_proto_ref(writer &out, const ski::bc::Proto &proto,
 
 bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
                     std::string &error) {
+    if (g_state->metadata_only) {
+        if (!active_hooks().read_proto_ref) {
+            error = "metadata codec requires a Proto reference hook";
+            return false;
+        }
+        return active_hooks().read_proto_ref(in, proto, error);
+    }
     uint8_t marker = 0;
     if (!in.u8(marker)) {
         error = in.error;
@@ -262,12 +277,16 @@ bool write_proto_core(writer &out, const ski::bc::Proto &proto,
     out.u32((uint32_t)proto.def_column);
     out.u32(proto.version);
 
-    out.u32((uint32_t)proto.code.size());
-    for (const ski::bc::Instr &ins : proto.code) {
-        out.u8(ins.op);
-        out.u8(ins.flags);
-        out.u16(ins.a);
-        out.u32(ins.b);
+    const uint32_t code_count =
+        g_state->metadata_only ? 0u : (uint32_t)proto.code.size();
+    out.u32(code_count);
+    if (!g_state->metadata_only) {
+        for (const ski::bc::Instr &ins : proto.code) {
+            out.u8(ins.op);
+            out.u8(ins.flags);
+            out.u16(ins.a);
+            out.u32(ins.b);
+        }
     }
 
     out.u32((uint32_t)proto.consts.size());
@@ -303,10 +322,14 @@ bool write_proto_core(writer &out, const ski::bc::Proto &proto,
         }
     }
 
-    out.u32((uint32_t)proto.locs.size());
-    for (const ski::bc::SourceLoc &loc : proto.locs) {
-        out.u32((uint32_t)loc.line);
-        out.u32((uint32_t)loc.column);
+    const uint32_t loc_count =
+        g_state->metadata_only ? 0u : (uint32_t)proto.locs.size();
+    out.u32(loc_count);
+    if (!g_state->metadata_only) {
+        for (const ski::bc::SourceLoc &loc : proto.locs) {
+            out.u32((uint32_t)loc.line);
+            out.u32((uint32_t)loc.column);
+        }
     }
 
     return true;
@@ -1699,6 +1722,8 @@ bool read_proto_defers(reader &in,
         error = "thread payload location table does not match bytecode";
         return false;
     }
+    if (g_state->metadata_only)
+        return true;
     std::string verify_error;
     if (!ski::bc::verify(*proto, verify_error)) {
         error = "invalid thread payload bytecode: " + verify_error;
@@ -1767,6 +1792,27 @@ bool read_proto(reader &in, std::shared_ptr<Proto> &proto,
     proto = std::make_shared<Proto>();
     g_state->read_objects.push_back(proto);
     return read_proto_body(in, proto, error);
+}
+
+bool write_proto_metadata(writer &out, const Proto &proto,
+                          const proto_codec_hooks &hooks,
+                          std::string &error) {
+    codec_scope scope(hooks);
+    g_state->metadata_only = true;
+    return write_proto_body(out, proto, error);
+}
+
+bool read_proto_metadata(reader &in, std::shared_ptr<Proto> &proto,
+                         const proto_codec_hooks &hooks,
+                         std::string &error) {
+    codec_scope scope(hooks);
+    g_state->metadata_only = true;
+    proto = std::make_shared<Proto>();
+    g_state->read_objects.push_back(proto);
+    if (!read_proto_body(in, proto, error))
+        return false;
+    proto->returns_exact = false;
+    return true;
 }
 
 } // namespace codec

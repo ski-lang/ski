@@ -48,12 +48,32 @@ struct proto_codec_hooks {
         read_function;
     std::function<bool(const Proto &, const function_code *)>
         is_declaration_function;
+    /* Optional reference hooks used by metadata-only manifest codecs.  When
+     * set, nested Proto references are encoded as provider-local code ids
+     * instead of recursively embedding their bodies. */
+    std::function<bool(transfer_codec::writer &, const Proto &,
+                       std::string &error)>
+        write_proto_ref;
+    std::function<bool(transfer_codec::reader &, std::shared_ptr<Proto> &,
+                       std::string &error)>
+        read_proto_ref;
 };
 
 bool write_proto(transfer_codec::writer &out, const Proto &proto,
                  const proto_codec_hooks &hooks, std::string &error);
 bool read_proto(transfer_codec::reader &in, std::shared_ptr<Proto> &proto,
                 const proto_codec_hooks &hooks, std::string &error);
+
+/* Metadata-only variant: omits instruction/location arrays and requires the
+ * reference hooks for nested Proto nodes.  Used by the native provider
+ * manifest; receivers no longer need the original image Proto payloads. */
+bool write_proto_metadata(transfer_codec::writer &out, const Proto &proto,
+                          const proto_codec_hooks &hooks,
+                          std::string &error);
+bool read_proto_metadata(transfer_codec::reader &in,
+                         std::shared_ptr<Proto> &proto,
+                         const proto_codec_hooks &hooks,
+                         std::string &error);
 
 } // namespace codec
 } // namespace bc
