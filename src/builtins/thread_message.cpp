@@ -1,4 +1,7 @@
 #include "thread_channel_internal.h"
+#include "capability_handle.h"
+#include "filetype.h"
+#include "process_spawn.h"
 #include "thread_mutex.h"
 
 #include "cycle.h"
@@ -32,9 +35,13 @@ bool is_handle_value(struct value_t *value) {
     if (!value || value->type != T_userdata)
         return false;
     struct userdata_value_t *userdata = (struct userdata_value_t *)value;
+    int pipe_fd = -1;
     return userdata->meta == &kEndpointType ||
            is_endpoint_handle_value(value) ||
-           is_mutex_handle_value(value);
+           is_mutex_handle_value(value) ||
+           is_file_value(value) ||
+           capability_is_value(value) ||
+           process_pipe_fd(value, pipe_fd);
 }
 
 /* Messages store weak capability ids, not strong endpoint owners. */
@@ -44,6 +51,8 @@ struct value_t *copy_handle_value(struct value_t *value) {
         return new_endpoint_handle_value(id);
     if (mutex_handle_id(value, id))
         return new_mutex_handle_value(id);
+    if (is_file_value(value) || capability_is_value(value))
+        return dupval(value);
     return dupval(value);
 }
 
@@ -410,7 +419,7 @@ struct value_t *thread_message_from(const std::vector<struct value_t *> &args) {
                 !is_handle_value(entry.second)) {
                 freeval(payload);
                 freeval(handles);
-                yyerror("Message handles must map strings to thread handles");
+                yyerror("Message handles must map strings to capability handles");
                 return nullptr;
             }
             dict_append_item((struct dict_value_t *)handles,

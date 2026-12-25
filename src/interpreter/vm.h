@@ -330,19 +330,26 @@ bool ski_vm_register_message_types(
     std::vector<struct thread_transfer_type> &types, std::string &error);
 
 /* Streaming native worker protocol helpers. */
+struct native_ipc_handle_binding {
+    std::string name;
+    std::uint32_t kind = 0;
+};
+
 bool ski_vm_native_worker_prepare_frames(
     const std::string &entry_bytes,
     const struct value_t *message_payload,
     std::uint32_t request_id,
     std::string &hello_frame,
     std::string &invoke_frame,
-    std::string &error);
+    std::string &error,
+    const std::vector<native_ipc_handle_binding> *handles = nullptr);
 bool ski_vm_native_worker_prepare_invoke(
     const std::string &entry_bytes,
     const struct value_t *message_payload,
     std::uint32_t request_id,
     std::string &invoke_frame,
-    std::string &error);
+    std::string &error,
+    const std::vector<native_ipc_handle_binding> *handles = nullptr);
 bool ski_vm_native_worker_open_providers(
     const std::vector<ski::ipc::ProviderRef> &providers,
     std::shared_ptr<void> &session, std::string &error);

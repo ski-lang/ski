@@ -106,6 +106,55 @@ std.console.write_line(str(std.process.worker_ping(worker, 10000)));
 std.console.write_line("DRAIN=" +
                        str(std.process.worker_drain(worker, 10000)));
 std.console.write_line(str(std.process.worker_shutdown(worker, 10000)));
+func cap_reader(ctx) {
+  let h = ctx.handles["input"];
+  let data = std.io.read_all(h);
+  let kind = h.kind;
+  std.io.close(h);
+  let out = ctx.handles["output"];
+  std.io.write_all(out, std.bytes.from_string("worker:" +
+                   std.bytes.to_string(data)));
+  std.io.close(out);
+  return {"text": std.bytes.to_string(data), "kind": kind};
+}
+let cap_blob = std.entry.encode(cap_reader);
+std.fs.write_text("cap_in.txt", "hello-cap");
+let cap_in = std.fs.open("cap_in.txt", std.fs.OpenMode.Read);
+let cap_out = std.fs.open("cap_out.txt", std.fs.OpenMode.Write);
+let cap_msg = std.thread.Message.from({"v": 1},
+                                      {"input": cap_in, "output": cap_out});
+let cap_r = std.process.run_entry(cap_blob, cap_msg);
+std.io.close(cap_in);
+std.io.close(cap_out);
+std.console.write_line("CAP=" + str(cap_r["ok"]) + ":" +
+                       str(cap_r["value"]["text"]) + ":" +
+                       str(cap_r["value"]["kind"]) + ":" +
+                       std.fs.read_text("cap_out.txt"));
+let cap_worker = std.process.spawn_worker(cap_blob);
+std.fs.write_text("cap_in2.txt", "worker-cap");
+let cap_in2 = std.fs.open("cap_in2.txt", std.fs.OpenMode.Read);
+let cap_out2 = std.fs.open("cap_out2.txt", std.fs.OpenMode.Write);
+let cap_msg2 = std.thread.Message.from({"v": 2},
+                                       {"input": cap_in2, "output": cap_out2});
+let cap_r2 = std.process.worker_call(cap_worker, cap_blob, cap_msg2, 10000);
+std.io.close(cap_in2);
+std.io.close(cap_out2);
+std.console.write_line("CAPW=" + str(cap_r2["ok"]) + ":" +
+                       str(cap_r2["value"]["text"]) + ":" +
+                       std.fs.read_text("cap_out2.txt"));
+std.console.write_line(str(std.process.worker_shutdown(cap_worker, 10000)));
+let cap_bad = std.thread.mutex(0);
+let cap_bad_msg = std.thread.Message.from({}, {"m": cap_bad});
+func cap_bad_call() {
+  return std.process.run_entry(cap_blob, cap_bad_msg);
+}
+func cap_bad_probe() {
+  return cap_bad_call() on error(e) {
+    return std.string.contains(str(e), "capability");
+  };
+}
+let cap_bad_tag = cap_bad_probe();
+std.console.write_line("CAPBAD=" + str(cap_bad_tag));
 func noisy(ctx) {
   std.console.write_line("worker-stdout-noise");
   return {"v": 9};
@@ -125,6 +174,9 @@ EXPECTED = (("true:191:7\n" * 7) +
             "SUBMIT=true:191:true:191\n" +
             "CANCEL=true:false:canceled\n" +
             "true\nDRAIN=true\ntrue\n" +
+            "CAP=true:hello-cap:file:worker:hello-cap\n" +
+            "CAPW=true:worker-cap:worker:worker-cap\n" +
+            "true\nCAPBAD=1\n" +
             "NOISY=true:9\n" + "false:false\n")
 TIMEOUT = 120
 
@@ -334,7 +386,7 @@ def _parse_entry_descriptor(blob):
 
 def _hello_meta(providers):
     out = bytearray()
-    out += struct.pack("<HHI", 1, 0, 1 | 4 | 8 | 16 | 32)
+    out += struct.pack("<HHI", 1, 0, 1 | 2 | 4 | 8 | 16 | 32)
     limits = [16 * 1024 * 1024, 64 * 1024 * 1024, 64, 1000000, 1024,
               65536, 65536, 65536, 65536, 65536]
     for value in limits:
@@ -346,7 +398,7 @@ def _hello_meta(providers):
 
 
 def _invoke_meta(provider_index, code_id, upvalue_names, captures,
-                 null_message=True):
+                 null_message=True, handles=()):
     out = bytearray()
     out += struct.pack("<I", provider_index)
     out += code_id
@@ -362,7 +414,15 @@ def _invoke_meta(provider_index, code_id, upvalue_names, captures,
     if null_message:
         out += b"\x00"
     out += struct.pack("<III", 0, 0, 0)  # types, globals, modules
-    out += struct.pack("<I", 0)  # handles
+    out += struct.pack("<I", len(handles))
+    for kind, _name in handles:
+        out += struct.pack("<I", kind)
+    if handles:
+        out += struct.pack("<I", len(handles))
+        for _kind, name in handles:
+            encoded = name.encode("utf-8")
+            out += struct.pack("<I", len(encoded))
+            out += encoded
     return bytes(out)
 
 
@@ -427,9 +487,13 @@ def _run_direct_worker_test(binary, image):
     try:
         proc.stdin.write(hello)
         proc.stdin.flush()
-        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        frame_type, request_id, ack_meta, _ = _read_frame(proc.stdout)
         if frame_type != 2 or request_id != 0:
             return f"worker HELLO_ACK mismatch: {frame_type}/{request_id}"
+        ack_caps = struct.unpack_from("<I", ack_meta, 4)[0]
+        if (ack_caps & 2) != 0:
+            return ("direct worker without a side channel advertised "
+                    "handle-pass capability")
         proc.stdin.write(invoke1)
         proc.stdin.flush()
         frame_type, request_id, _, _ = _read_frame(proc.stdout)
@@ -445,6 +509,18 @@ def _run_direct_worker_test(binary, image):
         frame_type, request_id, _, _ = _read_frame(proc.stdout)
         if frame_type != 4 or request_id != 9:
             return f"worker second INVOKE mismatch: {frame_type}/{request_id}"
+        handle_invoke = _frame(
+            3, 12,
+            _invoke_meta(provider_index, code_id, upvalue_names, captures,
+                         handles=((2, "input"),)))
+        proc.stdin.write(handle_invoke)
+        proc.stdin.flush()
+        frame_type, request_id, meta, _ = _read_frame(proc.stdout)
+        error_code = (struct.unpack_from("<I", meta, 0)[0]
+                      if len(meta) >= 4 else None)
+        if frame_type != 5 or request_id != 12 or error_code != 9:
+            return (f"unnegotiated handle INVOKE mismatch: "
+                    f"{frame_type}/{request_id}/code={error_code}")
         proc.stdin.write(shutdown)
         proc.stdin.flush()
         frame_type, request_id, _, _ = _read_frame(proc.stdout)

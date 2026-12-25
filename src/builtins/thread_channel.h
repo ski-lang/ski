@@ -38,6 +38,8 @@ bool thread_native_worker_run(std::string &error);
 
 /* Borrowed payload for process IPC; returns a duplicated value. */
 struct value_t *thread_message_payload(struct value_t *message);
+/* Borrowed handles dict for process IPC; returns a duplicated dict. */
+struct value_t *thread_message_handles(struct value_t *message);
 
 /*
  * Common per-thread runtime setup/teardown for worker threads that execute

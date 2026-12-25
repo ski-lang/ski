@@ -92,6 +92,24 @@ enum class ProviderKind : std::uint8_t {
     Preloaded = 3,
 };
 
+/* Capability handle kinds carried by the Invoke handle table.  Actual OS
+ * descriptors travel out-of-band (SCM_RIGHTS); the frame only carries the
+ * kind and binding name. */
+enum class HandleKind : std::uint32_t {
+    Stream = 1,
+    File = 2,
+    Pipe = 3,
+    Process = 4,
+    Channel = 5,
+    Mutex = 6,
+    SharedState = 7,
+};
+
+inline bool valid_handle_kind(std::uint32_t kind) {
+    return kind >= static_cast<std::uint32_t>(HandleKind::Stream) &&
+           kind <= static_cast<std::uint32_t>(HandleKind::SharedState);
+}
+
 enum class ValueKind : std::uint8_t {
     Null = 0,
     False = 1,
@@ -324,6 +342,9 @@ struct InvokeMessage {
     std::vector<GlobalBinding> globals;
     std::vector<ModuleBinding> modules;
     std::vector<std::uint32_t> handles;
+    /* Parallel binding names for handles (Message.handles keys).  May be
+     * empty in codec-only frames that carry no handle names. */
+    std::vector<std::string> handle_names;
 };
 
 struct ResultMessage {

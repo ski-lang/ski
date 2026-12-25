@@ -5,6 +5,7 @@
 
 #include "builtin_ids.h"
 #include "builtins.h"
+#include "capability_handle.h"
 #include "cycle.h"
 #include "dict.h"
 #include "error_report.h"
@@ -2088,7 +2089,8 @@ void native_worker_execute_invoke(
     std::shared_ptr<exec_cancel_token> cancel_token,
     native_ipc_thread_env native_env,
     std::shared_ptr<void> provider_session,
-    std::vector<ski::ipc::ProviderRef> providers) {
+    std::vector<ski::ipc::ProviderRef> providers,
+    std::vector<int> handle_fds) {
     /* Declared first so it is destroyed last: the main worker loop may exit
      * as soon as the request is marked inactive. */
     struct active_scope {
@@ -2099,6 +2101,10 @@ void native_worker_execute_invoke(
     struct value_pool_cleanup {
         ~value_pool_cleanup() { value_runtime_thread_shutdown(); }
     } value_pool_cleanup_instance;
+    struct fd_cleanup {
+        std::vector<int> &fds;
+        ~fd_cleanup() { capability_close_fds(fds); }
+    } fd_cleanup_instance{handle_fds};
     struct cancel_scope {
         bool active;
         explicit cancel_scope(exec_cancel_token *token)
@@ -2150,10 +2156,19 @@ void native_worker_execute_invoke(
             freeval(payload);
             return;
         }
+        struct value_t *handles_dict = nullptr;
+        if (!capability_build_handles(invoke.handles, invoke.handle_names,
+                                      handle_fds, handles_dict, error)) {
+            freeval(payload);
+            context->send_error(request_id,
+                                ski::ipc::ErrorCode::HandleUnsupported,
+                                error);
+            return;
+        }
         std::shared_ptr<message_state> message_state =
             make_message_state();
         message_state->payload = payload;
-        message_state->handles = (struct value_t *)newdictval();
+        message_state->handles = handles_dict;
         struct value_t *message =
             new_message_value(std::move(message_state));
         thread_entry_decoded decoded;
@@ -2214,12 +2229,21 @@ bool thread_native_worker_run(std::string &error) {
     FILE *worker_out = stdout;
     if (!worker_detach_stdio(worker_in, worker_out, error))
         return false;
+    std::string handle_error;
+    const int handle_fd = capability_open_channel(handle_error);
     auto cleanup_streams = [&]() {
+        if (handle_fd >= 0)
+            capability_close_channel(handle_fd);
         if (worker_in != stdin)
             std::fclose(worker_in);
         if (worker_out != stdout)
             std::fclose(worker_out);
     };
+    if (!handle_error.empty()) {
+        error = handle_error;
+        cleanup_streams();
+        return false;
+    }
     std::string hello_frame;
     bool eof = false;
     if (!worker_read_frame(worker_in, hello_frame, eof) || eof) {
@@ -2256,11 +2280,13 @@ bool thread_native_worker_run(std::string &error) {
     ski::ipc::HelloAckMessage ack;
     ack.selected_major = ski::ipc::kProtocolMajor;
     ack.selected_minor = ski::ipc::kProtocolMinor;
-    ack.capabilities =
-        hello.capabilities &
-        (ski::ipc::kCapNativeOnly | ski::ipc::kCapCrc32 |
-         ski::ipc::kCapBodySlicing | ski::ipc::kCapWorkerReuse |
-         ski::ipc::kCapCancel);
+    std::uint32_t supported_capabilities =
+        ski::ipc::kCapNativeOnly | ski::ipc::kCapCrc32 |
+        ski::ipc::kCapBodySlicing | ski::ipc::kCapWorkerReuse |
+        ski::ipc::kCapCancel;
+    if (handle_fd >= 0)
+        supported_capabilities |= ski::ipc::kCapHandlePass;
+    ack.capabilities = hello.capabilities & supported_capabilities;
     ack.error_code = 0;
     std::string ack_frame;
     if (!ski::ipc::encode_hello_ack(0, ack, ack_frame, error)) {
@@ -2309,23 +2335,48 @@ bool thread_native_worker_run(std::string &error) {
                                         error);
                     break;
                 }
+                std::vector<int> handle_fds;
+                if (!invoke.handles.empty()) {
+                    if (handle_fd < 0 ||
+                        (ack.capabilities & ski::ipc::kCapHandlePass) == 0) {
+                        context->send_error(
+                            request_id,
+                            ski::ipc::ErrorCode::HandleUnsupported,
+                            "capability handle passing was not negotiated");
+                        break;
+                    }
+                    if (!capability_recv_fds(handle_fd, request_id,
+                                             invoke.handles.size(),
+                                             handle_fds, error)) {
+                        context->send_error(
+                            request_id,
+                            ski::ipc::ErrorCode::HandleUnsupported, error);
+                        break;
+                    }
+                }
                 auto cancel_token =
                     std::make_shared<exec_cancel_token>();
                 std::string register_error;
                 if (!context->register_request(request_id, cancel_token,
                                                register_error)) {
+                    capability_close_fds(handle_fds);
                     context->send_error(request_id,
                                         ski::ipc::ErrorCode::InvalidFrame,
                                         register_error);
                     break;
                 }
                 try {
+                    /* Copy the small fd list: if thread construction throws
+                     * after consuming a moved vector, the descriptors would
+                     * be lost without being closed. */
                     std::thread worker(
                         native_worker_execute_invoke, context, request_id,
                         std::move(invoke), cancel_token, worker_env,
-                        provider_session, hello.providers);
+                        provider_session, hello.providers, handle_fds);
                     worker.detach();
+                    handle_fds.clear(); /* thread's copy owns the descriptors */
                 } catch (const std::exception &) {
+                    capability_close_fds(handle_fds);
                     context->finish_request(request_id);
                     context->send_error(request_id,
                                         ski::ipc::ErrorCode::RuntimeError,
@@ -2397,5 +2448,14 @@ struct value_t *thread_message_payload(struct value_t *message) {
     if (!get_message_state(message, state))
         return nullptr;
     return dupval(state->payload);
+}
+
+struct value_t *thread_message_handles(struct value_t *message) {
+    std::shared_ptr<message_state> state;
+    if (!get_message_state(message, state))
+        return nullptr;
+    if (!state->handles)
+        return (struct value_t *)newdictval();
+    return dupval(state->handles);
 }
 

@@ -1,4 +1,5 @@
 #include "process_spawn.h"
+#include "capability_handle.h"
 #include "io_options.h"
 #include "ipc_native_protocol.h"
 
@@ -19,6 +20,12 @@
 #include "vm.h"
 
 #include <uv.h>
+
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <chrono>
@@ -50,6 +57,11 @@
 #endif
 
 namespace {
+
+/* Internal-only inheritance channel for native IPC capability handles.  A
+ * value >= 0 is passed to the spawned child as fd 3; this never comes from
+ * script-controlled spawn options. */
+thread_local int g_internal_inherit_fd = -1;
 
 struct process_resource;
 struct process_pipe;
@@ -121,11 +133,19 @@ struct process_resource {
     bool persistent_worker_draining = false;
     std::uint32_t persistent_worker_request_id = 1;
     std::unordered_map<std::uint32_t, std::string> pending_results;
+    /* POSIX out-of-band capability handle side channel (parent end). */
+    int handle_fd = -1;
+    bool handle_pass_enabled = false;
 
     ~process_resource() {
         delete stdin_pipe;
         delete stdout_pipe;
         delete stderr_pipe;
+#ifndef _WIN32
+        if (handle_fd >= 0)
+            ::close(handle_fd);
+        handle_fd = -1;
+#endif
     }
 };
 
@@ -1033,6 +1053,56 @@ bool process_option_terminate_on_timeout(value_t *options, bool &value) {
     return true;
 }
 
+struct encoded_process_handles {
+    std::vector<native_ipc_handle_binding> bindings;
+    std::vector<int> fds;
+};
+
+bool collect_process_handles(value_t *message,
+                             encoded_process_handles &out,
+                             std::string &error) {
+    out = encoded_process_handles{};
+    value_t *handles = thread_message_handles(message);
+    if (!handles) {
+        error = "expected a Message";
+        return false;
+    }
+    if (handles->type != T_dict) {
+        freeval(handles);
+        error = "Message handles must be a dict";
+        return false;
+    }
+    dict_value_t *dict = (dict_value_t *)handles;
+    for (const auto &entry : dict->payload->items) {
+        if (entry.first->type != T_string) {
+            freeval(handles);
+            error = "Message handle names must be strings";
+            return false;
+        }
+        ski::ipc::HandleKind kind = ski::ipc::HandleKind::Stream;
+        int fd = -1;
+        if (!capability_export_value(entry.second, kind, fd, error)) {
+            freeval(handles);
+            return false;
+        }
+        if (out.fds.size() >= 64) {
+            freeval(handles);
+            error = "too many capability handles in one request";
+            return false;
+        }
+        native_ipc_handle_binding binding;
+        binding.name = ((string_value_t *)entry.first)->value;
+        binding.kind = static_cast<std::uint32_t>(kind);
+        out.bindings.push_back(std::move(binding));
+        out.fds.push_back(fd);
+    }
+    freeval(handles);
+    return true;
+}
+
+value_t *spawn_worker_child(value_t *options, int &parent_handle_fd,
+                            std::string &error);
+
 value_t *spawn_entry_process(const value_t *entry, const value_t *message,
                                value_t *options, std::string &error) {
     if (!entry || entry->type != T_bytes) {
@@ -1053,95 +1123,45 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
                 "are disabled; build a --level=native entry descriptor";
         return nullptr;
     }
-    std::string request;
-    std::string hello_frame;
-    std::string invoke_frame;
+
     if (native_entry) {
+        encoded_process_handles handles;
+        if (!collect_process_handles((value_t *)message, handles, error)) {
+            freeval(payload);
+            return nullptr;
+        }
+        std::string hello_frame;
+        std::string invoke_frame;
         if (!ski_vm_native_worker_prepare_frames(
-                entry_bytes, payload, 1, hello_frame, invoke_frame, error)) {
+                entry_bytes, payload, 1, hello_frame, invoke_frame, error,
+                handles.bindings.empty() ? nullptr : &handles.bindings)) {
             freeval(payload);
             return nullptr;
         }
         freeval(payload);
-    } else {
-        std::string payload_bytes;
-        if (!ski_vm_serialize_message_payload(payload, payload_bytes,
-                                              error)) {
-            freeval(payload);
+
+        int parent_handle_fd = -1;
+        value_t *process =
+            spawn_worker_child(options, parent_handle_fd, error);
+        if (!process) {
+            error = "cannot spawn encoded process";
             return nullptr;
         }
-        std::string type_bytes;
-        if (!ski_vm_serialize_message_types(payload, type_bytes, error)) {
-            freeval(payload);
+        auto fail_process = [&](const std::string &message) -> value_t * {
+            std::vector<value_t *> kill{dupval(process)};
+            call_process_spawn_builtin(B_process_kill, kill);
+            free_value_list(kill);
+            freeval(process);
+            error = message;
             return nullptr;
-        }
-        freeval(payload);
-        append_u32(request, 0x52504B53u); /* SKPR */
-        append_u32(request, 2u);
-        append_u32(request, (uint32_t)entry_bytes.size());
-        request += entry_bytes;
-        append_u32(request, (uint32_t)type_bytes.size());
-        request += type_bytes;
-        append_u32(request, (uint32_t)payload_bytes.size());
-        request += payload_bytes;
-    }
-
-    value_t *spawn_options = (value_t *)newdictval();
-    value_t *arguments = (value_t *)newlistval();
-    ((list_value_t *)arguments)->payload->items.push_back(
-        newstrval(native_entry ? "--ipc-native-worker" : "--run-entry"));
-    process_dict_set(spawn_options, "args", arguments);
-    bool has_stderr = false;
-    if (options && options->type == T_dict) {
-        const char *keys[] = {"env", "cwd", "stderr"};
-        for (const char *key : keys) {
-            value_t *value = process_dict_get(options, key);
-            if (value) {
-                if (std::strcmp(key, "stderr") == 0)
-                    has_stderr = true;
-                process_dict_set(spawn_options, key, dupval(value));
-            }
-        }
-    }
-    if (!has_stderr) {
-        value_t *inherit_mode =
-            builtin_enum_value("std.process", "StderrMode", "Inherit");
-        if (!inherit_mode) {
-            freeval(spawn_options);
-            error = "std.process.StderrMode is not registered";
-            return nullptr;
-        }
-        process_dict_set(spawn_options, "stderr", inherit_mode);
-    }
-    std::string executable = platform_executable_path();
-    if (executable.empty()) {
-        freeval(spawn_options);
-        error = "cannot locate the interpreter executable";
-        return nullptr;
-    }
-    value_t *file = newstrval(executable.c_str());
-    std::vector<value_t *> spawn_args{file, spawn_options};
-    value_t *process = call_process_spawn_builtin(B_process_spawn_command, spawn_args);
-    free_value_list(spawn_args);
-    if (!process) {
-        error = "cannot spawn encoded process";
-        return nullptr;
-    }
-
-    auto fail_process = [&](const std::string &message) -> value_t * {
-        std::vector<value_t *> kill{dupval(process)};
-        call_process_spawn_builtin(B_process_kill, kill);
-        free_value_list(kill);
-        freeval(process);
-        error = message;
-        return nullptr;
-    };
-
-    value_t *stdin_pipe = process_dict_get(process, "stdin");
-    if (!stdin_pipe)
-        return fail_process("encoded process has no stdin pipe");
-    if (native_entry) {
+        };
+        std::shared_ptr<process_resource> resource;
+        if (!get_process(process, resource) || !resource)
+            return fail_process("invalid native worker resource");
+        value_t *stdin_pipe = process_dict_get(process, "stdin");
         value_t *stdout_pipe = process_dict_get(process, "stdout");
+        if (!stdin_pipe)
+            return fail_process("encoded process has no stdin pipe");
         if (!stdout_pipe)
             return fail_process("encoded process has no stdout pipe");
         if (!pipe_write_bytes(stdin_pipe, hello_frame, 0))
@@ -1157,9 +1177,9 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
                                     ack_body, frame_error))
             return fail_process(frame_error);
         if (ack_header.type == ski::ipc::FrameType::Error) {
-            ski::ipc::ErrorMessage message;
-            if (ski::ipc::decode_error(ack_frame, message, frame_error))
-                return fail_process(message.message);
+            ski::ipc::ErrorMessage ack_error;
+            if (ski::ipc::decode_error(ack_frame, ack_error, frame_error))
+                return fail_process(ack_error.message);
             return fail_process("native worker rejected HELLO");
         }
         if (ack_header.type != ski::ipc::FrameType::HelloAck)
@@ -1172,29 +1192,118 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
             return fail_process(ack.error_message.empty()
                                     ? "native worker handshake failed"
                                     : ack.error_message);
+        const bool handle_pass =
+            (ack.capabilities & ski::ipc::kCapHandlePass) != 0 &&
+            resource->handle_fd >= 0;
+        resource->handle_pass_enabled = handle_pass;
+        if (!handles.fds.empty() && !handle_pass)
+            return fail_process(
+                "native worker did not negotiate capability handle passing");
         if (!pipe_write_bytes(stdin_pipe, invoke_frame, 0))
             return fail_process("cannot write native worker INVOKE");
-    } else {
+        if (!handles.fds.empty() &&
+            !capability_send_fds(resource->handle_fd, 1, handles.fds,
+                                 frame_error))
+            return fail_process(frame_error);
+        std::vector<value_t *> close_args{dupval(stdin_pipe)};
+        value_t *closed = call_io_builtin(B_io_close, close_args);
+        free_value_list(close_args);
+        freeval(closed);
+        resource->native_worker_result = true;
+        return process;
+    }
+
+    /* Legacy SKPR fallback for source-script development mode. */
+    {
+        std::string payload_bytes;
+        if (!ski_vm_serialize_message_payload(payload, payload_bytes,
+                                              error)) {
+            freeval(payload);
+            return nullptr;
+        }
+        std::string type_bytes;
+        if (!ski_vm_serialize_message_types(payload, type_bytes, error)) {
+            freeval(payload);
+            return nullptr;
+        }
+        freeval(payload);
+        std::string request;
+        append_u32(request, 0x52504B53u); /* SKPR */
+        append_u32(request, 2u);
+        append_u32(request, (uint32_t)entry_bytes.size());
+        request += entry_bytes;
+        append_u32(request, (uint32_t)type_bytes.size());
+        request += type_bytes;
+        append_u32(request, (uint32_t)payload_bytes.size());
+        request += payload_bytes;
+
+        value_t *spawn_options = (value_t *)newdictval();
+        value_t *arguments = (value_t *)newlistval();
+        ((list_value_t *)arguments)->payload->items.push_back(
+            newstrval("--run-entry"));
+        process_dict_set(spawn_options, "args", arguments);
+        bool has_stderr = false;
+        if (options && options->type == T_dict) {
+            const char *keys[] = {"env", "cwd", "stderr"};
+            for (const char *key : keys) {
+                value_t *value = process_dict_get(options, key);
+                if (value) {
+                    if (std::strcmp(key, "stderr") == 0)
+                        has_stderr = true;
+                    process_dict_set(spawn_options, key, dupval(value));
+                }
+            }
+        }
+        if (!has_stderr) {
+            value_t *inherit_mode =
+                builtin_enum_value("std.process", "StderrMode", "Inherit");
+            if (!inherit_mode) {
+                freeval(spawn_options);
+                error = "std.process.StderrMode is not registered";
+                return nullptr;
+            }
+            process_dict_set(spawn_options, "stderr", inherit_mode);
+        }
+        std::string executable = platform_executable_path();
+        if (executable.empty()) {
+            freeval(spawn_options);
+            error = "cannot locate the interpreter executable";
+            return nullptr;
+        }
+        value_t *file = newstrval(executable.c_str());
+        std::vector<value_t *> spawn_args{file, spawn_options};
+        value_t *process =
+            call_process_spawn_builtin(B_process_spawn_command, spawn_args);
+        free_value_list(spawn_args);
+        if (!process) {
+            error = "cannot spawn encoded process";
+            return nullptr;
+        }
+        auto fail_process = [&](const std::string &message) -> value_t * {
+            std::vector<value_t *> kill{dupval(process)};
+            call_process_spawn_builtin(B_process_kill, kill);
+            free_value_list(kill);
+            freeval(process);
+            error = message;
+            return nullptr;
+        };
+        value_t *stdin_pipe = process_dict_get(process, "stdin");
+        if (!stdin_pipe)
+            return fail_process("encoded process has no stdin pipe");
         std::vector<value_t *> write_args{dupval(stdin_pipe),
-                                         newbytesval(request),
-                                         io_timeout_options(0)};
+                                          newbytesval(request),
+                                          io_timeout_options(0)};
         value_t *written = call_io_builtin(B_io_write_all, write_args);
         free_value_list(write_args);
         if (!written)
             return fail_process("cannot write encoded process request");
         freeval(written);
+        std::vector<value_t *> close_args{dupval(stdin_pipe)};
+        value_t *closed = call_io_builtin(B_io_close, close_args);
+        free_value_list(close_args);
+        freeval(closed);
+        return process;
     }
-    std::vector<value_t *> close_args{dupval(stdin_pipe)};
-    value_t *closed = call_io_builtin(B_io_close, close_args);
-    free_value_list(close_args);
-    freeval(closed);
-    if (native_entry) {
-        std::shared_ptr<process_resource> resource;
-        if (!get_process(process, resource) || !resource)
-            return fail_process("invalid encoded process resource");
-        resource->native_worker_result = true;
-    }
-    return process;
 }
 
 value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
@@ -1264,7 +1373,9 @@ value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
     return envelope;
 }
 
-value_t *spawn_worker_child(value_t *options, std::string &error) {
+value_t *spawn_worker_child(value_t *options, int &parent_handle_fd,
+                            std::string &error) {
+    parent_handle_fd = -1;
     value_t *spawn_options = (value_t *)newdictval();
     value_t *arguments = (value_t *)newlistval();
     ((list_value_t *)arguments)->payload->items.push_back(
@@ -1298,17 +1409,63 @@ value_t *spawn_worker_child(value_t *options, std::string &error) {
         error = "cannot locate the interpreter executable";
         return nullptr;
     }
+    int sockets[2] = {-1, -1};
+#ifndef _WIN32
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, sockets) != 0) {
+        freeval(spawn_options);
+        error = std::string("cannot create capability handle channel: ") +
+                std::strerror(errno);
+        return nullptr;
+    }
+    ::fcntl(sockets[0], F_SETFD, FD_CLOEXEC);
+#else
+    (void)sockets;
+#endif
+    struct inherit_guard {
+        int previous;
+        ~inherit_guard() { g_internal_inherit_fd = previous; }
+    } guard{g_internal_inherit_fd};
+#ifndef _WIN32
+    g_internal_inherit_fd = sockets[1];
+#endif
     value_t *file = newstrval(executable.c_str());
     std::vector<value_t *> spawn_args{file, spawn_options};
     value_t *process =
         call_process_spawn_builtin(B_process_spawn_command, spawn_args);
     free_value_list(spawn_args);
-    if (!process)
+    g_internal_inherit_fd = guard.previous;
+#ifndef _WIN32
+    if (sockets[1] >= 0) {
+        ::close(sockets[1]);
+        sockets[1] = -1;
+    }
+#endif
+    if (!process) {
+#ifndef _WIN32
+        if (sockets[0] >= 0)
+            ::close(sockets[0]);
+#endif
         error = "cannot spawn native worker";
+        return nullptr;
+    }
+#ifndef _WIN32
+    {
+        std::shared_ptr<process_resource> resource;
+        if (get_process(process, resource) && resource) {
+            resource->handle_fd = sockets[0];
+            sockets[0] = -1;
+            parent_handle_fd = resource->handle_fd;
+        }
+    }
+    if (sockets[0] >= 0)
+        ::close(sockets[0]);
+#endif
     return process;
 }
 
-bool worker_read_hello_ack(value_t *stdout_pipe, std::string &error) {
+bool worker_read_hello_ack(value_t *stdout_pipe, uint32_t &capabilities,
+                           std::string &error) {
+    capabilities = 0;
     std::string ack_frame;
     if (!read_process_frame(stdout_pipe, ack_frame, 0, error))
         return false;
@@ -1339,6 +1496,7 @@ bool worker_read_hello_ack(value_t *stdout_pipe, std::string &error) {
                                           : ack.error_message;
         return false;
     }
+    capabilities = ack.capabilities;
     return true;
 }
 
@@ -1359,7 +1517,9 @@ value_t *spawn_worker_process(const value_t *entry, value_t *options,
     if (!ski_vm_native_worker_prepare_frames(
             entry_bytes, nullptr, 1, hello_frame, ignored_invoke, error))
         return nullptr;
-    value_t *process = spawn_worker_child(options, error);
+    int parent_handle_fd = -1;
+    value_t *process =
+        spawn_worker_child(options, parent_handle_fd, error);
     if (!process)
         return nullptr;
     auto fail_process = [&](const std::string &message) -> value_t * {
@@ -1378,7 +1538,8 @@ value_t *spawn_worker_process(const value_t *entry, value_t *options,
         return fail_process("native worker has no stdout pipe");
     if (!pipe_write_bytes(stdin_pipe, hello_frame, 0))
         return fail_process("cannot write native worker HELLO");
-    if (!worker_read_hello_ack(stdout_pipe, error)) {
+    uint32_t ack_capabilities = 0;
+    if (!worker_read_hello_ack(stdout_pipe, ack_capabilities, error)) {
         std::string message = error;
         return fail_process(message);
     }
@@ -1389,6 +1550,10 @@ value_t *spawn_worker_process(const value_t *entry, value_t *options,
     resource->persistent_worker = true;
     resource->persistent_worker_closed = false;
     resource->persistent_worker_request_id = 1;
+    resource->handle_pass_enabled =
+        (ack_capabilities & ski::ipc::kCapHandlePass) != 0 &&
+        resource->handle_fd >= 0;
+    (void)parent_handle_fd;
     return process;
 }
 
@@ -1440,12 +1605,25 @@ value_t *worker_submit_process(value_t *worker, const value_t *entry,
         error = "expected a Message";
         return nullptr;
     }
+    encoded_process_handles handles;
+    if (!collect_process_handles((value_t *)message, handles, error)) {
+        freeval(payload);
+        return nullptr;
+    }
+    if (!handles.fds.empty()) {
+        if (!resource->handle_pass_enabled || resource->handle_fd < 0) {
+            freeval(payload);
+            error = "native worker does not support capability handle passing";
+            return nullptr;
+        }
+    }
     const std::string &entry_bytes =
         ((const bytes_value_t *)entry)->value.read();
     request_id = next_worker_request_id(*resource);
     std::string invoke_frame;
     if (!ski_vm_native_worker_prepare_invoke(
-            entry_bytes, payload, request_id, invoke_frame, error)) {
+            entry_bytes, payload, request_id, invoke_frame, error,
+            handles.bindings.empty() ? nullptr : &handles.bindings)) {
         freeval(payload);
         return nullptr;
     }
@@ -1457,6 +1635,11 @@ value_t *worker_submit_process(value_t *worker, const value_t *entry,
     }
     if (!pipe_write_bytes(stdin_pipe, invoke_frame, 0)) {
         error = "cannot write native worker INVOKE";
+        return nullptr;
+    }
+    if (!handles.fds.empty() &&
+        !capability_send_fds(resource->handle_fd, request_id, handles.fds,
+                             error)) {
         return nullptr;
     }
     return newboolval(true);
@@ -1701,10 +1884,41 @@ value_t *worker_shutdown_process(value_t *worker, long long timeout_ms,
         freeval(closed);
     }
     wait_worker_exit(worker, timeout_ms);
+#ifndef _WIN32
+    if (resource->handle_fd >= 0) {
+        ::close(resource->handle_fd);
+        resource->handle_fd = -1;
+    }
+#endif
+    resource->handle_pass_enabled = false;
     resource->persistent_worker_closed = true;
     return newboolval(true);
 }
 }  // namespace
+
+bool process_pipe_fd(struct value_t *value, int &fd) {
+    fd = -1;
+#ifndef _WIN32
+    if (!value || value->type != T_userdata)
+        return false;
+    const userdata_value_t *userdata =
+        (const userdata_value_t *)value;
+    if (userdata->meta != &kProcessPipeStreamType || !userdata->data)
+        return false;
+    pipe_owner *owner = static_cast<pipe_owner *>(userdata->data.get());
+    if (!owner || !owner->pipe || !owner->pipe->open)
+        return false;
+    uv_os_fd_t raw = -1;
+    if (uv_fileno((uv_handle_t *)&owner->pipe->handle, &raw) != 0 ||
+        raw < 0)
+        return false;
+    fd = (int)raw;
+    return true;
+#else
+    (void)value;
+    return false;
+#endif
+}
 
 bool process_try_wait(struct value_t *value, long long &status) {
     std::shared_ptr<process_resource> process;
@@ -1863,9 +2077,29 @@ value_t *call_process_spawn_builtin(
                 if (!replaced)
                     merged.push_back(override);
             }
-            environment.reserve(merged.size());
+            environment.reserve(merged.size() + 1);
             for (const auto &entry : merged)
                 environment.push_back(entry.first + "=" + entry.second);
+            if (g_internal_inherit_fd >= 0) {
+                bool replaced = false;
+                for (std::string &entry : environment) {
+                    if (entry.rfind("SKI_IPC_HANDLE_FD=", 0) == 0) {
+                        entry = "SKI_IPC_HANDLE_FD=3";
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced)
+                    environment.push_back("SKI_IPC_HANDLE_FD=3");
+            } else {
+                environment.erase(
+                    std::remove_if(environment.begin(), environment.end(),
+                                   [](const std::string &entry) {
+                                       return entry.rfind(
+                                                  "SKI_IPC_HANDLE_FD=", 0) == 0;
+                                   }),
+                    environment.end());
+            }
         }
         if (cwd.empty())
             cwd = thread_cwd();
@@ -1938,7 +2172,8 @@ value_t *call_process_spawn_builtin(
         if (process->stderr_pipe)
             process->stderr_pipe->handle.data = process->stderr_pipe;
 
-        uv_stdio_container_t stdio[3];
+        uv_stdio_container_t stdio[4];
+        std::memset(stdio, 0, sizeof(stdio));
         stdio[0].flags = (uv_stdio_flags)(UV_CREATE_PIPE | UV_READABLE_PIPE);
         stdio[0].data.stream = (uv_stream_t *)&process->stdin_pipe->handle;
         stdio[1].flags = (uv_stdio_flags)(UV_CREATE_PIPE | UV_WRITABLE_PIPE);
@@ -1960,6 +2195,11 @@ value_t *call_process_spawn_builtin(
         options.env = environment.empty() ? nullptr : envp.data();
         options.cwd = cwd.empty() ? nullptr : cwd.c_str();
         options.stdio_count = 3;
+        if (g_internal_inherit_fd >= 0) {
+            stdio[3].flags = UV_INHERIT_FD;
+            stdio[3].data.fd = g_internal_inherit_fd;
+            options.stdio_count = 4;
+        }
         options.stdio = stdio;
 
         const int rc = uv_spawn(event_loop_handle(), &process->process,

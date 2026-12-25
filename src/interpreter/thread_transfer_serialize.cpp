@@ -4146,7 +4146,8 @@ bool ski_vm_native_worker_prepare_invoke(
     const struct value_t *message_payload,
     std::uint32_t request_id,
     std::string &invoke_frame,
-    std::string &error) {
+    std::string &error,
+    const std::vector<native_ipc_handle_binding> *handles) {
     EntryDescriptorMessage descriptor;
     if (!ski::ipc::decode_entry_descriptor(entry_bytes, descriptor, error))
         return false;
@@ -4178,6 +4179,14 @@ bool ski_vm_native_worker_prepare_invoke(
     }
     invoke.globals = descriptor.globals;
     invoke.modules = descriptor.modules;
+    if (handles) {
+        invoke.handles.reserve(handles->size());
+        invoke.handle_names.reserve(handles->size());
+        for (const native_ipc_handle_binding &binding : *handles) {
+            invoke.handles.push_back(binding.kind);
+            invoke.handle_names.push_back(binding.name);
+        }
+    }
     return ski::ipc::encode_invoke(request_id, invoke, invoke_frame, error);
 }
 
@@ -4187,7 +4196,8 @@ bool ski_vm_native_worker_prepare_frames(
     std::uint32_t request_id,
     std::string &hello_frame,
     std::string &invoke_frame,
-    std::string &error) {
+    std::string &error,
+    const std::vector<native_ipc_handle_binding> *handles) {
     EntryDescriptorMessage descriptor;
     if (!ski::ipc::decode_entry_descriptor(entry_bytes, descriptor, error))
         return false;
@@ -4202,12 +4212,14 @@ bool ski_vm_native_worker_prepare_frames(
                          ski::ipc::kCapCrc32 |
                          ski::ipc::kCapBodySlicing |
                          ski::ipc::kCapWorkerReuse |
-                         ski::ipc::kCapCancel;
+                         ski::ipc::kCapCancel |
+                         ski::ipc::kCapHandlePass;
     hello.providers = descriptor.providers;
     if (!ski::ipc::encode_hello(0, hello, hello_frame, error))
         return false;
     return ski_vm_native_worker_prepare_invoke(
-        entry_bytes, message_payload, request_id, invoke_frame, error);
+        entry_bytes, message_payload, request_id, invoke_frame, error,
+        handles);
 }
 
 bool ski_vm_native_worker_open_providers(

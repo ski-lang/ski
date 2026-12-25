@@ -1478,9 +1478,29 @@ bool encode_invoke(std::uint32_t request_id, const InvokeMessage &message,
         error = "too many invoke handles";
         return false;
     }
+    if (!message.handle_names.empty() &&
+        message.handle_names.size() != message.handles.size()) {
+        error = "invoke handle name table is inconsistent";
+        return false;
+    }
     encoder.meta.u32(static_cast<std::uint32_t>(message.handles.size()));
-    for (std::uint32_t kind : message.handles)
+    for (std::uint32_t kind : message.handles) {
+        if (!valid_handle_kind(kind)) {
+            error = "invalid invoke handle kind";
+            return false;
+        }
         encoder.meta.u32(kind);
+    }
+    if (!message.handles.empty()) {
+        encoder.meta.u32(static_cast<std::uint32_t>(
+            message.handle_names.size()));
+        for (const std::string &name : message.handle_names) {
+            if (!write_string(encoder.meta, name)) {
+                error = "invoke handle name is too large";
+                return false;
+            }
+        }
+    }
     if (encoder.meta.data.size() > limits.max_meta_bytes ||
         encoder.body.size() > limits.max_body_bytes) {
         error = "invoke message exceeds protocol limits";
@@ -1628,7 +1648,34 @@ bool decode_invoke(std::string_view bytes, InvokeMessage &message,
             error = meta.error;
             return false;
         }
+        if (!valid_handle_kind(kind)) {
+            error = "invalid invoke handle kind";
+            return false;
+        }
         message.handles.push_back(kind);
+    }
+    if (!message.handles.empty()) {
+        std::uint32_t name_count = 0;
+        if (!meta.u32(name_count) || name_count > limits.max_handles) {
+            error = meta.error.empty()
+                        ? "invoke handle name count exceeds budget"
+                        : meta.error;
+            return false;
+        }
+        if (name_count != 0 && name_count != message.handles.size()) {
+            error = "invoke handle name table is inconsistent";
+            return false;
+        }
+        message.handle_names.reserve(name_count);
+        for (std::uint32_t i = 0; i < name_count; ++i) {
+            std::string name;
+            if (!read_string(meta, name, limits.max_meta_bytes)) {
+                error = meta.error.empty() ? "invalid invoke handle name"
+                                           : meta.error;
+                return false;
+            }
+            message.handle_names.push_back(std::move(name));
+        }
     }
     if (!finish_meta(meta, error))
         return false;

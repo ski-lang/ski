@@ -898,6 +898,7 @@ add_library(ski_builtins STATIC
   src/builtins/error.cpp
   src/builtins/log.cpp
   src/builtins/builders.cpp
+  src/builtins/capability_handle.cpp
   src/builtins/filetype.cpp
   src/builtins/fs_extra.cpp
   src/builtins/fs_watch.cpp

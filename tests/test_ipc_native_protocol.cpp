@@ -439,7 +439,8 @@ void test_invoke_and_messages() {
                       }(),
                       scalar_int(12)};
     invoke.modules.push_back(std::move(module));
-    invoke.handles = {static_cast<std::uint32_t>(1)};
+    invoke.handles = {static_cast<std::uint32_t>(HandleKind::Stream)};
+    invoke.handle_names = {"input"};
 
     std::string bytes;
     std::string error;
@@ -487,8 +488,17 @@ void test_invoke_and_messages() {
               decoded.modules[0].exports[0].kind == ValueKind::Function &&
               decoded.modules[0].exports[1].int_value == 12,
           "invoke modules");
-    CHECK(decoded.handles.size() == 1 && decoded.handles[0] == 1,
-          "invoke handles");
+    CHECK(decoded.handles.size() == 1 &&
+              decoded.handles[0] ==
+                  static_cast<std::uint32_t>(HandleKind::Stream) &&
+              decoded.handle_names.size() == 1 &&
+              decoded.handle_names[0] == "input",
+          "invoke handles and binding names");
+    InvokeMessage bad_handles = invoke;
+    bad_handles.handles = {99};
+    std::string rejected_handles;
+    CHECK(!encode_invoke(99, bad_handles, rejected_handles, error),
+          "invalid invoke handle kind rejected");
 
     ResultMessage result;
     result.value = scalar_int(123);
