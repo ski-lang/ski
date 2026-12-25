@@ -131,6 +131,9 @@ enum class ValueKind : std::uint8_t {
     Namespace = 17,
     Error = 18,
     Result = 19,
+    /* Reference to a previously encoded shared node; shared_index names the
+     * target.  First occurrences carry shared_index on the node itself. */
+    SharedRef = 20,
 };
 
 struct CodeId {
@@ -270,6 +273,8 @@ struct WireValue {
     std::vector<std::string> error_trace_functions;
     std::vector<std::int64_t> error_trace_lines;
     std::vector<std::int64_t> error_trace_columns;
+    /* First occurrence of a shared node; UINT32_MAX means unshared. */
+    std::uint32_t shared_index = UINT32_MAX;
 };
 
 struct TypeFieldDesc {

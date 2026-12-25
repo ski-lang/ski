@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -714,6 +715,33 @@ struct DirectCallCacheEntry {
     uint8_t arg_kinds[8] = {};
 };
 
+/* Cached normalized identity for a finalized Proto.  Copies start empty so a
+ * modified copy can never inherit a stale identity. */
+struct ProtoIdentityCache {
+    mutable std::mutex mutex;
+    mutable bool has_identity = false;
+    mutable std::uint64_t fingerprint = 0;
+    mutable std::array<std::uint8_t, 16> code_id{};
+
+    ProtoIdentityCache() = default;
+    ProtoIdentityCache(const ProtoIdentityCache &) noexcept {}
+    ProtoIdentityCache(ProtoIdentityCache &&) noexcept {}
+    ProtoIdentityCache &operator=(const ProtoIdentityCache &) noexcept {
+        clear();
+        return *this;
+    }
+    ProtoIdentityCache &operator=(ProtoIdentityCache &&) noexcept {
+        clear();
+        return *this;
+    }
+    void clear() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        has_identity = false;
+        fingerprint = 0;
+        code_id.fill(0);
+    }
+};
+
 /*
  * A compiled function or top-level chunk.
  *
@@ -852,6 +880,7 @@ struct Proto {
     bool native_metadata_present = false;
     std::vector<std::uint8_t> native_upvalue_used;
     std::vector<std::string> native_global_names;
+    mutable ProtoIdentityCache identity_cache;
 };
 
 using ProtoPtr = std::shared_ptr<const Proto>;

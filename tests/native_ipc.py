@@ -374,6 +374,11 @@ def _skip_wire(data, pos):
             pos += length
             pos = _skip_wire(data, pos)
         return pos
+    if tag == 20:
+        return pos + 4
+    if tag == 21:
+        pos += 4
+        return _skip_wire(data, pos)
     raise ValueError(f"unsupported wire tag {tag}")
 
 

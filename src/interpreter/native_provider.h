@@ -15,14 +15,21 @@ namespace ski {
 namespace aot {
 
 /* Stable 64-bit fingerprint of the normalized semantic Proto descriptor,
- * used to match a compiled native entry at runtime. */
+ * used to match a compiled native entry at runtime.  Finalized Protos cache
+ * their fingerprint and default-layout code_id. */
 std::uint64_t proto_fingerprint(const ski::bc::Proto &proto);
+/* Cached code_id for a finalized Proto with the default/empty layout. */
+ski::ipc::CodeId proto_identity_code_id(const ski::bc::Proto &proto);
 /* Normalized semantic byte stream shared by fingerprint and code_id. */
 std::string proto_semantic_descriptor(const ski::bc::Proto &proto,
                                       const ski::ipc::ProtoLayout *layout = nullptr);
 /* Capture closure/default/pattern layout owned by a function_code. */
 bool capture_function_layout(const function_code &code,
                              ski::ipc::ProtoLayout &out);
+/* Cached layout-qualified identity for a function_code-owned Proto body. */
+bool function_code_identity(const function_code &code,
+                            const ski::bc::Proto &body,
+                            ski::ipc::CodeId &out);
 
 class native_provider;
 

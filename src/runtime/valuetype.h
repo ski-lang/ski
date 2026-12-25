@@ -8,6 +8,7 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <new>
 #include <stdexcept>
 #include <string>
@@ -46,6 +47,31 @@ namespace bc {
 struct Proto;
 }
 }
+
+/* Opaque cache slot owned by a function_code.  Copies start empty so moved
+ * or copied codes never inherit a stale layout identity. */
+struct identity_cache_slot {
+    mutable std::mutex mutex;
+    mutable std::shared_ptr<void> value;
+    mutable std::atomic<std::uint64_t> generation{0};
+
+    identity_cache_slot() = default;
+    identity_cache_slot(const identity_cache_slot &) noexcept {}
+    identity_cache_slot(identity_cache_slot &&) noexcept {}
+    identity_cache_slot &operator=(const identity_cache_slot &) noexcept {
+        reset();
+        return *this;
+    }
+    identity_cache_slot &operator=(identity_cache_slot &&) noexcept {
+        reset();
+        return *this;
+    }
+    void reset() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        value.reset();
+        generation.fetch_add(1, std::memory_order_acq_rel);
+    }
+};
 
 struct function_code : std::enable_shared_from_this<function_code> {
     function_code();
@@ -111,6 +137,8 @@ struct function_code : std::enable_shared_from_this<function_code> {
      * so a function code created on a short-lived worker thread can still be
      * serialized or invoked after that thread's VM cache is torn down. */
     std::shared_ptr<const ski::bc::Proto> retained_proto;
+    /* Cached layout/code_id for this finalized function code. */
+    mutable identity_cache_slot identity_cache;
     /* Unique static-check identity used to name implicit generic variables.
      * Stable for this function code across repeated checks, but never reused
      * when an AST is freed and a new function is allocated at the same address. */

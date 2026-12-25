@@ -2950,6 +2950,14 @@ struct NativeEncodeContext {
     std::unordered_map<const enum_def *, std::uint32_t> enum_indices;
     ski::aot::native_provider *provider = nullptr;
     std::uint32_t provider_index = 0;
+    /* Shared-node memoization keeps DAG captures/payloads linear on the
+     * wire instead of expanding them into a tree. */
+    std::unordered_map<const void *, std::uint32_t> data_refs;
+    std::unordered_map<const thread_transfer_container *, std::uint32_t>
+        container_refs;
+    std::unordered_set<const void *> active_data_refs;
+    std::unordered_set<const thread_transfer_container *> active_containers;
+    std::uint32_t next_shared_index = 0;
 };
 
 bool encode_native_function_ref(
@@ -3023,9 +3031,9 @@ bool encode_native_function_ref(
     return true;
 }
 
-bool encode_native_data(const struct value_t *value, WireValue &out,
-                        NativeEncodeContext &context, int depth,
-                        std::string &error) {
+bool encode_native_data_impl(const struct value_t *value, WireValue &out,
+                             NativeEncodeContext &context, int depth,
+                             std::string &error) {
     if (depth > kMaxDepth) {
         error = "native IPC data value is too deep";
         return false;
@@ -3218,9 +3226,66 @@ bool encode_native_data(const struct value_t *value, WireValue &out,
     }
 }
 
-bool encode_native_transfer(const thread_transfer_value &value,
-                            WireValue &out, NativeEncodeContext &context,
-                            int depth, std::string &error) {
+const void *native_data_shared_identity(const struct value_t *value) {
+    if (!value)
+        return nullptr;
+    switch (value->type) {
+        case T_list:
+        case T_dict:
+        case T_set:
+        case T_deque:
+        case T_struct:
+        case T_enum:
+            return value_payload(value);
+        default:
+            return nullptr;
+    }
+}
+
+bool encode_native_data(const struct value_t *value, WireValue &out,
+                        NativeEncodeContext &context, int depth,
+                        std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC data value is too deep";
+        return false;
+    }
+    out = WireValue{};
+    if (!value) {
+        out.kind = ValueKind::Null;
+        return true;
+    }
+    const void *identity = native_data_shared_identity(value);
+    if (!identity)
+        return encode_native_data_impl(value, out, context, depth, error);
+    if (context.active_data_refs.count(identity)) {
+        error = "cyclic native IPC data graph";
+        return false;
+    }
+    auto found = context.data_refs.find(identity);
+    if (found != context.data_refs.end()) {
+        out.kind = ValueKind::SharedRef;
+        out.shared_index = found->second;
+        return true;
+    }
+    if (context.next_shared_index == UINT32_MAX) {
+        error = "native IPC shared value table is full";
+        return false;
+    }
+    const std::uint32_t index = context.next_shared_index++;
+    context.data_refs.emplace(identity, index);
+    context.active_data_refs.insert(identity);
+    const bool ok =
+        encode_native_data_impl(value, out, context, depth, error);
+    context.active_data_refs.erase(identity);
+    if (!ok)
+        return false;
+    out.shared_index = index;
+    return true;
+}
+
+bool encode_native_transfer_impl(const thread_transfer_value &value,
+                                 WireValue &out, NativeEncodeContext &context,
+                                 int depth, std::string &error) {
     if (depth > kMaxDepth) {
         error = "native IPC transfer graph is too deep";
         return false;
@@ -3313,6 +3378,47 @@ bool encode_native_transfer(const thread_transfer_value &value,
     }
     error = "invalid transfer value kind";
     return false;
+}
+
+bool encode_native_transfer(const thread_transfer_value &value,
+                            WireValue &out, NativeEncodeContext &context,
+                            int depth, std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC transfer graph is too deep";
+        return false;
+    }
+    out = WireValue{};
+    if (value.kind != thread_transfer_value::Kind::Container)
+        return encode_native_transfer_impl(value, out, context, depth, error);
+    if (!value.container) {
+        error = "invalid container transfer value";
+        return false;
+    }
+    const thread_transfer_container *identity = value.container.get();
+    if (context.active_containers.count(identity)) {
+        error = "cyclic native IPC container graph";
+        return false;
+    }
+    auto found = context.container_refs.find(identity);
+    if (found != context.container_refs.end()) {
+        out.kind = ValueKind::SharedRef;
+        out.shared_index = found->second;
+        return true;
+    }
+    if (context.next_shared_index == UINT32_MAX) {
+        error = "native IPC shared value table is full";
+        return false;
+    }
+    const std::uint32_t index = context.next_shared_index++;
+    context.container_refs.emplace(identity, index);
+    context.active_containers.insert(identity);
+    const bool ok =
+        encode_native_transfer_impl(value, out, context, depth, error);
+    context.active_containers.erase(identity);
+    if (!ok)
+        return false;
+    out.shared_index = index;
+    return true;
 }
 
 owned_type clone_owned_type(
@@ -3443,9 +3549,16 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
 /* Native entry decoder                                                */
 /* ------------------------------------------------------------------ */
 
+struct NativeDecodedShared {
+    bool is_container = false;
+    std::shared_ptr<thread_transfer_container> container;
+    struct value_t *value = nullptr;
+};
+
 struct NativeDecodeContext {
     const EntryDescriptorMessage *descriptor = nullptr;
     ski::aot::native_provider *provider = nullptr;
+    std::unordered_map<std::uint32_t, NativeDecodedShared> shared_refs;
 };
 
 bool decode_native_transfer(const WireValue &value,
@@ -3523,9 +3636,9 @@ bool resolve_native_function(
     }
     return true;
 }
-bool decode_native_value(const WireValue &value, struct value_t *&out,
-                         NativeDecodeContext &context, int depth,
-                         std::string &error) {
+bool decode_native_value_impl(const WireValue &value, struct value_t *&out,
+                              NativeDecodeContext &context, int depth,
+                              std::string &error) {
     if (depth > kMaxDepth) {
         error = "native IPC data value is too deep";
         return false;
@@ -3762,10 +3875,10 @@ bool decode_native_value(const WireValue &value, struct value_t *&out,
     }
 }
 
-bool decode_native_transfer(const WireValue &value,
-                            thread_transfer_value &out,
-                            NativeDecodeContext &context, int depth,
-                            std::string &error) {
+bool decode_native_transfer_impl(const WireValue &value,
+                                 thread_transfer_value &out,
+                                 NativeDecodeContext &context, int depth,
+                                 std::string &error) {
     if (depth > kMaxDepth) {
         error = "native IPC transfer graph is too deep";
         return false;
@@ -3871,9 +3984,91 @@ bool decode_native_transfer(const WireValue &value,
         case ValueKind::Handle:
             error = "capability handles are not supported in entry payloads";
             return false;
+        case ValueKind::SharedRef:
+            error = "native shared reference was not resolved";
+            return false;
     }
     error = "invalid native wire value kind";
     return false;
+}
+
+bool decode_native_value(const WireValue &value, struct value_t *&out,
+                         NativeDecodeContext &context, int depth,
+                         std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC data value is too deep";
+        return false;
+    }
+    out = nullptr;
+    if (value.kind == ValueKind::SharedRef) {
+        auto found = context.shared_refs.find(value.shared_index);
+        if (found == context.shared_refs.end() ||
+            found->second.is_container || !found->second.value) {
+            error = "native shared data reference is missing";
+            return false;
+        }
+        out = dupval(found->second.value);
+        return true;
+    }
+    if (value.shared_index != UINT32_MAX &&
+        context.shared_refs.count(value.shared_index)) {
+        error = "native shared data index is duplicated";
+        return false;
+    }
+    const bool ok =
+        decode_native_value_impl(value, out, context, depth, error);
+    if (ok && value.shared_index != UINT32_MAX) {
+        if (!out) {
+            error = "native shared data node is null";
+            return false;
+        }
+        context.shared_refs.emplace(
+            value.shared_index,
+            NativeDecodedShared{false, nullptr, out});
+    }
+    return ok;
+}
+
+bool decode_native_transfer(const WireValue &value,
+                            thread_transfer_value &out,
+                            NativeDecodeContext &context, int depth,
+                            std::string &error) {
+    if (depth > kMaxDepth) {
+        error = "native IPC transfer graph is too deep";
+        return false;
+    }
+    out = thread_transfer_value{};
+    if (value.kind == ValueKind::SharedRef) {
+        auto found = context.shared_refs.find(value.shared_index);
+        if (found == context.shared_refs.end() ||
+            !found->second.is_container || !found->second.container) {
+            error = "native shared container reference is missing";
+            return false;
+        }
+        out.kind = thread_transfer_value::Kind::Container;
+        out.container = found->second.container;
+        return true;
+    }
+    const bool shared_container =
+        value.kind == ValueKind::List || value.kind == ValueKind::Dict ||
+        value.kind == ValueKind::Set || value.kind == ValueKind::Deque;
+    if (shared_container && value.shared_index != UINT32_MAX &&
+        context.shared_refs.count(value.shared_index)) {
+        error = "native shared container index is duplicated";
+        return false;
+    }
+    const bool ok =
+        decode_native_transfer_impl(value, out, context, depth, error);
+    if (ok && shared_container && value.shared_index != UINT32_MAX) {
+        if (!out.container) {
+            error = "native shared container node is null";
+            return false;
+        }
+        context.shared_refs.emplace(
+            value.shared_index,
+            NativeDecodedShared{true, out.container, nullptr});
+    }
+    return ok;
 }
 
 bool resolve_native_type_descriptor(const TypeDesc &wire,

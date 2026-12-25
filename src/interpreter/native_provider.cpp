@@ -595,7 +595,25 @@ class ProtoSemanticEncoder {
 
 } // namespace
 
-bool capture_function_layout(const function_code &code,
+namespace {
+
+struct function_identity_cache_data {
+    ski::ipc::ProtoLayout layout;
+    bool has_layout = false;
+    ski::ipc::CodeId code_id{};
+    bool has_code_id = false;
+};
+
+function_identity_cache_data *function_cache_data_locked(
+    const function_code &code, bool create) {
+    if (!code.identity_cache.value && create)
+        code.identity_cache.value =
+            std::make_shared<function_identity_cache_data>();
+    return static_cast<function_identity_cache_data *>(
+        code.identity_cache.value.get());
+}
+
+void compute_function_layout(const function_code &code,
                              ski::ipc::ProtoLayout &out) {
     out = ski::ipc::ProtoLayout{};
     out.upvalue_slots = code.upvalue_slots;
@@ -618,6 +636,117 @@ bool capture_function_layout(const function_code &code,
         out.pattern_id = ski::ipc::code_id_from_proto(*pattern);
         out.pattern_roots = std::move(roots);
     }
+}
+
+void cached_proto_identity(const ski::bc::Proto &proto,
+                           std::uint64_t &fingerprint,
+                           ski::ipc::CodeId &code_id) {
+    ski::bc::ProtoIdentityCache &cache = proto.identity_cache;
+    {
+        std::lock_guard<std::mutex> lock(cache.mutex);
+        if (cache.has_identity) {
+            fingerprint = cache.fingerprint;
+            code_id.bytes = cache.code_id;
+            return;
+        }
+    }
+    const std::string descriptor = proto_semantic_descriptor(proto);
+    const std::string fp_digest = ski_sha256_bytes(
+        std::string("ski-proto-v2") + descriptor);
+    std::uint64_t computed_fingerprint = 0;
+    for (int i = 0; i < 8; ++i) {
+        computed_fingerprint |= static_cast<std::uint64_t>(
+                                    static_cast<unsigned char>(
+                                        fp_digest[(std::size_t)i]))
+                                << (8 * i);
+    }
+    const std::string cid_digest = ski_sha256_bytes(
+        std::string("ski-code-v2") + descriptor);
+    std::array<std::uint8_t, 16> computed_code_id{};
+    std::memcpy(computed_code_id.data(), cid_digest.data(),
+                computed_code_id.size());
+    std::lock_guard<std::mutex> lock(cache.mutex);
+    if (!cache.has_identity) {
+        cache.fingerprint = computed_fingerprint;
+        cache.code_id = computed_code_id;
+        cache.has_identity = true;
+    }
+    fingerprint = cache.fingerprint;
+    code_id.bytes = cache.code_id;
+}
+
+} // namespace
+
+bool capture_function_layout(const function_code &code,
+                             ski::ipc::ProtoLayout &out) {
+    ski::ipc::ProtoLayout computed;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        std::uint64_t generation = 0;
+        {
+            std::lock_guard<std::mutex> lock(code.identity_cache.mutex);
+            generation = code.identity_cache.generation.load(
+                std::memory_order_acquire);
+            function_identity_cache_data *data =
+                function_cache_data_locked(code, false);
+            if (data && data->has_layout) {
+                out = data->layout;
+                return true;
+            }
+        }
+        compute_function_layout(code, computed);
+        std::lock_guard<std::mutex> lock(code.identity_cache.mutex);
+        if (code.identity_cache.generation.load(
+                std::memory_order_acquire) != generation)
+            continue;
+        function_identity_cache_data *data =
+            function_cache_data_locked(code, true);
+        if (!data->has_layout) {
+            data->layout = computed;
+            data->has_layout = true;
+        }
+        out = data->layout;
+        return true;
+    }
+    out = std::move(computed);
+    return true;
+}
+
+bool function_code_identity(const function_code &code,
+                            const ski::bc::Proto &body,
+                            ski::ipc::CodeId &out) {
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        ski::ipc::ProtoLayout layout;
+        capture_function_layout(code, layout);
+        std::uint64_t generation = 0;
+        {
+            std::lock_guard<std::mutex> lock(code.identity_cache.mutex);
+            generation = code.identity_cache.generation.load(
+                std::memory_order_acquire);
+            function_identity_cache_data *data =
+                function_cache_data_locked(code, false);
+            if (data && data->has_code_id) {
+                out = data->code_id;
+                return true;
+            }
+        }
+        const ski::ipc::CodeId computed =
+            ski::ipc::code_id_from_proto(body, layout);
+        std::lock_guard<std::mutex> lock(code.identity_cache.mutex);
+        if (code.identity_cache.generation.load(
+                std::memory_order_acquire) != generation)
+            continue;
+        function_identity_cache_data *data =
+            function_cache_data_locked(code, true);
+        if (!data->has_code_id) {
+            data->code_id = computed;
+            data->has_code_id = true;
+        }
+        out = data->code_id;
+        return true;
+    }
+    ski::ipc::ProtoLayout layout;
+    capture_function_layout(code, layout);
+    out = ski::ipc::code_id_from_proto(body, layout);
     return true;
 }
 
@@ -628,15 +757,22 @@ std::string proto_semantic_descriptor(const ski::bc::Proto &proto,
 }
 
 std::uint64_t proto_fingerprint(const ski::bc::Proto &proto) {
-    const std::string bytes = proto_semantic_descriptor(proto);
-    const std::string digest = ski_sha256_bytes(
-        std::string("ski-proto-v2") + bytes);
-    std::uint64_t value = 0;
-    for (int i = 0; i < 8; ++i)
-        value |= static_cast<std::uint64_t>(
-                     static_cast<unsigned char>(digest[(size_t)i]))
-                 << (8 * i);
-    return value;
+    std::uint64_t fingerprint = 0;
+    ski::ipc::CodeId code_id;
+    cached_proto_identity(proto, fingerprint, code_id);
+    return fingerprint;
+}
+
+ski::ipc::CodeId proto_identity_code_id(const ski::bc::Proto &proto) {
+    if (proto.has_native_code_id) {
+        ski::ipc::CodeId id;
+        id.bytes = proto.native_code_id;
+        return id;
+    }
+    std::uint64_t fingerprint = 0;
+    ski::ipc::CodeId code_id;
+    cached_proto_identity(proto, fingerprint, code_id);
+    return code_id;
 }
 
 /* Resolve a Proto against the active provider.  Manifest-backed Protos carry

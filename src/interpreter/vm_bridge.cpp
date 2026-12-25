@@ -202,11 +202,16 @@ void release_vm_cache(function_vm_cache *cache) {
     if (!cache)
         return;
     release_jit_code(cache);
+    function_code *released_code = nullptr;
     {
         std::lock_guard<std::mutex> lock(cache_transfer_mutex);
-        if (cache->code && cache->code->vm_cache == cache)
+        if (cache->code && cache->code->vm_cache == cache) {
+            released_code = cache->code;
             cache->code->vm_cache = nullptr;
+        }
     }
+    if (released_code)
+        released_code->identity_cache.reset();
     if (last_cache == cache) {
         last_cache = nullptr;
         last_cache_code = nullptr;
@@ -477,9 +482,11 @@ bool jit_patterns_ready(function_code *code) {
             std::make_shared<compiled_pattern_set>();
         failed->failed = true;
         cache->param_patterns = failed;
+        code->identity_cache.reset();
         return false;
     }
     cache->param_patterns = compiled;
+    code->identity_cache.reset();
     /* Keep the parameter pattern ASTs: the function body proto binds
      * destructuring parameters into slots at frame entry, so it still needs
      * them after the AST fallback has compiled its own pattern set. */
@@ -3273,22 +3280,26 @@ void install_transferred_defaults(
     const std::vector<ski::bc::ProtoPtr> &defaults) {
     if (!code || defaults.empty())
         return;
-    std::lock_guard<std::mutex> lock(default_cache_mutex);
-    default_cache_entry &entry = default_cache[code.get()];
-    if (entry.protos.size() < (std::size_t)code->nparams)
-        entry.protos.resize((std::size_t)code->nparams);
-    struct symlist *param = code->sl;
-    for (std::size_t i = 0;
-         i < defaults.size() && param && (int)i < code->nparams;
-         ++i, param = param->next) {
-        if (!defaults[i])
-            continue;
-        param->has_default = true;
-        entry.protos[i] = defaults[i];
-        if (std::getenv("SKI_DEBUG_DEFAULT"))
-            std::fprintf(stderr, "DBG install code=%p index=%zu name=%s\n",
-                         (void *)code.get(), i, code->name.c_str());
+    {
+        std::lock_guard<std::mutex> lock(default_cache_mutex);
+        default_cache_entry &entry = default_cache[code.get()];
+        if (entry.protos.size() < (std::size_t)code->nparams)
+            entry.protos.resize((std::size_t)code->nparams);
+        struct symlist *param = code->sl;
+        for (std::size_t i = 0;
+             i < defaults.size() && param && (int)i < code->nparams;
+             ++i, param = param->next) {
+            if (!defaults[i])
+                continue;
+            param->has_default = true;
+            entry.protos[i] = defaults[i];
+            if (std::getenv("SKI_DEBUG_DEFAULT"))
+                std::fprintf(stderr,
+                             "DBG install code=%p index=%zu name=%s\n",
+                             (void *)code.get(), i, code->name.c_str());
+        }
     }
+    code->identity_cache.reset();
 }
 
 bool materialize_thread_value(
@@ -3721,6 +3732,7 @@ void ski_vm_forget_function_code(function_code *code) {
             default_cache.erase(found);
         }
     }
+    code->identity_cache.reset();
     if (cache_clearing || vm_bridge_teardown)
         return;
     auto it = vm_caches.find(code);
@@ -4141,12 +4153,15 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
             }
             entry.protos[(size_t)i] = std::move(proto);
         }
-        std::lock_guard<std::mutex> lock(default_cache_mutex);
-        auto it = default_cache.find(code);
-        if (it == default_cache.end())
-            it = default_cache.emplace(code, std::move(entry)).first;
-        if ((std::size_t)index < it->second.protos.size())
-            compiled = it->second.protos[(std::size_t)index];
+        {
+            std::lock_guard<std::mutex> lock(default_cache_mutex);
+            auto it = default_cache.find(code);
+            if (it == default_cache.end())
+                it = default_cache.emplace(code, std::move(entry)).first;
+            if ((std::size_t)index < it->second.protos.size())
+                compiled = it->second.protos[(std::size_t)index];
+        }
+        code->identity_cache.reset();
 #endif
     }
     if (!compiled)
@@ -4199,6 +4214,7 @@ ParamPatternResult ski_vm_match_parameter_pattern(
                 std::make_shared<compiled_pattern_set>();
             failed->failed = true;
             cache.param_patterns = failed;
+            code->identity_cache.reset();
             if (read_bool_env("SKI_VM_DEBUG", false) && !error.empty()) {
                 std::fprintf(stderr,
                              "[vm] fallback parameter pattern %s: %s\n",
@@ -4207,6 +4223,7 @@ ParamPatternResult ski_vm_match_parameter_pattern(
             return ParamPatternResult::Unsupported;
         }
         cache.param_patterns = compiled;
+        code->identity_cache.reset();
         if (read_bool_env("SKI_VM_DEBUG", false)) {
             std::fprintf(stderr,
                          "[vm] compiled parameter patterns for %s\n",

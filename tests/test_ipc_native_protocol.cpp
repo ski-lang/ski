@@ -378,6 +378,29 @@ void test_wire_values() {
     future_tag[0] = static_cast<char>(20);
     CHECK(!decode_wire_value(future_tag, error_body, rejected, error),
           "tag past Result rejected");
+    WireValue shared_list;
+    shared_list.kind = ValueKind::List;
+    shared_list.shared_index = 7;
+    shared_list.items = {scalar_int(11)};
+    WireValue shared_ref;
+    shared_ref.kind = ValueKind::SharedRef;
+    shared_ref.shared_index = 7;
+    WireValue shared_root;
+    shared_root.kind = ValueKind::List;
+    shared_root.items = {shared_list, shared_ref};
+    std::string shared_meta;
+    std::string shared_body;
+    CHECK(encode_wire_value(shared_root, shared_meta, shared_body, error),
+          "encode shared wire node");
+    WireValue shared_decoded;
+    CHECK(decode_wire_value(shared_meta, shared_body, shared_decoded, error),
+          "decode shared wire node");
+    CHECK(shared_decoded.items.size() == 2 &&
+              shared_decoded.items[0].shared_index == 7 &&
+              shared_decoded.items[1].kind == ValueKind::SharedRef &&
+              shared_decoded.items[1].shared_index == 7,
+          "shared node and reference round-trip");
+
 }
 
 void test_invoke_and_messages() {
@@ -700,6 +723,11 @@ void test_code_identity() {
     const CodeId second_id = code_id_from_proto(*second);
     CHECK(first_id == first_again, "code id is deterministic");
     CHECK(first_id != second_id, "code id changes with body");
+    CHECK(first->identity_cache.has_identity,
+          "finalized Proto identity cache is populated");
+    auto copied_after_cache = std::make_shared<ski::bc::Proto>(*first);
+    CHECK(!copied_after_cache->identity_cache.has_identity,
+          "Proto copy starts with an empty identity cache");
     CHECK(code_id_hex(first_id).size() == 32, "code id hex length");
 
     auto with_debug = std::make_shared<ski::bc::Proto>(*first);

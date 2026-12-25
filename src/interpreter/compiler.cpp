@@ -951,6 +951,7 @@ struct Compiler {
                  * checked recompile (hidden call slots come and go), so
                  * nested functions must rebuild their capture layout from
                  * the current parent slots. */
+                code->identity_cache.reset();
                 code->upvalues.clear();
                 code->upvalue_slots.clear();
                 code->upvalue_types.clear();

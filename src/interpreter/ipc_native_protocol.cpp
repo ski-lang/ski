@@ -163,6 +163,23 @@ struct ValueEncoder {
         }
         if (!count_value("value"))
             return false;
+        if (value.kind == ValueKind::SharedRef) {
+            if (value.shared_index >= limits.max_values) {
+                error = "protocol shared reference index exceeds budget";
+                return false;
+            }
+            meta.u8(static_cast<std::uint8_t>(ValueKind::SharedRef));
+            meta.u32(value.shared_index);
+            return true;
+        }
+        if (value.shared_index != UINT32_MAX) {
+            if (value.shared_index >= limits.max_values) {
+                error = "protocol shared node index exceeds budget";
+                return false;
+            }
+            meta.u8(21u);
+            meta.u32(value.shared_index);
+        }
         meta.u8(static_cast<std::uint8_t>(value.kind));
         switch (value.kind) {
             case ValueKind::Null:
@@ -347,6 +364,8 @@ struct ValueEncoder {
                 meta.u8(value.result_ok ? 1 : 0);
                 return write_value(value.items[0], depth + 1);
             }
+            case ValueKind::SharedRef:
+                return true;
         }
         error = "unknown protocol value kind";
         return false;
@@ -390,16 +409,37 @@ struct ValueDecoder {
         }
         if (!count_value())
             return false;
+        value = WireValue{};
         std::uint8_t raw_kind = 0;
         if (!meta.u8(raw_kind)) {
             error = meta.error;
             return false;
         }
-        if (raw_kind > static_cast<std::uint8_t>(ValueKind::Result)) {
+        if (raw_kind == static_cast<std::uint8_t>(ValueKind::SharedRef)) {
+            if (!meta.u32(value.shared_index) ||
+                value.shared_index >= limits.max_values) {
+                error = "protocol shared reference index is invalid";
+                return false;
+            }
+            value.kind = ValueKind::SharedRef;
+            return true;
+        }
+        if (raw_kind == 21u) {
+            if (!meta.u32(value.shared_index) ||
+                value.shared_index >= limits.max_values) {
+                error = "protocol shared node index is invalid";
+                return false;
+            }
+            if (!meta.u8(raw_kind)) {
+                error = meta.error;
+                return false;
+            }
+        }
+        if (raw_kind > static_cast<std::uint8_t>(ValueKind::Result) ||
+            raw_kind == static_cast<std::uint8_t>(ValueKind::SharedRef)) {
             error = "invalid protocol value tag";
             return false;
         }
-        value = WireValue{};
         value.kind = static_cast<ValueKind>(raw_kind);
         switch (value.kind) {
             case ValueKind::Null:
@@ -635,6 +675,8 @@ struct ValueDecoder {
                 value.items.push_back(std::move(item));
                 return true;
             }
+            case ValueKind::SharedRef:
+                return true;
         }
         error = "invalid protocol value tag";
         return false;
@@ -1043,7 +1085,7 @@ std::string provider_id_hex(const ProviderId &id) {
 }
 
 CodeId code_id_from_proto(const ski::bc::Proto &proto) {
-    return code_id_from_proto(proto, ProtoLayout{});
+    return ski::aot::proto_identity_code_id(proto);
 }
 
 CodeId code_id_from_proto(const ski::bc::Proto &proto,
@@ -1053,6 +1095,12 @@ CodeId code_id_from_proto(const ski::bc::Proto &proto,
         id.bytes = proto.native_code_id;
         return id;
     }
+    const bool empty_layout =
+        layout.upvalue_slots.empty() && layout.default_present.empty() &&
+        layout.default_ids.empty() && !layout.has_pattern &&
+        layout.pattern_roots.empty();
+    if (empty_layout)
+        return ski::aot::proto_identity_code_id(proto);
     std::string material = "ski-code-v2";
     material += ski::aot::proto_semantic_descriptor(proto, &layout);
     const std::string digest = ski_sha256_bytes(material);

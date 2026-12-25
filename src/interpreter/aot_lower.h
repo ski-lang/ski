@@ -2,20 +2,18 @@
 #define SKI_AOT_LOWER_H
 
 #include "bytecode.h"
+#include "ipc_native_protocol.h"
 
 #include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 namespace ski {
-namespace ipc {
-struct CodeId;
-struct ProtoLayout;
-}
 namespace aot {
 
 /*
@@ -54,9 +52,18 @@ class native_module_builder {
         std::vector<std::uint8_t> upvalue_used;
         std::vector<std::string> global_names;
     };
+    struct function_identity {
+        ski::ipc::ProtoLayout layout;
+        ski::ipc::CodeId code_id;
+        bool has_code_id = false;
+        std::uint64_t generation = 0;
+    };
     bool add_impl(const ski::bc::Proto &proto,
-                  const ski::ipc::ProtoLayout *layout, std::uint64_t &hash,
-                  std::string &error);
+                  const ski::ipc::ProtoLayout *layout,
+                  const ski::ipc::CodeId *identity_override,
+                  std::uint64_t &hash, std::string &error);
+    const function_identity &ensure_function_identity(
+        const function_code &code, const ski::bc::Proto *body);
     void collect_metadata(const ski::bc::Proto &proto,
                           const ski::ipc::CodeId *identity = nullptr);
     void note_function_code(const std::shared_ptr<function_code> &code);
@@ -65,6 +72,8 @@ class native_module_builder {
     std::map<std::string, std::shared_ptr<ski::bc::Proto>> metadata_protos_;
     std::map<std::string, function_meta> function_meta_;
     std::unordered_set<std::string> scanned_metadata_;
+    std::unordered_map<const function_code *, function_identity>
+        function_identities_;
 };
 
 /*
