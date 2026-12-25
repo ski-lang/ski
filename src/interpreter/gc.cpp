@@ -8,8 +8,10 @@
 #include "symbol.h"
 #include "valuetype.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,16 +97,123 @@ std::vector<global_root_visitor> &global_root_visitors() {
 }
 
 /*
+ * Open-addressed pointer set for the collector's mark passes.  The previous
+ * per-collection std::unordered_set allocated one node per reachable value
+ * and scope; this keeps flat arrays and reuses the thread-local scratch
+ * capacity across collections.  Clearing is a single contiguous fill.
+ */
+class flat_ptr_set {
+  public:
+    void clear() {
+        std::fill(keys_.begin(), keys_.end(), nullptr);
+        count_ = 0;
+    }
+
+    std::size_t size() const { return count_; }
+
+    /* Drop a large retained capacity after a one-off big graph shrinks. */
+    void shrink_if_wasteful() {
+        if (keys_.empty())
+            return;
+        std::size_t needed = 16;
+        const std::size_t wanted = (count_ + 1) * 2;
+        while (needed < wanted)
+            needed <<= 1;
+        if (keys_.size() > 4096 && keys_.size() > needed * 4)
+            rehash(needed);
+    }
+
+    bool insert(const void *key) {
+        if (!key)
+            return false;
+        if (keys_.empty())
+            rehash(16);
+        const std::size_t mask = keys_.size() - 1;
+        std::size_t index = hash_ptr(key) & mask;
+        while (keys_[index] != nullptr) {
+            if (keys_[index] == key)
+                return false;
+            index = (index + 1) & mask;
+        }
+        keys_[index] = key;
+        ++count_;
+        if (count_ * 10 > keys_.size() * 7)
+            rehash(keys_.size() * 2);
+        return true;
+    }
+
+    bool contains(const void *key) const {
+        if (!key || keys_.empty())
+            return false;
+        const std::size_t mask = keys_.size() - 1;
+        std::size_t index = hash_ptr(key) & mask;
+        while (keys_[index] != nullptr) {
+            if (keys_[index] == key)
+                return true;
+            index = (index + 1) & mask;
+        }
+        return false;
+    }
+
+    template <typename Fn> void for_each(Fn &&fn) const {
+        for (const void *key : keys_) {
+            if (key)
+                fn(key);
+        }
+    }
+
+  private:
+    static std::size_t hash_ptr(const void *key) {
+        std::uint64_t value = static_cast<std::uint64_t>(
+            reinterpret_cast<std::uintptr_t>(key));
+        value ^= value >> 33;
+        value *= 0xff51afd7ed558ccdULL;
+        value ^= value >> 33;
+        return static_cast<std::size_t>(value);
+    }
+
+    void rehash(std::size_t capacity) {
+        std::vector<const void *> old_keys = std::move(keys_);
+        keys_.assign(capacity, nullptr);
+        count_ = 0;
+        const std::size_t mask = capacity - 1;
+        for (const void *key : old_keys) {
+            if (!key)
+                continue;
+            std::size_t index = hash_ptr(key) & mask;
+            while (keys_[index] != nullptr)
+                index = (index + 1) & mask;
+            keys_[index] = key;
+            ++count_;
+        }
+    }
+
+    std::vector<const void *> keys_;
+    std::size_t count_ = 0;
+};
+
+struct gc_mark_scratch {
+    flat_ptr_set live_scopes;
+    flat_ptr_set seen_values;
+    std::vector<std::shared_ptr<scope_t>> scopes;
+    std::vector<scope_t *> scope_work;
+    std::vector<value_t *> value_work;
+};
+
+thread_local gc_mark_scratch gc_thread_mark_scratch;
+thread_local bool gc_thread_mark_scratch_busy = false;
+
+/*
  * Cycle collection works at scope granularity.  Every cycle that can occur in
  * the current object model passes through a function closure, and therefore
  * through a scope.  Clearing symbol tables of scopes that are not reachable
  * from the active roots breaks those cycles.
  */
 struct cycle_collector {
-    std::unordered_set<scope_t *> live_scopes;
-    std::unordered_set<value_t *> seen_values;
-    std::vector<scope_t *> scope_work;
-    std::vector<value_t *> value_work;
+    flat_ptr_set &live_scopes;
+    flat_ptr_set &seen_values;
+    std::vector<scope_t *> &scope_work;
+    std::vector<value_t *> &value_work;
     /* Native owners kept alive until the mark pass finishes. */
     std::vector<std::shared_ptr<void>> pins;
     std::size_t root_scope_marks = 0;
@@ -112,6 +221,12 @@ struct cycle_collector {
     std::size_t parent_scope_marks = 0;
     std::size_t closure_scope_marks = 0;
     std::size_t value_mark_calls = 0;
+
+    cycle_collector(flat_ptr_set &live, flat_ptr_set &seen,
+                    std::vector<scope_t *> &scopes,
+                    std::vector<value_t *> &values)
+        : live_scopes(live), seen_values(seen), scope_work(scopes),
+          value_work(values) {}
 
     void mark_scope(scope_t *s) {
         if (s)
@@ -151,7 +266,7 @@ struct cycle_collector {
             while (!scope_work.empty()) {
                 scope_t *s = scope_work.back();
                 scope_work.pop_back();
-                if (!live_scopes.insert(s).second)
+                if (!live_scopes.insert(s))
                     continue;
 
                 if (s->parent) {
@@ -171,7 +286,7 @@ struct cycle_collector {
             while (!value_work.empty()) {
                 value_t *v = value_work.back();
                 value_work.pop_back();
-                if (!seen_values.insert(v).second)
+                if (!seen_values.insert(v))
                     continue;
 
                 switch (v->type) {
@@ -321,22 +436,35 @@ void gc_sweep_all_cells(scope_context &context) {
 }
 
 void collect_cycles(scope_context &context) {
-    prune_scopes(context);
-    ++gc_cell_epoch;
+    gc_mark_scratch local_scratch;
+    const bool use_thread_scratch = !gc_thread_mark_scratch_busy;
+    if (use_thread_scratch)
+        gc_thread_mark_scratch_busy = true;
+    struct scratch_guard {
+        bool active;
+        ~scratch_guard() {
+            if (active)
+                gc_thread_mark_scratch_busy = false;
+        }
+    } scratch_guard{use_thread_scratch};
+    gc_mark_scratch &scratch =
+        use_thread_scratch ? gc_thread_mark_scratch : local_scratch;
     const auto gc_start = std::chrono::steady_clock::now();
 
-    std::vector<std::shared_ptr<scope_t>> scopes;
-    scopes.reserve(context.all_scopes.size());
-    for (auto &w : context.all_scopes) {
-        if (ski_value_stats_enabled)
-            ski_value_stats_note_scope_weak_lock();
-        if (std::shared_ptr<scope_t> s = w.lock())
-            scopes.push_back(std::move(s));
-    }
+    std::vector<std::shared_ptr<scope_t>> &scopes = scratch.scopes;
+    gather_scopes(context, scopes);
+    ++gc_cell_epoch;
+    scratch.live_scopes.clear();
+    scratch.seen_values.clear();
+    scratch.scope_work.clear();
+    scratch.value_work.clear();
+    if (scratch.scope_work.capacity() < scopes.size())
+        scratch.scope_work.reserve(scopes.size());
+    if (scratch.value_work.capacity() < scopes.size() / 2 + 16)
+        scratch.value_work.reserve(scopes.size() / 2 + 16);
 
-    cycle_collector collector;
-    collector.seen_values.reserve(scopes.size() + 16);
-    collector.value_work.reserve(scopes.size() / 2 + 16);
+    cycle_collector collector(scratch.live_scopes, scratch.seen_values,
+                              scratch.scope_work, scratch.value_work);
     collector.root_scope_marks = 2 + context.restore_stack.size();
     mark_all_roots(collector, context);
     collector.drain();
@@ -352,13 +480,17 @@ void collect_cycles(scope_context &context) {
                 max_symbols = s->syms.small.size();
         }
     }
+    const bool verify_roots = gc_verify_roots_enabled();
     std::size_t cleared_scopes = 0;
     std::unordered_set<scope_t *> cleared;
+    if (verify_roots)
+        cleared.reserve(scopes.size());
     for (auto &s : scopes) {
-        if (collector.live_scopes.count(s.get()))
+        if (collector.live_scopes.contains(s.get()))
             continue;
         ++cleared_scopes;
-        cleared.insert(s.get());
+        if (verify_roots)
+            cleared.insert(s.get());
         clear_scope(s.get());
         if (s->ret) {
             freeval(s->ret);
@@ -366,7 +498,7 @@ void collect_cycles(scope_context &context) {
         }
     }
 
-    if (gc_verify_roots_enabled()) {
+    if (verify_roots) {
         auto require_live = [&cleared](scope_t *s, const char *what) {
             if (s && cleared.count(s)) {
                 std::fprintf(stderr,
@@ -380,10 +512,15 @@ void collect_cycles(scope_context &context) {
         require_live(context.global_scope.get(), "global scope");
         for (auto &s : context.restore_stack)
             require_live(s.get(), "restore-stack scope");
-        cycle_collector verify;
+        gc_mark_scratch verify_scratch;
+        cycle_collector verify(verify_scratch.live_scopes,
+                               verify_scratch.seen_values,
+                               verify_scratch.scope_work,
+                               verify_scratch.value_work);
         mark_all_roots(verify, context);
         verify.drain();
-        for (scope_t *s : verify.live_scopes) {
+        verify.live_scopes.for_each([&cleared](const void *raw) {
+            scope_t *s = static_cast<scope_t *>(const_cast<void *>(raw));
             if (cleared.count(s)) {
                 std::fprintf(stderr,
                              "[gc] root verification failed: reachable "
@@ -391,7 +528,7 @@ void collect_cycles(scope_context &context) {
                              (void *)s);
                 std::abort();
             }
-        }
+        });
         verify.pins.clear();
     }
 
@@ -401,7 +538,8 @@ void collect_cycles(scope_context &context) {
     /* Pinned queue entries are only needed while this collector is tracing.
      * Release them before returning to the runtime. */
     collector.pins.clear();
-    prune_scopes(context);
+    if (cleared_scopes > 0)
+        prune_scopes(context);
     const std::size_t cell_allocations = value_cell_allocations();
     gc_pending_scopes = 0;
     value_reset_cell_allocations();
@@ -452,6 +590,12 @@ void collect_cycles(scope_context &context) {
             collector.root_scope_marks, collector.root_value_marks,
             collector.parent_scope_marks, collector.closure_scope_marks,
             elapsed_ms);
+    }
+
+    scratch.live_scopes.shrink_if_wasteful();
+    scratch.seen_values.shrink_if_wasteful();
+    if (scopes.capacity() > 4096 && scopes.capacity() > scope_count * 4) {
+        std::vector<std::shared_ptr<scope_t>>().swap(scopes);
     }
 }
 

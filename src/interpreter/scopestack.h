@@ -90,6 +90,8 @@ void adopt_scopes(scope_context &from, scope_context &to);
 bool scope_teardown_active();
 void clear_scope(struct scope_t *s);
 void prune_scopes(scope_context &context);
+void gather_scopes(scope_context &context,
+                   std::vector<std::shared_ptr<scope_t>> &out);
 void save_global_symbol(const char *name, value_t *v);
 value_t *lookup_global_symbol(const char *name);
 void save_root_symbol(const char *name, value_t *v);

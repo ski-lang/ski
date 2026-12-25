@@ -73,7 +73,7 @@ void clear_scope(scope_t *s) {
             std::free(sym);
         }
     }
-    s->syms.clear();
+    s->syms.small.clear();
 }
 
 scope_t::scope_t() {
@@ -92,9 +92,16 @@ scope_t::~scope_t() {
 }
 
 void prune_scopes(scope_context &context) {
-    std::erase_if(context.all_scopes, [](const std::weak_ptr<scope_t> &w) {
-        return w.expired();
-    });
+    auto &all_scopes = context.all_scopes;
+    std::size_t write = 0;
+    for (std::size_t i = 0; i < all_scopes.size(); ++i) {
+        if (all_scopes[i].expired())
+            continue;
+        if (write != i)
+            all_scopes[write] = std::move(all_scopes[i]);
+        ++write;
+    }
+    all_scopes.resize(write);
     /*
      * A scan is O(size).  Scopes can stay alive until the next statement when
      * a loop creates closures (scope <-> closure cycles are reclaimed
@@ -103,7 +110,29 @@ void prune_scopes(scope_context &context) {
      * again only after the list has roughly doubled.
      */
     context.prune_threshold =
-        std::max<std::size_t>(4096, context.all_scopes.size() * 2);
+        std::max<std::size_t>(4096, all_scopes.size() * 2);
+}
+
+void gather_scopes(scope_context &context,
+                   std::vector<std::shared_ptr<scope_t>> &out) {
+    out.clear();
+    auto &all_scopes = context.all_scopes;
+    out.reserve(all_scopes.size());
+    std::size_t write = 0;
+    for (std::size_t i = 0; i < all_scopes.size(); ++i) {
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_scope_weak_lock();
+        std::shared_ptr<scope_t> scope = all_scopes[i].lock();
+        if (!scope)
+            continue;
+        out.push_back(std::move(scope));
+        if (write != i)
+            all_scopes[write] = std::move(all_scopes[i]);
+        ++write;
+    }
+    all_scopes.resize(write);
+    context.prune_threshold =
+        std::max<std::size_t>(4096, all_scopes.size() * 2);
 }
 
 static void register_scope(scope_context &context,
