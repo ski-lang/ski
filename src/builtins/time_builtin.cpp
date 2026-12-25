@@ -201,16 +201,23 @@ struct value_t *call_time_builtin(
                 yyerror("std.time.sleep expects a non-negative integer");
                 return NULL;
             }
-            long long remaining =
+            const long long total_ms =
                 ((struct int_value_t *)args[0])->value;
-            while (remaining > 0) {
+            const auto start = std::chrono::steady_clock::now();
+            for (;;) {
                 if (runtime_interrupted())
                     return NULL;
+                const long long elapsed_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start)
+                        .count();
+                if (elapsed_ms >= total_ms)
+                    break;
+                const long long remaining_ms = total_ms - elapsed_ms;
                 const long long chunk =
-                    remaining < 10 ? remaining : 10;
+                    remaining_ms < 10 ? remaining_ms : 10;
                 std::this_thread::sleep_for(
                     std::chrono::milliseconds(chunk));
-                remaining -= chunk;
             }
             if (runtime_interrupted())
                 return NULL;
