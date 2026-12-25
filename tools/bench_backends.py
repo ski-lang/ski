@@ -6,13 +6,16 @@ AOT images are built with `ski image build --level=native` into a temporary
 directory.  The runner also checks that every backend produces the same
 benchmark result line.
 
-Optional C reference timings compare the scalar_loop_bench and
-compiler_state_bench workloads against an -O3 C implementation.
+Optional C reference timings compare the scalar workloads against an -O3 C
+implementation.  ``--rss`` samples peak RSS, and native-AOT rows also record
+image build time and image size.  ``--write-baseline`` / ``--baseline`` capture
+and compare a machine-local JSON baseline for relative regression gates.
 """
 
 import argparse
 import json
 import os
+import platform
 import shutil
 import statistics
 import subprocess
@@ -27,6 +30,7 @@ DEFAULT_BENCHMARKS = [
     "scalar_loop_bench",
     "compiler_state_bench",
     "lexer_byte_bench",
+    "scalar_call_bench",
 ]
 C_REFERENCE_BENCHMARKS = {
     "scalar_loop_bench",
@@ -35,6 +39,17 @@ C_REFERENCE_BENCHMARKS = {
     "scalar_call_bench",
 }
 MARKER = "SKI_BENCH_MS="
+BASELINE_SCHEMA = 1
+
+
+def platform_tag():
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    if machine in ("amd64", "x64"):
+        machine = "x86_64"
+    elif machine in ("arm64", "aarch64"):
+        machine = "arm64"
+    return f"{system}-{machine}"
 
 
 def parse_output(stdout):
@@ -167,12 +182,14 @@ def run_source(binary, script, jit, repeats, measure_rss=False):
 
 def build_native_image(binary, script, directory):
     out = directory / "image.skim"
+    started = time.perf_counter()
     run_process([binary, "image", "build", "--level=native", script,
                  "-o", out], env=dict(os.environ))
+    build_ms = (time.perf_counter() - started) * 1000.0
     images = sorted(directory.glob("*.skim"))
     if not images:
         raise RuntimeError(f"native image was not produced for {script.name}")
-    return images[0]
+    return images[0], build_ms
 
 
 def run_native(binary, image, repeats, measure_rss=False):
@@ -218,6 +235,91 @@ def run_c_reference(n=2000000, rounds=8, measure_rss=False):
         return results
 
 
+def baseline_payload(rows):
+    """Build a JSON-serializable baseline from captured benchmark rows."""
+    benchmarks = {}
+    for row in rows:
+        name = row.get("benchmark")
+        if not name:
+            continue
+        benchmarks[name] = {
+            key: value for key, value in row.items()
+            if key != "benchmark" and value is not None
+        }
+    return {
+        "schema": BASELINE_SCHEMA,
+        "platform": platform_tag(),
+        "benchmarks": benchmarks,
+    }
+
+
+def write_baseline(path, rows):
+    payload = baseline_payload(rows)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    return payload
+
+
+def load_baseline(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"cannot read baseline {path}: {exc}") from exc
+    if not isinstance(data, dict) or data.get("schema") != BASELINE_SCHEMA:
+        raise RuntimeError(
+            f"unsupported baseline schema in {path}: "
+            f"{data.get('schema') if isinstance(data, dict) else None!r}")
+    if not isinstance(data.get("benchmarks"), dict):
+        raise RuntimeError(f"baseline {path} has no benchmarks table")
+    return data
+
+
+def baseline_has_rss(baseline):
+    for row in baseline.get("benchmarks", {}).values():
+        if not isinstance(row, dict):
+            continue
+        if any(key.endswith("_rss_mb") for key in row):
+            return True
+    return False
+
+
+def compare_baseline(rows, baseline, max_regression):
+    """Compare captured rows with a baseline.
+
+    All recorded metrics are "lower is better" (ms, MiB, bytes).  Extra keys
+    in the current rows are allowed so a baseline can cover a subset of
+    backends/options without forcing identical CLI flags.
+    """
+    failures = []
+    checked = 0
+    reference_rows = baseline.get("benchmarks", {})
+    for row in rows:
+        name = row.get("benchmark")
+        reference = reference_rows.get(name)
+        if not isinstance(reference, dict):
+            continue
+        if (isinstance(reference.get("result"), str) and
+                "result" in row and row["result"] != reference["result"]):
+            failures.append(
+                f"{name}: result changed from {reference['result']!r} "
+                f"to {row['result']!r}")
+        for key, ref_value in reference.items():
+            if key == "result" or not isinstance(ref_value, (int, float)):
+                continue
+            if not isinstance(row.get(key), (int, float)):
+                continue
+            checked += 1
+            value = float(row[key])
+            limit = float(ref_value) * (1.0 + max_regression)
+            if value > limit:
+                failures.append(
+                    f"{name}/{key}: {value:.3f} exceeds {limit:.3f} "
+                    f"(baseline {ref_value:.3f}, "
+                    f"max regression {max_regression:.0%})")
+    return failures, checked
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default="./build/ski")
@@ -231,6 +333,12 @@ def main():
                         help="sample and report peak RSS per backend")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--baseline",
+                        help="compare captured metrics against this JSON")
+    parser.add_argument("--write-baseline",
+                        help="write captured metrics to this JSON path")
+    parser.add_argument("--max-regression", type=float, default=0.25,
+                        help="allowed fractional increase over baseline")
     args = parser.parse_args()
 
     binary = Path(args.bin).resolve()
@@ -247,6 +355,25 @@ def main():
         return 2
     if "c" in backends:
         args.c_reference = True
+    if args.max_regression < 0:
+        print("--max-regression must be non-negative", file=sys.stderr)
+        return 2
+    baseline = None
+    if args.baseline:
+        try:
+            baseline = load_baseline(args.baseline)
+        except RuntimeError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if baseline.get("platform") != platform_tag():
+            print(
+                f"baseline platform {baseline.get('platform')!r} differs from "
+                f"current {platform_tag()!r}; comparing anyway",
+                file=sys.stderr)
+        if baseline_has_rss(baseline):
+            args.rss = True
+    if args.write_baseline:
+        args.rss = True
 
     c_results = (run_c_reference(measure_rss=args.rss)
                  if args.c_reference else None)
@@ -279,10 +406,14 @@ def main():
             if "aot" in backends:
                 with tempfile.TemporaryDirectory(
                         prefix=f"ski-bench-{name}-") as tmp:
-                    image = build_native_image(binary, script, Path(tmp))
+                    image, aot_build_ms = build_native_image(
+                        binary, script, Path(tmp))
+                    aot_image_bytes = image.stat().st_size
                     aot_ms, aot_result, aot_rss = run_native(
                         binary, image, args.repeats, args.rss)
                 row["aot_ms"] = aot_ms
+                row["aot_build_ms"] = aot_build_ms
+                row["aot_image_bytes"] = aot_image_bytes
                 if args.rss:
                     row["aot_rss_mb"] = (aot_rss / (1024.0 * 1024.0)
                                          if aot_rss else None)
@@ -304,6 +435,18 @@ def main():
             rows.append(row)
         except Exception as exc:
             failures.append(f"{name}: {exc}")
+
+    baseline_checked = 0
+    if baseline is not None:
+        comparison_failures, baseline_checked = compare_baseline(
+            rows, baseline, args.max_regression)
+        failures.extend(comparison_failures)
+
+    if args.write_baseline and not failures:
+        try:
+            write_baseline(args.write_baseline, rows)
+        except OSError as exc:
+            failures.append(f"cannot write baseline {args.write_baseline}: {exc}")
 
     if args.json:
         print(json.dumps(rows, indent=2))
@@ -360,6 +503,13 @@ def main():
         for failure in failures:
             print(f"FAIL: {failure}", file=sys.stderr)
         return 1
+    if baseline is not None:
+        message = (
+            f"backend baseline gate passed ({baseline_checked} metrics)")
+        print(message, file=sys.stderr if args.json else sys.stdout)
+    if args.write_baseline:
+        message = f"wrote backend baseline: {args.write_baseline}"
+        print(message, file=sys.stderr if args.json else sys.stdout)
     if args.check:
         print("backend benchmark check passed")
     return 0

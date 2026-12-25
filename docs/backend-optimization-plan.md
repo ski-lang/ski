@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路、U7 AOT / JIT / VM 标量自递归与 tail self-call 未装箱内部调用、AOT / JIT / VM 跨函数标量直接调用（含 direct tail）已落地，U7 双架构 CI 已全绿；U8 回归门禁（后端开关矩阵 / mimalloc opt-in CI / RSS 观测）已开始落地，默认启用决策与自举前置验收继续推进 |
+| 状态 | 进行中（2026-12-25）：U0 首轮基准、U1 `ScalarPlan` 元数据、U2 共享标量契约、U3 AOT 标量快路径 MVP、U4.1–U4.5 AOT char/byte 与溢出快路优化、U5 JIT 未装箱标量帧、U6 VM 选择性未装箱标量 side buffer / 标量专用快路、U7 AOT / JIT / VM 标量自递归与 tail self-call 未装箱内部调用、AOT / JIT / VM 跨函数标量直接调用（含 direct tail）已落地，U7 双架构 CI 已全绿；U8 默认启用冻结与回归门禁（后端开关矩阵 / 默认启用探针 / 基准与启动基线 / mimalloc opt-in CI）已落地，sanitizer 复跑与自举前置最终验收继续推进 |
 | 定位 | 为 native AOT 性能优化和后续前端 / 中端自举建立共享标量快路径；AOT 先行验证，JIT / VM 复用同一套静态事实与语义契约 |
 | 关联 | [`roadmap.md`](roadmap.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`static-fast-path-plan.md`](static-fast-path-plan.md)、[`bytecode.md`](bytecode.md)、[`architecture.md`](architecture.md) |
 
@@ -63,10 +63,10 @@
 - **D7 通用路径必须永远可用**：每个特化函数保留 generic entry / 通用 lowering；入口 guard 失败、类型不匹配、溢出、除零、不支持的 opcode、handler / defer / generator 等情况走 generic 路径或现有错误处理。native runtime 的 generic 路径仍是 native 代码，不回退 VM。
 - **D8 元数据版本化与失效**：`ScalarPlan` 带格式版本；`typecheck` 模式、编译器 re-record、源码 / 依赖 hash、runtime ABI、helper 表版本变化时，旧计划必须清除或重新生成；静态检查关闭时不生成计划。
 - **D9 开关与观测**：
-  - 总开关：`SKI_SCALAR_FASTPATH=off`；
-  - 分后端开关：`SKI_AOT_SCALAR_FASTPATH=0`、`SKI_JIT_SCALAR_FASTPATH=0`、`SKI_VM_SCALAR_FASTPATH=0`（实现时可按阶段引入）；
+  - 总开关：`SKI_SCALAR_FASTPATH=0`；
+  - 分后端开关：`SKI_AOT_SCALAR_FASTPATH=0`、`SKI_JIT_SCALAR_FASTPATH=0`、`SKI_VM_SCALAR_FASTPATH=0`；
   - 统计：`SKI_SCALAR_STATS=1` 输出 eligible / specialized / guard fallback / slow helper 计数；
-  - 默认值在 U0 为 off；每个后端各自通过语义与性能门限后才默认 on。
+  - 默认值：U8 根据双架构 CI、开关矩阵与基准对照，把总开关 / 三后端开关 / VM 参数与槽位池冻结为默认 on；显式 `=0` 始终回退 generic 路径。`SKI_USE_MIMALLOC` 保持默认 off（opt-in）。
 - **D10 与既有 JIT 冻结边界的关系**：`aot-plan.md` 中“不重启 JIT 优化”仍指不恢复多级优化 / 推测优化 / OSR / deopt / per-pc liveness；本计划允许的唯一例外是 JIT 读取共享 `ScalarPlan` 做受限标量快路径。
 
 ## 4. 共享元数据设计：`ScalarPlan`
@@ -318,7 +318,8 @@ CI 策略：
 - 开关：
   - `SKI_SCALAR_FASTPATH=0` 全局关闭；
   - 后端粒度开关用于对照与问题定位；
-  - 默认关闭直到各阶段验收；关闭时所有后端行为与性能基线一致。
+  - 当前默认值：`SKI_SCALAR_FASTPATH`、`SKI_AOT_SCALAR_FASTPATH`、`SKI_JIT_SCALAR_FASTPATH`、`SKI_VM_SCALAR_FASTPATH`、`SKI_VM_PARAM_POOL`、`SKI_VM_SLOT_POOL` 均默认 ON；任一项 `=0` 回退对应 generic 路径，`backend_switches_test` 覆盖组合矩阵与错误诊断一致性；
+  - `SKI_USE_MIMALLOC` 默认 OFF，只在显式构建选项 `-DSKI_USE_MIMALLOC=ON` 时启用。
 - 指标：
   - `SKI_SCALAR_STATS=1`：eligible 函数 / 槽位 / 指令数、guard 失败次数、slow helper 调用次数、box/unbox 次数；
   - `SKI_STARTUP_STATS=1`：新增 AOT 构建 / 镜像加载相关阶段（如适用）；
@@ -474,4 +475,20 @@ CI 策略：
   - U5 后续：对未装箱标量帧做轻量槽位寄存器化 / 窥孔合并，并在 AArch64 CI 上验证新标量 JIT 后端；
   - U6 后续：按需评估通用 VM（非 eligible 帧）的低风险 opcode 快路，并补充 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 组合回归门禁；
   - U7 后续：补齐 AArch64 CI 实际运行 / GC 细节，并评估跨模块 / 动态 scalar 目标是否需要额外 guard 缓存（当前仍走 boxed wrapper）；
-  - U8：默认启用决策、CI 性能门禁与自举前置验收；当前已加入 `backend_switches_test`（VM/JIT/AOT × scalar/param-pool/slot-pool/static-fastpath 开关矩阵 + 错误诊断开关一致性）、mimalloc 独立 CI job、`bench_backends.py --rss`；`SKI_USE_MIMALLOC` 仍保持 opt-in，待长跑 RSS / 版本基线确认后再决定默认值。
+- **U8 部分落地（默认启用冻结 / 开关与基准回归门禁）**
+  - `backend_switches_test`：覆盖 VM / JIT / AOT × scalar 总开关 / 各后端开关 / VM param-pool / slot-pool / static-fastpath 组合（当前 55 个配置）、错误诊断一致性；并增加默认启用探针，确认 JIT 默认生成 `scalar compile`、关闭开关后不生成，VM 默认未装箱标量帧相较关闭开关显著减少 `dup`；
+  - `bench_backends.py`：默认基准集加入 `scalar_call_bench`（共 4 项）；AOT 行记录 `aot_build_ms` / `aot_image_bytes`，`--rss` 采样各后端与 C 对照峰值 RSS；新增 `--write-baseline` / `--baseline` / `--max-regression`（所有时间 / RSS / 镜像字节均为越小越好，默认允许 25% 增长），同时校验结果行与基线一致；
+  - `startup_profile.py`：新增 `--json` / `--write-baseline` / `--baseline` / `--max-regression` / `--floor-ms`，对 wall / main / imports / std namespace / 其余 eval 记录并比较，默认 50% + 2 ms 噪声下限；
+  - 新增 `perf_baseline_test`（脚本单测 + CLI 基线写入 / 通过 / 超限失败）与 `backend_bench_test`（Linux CI 上四基准 × VM/JIT/AOT，结果一致 + AOT 构建 + RSS 采集，不断言绝对耗时）；
+  - 默认启用冻结：总开关、三后端标量快路、VM 参数 / 槽位池默认 ON；`SKI_USE_MIMALLOC` 保持默认 OFF（opt-in），等待长跑 RSS / 版本间证据；
+  - 当前机器基线（2026-12-25，Linux x86-64 Release，`--repeats 2 --rss --c-reference`，单位 ms / MiB）：
+
+    | 负载 | VM(ms) | JIT(ms) | AOT(ms) | C -O3(ms) | VM/JIT/AOT RSS(MiB) | AOT build(ms) | AOT image(bytes) |
+    | --- | ---: | ---: | ---: | ---: | --- | ---: | ---: |
+    | `scalar_loop_bench` | 912.5 | 54.5 | 43.0 | 40.8 | 21.21 / 21.54 / 20.25 | 144.4 | 57001 |
+    | `compiler_state_bench` | 1921.5 | 108.0 | 15.0 | 12.6 | 21.12 / 21.41 / 20.07 | 152.4 | 60696 |
+    | `lexer_byte_bench` | 1069.0 | 60.0 | 9.0 | 9.1 | 21.24 / 21.52 / 20.21 | 153.1 | 60162 |
+    | `scalar_call_bench` | 223.5 | 35.5 | 32.0 | 6.8 | 21.25 / 21.30 / 20.20 | 137.7 | 52924 |
+
+    C 对照 RSS 约 1.97 MiB；启动基线（`startup_profile.py --runs 5`，默认 VM/JIT 配置）empty wall/main 7.278/1.065 ms，`import std` 6.604/1.079 ms，`import web` 20.032/13.254 ms（其中 imports 11.922 ms）；
+  - 基线为机器本地参考：用 `--write-baseline` 在目标固定机器重新采集，再用 `--baseline` 设置相对回归门限；共享 CI runner 不做绝对耗时断言。当前已记录基线，后续仍需完成 sanitizer / soak 复跑与自举性能前置最终签核。

@@ -185,6 +185,18 @@ python3 tools/startup_profile.py --bin ./build/ski --runs 12
 python3 tools/startup_profile.py --bin ./build/ski --verbose
 ```
 
+启动基线可用于固定机器的相对回归门禁（共享 CI runner 不应据此断言绝对耗时）：
+
+```bash
+python3 tools/startup_profile.py --bin ./build/ski --runs 12 \
+  --write-baseline /tmp/startup-baseline.json
+python3 tools/startup_profile.py --bin ./build/ski --runs 12 \
+  --baseline /tmp/startup-baseline.json
+```
+
+默认允许 wall / main / imports 等指标相对基线增长 50%，并额外给予 2 ms 的
+噪声下限（`--max-regression` / `--floor-ms` 可调）。`--json` 可输出完整机器可读结果。
+
 列的含义：
 
 - `wall`：从创建进程到退出的总时间
@@ -470,6 +482,19 @@ MIMALLOC_PREFIX=/path/to/mimalloc tools/check_linux_jit_mimalloc.sh
 python3 tools/bench_backends.py --backends vm,jit,aot,c --c-reference \
   --repeats 3 --rss --check
 ```
+
+`bench_backends.py` 同时记录 AOT 镜像构建时间与镜像字节数；固定机器上可先生成
+本地基线，再用相对阈值门禁（默认允许时间 / RSS / 镜像大小增长 25%）：
+
+```bash
+python3 tools/bench_backends.py --backends vm,jit,aot,c --c-reference \
+  --repeats 3 --rss --write-baseline /tmp/backends-baseline.json
+python3 tools/bench_backends.py --backends vm,jit,aot,c --c-reference \
+  --repeats 3 --baseline /tmp/backends-baseline.json --check
+```
+
+`--baseline` 隐含采集 RSS（当基线含 RSS 指标时）；基线按平台 / 架构记录，换机器
+或升级工具链后应重新采集，不要在共享 CI runner 上用绝对基线失败作为性能断言。
 
 统一的本地/CI 检查脚本覆盖 Debug、Release、ASan+UBSan、LSan、VM-only、
 runtime-only 链接以及 docs / boundary / diff 检查：

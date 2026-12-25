@@ -2295,6 +2295,17 @@ if(BUILD_TESTING)
         RUN_SERIAL TRUE
         TIMEOUT 60
       )
+      add_test(
+        NAME perf_baseline_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_perf_baselines.py
+                $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(perf_baseline_test PROPERTIES
+        LABELS "core"
+        RUN_SERIAL TRUE
+        TIMEOUT 180
+      )
       if(SKI_ENABLE_JIT)
         add_test(
           NAME jit_smoke_test
@@ -2543,6 +2554,27 @@ if(BUILD_TESTING)
         RUN_SERIAL TRUE
         TIMEOUT 300
       )
+      if(SKI_ENABLE_JIT AND NOT WIN32 AND NOT SKI_SANITIZE
+         AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
+         AND SKI_LLC_EXECUTABLE)
+        add_test(
+          NAME backend_bench_test
+          COMMAND ${Python3_EXECUTABLE}
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_backends.py
+                  --bin $<TARGET_FILE:${PROJECT_NAME}>
+                  --backends vm,jit,aot
+                  --benchmarks scalar_loop_bench compiler_state_bench
+                              lexer_byte_bench scalar_call_bench
+                  --repeats 1
+                  --rss
+                  --check
+        )
+        set_tests_properties(backend_bench_test PROPERTIES
+          LABELS "bench"
+          RUN_SERIAL TRUE
+          TIMEOUT 300
+        )
+      endif()
       add_test(
         NAME nn_bench_test
         COMMAND $<TARGET_FILE:${PROJECT_NAME}>

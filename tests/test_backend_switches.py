@@ -9,6 +9,7 @@ configuration because AOT scalar lowering happens at image-build time.
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -77,6 +78,18 @@ PROGRAMS = [
         ["4:2:42"],
     ),
 ]
+
+DEFAULT_PROBE = (
+    "default-enable-probe",
+    "import std;\n"
+    "func sum(n: int): int {\n"
+    "  let total: int = 0;\n"
+    "  let i: int = 0;\n"
+    "  while (i < n) { total += i; i += 1; }\n"
+    "  return total;\n"
+    "}\n"
+    "std.console.write_line(str(sum(100)));\n",
+)
 
 ERROR_PROGRAM = (
     "division-errors",
@@ -170,6 +183,66 @@ def check_success(binary, script, cfg, env):
     return proc.returncode, proc.stdout
 
 
+def check_default_enable(binary, temp, failures):
+    """Verify default switches really select the scalar fast paths."""
+    name, source = DEFAULT_PROBE
+    script = temp / f"{name}.ski"
+    script.write_text(source, encoding="utf-8")
+    checked = 0
+
+    jit_default = execute(
+        binary, script, {}, {"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "0",
+                             "SKI_JIT_DUMP": "1"})
+    checked += 1
+    if (jit_default.returncode != 0 or
+            jit_default.stdout.strip() != "4950" or
+            "[jit] scalar compile sum" not in jit_default.stderr):
+        failures.append(
+            f"{name}/jit-default: scalar JIT not selected "
+            f"rc={jit_default.returncode} out={jit_default.stdout!r} "
+            f"err_tail={jit_default.stderr[-400:]!r}")
+
+    jit_off = execute(
+        binary, script, {"SKI_JIT_SCALAR_FASTPATH": "0"},
+        {"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "0", "SKI_JIT_DUMP": "1"})
+    checked += 1
+    if (jit_off.returncode != 0 or
+            jit_off.stdout.strip() != "4950" or
+            "[jit] scalar compile sum" in jit_off.stderr):
+        failures.append(
+            f"{name}/jit-off: scalar JIT still selected "
+            f"rc={jit_off.returncode} out={jit_off.stdout!r}")
+
+    def vm_dup(cfg):
+        proc = execute(
+            binary, script, dict(cfg, SKI_VALUE_STATS="1"),
+            {"SKI_JIT": "0"})
+        checked_local = 0
+        if proc.returncode != 0 or proc.stdout.strip() != "4950":
+            failures.append(
+                f"{name}/vm{cfg}: bad run rc={proc.returncode} "
+                f"out={proc.stdout!r} err={proc.stderr!r}")
+            return proc, None, checked_local
+        line = next((item for item in proc.stderr.splitlines()
+                     if item.startswith("[value-stats]")), "")
+        match = re.search(r"\bdup=(\d+)", line)
+        if not match:
+            failures.append(f"{name}/vm{cfg}: missing dup stats {line!r}")
+            return proc, None, checked_local
+        return proc, int(match.group(1)), 1
+
+    _, default_dup, count = vm_dup({})
+    checked += count
+    _, off_dup, count = vm_dup({"SKI_VM_SCALAR_FASTPATH": "0"})
+    checked += count
+    if default_dup is not None and off_dup is not None:
+        if default_dup >= off_dup:
+            failures.append(
+                f"{name}/vm-default: scalar frame did not reduce dup count "
+                f"default={default_dup} off={off_dup}")
+    return checked
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", default="./build/ski")
@@ -232,6 +305,8 @@ def main():
                         failures.append(
                             f"{name}/{cfg_name}: rc={proc.returncode} "
                             f"out={proc.stdout!r} err={proc.stderr!r}")
+
+        checked += check_default_enable(binary, temp, failures)
 
         error_name, error_source = ERROR_PROGRAM
         error_script = temp / f"{error_name}.ski"

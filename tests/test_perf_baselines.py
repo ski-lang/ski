@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Unit and CLI checks for backend/startup baseline tooling."""
+
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOLS = ROOT / "tools"
+
+
+def load_tool(name):
+    spec = importlib.util.spec_from_file_location(name, TOOLS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bench = load_tool("bench_backends")
+startup = load_tool("startup_profile")
+
+
+def test_bench_compare():
+    rows = [{
+        "benchmark": "sample_bench",
+        "vm_ms": 10.0,
+        "vm_rss_mb": 20.0,
+        "aot_build_ms": 100.0,
+        "aot_image_bytes": 4096,
+        "result": "42",
+    }]
+    payload = bench.baseline_payload(rows)
+    assert payload["schema"] == bench.BASELINE_SCHEMA
+    assert payload["benchmarks"]["sample_bench"]["vm_ms"] == 10.0
+
+    failures, checked = bench.compare_baseline(rows, payload, 0.25)
+    assert not failures, failures
+    assert checked == 4, checked
+
+    slower = [dict(rows[0], vm_ms=13.0)]
+    failures, checked = bench.compare_baseline(slower, payload, 0.25)
+    assert checked == 4
+    assert any("vm_ms" in item and "exceeds" in item for item in failures), failures
+
+    larger = [dict(rows[0], aot_image_bytes=6000)]
+    failures, _ = bench.compare_baseline(larger, payload, 0.25)
+    assert any("aot_image_bytes" in item for item in failures), failures
+
+    changed = [dict(rows[0], result="43")]
+    failures, _ = bench.compare_baseline(changed, payload, 0.25)
+    assert any("result changed" in item for item in failures), failures
+
+    # A subset run only compares the metrics that both sides recorded.
+    subset = [{"benchmark": "sample_bench", "vm_ms": 10.0, "result": "42"}]
+    failures, checked = bench.compare_baseline(subset, payload, 0.25)
+    assert not failures, failures
+    assert checked == 1, checked
+
+    with tempfile.TemporaryDirectory() as raw:
+        path = Path(raw) / "baseline.json"
+        bench.write_baseline(path, rows)
+        loaded = bench.load_baseline(path)
+        assert loaded["benchmarks"]["sample_bench"]["result"] == "42"
+        assert bench.baseline_has_rss(loaded)
+        path.write_text('{"schema": 999, "benchmarks": {}}', encoding="utf-8")
+        try:
+            bench.load_baseline(path)
+        except RuntimeError as exc:
+            assert "schema" in str(exc)
+        else:
+            raise AssertionError("invalid baseline schema was accepted")
+
+
+def startup_result(wall, total=1.0, imports=0.0, eval_rest=0.05):
+    return {
+        "wall": wall,
+        "total": total,
+        "imports": imports,
+        "phases": {"parse_eval": imports + eval_rest},
+        "spans": {"std_namespace": 0.3},
+        "last_spans": [],
+    }
+
+
+def test_startup_compare():
+    collected = {
+        "default": {
+            "empty": startup_result(6.0),
+            "import web": startup_result(20.0, total=13.0,
+                                         imports=11.0, eval_rest=0.0),
+        },
+    }
+    payload = startup.baseline_payload(collected)
+    assert payload["schema"] == startup.BASELINE_SCHEMA
+    failures, checked = startup.compare_baseline(
+        collected, payload, 0.5, 2.0)
+    assert not failures, failures
+    assert checked == 10, checked
+
+    # Tiny startup values get the absolute floor so scheduler noise is not
+    # treated as a regression.
+    noisy = {"default": {"empty": startup_result(9.0)}}
+    failures, _ = startup.compare_baseline(noisy, payload, 0.5, 2.0)
+    assert not failures, failures
+
+    slow = {"default": {"empty": startup_result(50.0)}}
+    failures, _ = startup.compare_baseline(slow, payload, 0.5, 2.0)
+    assert any("wall_ms" in item and "exceeds" in item for item in failures), failures
+
+    with tempfile.TemporaryDirectory() as raw:
+        path = Path(raw) / "startup.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        loaded = startup.load_baseline(path)
+        assert loaded["results"]["default"]["empty"]["total_ms"] == 1.0
+        path.write_text('{"schema": 999, "results": {}}', encoding="utf-8")
+        try:
+            startup.load_baseline(path)
+        except RuntimeError as exc:
+            assert "schema" in str(exc)
+        else:
+            raise AssertionError("invalid startup baseline accepted")
+
+
+def run(command, expect=0):
+    proc = subprocess.run(
+        [str(part) for part in command],
+        text=True, encoding="utf-8", errors="replace",
+        capture_output=True, timeout=120)
+    if proc.returncode != expect:
+        raise AssertionError(
+            f"command {command!r} returned {proc.returncode}, "
+            f"expected {expect}\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
+    return proc
+
+
+def test_bench_cli(binary):
+    with tempfile.TemporaryDirectory() as raw:
+        baseline = Path(raw) / "bench.json"
+        common = [sys.executable, TOOLS / "bench_backends.py",
+                  "--bin", binary, "--benchmarks", "scalar_call_bench",
+                  "--backends", "vm", "--repeats", "1"]
+        run(common + ["--write-baseline", baseline, "--check"])
+        data = json.loads(baseline.read_text(encoding="utf-8"))
+        row = data["benchmarks"]["scalar_call_bench"]
+        assert row["result"] == "832040", row
+        assert row["vm_ms"] > 0 and row["vm_rss_mb"] > 0
+        run(common + ["--baseline", baseline, "--max-regression", "10",
+                      "--check"])
+
+        row["vm_ms"] = 0.000001
+        baseline.write_text(json.dumps(data), encoding="utf-8")
+        proc = run(common + ["--baseline", baseline, "--max-regression", "0",
+                             "--check"], expect=1)
+        assert "exceeds" in proc.stderr, proc.stderr
+
+
+def test_startup_cli(binary):
+    with tempfile.TemporaryDirectory() as raw:
+        baseline = Path(raw) / "startup.json"
+        common = [sys.executable, TOOLS / "startup_profile.py",
+                  "--bin", binary, "--runs", "1"]
+        run(common + ["--write-baseline", baseline])
+        data = json.loads(baseline.read_text(encoding="utf-8"))
+        assert data["results"]["default"]["empty"]["wall_ms"] > 0
+        run(common + ["--baseline", baseline, "--max-regression", "100",
+                      "--floor-ms", "1000"])
+
+        for variant in data["results"].values():
+            for metrics in variant.values():
+                for key in metrics:
+                    metrics[key] = 0.000001
+        baseline.write_text(json.dumps(data), encoding="utf-8")
+        proc = run(common + ["--baseline", baseline, "--max-regression", "0",
+                             "--floor-ms", "0"], expect=1)
+        assert "exceeds" in proc.stderr, proc.stderr
+
+
+def main():
+    test_bench_compare()
+    test_startup_compare()
+    if len(sys.argv) > 1:
+        binary = str(Path(sys.argv[1]).resolve())
+        test_bench_cli(binary)
+        test_startup_cli(binary)
+    print("perf baseline tests passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
