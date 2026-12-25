@@ -3810,12 +3810,35 @@ bool native_module_builder::add(const ski::bc::Proto &proto,
 }
 
 std::string native_module_builder::text() const {
+    ski::transfer_codec::writer manifest;
+    manifest.data.append("SKAM", 4);
+    manifest.u32(1u); /* manifest version */
+    manifest.u32(static_cast<std::uint32_t>(kSkiAotHelpersVersion));
+    manifest.u32(static_cast<std::uint32_t>(kSkiAotEntryTableVersion));
+    manifest.u32(static_cast<std::uint32_t>(entries_.size()));
+    for (const entry &item : entries_) {
+        manifest.data.append(
+            reinterpret_cast<const char *>(item.code_id.data()),
+            item.code_id.size());
+        manifest.u64(item.hash);
+        manifest.str(item.name);
+    }
+
     std::string ir;
     ir += "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
     ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
     ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
     ir += "%aot_entry = type { i64, ptr, ptr, ptr, i64, i64 }\n";
     ir += "%aot_table = type { i64, i64, ptr }\n";
+    ir += "%aot_manifest = type { i64, ptr, i64 }\n";
+    if (!manifest.data.empty()) {
+        ir += "@ski_aot_manifest_data = private constant [" +
+              std::to_string(manifest.data.size()) + " x i8] c\"" +
+              llvm_string_literal(manifest.data) + "\"\n";
+    }
+    ir += "@ski_aot_manifest = global %aot_manifest { i64 1, ptr ";
+    ir += manifest.data.empty() ? "null" : "@ski_aot_manifest_data";
+    ir += ", i64 " + std::to_string(manifest.data.size()) + " }\n";
     ir += functions_;
     if (entries_.empty()) {
         ir += "@ski_aot_entry_table = global %aot_table "

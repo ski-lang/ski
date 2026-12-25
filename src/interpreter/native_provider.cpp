@@ -3594,6 +3594,8 @@ bool native_provider::load(const std::string &path, std::string &error) {
         }
         entries_ = table;
     }
+    if (!load_manifest_metadata(error))
+        return false;
     return true;
 }
 
@@ -3623,6 +3625,8 @@ bool native_provider::load_from_bytes(const std::string &bytes,
             }
             entries_ = table;
         }
+        if (!load_manifest_metadata(error))
+            return false;
         return true;
     }
 #endif
@@ -3666,6 +3670,90 @@ bool native_provider::load_from_bytes(const std::string &bytes,
     return true;
 }
 
+bool native_provider::load_manifest_metadata(std::string &error) {
+    manifest_.clear();
+    void *symbol = lookup(kSkiAotManifestSymbol);
+    if (!symbol)
+        return true;
+    const auto *manifest = (const ski_aot_manifest *)symbol;
+    if (manifest->version != kSkiAotManifestVersion ||
+        manifest->size == 0 || manifest->size > 64u * 1024u * 1024u ||
+        !manifest->data) {
+        error = "native provider manifest is invalid";
+        return false;
+    }
+    std::string bytes(reinterpret_cast<const char *>(manifest->data),
+                      static_cast<std::size_t>(manifest->size));
+    if (bytes.size() < 20 || bytes.compare(0, 4, "SKAM") != 0) {
+        error = "native provider manifest has invalid magic";
+        return false;
+    }
+    transfer_codec::reader in(std::string_view(bytes).substr(4));
+    std::uint32_t version = 0;
+    std::uint32_t helper_version = 0;
+    std::uint32_t table_version = 0;
+    std::uint32_t count = 0;
+    if (!in.u32(version) || !in.u32(helper_version) ||
+        !in.u32(table_version) || !in.u32(count)) {
+        error = "native provider manifest is truncated";
+        return false;
+    }
+    if (version != 1u || helper_version != kSkiAotHelpersVersion ||
+        table_version != kSkiAotEntryTableVersion) {
+        error = "native provider manifest version mismatch";
+        return false;
+    }
+    if (!entries_ || count != entries_->count) {
+        error = "native provider manifest entry count mismatch";
+        return false;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        std::array<std::uint8_t, 16> code_id{};
+        std::uint64_t hash = 0;
+        if (!in.need(code_id.size())) {
+            error = "native provider manifest is truncated";
+            return false;
+        }
+        std::memcpy(code_id.data(), in.data.data() + in.pos,
+                    code_id.size());
+        in.pos += code_id.size();
+        if (!in.u64(hash)) {
+            error = "native provider manifest is truncated";
+            return false;
+        }
+        std::string name;
+        if (!in.str(name)) {
+            error = "native provider manifest is truncated";
+            return false;
+        }
+        std::uint64_t low = 0;
+        std::uint64_t high = 0;
+        for (int byte = 0; byte < 8; ++byte) {
+            low |= static_cast<std::uint64_t>(code_id[(size_t)byte])
+                   << (8 * byte);
+            high |= static_cast<std::uint64_t>(code_id[8 + (size_t)byte])
+                    << (8 * byte);
+        }
+        const ski_aot_entry &entry = entries_->entries[i];
+        if (entry.code_id_low != low || entry.code_id_high != high ||
+            entry.proto_hash != hash) {
+            error = "native provider manifest entry mismatch";
+            return false;
+        }
+        if (entry.name && name != entry.name) {
+            error = "native provider manifest name mismatch";
+            return false;
+        }
+    }
+    if (in.pos != std::string_view(bytes).size() - 4) {
+        error = "native provider manifest has trailing bytes";
+        return false;
+    }
+    manifest_ = std::move(bytes);
+    provider_id_ = ski::ipc::provider_id_from_bytes(manifest_);
+    return true;
+}
+
 void native_provider::unload() {
     if (handle_) {
 #ifdef _WIN32
@@ -3686,6 +3774,7 @@ void native_provider::unload() {
     helpers_ = ski_aot_helpers{};
     entries_ = nullptr;
     provider_id_ = ski::ipc::ProviderId{};
+    manifest_.clear();
     if (!temporary_root_.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(temporary_root_, ec);

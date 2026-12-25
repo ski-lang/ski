@@ -330,7 +330,7 @@ INVOKE {
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| **N0 契约与 manifest** | 定义 `code_id`、`provider_id`、manifest v1、entry table v3；AOT lowering/镜像生成 manifest；runtime 增加 native 身份侧表 | AOT 镜像包含 manifest；已有 VM/JIT/AOT 测试不回退 | **已完成基础**：entry table v3 携带 128-bit `code_id`，`native_provider` 提供 `provider_id()` / `find_code()`；完整 manifest 元数据仍待 N2/N3 扩展 |
+| **N0 契约与 manifest** | 定义 `code_id`、`provider_id`、manifest v1、entry table v3；AOT lowering/镜像生成 manifest；runtime 增加 native 身份侧表 | AOT 镜像包含 manifest；已有 VM/JIT/AOT 测试不回退 | **已完成基础**：entry table v3 携带 128-bit `code_id`，provider 导出并校验 `ski_aot_manifest`（`SKAM` v1），`provider_id` 由 manifest 计算，`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()`；完整调用元数据 manifest 仍待 N2/N3 扩展 |
 | **N1 协议 codec** | `SKNP` 帧、值/类型/FunctionRef/CodeRef codec、限制与两阶段校验；不接入公开 API | 单测 + fuzz 通过；解码器不依赖 Proto | **已完成基础**：`ipc_native_protocol.{h,cpp}` 实现帧/CRC/预算、HELLO/INVOKE/RESULT/ERROR/ENTRY、WireValue/TypeDesc/FunctionRef/ProviderRef，由 `ipc_native_protocol_test` 覆盖 |
 | **N2 Native 子进程入口** | `--ipc-native-worker` 先加载 provider，再握手；`ski_native_runtime` 可处理 manifest-backed function | 子进程只靠 provider 执行简单入口/closures；无 Proto/VM fallback |
 | **N3 跨进程 API 切换** | `std.process.*_entry`/`*_function`、`std.entry.encode`、`std.thread.spawn_entry` 默认走新协议；补齐默认/pattern/方法/类型/全局/模块 | 跨进程全套语义测试、native strict scan、旧协议拒绝测试通过 |
@@ -346,10 +346,10 @@ INVOKE {
     - 协议 `FunctionRef` 携带 upvalue 名称布局；接收端按本地镜像提供 defaults/pattern/method 元数据并用 wire upvalue 布局重建函数，AOT `LoadName`/`load_global` 支持 captured upvalue 回退；修复镜像模块私有 helper/变量跨进程快照、pattern 参数与 `&self` 方法传输。
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖场景、`run_entry`/`spawn_entry`/`run_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
-  - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；`native_provider` 记录 `provider_id` 并提供 `find_code()`。
+  - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；provider 导出 `ski_aot_manifest`（`SKAM` v1：manifest/helper/entry-table 版本、code_id、proto_hash、name），`provider_id` 由规范化 manifest 计算并校验与 entry table 一致；`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()`。
   - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
-  - N2 收尾：把完整函数/类型/默认参数/pattern 布局写入 provider manifest，接收端不再解码本地镜像 Proto 来解析 `code_id`；实现显式 `HELLO/HELLO_ACK/INVOKE/RESULT/ERROR` 流式 worker（当前 one-shot 进程仍以旧 `SKPR` v2 信封携带 EntryDescriptor 与 Message payload）。
+  - N2 收尾：把完整函数/类型/默认参数/pattern 布局写入 provider manifest（当前 manifest 已覆盖代码身份与 entry 校验，接收端仍从本地镜像 Proto 物化函数调用元数据）；实现显式 `HELLO/HELLO_ACK/INVOKE/RESULT/ERROR` 流式 worker（当前 one-shot 进程仍以旧 `SKPR` v2 信封携带 EntryDescriptor 与 Message payload）。
   - N3 收尾：切换 `thread_entry_encode`/`thread_entry_decode` 在无 provider 的 source-script 场景的行为（当前仍保留 legacy Proto 序列化作为迁移兼容）；补齐 pattern、module 快照、trait/impl 方法与更多边界用例。
   - N4：从 native runtime 移除跨进程 Proto codec 依赖，增加 `std.ipc Protocol.Native`、长驻 worker/多路复用、句柄带外传递与 `--ipc-native-worker` 专用 bootstrap，最终删除旧跨进程字节码路径。
 

@@ -263,9 +263,12 @@ bool run_native(const ski::bc::Proto &proto,
             error = "native entry code id is not registered";
             return false;
         }
-        if (compiled.provider->provider_id() !=
-            ski::ipc::provider_id_from_bytes(compiled.artifact_bytes)) {
-            error = "native provider id does not match object bytes";
+        if (compiled.provider->manifest().empty() ||
+            compiled.provider->manifest().compare(0, 4, "SKAM") != 0 ||
+            compiled.provider->provider_id() !=
+                ski::ipc::provider_id_from_bytes(
+                    compiled.provider->manifest())) {
+            error = "native provider manifest/id is invalid";
             return false;
         }
     }

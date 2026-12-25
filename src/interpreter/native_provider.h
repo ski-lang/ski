@@ -101,12 +101,15 @@ class native_provider {
     const ski_aot_entry *find(std::uint64_t proto_hash) const;
     const ski_aot_entry *find_code(const ski::ipc::CodeId &code_id) const;
     const ski::ipc::ProviderId &provider_id() const { return provider_id_; }
+    const std::string &manifest() const { return manifest_; }
 
   private:
+    bool load_manifest_metadata(std::string &error);
     void *handle_ = nullptr;
     ski_aot_helpers helpers_{};
     const ski_aot_entry_table *entries_ = nullptr;
     ski::ipc::ProviderId provider_id_{};
+    std::string manifest_;
     std::string temporary_root_;
 #if defined(__linux__)
     void *object_mapping_ = nullptr;

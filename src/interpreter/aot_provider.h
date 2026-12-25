@@ -206,5 +206,15 @@ struct ski_aot_entry_table {
 inline constexpr std::uint64_t kSkiAotEntryTableVersion = 3;
 inline constexpr const char *kSkiAotEntryTableSymbol =
     "ski_aot_entry_table";
+inline constexpr std::uint64_t kSkiAotManifestVersion = 1;
+inline constexpr const char *kSkiAotManifestSymbol = "ski_aot_manifest";
+
+/* Exported by a provider alongside the entry table.  `data` is the
+ * canonical manifest byte string used to derive the provider id. */
+struct ski_aot_manifest {
+    std::uint64_t version;
+    const std::uint8_t *data;
+    std::uint64_t size;
+};
 
 #endif
