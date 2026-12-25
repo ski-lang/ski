@@ -924,7 +924,12 @@ enum bifs {
     /* Appended std.ipc Protocol.Native frame codec helpers. */
     B_ipc_native_encode,
     B_ipc_native_decode,
-    B_ipc_native_inspect
+    B_ipc_native_inspect,
+    /* Appended long-lived SKNP worker APIs. */
+    B_process_spawn_worker,
+    B_process_worker_call,
+    B_process_worker_ping,
+    B_process_worker_shutdown
 };
 
 #endif

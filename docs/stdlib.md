@@ -7956,6 +7956,10 @@ std.process.spawn_pipe
 std.process.io
 std.process.run_entry
 std.process.spawn_entry
+std.process.spawn_worker
+std.process.worker_call
+std.process.worker_ping
+std.process.worker_shutdown
 std.process.run_function
 std.process.spawn_function
 std.process.result
@@ -8306,6 +8310,10 @@ std.process.spawn_pipe
 std.process.io
 std.process.run_entry
 std.process.spawn_entry
+std.process.spawn_worker
+std.process.worker_call
+std.process.worker_ping
+std.process.worker_shutdown
 std.process.run_function
 std.process.spawn_function
 std.process.result
@@ -8364,6 +8372,12 @@ std.thread.broadcast
 - 只出现在 payload 中的类型会随 payload 类型表注册，字段默认元数据（含隐式默认标记、`type_omitted`）和显式字段默认函数随类型表传输；函数体依赖 entry 执行环境；
 - entry 字节等价于代码：`std.process.run_entry` / `spawn_entry` 只应接受
   可信来源；Message payload 才按数据处理。
+- `std.process.spawn_worker(entry[, options])` 启动常驻 native worker（SKNP
+  HELLO/HELLO_ACK 后保持连接，要求 native EntryDescriptor）；随后可多次调用
+  `std.process.worker_call(worker, entry, message[, timeout_ms])` 复用同一
+  子进程，内部使用递增 `request_id` 并读取 RESULT/ERROR；`worker_ping` 发送
+  PING/PONG；`worker_shutdown` 发送 SHUTDOWN/SHUTDOWN_ACK、关闭 stdin 并等待
+  子进程退出。`std.process.result` 不适用于常驻 worker。
 
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
 - `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` /

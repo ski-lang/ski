@@ -186,6 +186,33 @@ bool check_process_builtins(BuiltinCheck &ctx) {
         result = path == "std.process.spawn_entry" ? process_type : type_any();
         return true;
     }
+    if (path == "std.process.spawn_worker") {
+        if (!check_arity(1, 2) ||
+            !check_arg(0, type_builtin(TYPE_BYTES), false) ||
+            !check_arg(1, dict_any, false))
+            return true;
+        result = process_type;
+        return true;
+    }
+    if (path == "std.process.worker_call") {
+        if (!check_arity(3, 4) ||
+            !check_gradual_arg(0, process_target) ||
+            !check_arg(1, type_builtin(TYPE_BYTES), false) ||
+            !check_gradual_arg(2, thread_message_type) ||
+            !check_arg(3, type_builtin(TYPE_INT), false))
+            return true;
+        result = type_any();
+        return true;
+    }
+    if (path == "std.process.worker_ping" ||
+        path == "std.process.worker_shutdown") {
+        if (!check_arity(1, 2) ||
+            !check_gradual_arg(0, process_target) ||
+            !check_arg(1, type_builtin(TYPE_INT), false))
+            return true;
+        result = type_builtin(TYPE_BOOL);
+        return true;
+    }
     if (path == "std.process.spawn_function" ||
         path == "std.process.run_function") {
         if (!check_arity(2, 3) || !check_arg(1, thread_message_type, false) ||

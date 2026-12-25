@@ -114,6 +114,10 @@ struct process_resource {
     /* Result channel uses the streaming SKNP worker framing instead of the
      * legacy SKPR all-of-stdout envelope. */
     bool native_worker_result = false;
+    /* Long-lived SKNP worker (std.process.spawn_worker). */
+    bool persistent_worker = false;
+    bool persistent_worker_closed = false;
+    std::uint32_t persistent_worker_request_id = 1;
 
     ~process_resource() {
         delete stdin_pipe;
@@ -813,6 +817,10 @@ const char *process_name(int functype) {
         case B_process_children: return "std.process.children";
         case B_process_tree_rss: return "std.process.tree_rss";
         case B_process_stderr_mode: return "std.process.stderr_mode";
+        case B_process_spawn_worker: return "std.process.spawn_worker";
+        case B_process_worker_call: return "std.process.worker_call";
+        case B_process_worker_ping: return "std.process.worker_ping";
+        case B_process_worker_shutdown: return "std.process.worker_shutdown";
         default: return "std.process";
     }
 }
@@ -1187,6 +1195,10 @@ value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
     const bool native_worker =
         get_process(process, resource) && resource &&
         resource->native_worker_result;
+    if (resource && resource->persistent_worker)
+        return newerrorval("process",
+                           "persistent worker requires "
+                           "std.process.worker_call");
     value_t *stdout_pipe = process_dict_get(process, "stdout");
     if (!stdout_pipe)
         return newerrorval("process", "process has no stdout pipe");
@@ -1243,6 +1255,307 @@ value_t *read_process_encoded_result(value_t *process, long long timeout_ms) {
     if (!ski_vm_deserialize_message_payload(bytes, envelope, error))
         return newerrorval("process", error.c_str());
     return envelope;
+}
+
+value_t *spawn_worker_child(value_t *options, std::string &error) {
+    value_t *spawn_options = (value_t *)newdictval();
+    value_t *arguments = (value_t *)newlistval();
+    ((list_value_t *)arguments)->payload->items.push_back(
+        newstrval("--ipc-native-worker"));
+    process_dict_set(spawn_options, "args", arguments);
+    bool has_stderr = false;
+    if (options && options->type == T_dict) {
+        const char *keys[] = {"env", "cwd", "stderr"};
+        for (const char *key : keys) {
+            value_t *value = process_dict_get(options, key);
+            if (value) {
+                if (std::strcmp(key, "stderr") == 0)
+                    has_stderr = true;
+                process_dict_set(spawn_options, key, dupval(value));
+            }
+        }
+    }
+    if (!has_stderr) {
+        value_t *inherit_mode =
+            builtin_enum_value("std.process", "StderrMode", "Inherit");
+        if (!inherit_mode) {
+            freeval(spawn_options);
+            error = "std.process.StderrMode is not registered";
+            return nullptr;
+        }
+        process_dict_set(spawn_options, "stderr", inherit_mode);
+    }
+    std::string executable = platform_executable_path();
+    if (executable.empty()) {
+        freeval(spawn_options);
+        error = "cannot locate the interpreter executable";
+        return nullptr;
+    }
+    value_t *file = newstrval(executable.c_str());
+    std::vector<value_t *> spawn_args{file, spawn_options};
+    value_t *process =
+        call_process_spawn_builtin(B_process_spawn_command, spawn_args);
+    free_value_list(spawn_args);
+    if (!process)
+        error = "cannot spawn native worker";
+    return process;
+}
+
+bool worker_read_hello_ack(value_t *stdout_pipe, std::string &error) {
+    std::string ack_frame;
+    if (!read_process_frame(stdout_pipe, ack_frame, 0, error))
+        return false;
+    ski::ipc::FrameHeader ack_header;
+    std::string_view ack_meta;
+    std::string_view ack_body;
+    if (!ski::ipc::decode_frame(ack_frame, ack_header, ack_meta, ack_body,
+                                error))
+        return false;
+    if (ack_header.type == ski::ipc::FrameType::Error) {
+        ski::ipc::ErrorMessage message;
+        if (ski::ipc::decode_error(ack_frame, message, error)) {
+            error = message.message;
+            return false;
+        }
+        error = "native worker rejected HELLO";
+        return false;
+    }
+    if (ack_header.type != ski::ipc::FrameType::HelloAck) {
+        error = "native worker sent an unexpected handshake frame";
+        return false;
+    }
+    ski::ipc::HelloAckMessage ack;
+    if (!ski::ipc::decode_hello_ack(ack_frame, ack, error))
+        return false;
+    if (ack.error_code != 0 || !ack.error_message.empty()) {
+        error = ack.error_message.empty() ? "native worker handshake failed"
+                                          : ack.error_message;
+        return false;
+    }
+    return true;
+}
+
+value_t *spawn_worker_process(const value_t *entry, value_t *options,
+                              std::string &error) {
+    if (!entry || entry->type != T_bytes) {
+        error = "expected encoded entry bytes";
+        return nullptr;
+    }
+    const std::string &entry_bytes =
+        ((const bytes_value_t *)entry)->value.read();
+    if (!thread_entry_is_native(entry_bytes)) {
+        error = "native worker requires a native SKNP entry descriptor";
+        return nullptr;
+    }
+    std::string hello_frame;
+    std::string ignored_invoke;
+    if (!ski_vm_native_worker_prepare_frames(
+            entry_bytes, nullptr, 1, hello_frame, ignored_invoke, error))
+        return nullptr;
+    value_t *process = spawn_worker_child(options, error);
+    if (!process)
+        return nullptr;
+    auto fail_process = [&](const std::string &message) -> value_t * {
+        std::vector<value_t *> kill{dupval(process)};
+        call_process_spawn_builtin(B_process_kill, kill);
+        free_value_list(kill);
+        freeval(process);
+        error = message;
+        return nullptr;
+    };
+    value_t *stdin_pipe = process_dict_get(process, "stdin");
+    value_t *stdout_pipe = process_dict_get(process, "stdout");
+    if (!stdin_pipe)
+        return fail_process("native worker has no stdin pipe");
+    if (!stdout_pipe)
+        return fail_process("native worker has no stdout pipe");
+    if (!pipe_write_bytes(stdin_pipe, hello_frame, 0))
+        return fail_process("cannot write native worker HELLO");
+    if (!worker_read_hello_ack(stdout_pipe, error)) {
+        std::string message = error;
+        return fail_process(message);
+    }
+    std::shared_ptr<process_resource> resource;
+    if (!get_process(process, resource) || !resource)
+        return fail_process("invalid native worker resource");
+    resource->native_worker_result = true;
+    resource->persistent_worker = true;
+    resource->persistent_worker_closed = false;
+    resource->persistent_worker_request_id = 1;
+    return process;
+}
+
+uint32_t next_worker_request_id(process_resource &resource) {
+    uint32_t id = resource.persistent_worker_request_id++;
+    if (resource.persistent_worker_request_id == 0)
+        resource.persistent_worker_request_id = 1;
+    if (id == 0)
+        id = resource.persistent_worker_request_id++;
+    return id;
+}
+
+bool worker_ready(process_resource &resource, std::string &error) {
+    if (!resource.persistent_worker) {
+        error = "process is not a persistent native worker";
+        return false;
+    }
+    if (resource.persistent_worker_closed || resource.exited) {
+        error = "native worker is closed";
+        return false;
+    }
+    if (!resource.stdin_pipe || !resource.stdout_pipe) {
+        error = "native worker has no protocol pipes";
+        return false;
+    }
+    return true;
+}
+
+value_t *worker_call_process(value_t *worker, const value_t *entry,
+                             const value_t *message, long long timeout_ms,
+                             std::string &error) {
+    std::shared_ptr<process_resource> resource;
+    if (!get_process(worker, resource) || !resource) {
+        error = "expected a process handle";
+        return nullptr;
+    }
+    if (!worker_ready(*resource, error))
+        return nullptr;
+    if (!entry || entry->type != T_bytes) {
+        error = "expected encoded entry bytes";
+        return nullptr;
+    }
+    value_t *payload = thread_message_payload((value_t *)message);
+    if (!payload) {
+        error = "expected a Message";
+        return nullptr;
+    }
+    const std::string &entry_bytes =
+        ((const bytes_value_t *)entry)->value.read();
+    const uint32_t request_id =
+        next_worker_request_id(*resource);
+    std::string invoke_frame;
+    if (!ski_vm_native_worker_prepare_invoke(
+            entry_bytes, payload, request_id, invoke_frame, error)) {
+        freeval(payload);
+        return nullptr;
+    }
+    freeval(payload);
+    value_t *stdin_pipe = process_dict_get(worker, "stdin");
+    value_t *stdout_pipe = process_dict_get(worker, "stdout");
+    if (!stdin_pipe || !stdout_pipe) {
+        error = "native worker has no protocol pipes";
+        return nullptr;
+    }
+    if (!pipe_write_bytes(stdin_pipe, invoke_frame, timeout_ms)) {
+        error = "cannot write native worker INVOKE";
+        return nullptr;
+    }
+    std::string frame;
+    if (!read_process_frame(stdout_pipe, frame, timeout_ms, error))
+        return nullptr;
+    ski::ipc::FrameHeader header;
+    std::string_view meta;
+    std::string_view body;
+    if (!ski::ipc::decode_frame(frame, header, meta, body, error))
+        return nullptr;
+    if (header.request_id != request_id) {
+        error = "native worker response request id mismatch";
+        return nullptr;
+    }
+    value_t *envelope = nullptr;
+    if (!ski_vm_native_worker_decode_result_frame(frame, envelope, error)) {
+        freeval(envelope);
+        return nullptr;
+    }
+    return envelope;
+}
+
+bool worker_send_control(value_t *worker, process_resource &resource,
+                         ski::ipc::FrameType request_type,
+                         ski::ipc::FrameType response_type,
+                         long long timeout_ms, std::string &error) {
+    if (!worker_ready(resource, error))
+        return false;
+    value_t *stdin_pipe = process_dict_get(worker, "stdin");
+    value_t *stdout_pipe = process_dict_get(worker, "stdout");
+    if (!stdin_pipe || !stdout_pipe) {
+        error = "native worker has no protocol pipes";
+        return false;
+    }
+    const uint32_t request_id = next_worker_request_id(resource);
+    ski::ipc::FrameHeader header;
+    header.type = request_type;
+    header.request_id = request_id;
+    std::string frame;
+    if (!ski::ipc::encode_frame(header, std::string_view(),
+                                std::string_view(), frame, error))
+        return false;
+    if (!pipe_write_bytes(stdin_pipe, frame, timeout_ms)) {
+        error = "cannot write native worker control frame";
+        return false;
+    }
+    std::string reply;
+    if (!read_process_frame(stdout_pipe, reply, timeout_ms, error))
+        return false;
+    ski::ipc::FrameHeader reply_header;
+    std::string_view meta;
+    std::string_view body;
+    if (!ski::ipc::decode_frame(reply, reply_header, meta, body, error))
+        return false;
+    if (reply_header.type == ski::ipc::FrameType::Error) {
+        ski::ipc::ErrorMessage message;
+        if (ski::ipc::decode_error(reply, message, error))
+            error = message.message;
+        return false;
+    }
+    if (reply_header.type != response_type ||
+        reply_header.request_id != request_id) {
+        error = "native worker control response mismatch";
+        return false;
+    }
+    return true;
+}
+
+void wait_worker_exit(value_t *worker, long long timeout_ms) {
+    std::vector<value_t *> wait_args{dupval(worker)};
+    if (timeout_ms > 0)
+        wait_args.push_back(newintval(timeout_ms));
+    value_t *status = call_process_spawn_builtin(B_process_wait, wait_args);
+    free_value_list(wait_args);
+    freeval(status);
+}
+
+value_t *worker_shutdown_process(value_t *worker, long long timeout_ms,
+                                 std::string &error) {
+    std::shared_ptr<process_resource> resource;
+    if (!get_process(worker, resource) || !resource) {
+        error = "expected a process handle";
+        return nullptr;
+    }
+    if (!resource->persistent_worker) {
+        error = "process is not a persistent native worker";
+        return nullptr;
+    }
+    if (resource->persistent_worker_closed || resource->exited) {
+        resource->persistent_worker_closed = true;
+        return newboolval(true);
+    }
+    if (!worker_send_control(worker, *resource,
+                             ski::ipc::FrameType::Shutdown,
+                             ski::ipc::FrameType::ShutdownAck, timeout_ms,
+                             error))
+        return nullptr;
+    value_t *stdin_pipe = process_dict_get(worker, "stdin");
+    if (stdin_pipe) {
+        std::vector<value_t *> close_args{dupval(stdin_pipe)};
+        value_t *closed =
+            call_io_builtin(B_io_close, close_args);
+        free_value_list(close_args);
+        freeval(closed);
+    }
+    wait_worker_exit(worker, timeout_ms);
+    resource->persistent_worker_closed = true;
+    return newboolval(true);
 }
 }  // namespace
 
@@ -1558,6 +1871,106 @@ value_t *call_process_spawn_builtin(
             process, process_option_timeout(options));
         freeval(process);
         return envelope;
+    }
+
+    if (functype == B_process_spawn_worker) {
+        if (args.size() < 1 || args.size() > 2 ||
+            args[0]->type != T_bytes) {
+            yyerror("%s expects encoded bytes and optional options", name);
+            return NULL;
+        }
+        value_t *options = args.size() == 2 ? args[1] : nullptr;
+        if (options && options->type != T_dict) {
+            yyerror("%s options must be a dict", name);
+            return NULL;
+        }
+        std::string error;
+        value_t *worker = spawn_worker_process(args[0], options, error);
+        if (!worker) {
+            yyerror("%s: %s", name, error.c_str());
+            return NULL;
+        }
+        return worker;
+    }
+
+    if (functype == B_process_worker_call) {
+        if (args.size() < 3 || args.size() > 4 ||
+            args[1]->type != T_bytes || args[2]->type != T_userdata) {
+            yyerror("%s expects worker, entry bytes, Message, and optional "
+                    "timeout", name);
+            return NULL;
+        }
+        long long timeout_ms = 0;
+        if (args.size() == 4) {
+            if (args[3]->type != T_int ||
+                ((int_value_t *)args[3])->value < 0) {
+                yyerror("%s timeout must be a non-negative integer", name);
+                return NULL;
+            }
+            timeout_ms = ((int_value_t *)args[3])->value;
+        }
+        std::string error;
+        value_t *envelope = worker_call_process(
+            args[0], args[1], args[2], timeout_ms, error);
+        if (!envelope) {
+            yyerror("%s: %s", name, error.c_str());
+            return NULL;
+        }
+        return envelope;
+    }
+
+    if (functype == B_process_worker_ping) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("%s expects worker and optional timeout", name);
+            return NULL;
+        }
+        long long timeout_ms = 0;
+        if (args.size() == 2) {
+            if (args[1]->type != T_int ||
+                ((int_value_t *)args[1])->value < 0) {
+                yyerror("%s timeout must be a non-negative integer", name);
+                return NULL;
+            }
+            timeout_ms = ((int_value_t *)args[1])->value;
+        }
+        std::shared_ptr<process_resource> resource;
+        if (!get_process(args[0], resource) || !resource) {
+            yyerror("%s expects a process handle", name);
+            return NULL;
+        }
+        std::string error;
+        if (!worker_send_control(args[0], *resource,
+                                 ski::ipc::FrameType::Ping,
+                                 ski::ipc::FrameType::Pong, timeout_ms,
+                                 error)) {
+            yyerror("%s: %s", name, error.c_str());
+            return NULL;
+        }
+        return newboolval(true);
+    }
+
+    if (functype == B_process_worker_shutdown) {
+        if (args.size() < 1 || args.size() > 2) {
+            yyerror("%s expects worker and optional timeout", name);
+            return NULL;
+        }
+        long long timeout_ms = 0;
+        if (args.size() == 2) {
+            if (args[1]->type != T_int ||
+                ((int_value_t *)args[1])->value < 0) {
+                yyerror("%s timeout must be a non-negative integer", name);
+                return NULL;
+            }
+            timeout_ms = ((int_value_t *)args[1])->value;
+        }
+        std::string error;
+        value_t *result =
+            worker_shutdown_process(args[0], timeout_ms, error);
+        if (!result) {
+            yyerror("%s: %s", name, error.c_str());
+            return NULL;
+        }
+        return result;
     }
 
     if (functype == B_process_run_function ||

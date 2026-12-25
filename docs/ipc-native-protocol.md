@@ -346,6 +346,7 @@ INVOKE {
     - `main.cpp` / `standalone_main.cpp` 记录 active image path；standalone native runtime 增加 `--run-entry` worker 分支，可处理 packed 镜像或按描述符加载 File provider。
     - 协议 `FunctionRef` 携带 upvalue 名称布局；接收端按本地镜像提供 defaults/pattern/method 元数据并用 wire upvalue 布局重建函数，AOT `LoadName`/`load_global` 支持 captured upvalue 回退；修复镜像模块私有 helper/变量跨进程快照、pattern 参数与 `&self` 方法传输。
     - `thread_spawn.cpp` 增加 `--ipc-native-worker` 循环；`process_spawn.cpp` 对 native entry 使用 HELLO/HELLO_ACK/INVOKE/RESULT/ERROR 纯 SKNP 帧流，消息与结果使用 `WireValue`/`TypeDesc`；`main.cpp` / `standalone_main.cpp` 支持 packed 与 File provider 两种 worker 启动。
+    - **父端常驻 worker API**：`std.process.spawn_worker` 建立 HELLO 握手并保留连接；`worker_call` 复用同一 worker、递增 `request_id` 并读取 RESULT/ERROR；`worker_ping` 走 PING/PONG；`worker_shutdown` 走 SHUTDOWN/SHUTDOWN_ACK 并回收进程。
     - **source-script 严格模式**：`SKI_IPC_NATIVE_ONLY=1` / `SKI_IPC_STRICT_NATIVE=1` / `SKI_IPC_PROTO_FALLBACK=0` 禁用旧 Proto 跨进程回退，`std.entry.encode` 与 legacy entry blob 返回 `ipc.native_code_unavailable`；`SKI_NO_SOURCE_FALLBACK`（bytecode/native runtime）始终禁用回退。默认 CLI 开发模式仍保留 legacy 路径用于迁移测试。
     - **Provider 策略**：`ProviderRef` 增加 runtime ABI、helper table 版本与平台字段，父端自动填写 image 文件的 `artifact_sha256`；子端强制要求并校验哈希/profile。`SKI_IPC_ALLOW_FILE_PROVIDERS=0` 可禁用外部文件 provider，`SKI_IPC_ALLOWED_PROVIDER_PATHS` 提供路径白名单。
     - **Native runtime 裁剪**：`SKI_NO_SOURCE_FALLBACK` 构建中编译掉 legacy thread payload Proto 编解码与 statement cache Proto 写入，保留 native manifest/metadata 路径；跨进程旧 Proto serializer 不再进入 native runtime。
@@ -357,7 +358,7 @@ INVOKE {
 - **下一步（尚未实现）**
   - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
   - N3 收尾：默认关闭 source-script legacy Proto 路径（当前严格模式开关已实现，默认 CLI 仍为 dev 兼容）；补齐多 provider 支持。
-  - N4：从 native runtime 移除剩余镜像 entry/module Proto 解码（当前跨进程 legacy serializer 已裁掉；镜像启动执行仍解 Proto）；增加父端长驻 worker 复用 API/多路复用、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径（`std.ipc Protocol.Native` 基础已落地）。
+  - N4：从 native runtime 移除剩余镜像 entry/module Proto 解码（当前跨进程 legacy serializer 已裁掉；镜像启动执行仍解 Proto）；补齐多路复用/并发在途请求、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径（`std.ipc Protocol.Native` 基础与父端常驻 worker 复用 API 已落地）。
 
 ## 10. 关键决策摘要
 

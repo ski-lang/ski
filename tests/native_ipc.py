@@ -74,6 +74,15 @@ let t = std.thread.spawn_entry(blob, msg);
 let tr = t.join();
 std.console.write_line(str(tr["ok"]) + ":" + str(tr["value"]["v"]) + ":" +
                        str(tr["value"]["bumped"]));
+let worker = std.process.spawn_worker(blob);
+let rw1 = std.process.worker_call(worker, blob, msg, 10000);
+std.console.write_line(str(rw1["ok"]) + ":" + str(rw1["value"]["v"]) + ":" +
+                       str(rw1["value"]["bumped"]));
+let rw2 = std.process.worker_call(worker, blob, msg, 10000);
+std.console.write_line(str(rw2["ok"]) + ":" + str(rw2["value"]["v"]) + ":" +
+                       str(rw2["value"]["bumped"]));
+std.console.write_line(str(std.process.worker_ping(worker, 10000)));
+std.console.write_line(str(std.process.worker_shutdown(worker, 10000)));
 func broken(ctx) { return missing_native_entry(); }
 let bad_blob = std.entry.encode(broken);
 let rb = std.process.run_entry(bad_blob, msg);
@@ -82,7 +91,7 @@ let rpb = std.process.result(pb, 10000);
 std.console.write_line(str(rb["ok"]) + ":" + str(rpb["ok"]));
 """
 
-EXPECTED = ("true:191:7\n" * 5) + "false:false\n"
+EXPECTED = ("true:191:7\n" * 7) + "true\ntrue\nfalse:false\n"
 TIMEOUT = 120
 
 

@@ -4077,11 +4077,10 @@ bool ski_vm_register_message_types(
 }
 
 
-bool ski_vm_native_worker_prepare_frames(
+bool ski_vm_native_worker_prepare_invoke(
     const std::string &entry_bytes,
     const struct value_t *message_payload,
     std::uint32_t request_id,
-    std::string &hello_frame,
     std::string &invoke_frame,
     std::string &error) {
     EntryDescriptorMessage descriptor;
@@ -4091,17 +4090,7 @@ bool ski_vm_native_worker_prepare_frames(
         error = "native entry descriptor has no provider";
         return false;
     }
-    hello_frame.clear();
     invoke_frame.clear();
-    ski::ipc::HelloMessage hello;
-    hello.capabilities = ski::ipc::kCapNativeOnly |
-                         ski::ipc::kCapCrc32 |
-                         ski::ipc::kCapBodySlicing |
-                         ski::ipc::kCapWorkerReuse;
-    hello.providers = descriptor.providers;
-    if (!ski::ipc::encode_hello(0, hello, hello_frame, error))
-        return false;
-
     ski::ipc::InvokeMessage invoke;
     invoke.entry = descriptor.entry.code;
     invoke.entry_upvalue_names = descriptor.entry.upvalue_names;
@@ -4126,6 +4115,34 @@ bool ski_vm_native_worker_prepare_frames(
     invoke.globals = descriptor.globals;
     invoke.modules = descriptor.modules;
     return ski::ipc::encode_invoke(request_id, invoke, invoke_frame, error);
+}
+
+bool ski_vm_native_worker_prepare_frames(
+    const std::string &entry_bytes,
+    const struct value_t *message_payload,
+    std::uint32_t request_id,
+    std::string &hello_frame,
+    std::string &invoke_frame,
+    std::string &error) {
+    EntryDescriptorMessage descriptor;
+    if (!ski::ipc::decode_entry_descriptor(entry_bytes, descriptor, error))
+        return false;
+    if (descriptor.providers.empty()) {
+        error = "native entry descriptor has no provider";
+        return false;
+    }
+    hello_frame.clear();
+    invoke_frame.clear();
+    ski::ipc::HelloMessage hello;
+    hello.capabilities = ski::ipc::kCapNativeOnly |
+                         ski::ipc::kCapCrc32 |
+                         ski::ipc::kCapBodySlicing |
+                         ski::ipc::kCapWorkerReuse;
+    hello.providers = descriptor.providers;
+    if (!ski::ipc::encode_hello(0, hello, hello_frame, error))
+        return false;
+    return ski_vm_native_worker_prepare_invoke(
+        entry_bytes, message_payload, request_id, invoke_frame, error);
 }
 
 bool ski_vm_native_worker_open_providers(

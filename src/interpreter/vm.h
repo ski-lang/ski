@@ -337,6 +337,12 @@ bool ski_vm_native_worker_prepare_frames(
     std::string &hello_frame,
     std::string &invoke_frame,
     std::string &error);
+bool ski_vm_native_worker_prepare_invoke(
+    const std::string &entry_bytes,
+    const struct value_t *message_payload,
+    std::uint32_t request_id,
+    std::string &invoke_frame,
+    std::string &error);
 bool ski_vm_native_worker_open_providers(
     const std::vector<ski::ipc::ProviderRef> &providers,
     std::shared_ptr<void> &session, std::string &error);
