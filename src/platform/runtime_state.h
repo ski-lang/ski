@@ -1,6 +1,7 @@
 #ifndef SKI_RUNTIME_STATE_H
 #define SKI_RUNTIME_STATE_H
 
+#include <atomic>
 #include <csignal>
 #include <memory>
 #include <string>
@@ -71,6 +72,21 @@ bool exec_budget_active();
 bool exec_budget_expired();
 /* True exactly once per budget after it expires, for one-time reporting. */
 bool exec_budget_take_report();
+
+/*
+ * Per-thread cooperative request cancellation.  A long-lived worker installs
+ * a token before executing one request; another thread can request
+ * cancellation through the shared token.  The flag is intentionally
+ * thread-local rather than reusing process-wide g_interrupted so concurrent
+ * worker requests can be canceled independently.
+ */
+struct exec_cancel_token {
+    std::atomic<bool> canceled{false};
+};
+void exec_cancel_install(exec_cancel_token *token);
+void exec_cancel_clear();
+void exec_cancel_request(exec_cancel_token *token);
+bool exec_cancel_requested();
 
 extern constinit thread_local bool g_interactive;
 extern constinit thread_local bool g_show_prompt;

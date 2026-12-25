@@ -19,6 +19,11 @@ void eval_finish_statement_control();
  * runtime error once per budget. */
 bool exec_budget_fail();
 
+/* True for a process interrupt, execution-budget expiry or a per-request
+ * cancellation token.  Cancellation publishes a non-catchable-style runtime
+ * error (the token remains set so recovery cannot make the request run on). */
+bool runtime_interrupted();
+
 void eval_capture_begin(struct eval_capture_snapshot &snapshot);
 struct eval_capture_result eval_capture_end(
     const struct eval_capture_snapshot &snapshot);

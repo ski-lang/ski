@@ -46,6 +46,7 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#include "control_runtime.h"
 
 #if defined(_MSC_VER)
 #define SKI_VM_ALWAYS_INLINE __forceinline
@@ -1840,7 +1841,7 @@ value_t *ski_vm_jit_invoke_method_cached(
                 cache, cache->method, receiver, args, argc, ts,
                 tiny_handled, true);
             if (tiny_handled) {
-                if (g_interrupted ||
+                if (runtime_interrupted() ||
                     (ts->ctx &&
                      (ts->ctx->control == EVAL_CONTROL_FAIL ||
                       ts->ctx->control == EVAL_CONTROL_RECOVER))) {
@@ -1865,7 +1866,7 @@ value_t *ski_vm_jit_invoke_method_cached(
             ski::intrusive_ptr<function_def> method = cache->method;
             value_t *result = reinterpret_cast<raw_entry>(cache->jit_entry)(
                 ts, method.get(), method_args, argc + 1);
-            if (g_interrupted ||
+            if (runtime_interrupted() ||
                 (ts->ctx &&
                  (ts->ctx->control == EVAL_CONTROL_FAIL ||
                   ts->ctx->control == EVAL_CONTROL_RECOVER))) {
@@ -2001,7 +2002,7 @@ value_t *ski_vm_jit_invoke_method_cached(
     value_t *tiny = try_tiny_method_call(cache, method, receiver, args, argc,
                                          ts, tiny_handled, true);
     if (tiny_handled) {
-        if (g_interrupted ||
+        if (runtime_interrupted() ||
             (ts->ctx &&
              (ts->ctx->control == EVAL_CONTROL_FAIL ||
               ts->ctx->control == EVAL_CONTROL_RECOVER))) {
@@ -2031,7 +2032,7 @@ value_t *ski_vm_jit_invoke_method_cached(
                                    value_t **, uint32_t);
     raw_entry entry = reinterpret_cast<raw_entry>(jit_entry);
     value_t *result = entry(ts, invoke_def, method_args, argc + 1);
-    if (g_interrupted ||
+    if (runtime_interrupted() ||
         (ts->ctx &&
          (ts->ctx->control == EVAL_CONTROL_FAIL ||
           ts->ctx->control == EVAL_CONTROL_RECOVER))) {
@@ -2124,7 +2125,7 @@ static value_t *invoke_method_borrowed_slow(
                             cache, cache->method, receiver, args, argc, ts,
                             tiny_handled, false);
                         if (tiny_handled) {
-                            if (g_interrupted ||
+                            if (runtime_interrupted() ||
                                 (ts->ctx &&
                                  (ts->ctx->control ==
                                       EVAL_CONTROL_FAIL ||
@@ -2187,7 +2188,7 @@ value_t *ski_vm_jit_invoke_method_cached_borrowed(
                         } else {
                             for (uint32_t i = 0; i < argc; ++i)
                                 free_tiny_method_arg(args[i]);
-                            if (g_interrupted ||
+                            if (runtime_interrupted() ||
                                 (ts->ctx &&
                                  (ts->ctx->control ==
                                       EVAL_CONTROL_FAIL ||
@@ -3664,12 +3665,25 @@ static thread_local bool cache_clearing = false;
 static thread_local bool vm_bridge_teardown = false;
 
 void ski_vm_forget_function_code(function_code *code) {
-    if (!code || cache_clearing || vm_bridge_teardown)
+    if (!code)
         return;
+    /*
+     * The default cache is process-wide and shared by concurrently executing
+     * worker requests, while function_code objects are thread-owned.  Always
+     * erase only this code's defaults; never clear entries belonging to
+     * another in-flight request during this thread's shutdown.
+     */
     {
+        default_cache_entry removed;
         std::lock_guard<std::mutex> lock(default_cache_mutex);
-        default_cache.erase(code);
+        auto found = default_cache.find(code);
+        if (found != default_cache.end()) {
+            removed = std::move(found->second);
+            default_cache.erase(found);
+        }
     }
+    if (cache_clearing || vm_bridge_teardown)
+        return;
     auto it = vm_caches.find(code);
     if (it != vm_caches.end()) {
         release_vm_cache(it->second.get());
@@ -3682,10 +3696,6 @@ void ski_vm_shutdown() {
         return;
     cache_clearing = true;
     vm_bridge_teardown = true;
-    {
-        std::lock_guard<std::mutex> lock(default_cache_mutex);
-        default_cache.clear();
-    }
     for (auto &entry : vm_caches) {
         release_vm_cache(entry.second.get());
     }

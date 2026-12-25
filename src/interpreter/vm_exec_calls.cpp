@@ -105,7 +105,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                             vm_stats.max_depth = context_.vm_call_depth;
                     }
                     freeval(callee);
-                    if (g_interrupted)
+                    if (runtime_interrupted())
                         return OpResult::Abort;
                     return OpResult::Continue;
                 }
@@ -232,7 +232,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                                 vm_stats.max_depth =
                                     context_.vm_call_depth;
                         }
-                        if (g_interrupted)
+                        if (runtime_interrupted())
                             return OpResult::Abort;
                         return OpResult::Continue;
                     }
@@ -324,7 +324,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                             vm_stats.max_depth = context_.vm_call_depth;
                     }
                     freeval(callee);
-                    if (g_interrupted)
+                    if (runtime_interrupted())
                         return OpResult::Abort;
                     return OpResult::Continue;
                 }
@@ -537,7 +537,7 @@ Executor::OpResult Executor::push_result(value_t *result){
 }
 
 Executor::OpResult Executor::finish_call_result(value_t *result, value_t *&control_out){
-    if (g_interrupted || context_.control != EVAL_CONTROL_NONE ||
+    if (runtime_interrupted() || context_.control != EVAL_CONTROL_NONE ||
         context_.runtime_error_count != errors_before_) {
         freeval(result);
         return OpResult::Abort;

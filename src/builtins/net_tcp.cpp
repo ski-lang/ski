@@ -10,6 +10,7 @@
 
 #include <cstring>
 #include <limits>
+#include "control_runtime.h"
 
 namespace ski {
 namespace net_internal {
@@ -386,7 +387,7 @@ value_t *net_tcp_connect(const std::vector<value_t *> &args) {
     int family = AF_UNSPEC;
     if (!get_optional_family(args, 3, family))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -399,7 +400,7 @@ value_t *net_tcp_connect(const std::vector<value_t *> &args) {
     resolve_state resolved;
     if (!getaddrinfo_async(host, service.c_str(), &hints, timeout,
                            resolved)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         if (resolved.wait_result == EVENT_WAIT_TIMEOUT) {
             report_timeout("tcp_connect", timeout_ms);
@@ -413,7 +414,7 @@ value_t *net_tcp_connect(const std::vector<value_t *> &args) {
     event_wait_result wait_result = EVENT_WAIT_OK;
     for (struct addrinfo *address = resolved.addresses; address;
          address = address->ai_next) {
-        if (g_interrupted) {
+        if (runtime_interrupted()) {
             wait_result = EVENT_WAIT_INTERRUPTED;
             break;
         }
@@ -454,7 +455,7 @@ value_t *net_tcp_connect(const std::vector<value_t *> &args) {
     }
 
     uv_freeaddrinfo(resolved.addresses);
-    if (wait_result == EVENT_WAIT_INTERRUPTED || g_interrupted)
+    if (wait_result == EVENT_WAIT_INTERRUPTED || runtime_interrupted())
         return NULL;
     if (wait_result == EVENT_WAIT_TIMEOUT || event_timeout_expired(timeout)) {
         report_timeout("tcp_connect", timeout_ms);
@@ -512,7 +513,7 @@ value_t *net_tcp_listen(const std::vector<value_t *> &args) {
         yyerror("tcp_listen: reuse_port is not supported on this platform");
         return NULL;
     }
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -526,7 +527,7 @@ value_t *net_tcp_listen(const std::vector<value_t *> &args) {
     resolve_state resolved;
     if (!getaddrinfo_async(host[0] ? host : NULL, service.c_str(),
                            &hints, timeout, resolved)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         if (resolved.wait_result == EVENT_WAIT_TIMEOUT) {
             report_timeout("tcp_listen", timeout_ms);
@@ -545,7 +546,7 @@ value_t *net_tcp_listen(const std::vector<value_t *> &args) {
     int last_status = 0;
     for (struct addrinfo *address = resolved.addresses; address;
          address = address->ai_next) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             break;
         if (event_timeout_expired(timeout))
             break;
@@ -572,7 +573,7 @@ value_t *net_tcp_listen(const std::vector<value_t *> &args) {
     }
 
     uv_freeaddrinfo(resolved.addresses);
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
     if (event_timeout_expired(timeout)) {
         report_timeout("tcp_listen", timeout_ms);
@@ -599,7 +600,7 @@ value_t *net_accept(const std::vector<value_t *> &args) {
     if (!get_optional_timeout(args, 1, timeout_ms))
         return NULL;
 
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     if (!listener->pending_clients.empty()) {
@@ -651,7 +652,7 @@ bool net_send_data(net_socket *socket, std::string data,
     }
     if (data.empty())
         return true;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return false;
     if (data.size() > (size_t)std::numeric_limits<unsigned int>::max()) {
         error = "tcp_send data is too large";
@@ -718,7 +719,7 @@ value_t *net_send(const std::vector<value_t *> &args) {
     std::string error;
     if (!net_send_data(socket.get(), std::move(data), timeout_ms, written,
                        error)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         yyerror("%s", error.empty() ? "tcp_send failed" : error.c_str());
         return NULL;
@@ -757,7 +758,7 @@ bool net_recv_data(net_socket *socket, std::size_t requested,
         error = "tcp_recv: another read is already pending";
         return false;
     }
-    if (g_interrupted)
+    if (runtime_interrupted())
         return false;
 
     socket->read_done = false;
@@ -824,7 +825,7 @@ value_t *net_recv(const std::vector<value_t *> &args) {
     std::string error;
     if (!net_recv_data(socket.get(), (std::size_t)requested, timeout_ms, out,
                        eof, error)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         yyerror("%s", error.empty() ? "tcp_recv failed" : error.c_str());
         return NULL;
@@ -919,7 +920,7 @@ value_t *net_socket_shutdown(const std::vector<value_t *> &args) {
     long long timeout_ms = 0;
     if (!get_optional_timeout(args, 1, timeout_ms))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     shutdown_state state;
@@ -1009,7 +1010,7 @@ value_t *net_resolve(const std::vector<value_t *> &args) {
     int family = AF_UNSPEC;
     if (!get_optional_family(args, 2, family))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -1021,7 +1022,7 @@ value_t *net_resolve(const std::vector<value_t *> &args) {
     if (!getaddrinfo_async(
             ((struct string_value_t *)args[0])->value, NULL,
             &hints, timeout, resolved)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         if (resolved.wait_result == EVENT_WAIT_TIMEOUT) {
             report_timeout("resolve", timeout_ms);

@@ -1,4 +1,5 @@
 #include "http2_internal.h"
+#include "control_runtime.h"
 
 namespace ski {
 namespace http2_internal {
@@ -777,7 +778,7 @@ value_t *exchange(const std::string &method, const std::string &url_text,
         if (!response) {
             freeval(captured.error);
             h2_pool_discard(connection);
-            if (capture_errors && retryable && !g_interrupted)
+            if (capture_errors && retryable && !runtime_interrupted())
                 continue;
             return NULL;
         }

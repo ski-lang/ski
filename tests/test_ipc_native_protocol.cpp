@@ -59,7 +59,7 @@ ProviderRef make_provider(ProviderKind kind, const char *path) {
             ref.artifact_sha256[i] = static_cast<std::uint8_t>(0xF0 - i);
     }
     ref.runtime_abi_hash = 0x12345678u;
-    ref.helper_table_version = 67u;
+    ref.helper_table_version = 68u;
     ref.platform = "linux-x86_64";
     return ref;
 }
@@ -170,7 +170,7 @@ void test_hello_roundtrip() {
               decoded.providers[1].artifact_sha256 ==
                   hello.providers[1].artifact_sha256 &&
               decoded.providers[1].runtime_abi_hash == 0x12345678u &&
-              decoded.providers[1].helper_table_version == 67u &&
+              decoded.providers[1].helper_table_version == 68u &&
               decoded.providers[1].platform == "linux-x86_64",
           "file provider round-trip");
 
@@ -526,6 +526,17 @@ void test_invoke_and_messages() {
               failure_decoded.call_stack.size() == 2 &&
               failure_decoded.call_stack[1] == "worker",
           "error round-trip");
+
+    ErrorMessage canceled;
+    canceled.code = ErrorCode::Canceled;
+    canceled.message = "request canceled";
+    std::string canceled_bytes;
+    CHECK(encode_error(21, canceled, canceled_bytes, error),
+          "encode canceled error");
+    ErrorMessage canceled_decoded;
+    CHECK(decode_error(canceled_bytes, canceled_decoded, error) &&
+              canceled_decoded.code == ErrorCode::Canceled,
+          "decode canceled error");
 
     /* Frame type mismatch is rejected. */
     CHECK(!decode_result(error_bytes, result_decoded, error),

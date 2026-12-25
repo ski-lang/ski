@@ -204,7 +204,34 @@ bool check_process_builtins(BuiltinCheck &ctx) {
         result = type_any();
         return true;
     }
-    if (path == "std.process.worker_ping" ||
+    if (path == "std.process.worker_submit") {
+        if (!check_arity(3, 3) ||
+            !check_gradual_arg(0, process_target) ||
+            !check_arg(1, type_builtin(TYPE_BYTES), false) ||
+            !check_gradual_arg(2, thread_message_type))
+            return true;
+        result = type_builtin(TYPE_INT);
+        return true;
+    }
+    if (path == "std.process.worker_result") {
+        if (!check_arity(2, 3) ||
+            !check_gradual_arg(0, process_target) ||
+            !check_arg(1, type_builtin(TYPE_INT), false) ||
+            !check_arg(2, type_builtin(TYPE_INT), false))
+            return true;
+        result = type_any();
+        return true;
+    }
+    if (path == "std.process.worker_cancel") {
+        if (!check_arity(2, 2) ||
+            !check_gradual_arg(0, process_target) ||
+            !check_arg(1, type_builtin(TYPE_INT), false))
+            return true;
+        result = type_builtin(TYPE_BOOL);
+        return true;
+    }
+    if (path == "std.process.worker_drain" ||
+        path == "std.process.worker_ping" ||
         path == "std.process.worker_shutdown") {
         if (!check_arity(1, 2) ||
             !check_gradual_arg(0, process_target) ||

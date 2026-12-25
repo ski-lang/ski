@@ -33,6 +33,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "control_runtime.h"
 
 namespace ski {
 namespace http_internal {
@@ -80,7 +81,7 @@ value_t *await_task_value_timeout(value_t *task_value, long long timeout_ms,
     if (timeout_ms > 0 &&
         task_get_state(task) == TASK_STATE_PENDING &&
         !await_task_timeout(task, timeout_ms)) {
-        if (!g_interrupted) {
+        if (!runtime_interrupted()) {
             std::vector<value_t *> cancel_args;
             cancel_args.push_back(dupval(task_value));
             call_task_builtin(B_task_cancel, cancel_args);
@@ -408,7 +409,7 @@ value_t *do_request_async_once(const std::string &method,
             if (!ok) {
                 freeval(captured.error);
                 pool_discard(connection);
-                if (capture_errors && retryable && !g_interrupted)
+                if (capture_errors && retryable && !runtime_interrupted())
                     continue;
                 return (value_t *)NULL;
             }

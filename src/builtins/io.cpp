@@ -25,6 +25,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "control_runtime.h"
 
 namespace {
 
@@ -222,14 +223,14 @@ const char *io_error_kind(const std::string &error) {
 }
 
 void raise_io_error(const char *kind, const std::string &message) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return;
     eval_raise(newerrorval(kind, message));
 }
 
 void report_stream_error(const char *who, const std::string &error) {
     (void)who;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return;
     raise_io_error(io_error_kind(error),
                    error.empty() ? "stream error" : error);
@@ -690,7 +691,7 @@ value_t *do_read_exact(const stream_view &stream, std::size_t wanted,
             return NULL;
         }
         if (eof) {
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return NULL;
             raise_io_error("io.unexpected_eof",
                            "unexpected EOF after " +
@@ -699,7 +700,7 @@ value_t *do_read_exact(const stream_view &stream, std::size_t wanted,
             return NULL;
         }
         if (chunk.empty()) {
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return NULL;
             raise_io_error("io.unexpected_eof", "read returned no data");
             return NULL;
@@ -726,7 +727,7 @@ value_t *do_read_all(const stream_view &stream, std::size_t limit,
         if (eof)
             break;
         if (chunk.empty()) {
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return NULL;
             raise_io_error("io.error", "read returned no data");
             return NULL;
@@ -757,7 +758,7 @@ value_t *do_read_line(const stream_view &stream, std::size_t limit,
             break;
         }
         if (chunk.empty()) {
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return NULL;
             raise_io_error("io.error", "read returned no data");
             return NULL;
@@ -848,7 +849,7 @@ value_t *do_copy(const stream_view &source, const stream_view &destination,
         if (eof)
             break;
         if (chunk.empty()) {
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return NULL;
             raise_io_error("io.error", "read returned no data");
             return NULL;

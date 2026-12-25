@@ -1725,7 +1725,7 @@ bool decode_error(std::string_view bytes, ErrorMessage &message,
     message = ErrorMessage{};
     std::uint32_t code = 0;
     if (!meta.u32(code) || code > static_cast<std::uint32_t>(
-                                      ErrorCode::RuntimeError)) {
+                                      ErrorCode::Canceled)) {
         error = "invalid protocol error code";
         return false;
     }

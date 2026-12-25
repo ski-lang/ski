@@ -26,7 +26,7 @@ value_t *Executor::run() {
                 continue;
             }
             if (((++instruction_count_) & 1023u) == 0) {
-                if (g_interrupted)
+                if (runtime_interrupted())
                     return abort_error();
                 if (exec_budget_fail())
                     return abort_error();

@@ -161,6 +161,25 @@ bool exec_budget_take_report() {
     return true;
 }
 
+constinit thread_local SKI_TLS_MODEL exec_cancel_token *g_exec_cancel_token =
+    nullptr;
+
+void exec_cancel_install(exec_cancel_token *token) {
+    g_exec_cancel_token = token;
+}
+
+void exec_cancel_clear() { g_exec_cancel_token = nullptr; }
+
+void exec_cancel_request(exec_cancel_token *token) {
+    if (token)
+        token->canceled.store(true, std::memory_order_release);
+}
+
+bool exec_cancel_requested() {
+    return g_exec_cancel_token &&
+           g_exec_cancel_token->canceled.load(std::memory_order_acquire);
+}
+
 namespace {
 
 struct thread_environment {

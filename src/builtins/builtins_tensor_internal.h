@@ -6,6 +6,7 @@
 #include "value_ops.h"
 
 #include <vector>
+#include "control_runtime.h"
 
 const char *tensor_builtin_name(int functype);
 
@@ -87,7 +88,7 @@ inline struct value_t *new_tensor_dtype_from_string(const char *text) {
 }
 
 inline struct value_t *raise_tensor_error(const tensor_error &error) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
     eval_raise(newerrorval(error.failed() ? error.kind : "tensor.error",
                            error.failed() ? error.message

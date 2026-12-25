@@ -29,6 +29,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include "control_runtime.h"
 
 namespace ski {
 namespace http_internal {
@@ -354,7 +355,7 @@ value_t *do_request_once(const std::string &method,
         if (!ok) {
             freeval(captured.error);
             pool_discard(connection);
-            if (capture_errors && retryable && !g_interrupted)
+            if (capture_errors && retryable && !runtime_interrupted())
                 continue;
             return NULL;
         }

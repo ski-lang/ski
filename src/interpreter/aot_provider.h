@@ -135,7 +135,9 @@ struct ski_aot_helpers {
     void *(*increment_op)(void *, long long);
     void *(*check_result)(void *, void **);
     void (*set_location)(long long, long long);
-    void (*gc_safepoint)(void);
+    /* Returns non-zero when the request was canceled or the execution
+     * budget expired; generated loop backedges branch to error cleanup. */
+    long long (*gc_safepoint)(void);
     /* Register borrowed operand-stack values for the duration of a helper
      * call that can re-enter script code and trigger collection. */
     void (*frame_roots_push)(void *, void **, long long);
@@ -178,7 +180,7 @@ struct ski_aot_helpers {
     void *(*scalar_tail_args)();
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 67;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 68;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

@@ -379,7 +379,7 @@ bool inplace_method_name(const char *name) {
 
 struct value_t *eval(struct ast *a) {
     if (!a) return NULL;
-    if (g_interrupted) return NULL;
+    if (runtime_interrupted()) return NULL;
     eval_location_guard location_guard(a->line, a->column);
     struct value_t *ret = NULL;
 
@@ -847,7 +847,7 @@ struct value_t *eval(struct ast *a) {
             eval_capture_begin(snapshot);
             struct value_t *value = eval(handler->call);
             struct eval_capture_result captured = eval_capture_end(snapshot);
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 freeval(value);
                 freeval(captured.error);
                 break;
@@ -1415,7 +1415,7 @@ struct value_t *eval(struct ast *a) {
             if (!f->cond || !f->tl) break;
 
             for (;;) {
-                if (g_interrupted) break;
+                if (runtime_interrupted()) break;
                 if (exec_budget_fail()) break;
 
                 int errors_before = eval_ctx().runtime_error_count;
@@ -1476,7 +1476,7 @@ struct value_t *eval(struct ast *a) {
             struct ast *body = ((struct flow *)a)->tl;
             if (!body) break;
             for (;;) {
-                if (g_interrupted) break;
+                if (runtime_interrupted()) break;
                 if (exec_budget_fail()) break;
                 if (!g_package_loading)
                     gc_safepoint(active_scope_context(), true);
@@ -1540,7 +1540,7 @@ struct value_t *eval(struct ast *a) {
                 bool leave = false;
                 for (long long k = 0;
                      k < f->range_length && !leave; ++k) {
-                    if (g_interrupted)
+                    if (runtime_interrupted())
                         break;
                     if (exec_budget_fail())
                         break;
@@ -1652,7 +1652,7 @@ struct value_t *eval(struct ast *a) {
 
                 bool leave = false;
                 while (!leave) {
-                    if (g_interrupted)
+                    if (runtime_interrupted())
                         break;
                     if (exec_budget_fail())
                         break;
@@ -1786,7 +1786,7 @@ struct value_t *eval(struct ast *a) {
 
             bool leave = false;
             for (size_t i = 0; i < count && !leave; ++i) {
-                if (g_interrupted)
+                if (runtime_interrupted())
                     break;
                 if (exec_budget_fail())
                     break;
@@ -1911,7 +1911,7 @@ struct value_t *eval(struct ast *a) {
             }
 
             for (; !leave;) {
-                if (g_interrupted) break;
+                if (runtime_interrupted()) break;
                 if (exec_budget_fail()) break;
                 if (!g_package_loading)
                     gc_safepoint(active_scope_context(), true);

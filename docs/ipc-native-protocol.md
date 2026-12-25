@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 实施中（2026-12-25）：N0/N1/N2 核心已落地（manifest v2 元数据、native-image 跨进程/线程入口、SKNP 流式 worker）；source-script 旧路径已有严格切换与 provider 策略，句柄与多路复用仍待完成 |
+| 状态 | 实施中（2026-12-25）：N0/N1/N2 核心已落地（manifest v3 元数据、native-image 跨进程/线程入口、SKNP 流式 worker、多 provider、并发多路复用与协作取消）；source-script 旧路径已有严格切换与 provider 策略，句柄带外传递仍待完成 |
 | 定位 | 替换跨进程 `std.entry.encode` / `std.process.*_entry` 中以 Proto 字节码作为 IPC 负载的方案，改为 Native AOT-first 的代码引用 + 数据/实例传输协议 |
 | 关联 | [`thread-transfer.md`](thread-transfer.md)、[`aot-plan.md`](aot-plan.md)、[`building.md`](building.md)、[`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md) |
 
@@ -150,7 +150,7 @@ ski_aot_provider_manifest (由镜像头或 provider 文件导出)
   ...           body bytes         // 大 string/bytes/tensor 等 blob 的连续区
 ```
 
-- 限制在握手阶段确定并双方取最小值：`max_frame_bytes`、`max_meta_bytes`、`max_body_bytes`、`max_values`、`max_depth`、`max_types`、`max_handles`、`max_captures`、`max_providers`；对端超限直接 `ERROR` 并关闭连接。
+- 限制在握手阶段确定并双方取最小值：`max_frame_bytes`、`max_meta_bytes`、`max_body_bytes`、`max_values`、`max_depth`、`max_types`、`max_handles`、`max_captures`、`max_providers`；对端超限直接 `ERROR` 并关闭连接。worker 在 `HELLO_ACK` 中与父端能力位取交集并宣告 `cancel` 能力。
 - 解析顺序：先校验 magic/版本/flags/长度边界 -> 校验 meta CRC -> 反序列化 meta -> 按 meta 中保存的 `(offset,length)` 检查 body 范围 -> 两阶段校验 -> 应用。任何长度溢出、尾随字节、越界切片、重复 index 都拒绝。
 - 大 blob 不内联在 meta 中；meta 使用 `BLOB(offset,len)` 引用 body，避免多次复制。`body` 总长度和每个区间都必须先验证再分配。
 - 若未来需要压缩，只在握手协商后作为 `flags` 扩展或 `BLOB` 的 per-section 压缩，不允许改变已有字段偏移；压缩率不是协议必需能力。
@@ -269,10 +269,10 @@ INVOKE {
   2. 在临时作用域注册类型（可回滚）并绑定模块/全局，创建函数对象，调用 native entry（boxed 或 scalar ABI）；
   3. 序列化返回值 / `ok` envelope 为 `RESULT`。
 - 脚本运行时错误仍转换为现有 `ok` / `error` envelope 语义；协议解析错误、provider 缺失、类型冲突、预算超限为独立 `ERROR` 帧，带 `Diagnostic`：
-  - 稳定错误码枚举（`native_code_missing`、`provider_mismatch`、`provider_platform_mismatch`、`invalid_frame`、`budget_exceeded`、`type_conflict`、`handle_unsupported`、`runtime_error` 等）；
+  - 稳定错误码枚举（`native_code_missing`、`provider_mismatch`、`provider_platform_mismatch`、`invalid_frame`、`budget_exceeded`、`type_conflict`、`handle_unsupported`、`runtime_error`、`canceled` 等）；
   - `message`、源文件/行列（若 provider manifest 带 sources/line map）、调用栈函数名列表；
   - 不返回可反序列化的错误字节码。
-- 取消/预算：`CANCEL` 设定协作标志；执行入口时按现有 `g_interrupted` / exec budget 检查点检查；长驻 worker 不允许一个请求阻塞其他请求时使用 worker 线程池或明确串行化（版本 1 可先串行，帧协议保留 `request_id` 多路能力）。
+- 取消/预算：`CANCEL` 按 `request_id` 设定该请求独立的协作取消 token（不污染其他在途请求或进程级中断）；VM 每 1024 条指令、AST 循环、JIT poll、AOT 循环回边 `gc_safepoint` 以及阻塞 I/O/sleep 都检查该 token 并沿现有错误/清理路径展开，取消请求返回 `ERROR` 且错误码为 `canceled`。长驻 worker 为每个 `INVOKE` 启动独立执行线程，主循环继续处理 `PING`、`CANCEL`、后续 `INVOKE` 与 `DRAIN`；响应通过互斥协议流写回，父端按 `request_id` 多路复用并缓存乱序结果。
 
 ## 5. 与运行时/AOT 的集成
 
@@ -351,6 +351,8 @@ INVOKE {
     - **source-script 严格模式**：`SKI_IPC_NATIVE_ONLY=1` / `SKI_IPC_STRICT_NATIVE=1` / `SKI_IPC_PROTO_FALLBACK=0` 禁用旧 Proto 跨进程回退，`std.entry.encode` 与 legacy entry blob 返回 `ipc.native_code_unavailable`；`SKI_NO_SOURCE_FALLBACK`（bytecode/native runtime）始终禁用回退。默认 CLI 开发模式仍保留 legacy 路径用于迁移测试。
     - **Provider 策略**：`ProviderRef` 增加 runtime ABI、helper table 版本与平台字段，父端自动填写 image 文件的 `artifact_sha256`；子端强制要求并校验哈希/profile。`SKI_IPC_ALLOW_FILE_PROVIDERS=0` 可禁用外部文件 provider，`SKI_IPC_ALLOWED_PROVIDER_PATHS` 提供路径白名单。
     - **多 provider bundle**：`native_provider` 支持有序组件集合，`NativeProviderSession` 按 HELLO/EntryDescriptor 的 provider 顺序加载多个 File/EmbeddedSelf provider；`CodeRef.provider_index` 严格绑定对应组件，代码/metadata 解析按 provider index 隔离；直接 worker 测试覆盖 provider_index=1 路径。
+    - **多路复用与真实 CANCEL**：常驻 worker 每个 `INVOKE` 在独立线程执行，协议输出加锁；主循环在请求执行期间仍处理 `PING`、`CANCEL`、后续 `INVOKE` 与 `DRAIN`。每请求独立 `exec_cancel_token` 接入 VM/AST/JIT/AOT `gc_safepoint` 及阻塞 I/O/sleep 检查；取消返回 `ERROR(canceled)`，VM 侧同时映射为 `{ok:false,error:canceled}`。父端新增 `worker_submit` / `worker_result` / `worker_cancel` / `worker_drain`，`worker_call` 保持阻塞便捷语义；`worker_result` 按 `request_id` 取帧并缓存乱序响应。
+    - **AOT safepoint helper 升级**：`gc_safepoint` 返回取消/预算状态，生成代码在循环回边分支到现有失败/清理路径；`kSkiAotHelpersVersion` 升至 68。
     - **Native runtime 裁剪**：`SKI_NO_SOURCE_FALLBACK` 构建中编译掉 legacy thread payload Proto 编解码与 statement cache Proto 写入，保留 native manifest/metadata 路径；跨进程旧 Proto serializer 不再进入 native runtime。
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖/错误结果场景、`run_entry`/`spawn_entry`/`run_function`/`spawn_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
@@ -361,7 +363,7 @@ INVOKE {
 - **下一步（尚未实现）**
   - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
   - N3 收尾：默认关闭 source-script legacy Proto 路径（当前严格模式开关已实现，默认 CLI 仍为 dev 兼容）；补齐多 provider 支持。
-  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 legacy serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle 与按 `provider_index` 隔离已落地；继续补齐并发在途请求、句柄带外传递、`CANCEL` 执行语义与预算审计，最终删除旧跨进程字节码路径（`std.ipc Protocol.Native` 基础与父端常驻 worker 复用 API 已落地）。
+  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 legacy serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义与父端多路复用 API 已落地；继续补齐句柄带外传递与预算审计，最终删除旧跨进程字节码路径。
 
 ## 10. 关键决策摘要
 

@@ -40,6 +40,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "control_runtime.h"
 
 namespace ski {
 namespace http2_internal {
@@ -81,7 +82,7 @@ bool await_task_with_timeout(const task_ptr &task, long long timeout_ms) {
             return false;
         event_timeout timeout = make_event_timeout(timeout_ms);
         while (task_get_state(task) == TASK_STATE_PENDING) {
-            if (g_interrupted || (drain_requested() && drain_expired()))
+            if (runtime_interrupted() || (drain_requested() && drain_expired()))
                 return false;
             if (event_timeout_expired(timeout))
                 return false;

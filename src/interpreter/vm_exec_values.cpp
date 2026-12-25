@@ -236,7 +236,7 @@ Executor::OpResult Executor::run_iter_op(Op op, const Instr &ins) {
                     call_args.push_back(iterable);
                     value_t *result = ski_vm_call_value_args(
                         (value_t *)&function, std::move(call_args));
-                    if (!result || g_interrupted ||
+                    if (!result || runtime_interrupted() ||
                         context_.control != EVAL_CONTROL_NONE ||
                         context_.runtime_error_count != errors_before_) {
                         freeval(result);

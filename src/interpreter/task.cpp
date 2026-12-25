@@ -22,6 +22,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "control_runtime.h"
 
 enum task_status {
     TASK_PENDING,
@@ -348,7 +349,7 @@ value_t *task_in_fiber(const std::vector<value_t *> &args) {
 bool async_require_fiber(const char *name) {
     if (fiber_in_fiber())
         return true;
-    if (!g_interrupted) {
+    if (!runtime_interrupted()) {
         std::string message = name ? name : "async interface";
         message += ": async interface must be launched";
         eval_raise(newerrorval("async.requires_fiber", message));
@@ -420,7 +421,7 @@ value_t *task_wait(const std::vector<value_t *> &args) {
             }
             event_timeout timeout = make_event_timeout(timeout_ms);
             while (!value->done()) {
-                if (g_interrupted)
+                if (runtime_interrupted())
                     return NULL;
                 if (event_timeout_expired(timeout)) {
                     report_timeout("task.wait", timeout_ms);
@@ -498,7 +499,7 @@ value_t *task_wait_all(const std::vector<value_t *> &args) {
             }
             event_timeout timeout = make_event_timeout(timeout_ms);
             while (!all_done()) {
-                if (g_interrupted)
+                if (runtime_interrupted())
                     return NULL;
                 if (event_timeout_expired(timeout)) {
                     report_timeout("task.wait_all", timeout_ms);
@@ -694,7 +695,7 @@ static value_t *task_capture_call(
     value_t *result = call(args);
     eval_capture_result captured = eval_capture_end(snapshot);
 
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         freeval(result);
         freeval(captured.error);
         return NULL;
@@ -738,7 +739,7 @@ static bool task_sleep_ms(long long ms) {
         return false;
     }
     while (!timer->done()) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return false;
         uv_run(event_loop_handle(), UV_RUN_ONCE);
         fiber_pump();
@@ -756,7 +757,7 @@ static bool task_wait_done(const std::shared_ptr<task> &value) {
         return false;
     }
     while (!value->done()) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return false;
         uv_run(event_loop_handle(), UV_RUN_ONCE);
         fiber_pump();
@@ -1169,7 +1170,7 @@ static value_t *task_bounded_parallel_map(
             break;
         if (progressed)
             continue;
-        if (g_interrupted) {
+        if (runtime_interrupted()) {
             for (value_t *value : results)
                 freeval(value);
             return NULL;

@@ -967,7 +967,7 @@ value_t *fiber_await_task(const task_ptr &task) {
                 return NULL;
             }
             while (task_get_state(task) == TASK_STATE_PENDING) {
-                if (g_interrupted)
+                if (runtime_interrupted())
                     return NULL;
                 uv_run(event_loop_handle(), UV_RUN_ONCE);
                 fiber_pump();

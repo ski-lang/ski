@@ -4201,7 +4201,8 @@ bool ski_vm_native_worker_prepare_frames(
     hello.capabilities = ski::ipc::kCapNativeOnly |
                          ski::ipc::kCapCrc32 |
                          ski::ipc::kCapBodySlicing |
-                         ski::ipc::kCapWorkerReuse;
+                         ski::ipc::kCapWorkerReuse |
+                         ski::ipc::kCapCancel;
     hello.providers = descriptor.providers;
     if (!ski::ipc::encode_hello(0, hello, hello_frame, error))
         return false;

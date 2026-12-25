@@ -2908,8 +2908,13 @@ void set_location_helper(long long line, long long column) {
         diag_set_location((int)line, (int)column);
 }
 
-void native_gc_safepoint() {
+long long native_gc_safepoint() {
+    if (runtime_interrupted())
+        return 1;
+    if (exec_budget_fail())
+        return 1;
     gc_safepoint(active_scope_context(), true);
+    return 0;
 }
 
 void *iter_begin_tracked(void *input, long long two_vars) {

@@ -10,6 +10,7 @@
 
 #include <cstring>
 #include <limits>
+#include "control_runtime.h"
 
 namespace ski {
 namespace net_internal {
@@ -75,7 +76,7 @@ value_t *net_resolve_async(const std::vector<value_t *> &args) {
     int family = AF_UNSPEC;
     if (!get_optional_family(args, 2, family))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -214,7 +215,7 @@ value_t *net_tcp_connect_async(const std::vector<value_t *> &args) {
     int family = AF_UNSPEC;
     if (!get_optional_family(args, 3, family))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -361,7 +362,7 @@ value_t *net_tcp_listen_async(const std::vector<value_t *> &args) {
                 "platform");
         return NULL;
     }
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -411,7 +412,7 @@ value_t *net_accept_async(const std::vector<value_t *> &args) {
     long long timeout_ms = 0;
     if (!get_optional_timeout(args, 1, timeout_ms))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     if (!listener->pending_clients.empty()) {
@@ -471,7 +472,7 @@ value_t *net_send_async_task(std::shared_ptr<net_socket> socket,
     }
     if (data.empty())
         return completed_task(newintval(0));
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
     if (data.size() >
         (size_t)std::numeric_limits<unsigned int>::max()) {
@@ -570,7 +571,7 @@ value_t *net_recv_async_task(std::shared_ptr<net_socket> socket,
         error = "tcp_recv_async: another read is already pending";
         return NULL;
     }
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     recv_async_op *op = new recv_async_op;
@@ -692,7 +693,7 @@ value_t *net_shutdown_async(const std::vector<value_t *> &args) {
     long long timeout_ms = 0;
     if (!get_optional_timeout(args, 1, timeout_ms))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     shutdown_async_op *op = new shutdown_async_op;

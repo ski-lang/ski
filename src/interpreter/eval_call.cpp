@@ -30,6 +30,7 @@
 #include "vm.h"
 #include "vm_internal.h"
 #include "native_provider.h"
+#include "control_runtime.h"
 
 void free_args(std::vector<struct value_t *> &args) {
     for (size_t i = 0; i < args.size(); ++i)
@@ -420,7 +421,7 @@ static struct value_t *invoke_function_body(
     }
 
     bool errored = eval_ctx().runtime_error_count != errors_before;
-    if (g_interrupted || errored) {
+    if (runtime_interrupted() || errored) {
         freeval(result);
         return NULL;
     }

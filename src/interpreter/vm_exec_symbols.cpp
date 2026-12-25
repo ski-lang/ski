@@ -39,7 +39,7 @@ Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&co
                 value_t *result =
                     ski_vm_call_value_args(callee, std::move(fallback));
                 freeval(callee);
-                if (g_interrupted) {
+                if (runtime_interrupted()) {
                     freeval(result);
                     return OpResult::Abort;
                 }

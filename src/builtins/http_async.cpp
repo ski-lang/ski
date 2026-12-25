@@ -11,6 +11,7 @@
 #include "task.h"
 
 #include <vector>
+#include "control_runtime.h"
 
 namespace ski {
 namespace http_internal {
@@ -79,7 +80,7 @@ bool await_task_timeout(const task_ptr &task, long long timeout_ms) {
             return false;
         event_timeout timeout = make_event_timeout(timeout_ms);
         while (task_get_state(task) == TASK_STATE_PENDING) {
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return false;
             if (event_timeout_expired(timeout))
                 return false;

@@ -9,6 +9,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "control_runtime.h"
 
 namespace {
 
@@ -123,7 +124,7 @@ value_t *result_capture(const std::vector<value_t *> &args) {
     value_t *result = call_value_args(args[0], {});
     eval_capture_result captured = eval_capture_end(snapshot);
 
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         freeval(result);
         freeval(captured.error);
         return NULL;

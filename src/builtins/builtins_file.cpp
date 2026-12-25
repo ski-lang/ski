@@ -3,6 +3,7 @@
 #include "dict.h"
 #include "fs_api.h"
 #include "runtime_state.h"
+#include "control_runtime.h"
 
 static bool collect_command_env(
     const std::vector<struct value_t *> &args, size_t index,
@@ -127,7 +128,7 @@ static bool read_console_line(const char *prompt, std::string &line,
     for (;;) {
         int c = std::fgetc(stdin);
         if (c == EOF) {
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 std::clearerr(stdin);
                 return false;
             }

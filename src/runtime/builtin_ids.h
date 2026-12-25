@@ -929,7 +929,11 @@ enum bifs {
     B_process_spawn_worker,
     B_process_worker_call,
     B_process_worker_ping,
-    B_process_worker_shutdown
+    B_process_worker_shutdown,
+    B_process_worker_submit,
+    B_process_worker_result,
+    B_process_worker_cancel,
+    B_process_worker_drain
 };
 
 #endif

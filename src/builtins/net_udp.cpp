@@ -9,6 +9,7 @@
 #include "structtype.h"
 
 #include <cstring>
+#include "control_runtime.h"
 
 namespace ski {
 namespace net_internal {
@@ -163,7 +164,7 @@ value_t *net_udp_open(const std::vector<value_t *> &args) {
     int family = AF_UNSPEC;
     if (!get_optional_family(args, 0, family))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
     std::shared_ptr<udp_socket_obj> udp = new_udp_socket(family);
     if (!udp) {
@@ -194,7 +195,7 @@ value_t *net_udp_bind(const std::vector<value_t *> &args) {
     bool reuseaddr = false;
     if (!get_udp_option(args, 4, "reuseaddr", reuseaddr))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -208,7 +209,7 @@ value_t *net_udp_bind(const std::vector<value_t *> &args) {
     resolve_state resolved;
     if (!getaddrinfo_async(host[0] ? host : NULL, service.c_str(), &hints,
                             timeout, resolved)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         if (resolved.wait_result == EVENT_WAIT_TIMEOUT) {
             report_timeout("udp_bind", timeout_ms);
@@ -222,7 +223,7 @@ value_t *net_udp_bind(const std::vector<value_t *> &args) {
     int last_status = 0;
     for (struct addrinfo *address = resolved.addresses; address;
          address = address->ai_next) {
-        if (g_interrupted || event_timeout_expired(timeout))
+        if (runtime_interrupted() || event_timeout_expired(timeout))
             break;
         std::shared_ptr<udp_socket_obj> udp =
             new_udp_socket(address->ai_family);
@@ -240,7 +241,7 @@ value_t *net_udp_bind(const std::vector<value_t *> &args) {
     }
 
     uv_freeaddrinfo(resolved.addresses);
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
     if (event_timeout_expired(timeout)) {
         report_timeout("udp_bind", timeout_ms);
@@ -459,7 +460,7 @@ value_t *net_udp_recvfrom(const std::vector<value_t *> &args) {
     udp->recv_requested = requested;
     if (!udp_start_receiving(udp.get(), requested, "udp_recvfrom"))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     udp_recv_sync_state state;
@@ -513,7 +514,7 @@ value_t *net_udp_recvfrom_async(const std::vector<value_t *> &args) {
     udp->recv_requested = requested;
     if (!udp_start_receiving(udp.get(), requested, "udp_recvfrom_async"))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     udp_recv_async_op *op = new udp_recv_async_op;
@@ -622,7 +623,7 @@ value_t *net_udp_sendto(const std::vector<value_t *> &args) {
     if (!get_udp_send_args(args, udp, data, port, timeout_ms, family,
                            "udp_sendto"))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct sockaddr_storage storage = {};
@@ -632,7 +633,7 @@ value_t *net_udp_sendto(const std::vector<value_t *> &args) {
     const char *host = ((struct string_value_t *)args[2])->value;
     if (!udp_resolve_peer(host, port, family, timeout_ms, storage, length,
                           status, timed_out)) {
-        if (g_interrupted)
+        if (runtime_interrupted())
             return NULL;
         if (timed_out) {
             report_timeout("udp_sendto", timeout_ms);
@@ -750,7 +751,7 @@ value_t *net_udp_sendto_async(const std::vector<value_t *> &args) {
     if (!get_udp_send_args(args, udp, data, port, timeout_ms, family,
                            "udp_sendto_async"))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};
@@ -851,7 +852,7 @@ value_t *net_udp_bind_async(const std::vector<value_t *> &args) {
     bool reuseaddr = false;
     if (!get_udp_option(args, 4, "reuseaddr", reuseaddr))
         return NULL;
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
 
     struct addrinfo hints = {};

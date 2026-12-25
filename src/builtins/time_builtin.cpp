@@ -1,6 +1,7 @@
 #include "time_builtin.h"
 
 #include "ast.h"
+#include "control_runtime.h"
 #include "valuetype.h"
 
 #include <chrono>
@@ -200,8 +201,19 @@ struct value_t *call_time_builtin(
                 yyerror("std.time.sleep expects a non-negative integer");
                 return NULL;
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(
-                ((struct int_value_t *)args[0])->value));
+            long long remaining =
+                ((struct int_value_t *)args[0])->value;
+            while (remaining > 0) {
+                if (runtime_interrupted())
+                    return NULL;
+                const long long chunk =
+                    remaining < 10 ? remaining : 10;
+                std::this_thread::sleep_for(
+                    std::chrono::milliseconds(chunk));
+                remaining -= chunk;
+            }
+            if (runtime_interrupted())
+                return NULL;
             return newnull();
         }
         default:

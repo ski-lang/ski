@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include "control_runtime.h"
 
 namespace ski {
 namespace thread_internal {
@@ -238,7 +239,7 @@ struct value_t *channel_send_value(
                 }
                 add_fiber_handle(state->send_fiber_wakes, wake_handle);
             }
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 std::lock_guard<std::mutex> lock(state->mutex);
                 remove_fiber_handle(state->send_fiber_wakes, wake_handle);
                 return nullptr;
@@ -347,7 +348,7 @@ struct value_t *channel_recv_value_status(
                 if (state->capacity == 0)
                     notify_send_waiter(*state);
             }
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 std::lock_guard<std::mutex> lock(state->mutex);
                 remove_fiber_handle(state->recv_fiber_wakes, wake_handle);
                 return nullptr;
@@ -608,7 +609,7 @@ struct value_t *channel_select(
         for (;;) {
             if (struct value_t *ready_value = select_poll(channels, start))
                 return ready_value;
-            if (g_interrupted)
+            if (runtime_interrupted())
                 return nullptr;
             long long remaining = 0;
             if (timeout_ms > 0) {

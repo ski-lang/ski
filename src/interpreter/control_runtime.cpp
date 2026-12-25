@@ -42,6 +42,19 @@ bool exec_budget_fail() {
     return true;
 }
 
+bool runtime_interrupted() {
+    if (g_interrupted)
+        return true;
+    if (!exec_cancel_requested())
+        return false;
+    eval_context &context = active_eval_context();
+    if (context.control == EVAL_CONTROL_NONE) {
+        set_eval_control(EVAL_CONTROL_FAIL,
+                         newerrorval("canceled", "request canceled"));
+    }
+    return true;
+}
+
 void eval_finish_statement_control() {
     if (active_eval_context().control == EVAL_CONTROL_NONE)
         return;

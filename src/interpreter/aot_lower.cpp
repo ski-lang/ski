@@ -521,6 +521,45 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         reachable = true;
         return true;
     };
+    auto emit_safepoint = [&]() -> bool {
+        const std::string id = std::to_string(next++);
+        const std::string status = "%sf" + id;
+        const std::string failed = "%sf_fail" + id;
+        const std::string fail_block = "Lsf_fail" + id;
+        const std::string ok_block = "Lsf_ok" + id;
+        body += "  " + status + " = call i64 %gc_safepoint()\n";
+        body += "  " + failed + " = icmp ne i64 " + status + ", 0\n";
+        body += "  br i1 " + failed + ", label %" + fail_block +
+                ", label %" + ok_block + "\n";
+        body += fail_block + ":\n";
+        current_block = fail_block;
+        const std::string err = "%v" + std::to_string(next++);
+        body += "  " + err + " = call ptr %failure_value()\n";
+        const std::vector<native_handler_state> saved_handlers =
+            handler_states;
+        bool has_handler = false;
+        for (const native_handler_state &state : handler_states) {
+            if (state.kind == 0) {
+                has_handler = true;
+                break;
+            }
+        }
+        if (has_handler) {
+            if (!branch_to_handler_value(0, {err, true}))
+                return fail(error, "safepoint handler merge failed");
+        } else {
+            (void)emit_root_push({err});
+            body += "  call void %rethrow_unwind(ptr %frame, ptr " + err +
+                    ", i64 0)\n";
+            body += "  ret ptr null\n";
+            reachable = false;
+        }
+        handler_states = saved_handlers;
+        body += ok_block + ":\n";
+        current_block = ok_block;
+        reachable = true;
+        return true;
+    };
     /* Entry parameter patterns bind into frame slots before the body runs. */
     if (proto.param_patterns_bound && !proto.param_patterns.empty()) {
         for (std::size_t i = 0; i < proto.param_patterns.size(); ++i) {
@@ -751,8 +790,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent stack at a branch merge"); return -1; }
                 if (instruction.b <= pc && stack.empty() &&
-                    handler_states.empty())
-                    body += "  call void %gc_safepoint()\n";
+                    handler_states.empty()) {
+                    if (!emit_safepoint())
+                        return -1;
+                }
 
                 const bool jump_true = (instruction.flags & 0x80) != 0;
                 const std::string cond = "%cond" + std::to_string(next++);
@@ -793,8 +834,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent stack at a branch merge"); return -1; }
                 if (instruction.b <= pc && stack.empty() &&
-                    handler_states.empty())
-                    body += "  call void %gc_safepoint()\n";
+                    handler_states.empty()) {
+                    if (!emit_safepoint())
+                        return -1;
+                }
 
                 const std::string cond = "%cond" + std::to_string(next++);
                 body += "  " + cond + " = icmp " +
@@ -810,8 +853,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 if (!record_state(instruction.b, stack))
                     { fail(error, "inconsistent state at a branch merge"); return -1; }
                 if (instruction.b <= pc && stack.empty() &&
-                    handler_states.empty())
-                    body += "  call void %gc_safepoint()\n";
+                    handler_states.empty()) {
+                    if (!emit_safepoint())
+                        return -1;
+                }
                 body += "  br label %L" + std::to_string(instruction.b) +
                         "\n";
                 reachable = false;
@@ -1995,8 +2040,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string handle = "%v" + std::to_string(next++);
                 body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
                         index + "\n";
-                if (stack.empty() && handler_states.empty())
-                    body += "  call void %gc_safepoint()\n";
+                if (stack.empty() && handler_states.empty()) {
+                    if (!emit_safepoint())
+                        return -1;
+                }
                 const std::string id = std::to_string(next++);
                 const std::string status = "%iter_status" + id;
                 const bool rooted = emit_root_push({});

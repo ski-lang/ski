@@ -115,13 +115,13 @@ static symbol *resolve_global_symbol_cached_entry(
 } // namespace
 
 extern "C" SKI_JIT_SYSV int ski_jit_check_interrupt() {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return 1;
     return fast_exec_budget_fail() ? 1 : 0;
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_poll(ski::jit::thread_state *ts) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return 1;
     if (fast_exec_budget_fail())
         return 1;
@@ -132,7 +132,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_poll(ski::jit::thread_state *ts) {
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_post_call(ski::jit::thread_state *ts) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return 1;
     if (fast_exec_budget_fail())
         return 1;
@@ -1707,7 +1707,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_tail_invoke(value_t *callee, value_t **
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -3218,7 +3218,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
         call_args.push_back(iterable);
         value_t *result = ski_vm_call_value_args(
             (value_t *)&function, std::move(call_args));
-        if (!result || g_interrupted) {
+        if (!result || runtime_interrupted()) {
             jit_free_value(result);
             return nullptr;
         }
@@ -4422,7 +4422,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke(value_t *callee, value_t **args,
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -4443,7 +4443,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_typed(
         return nullptr;
     }
     value_t *result = fn(callee, args, argc, type_args);
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -4462,7 +4462,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_raw(
         return nullptr;
     }
     value_t *result = fn(callee, args, argc);
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -4504,7 +4504,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
             value_t *result =
                 ski_vm_call_value_args(builtin, std::move(call_args));
             jit_free_value(builtin);
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 jit_free_value(result);
                 return nullptr;
             }
@@ -4529,7 +4529,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
             value_t *result =
                 ski_vm_call_value_args(builtin, std::move(call_args));
             jit_free_value(builtin);
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 jit_free_value(result);
                 return nullptr;
             }
@@ -4636,7 +4636,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
     value_t *result = fn(callee, args, argc);
     if (receiver_owned)
         jit_free_value(receiver);
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -4672,7 +4672,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_list_append_self(
     }
     value_t *result =
         fn(callee, call_args.data(), (uint32_t)call_args.size());
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -4692,7 +4692,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_list_concat_self(
     value_t *result = ski_vm_apply_binary_value('+', left, right);
     jit_free_value(left);
     jit_free_value(right);
-    if (!result || g_interrupted) {
+    if (!result || runtime_interrupted()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -4715,7 +4715,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_string_append_self(
     value_t *result = ski_vm_apply_binary_value('+', left, right);
     jit_free_value(left);
     jit_free_value(right);
-    if (!result || g_interrupted ||
+    if (!result || runtime_interrupted() ||
         active_eval_context().runtime_error_count != errors_before) {
         jit_free_value(result);
         return nullptr;
@@ -5022,7 +5022,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
             try_tiny_direct_call(cache, callee, args, argc, ts, true,
                                  tiny_handled);
         if (tiny_handled) {
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 if (cache_hit)
                     jit_set_location(cache->line, cache->column);
                 jit_free_value(tiny);
@@ -5057,7 +5057,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_direct_call(
     value_t *result =
         reinterpret_cast<raw_entry>(entry)(ts, def, args, argc);
     jit_free_value(callee);
-    if (g_interrupted || fast_exec_budget_fail()) {
+    if (runtime_interrupted() || fast_exec_budget_fail()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -5142,7 +5142,7 @@ static value_t *global_call_slow(
         value_t *tiny = try_tiny_direct_call(
             cache, callee, args, argc, ts, false, tiny_handled);
         if (tiny_handled) {
-            if (g_interrupted) {
+            if (runtime_interrupted()) {
                 if (from_cache) {
                     *ts->error_line_slot = cache->line;
                     *ts->error_column_slot = cache->column;
@@ -5183,7 +5183,7 @@ static value_t *global_call_slow(
                                    value_t **, uint32_t);
     value_t *result =
         reinterpret_cast<raw_entry>(entry)(ts, def, args, argc);
-    if (g_interrupted || fast_exec_budget_fail()) {
+    if (runtime_interrupted() || fast_exec_budget_fail()) {
         jit_free_value(result);
         return nullptr;
     }
@@ -5236,7 +5236,7 @@ static value_t *global_call_direct_fast(
                         value_t **, uint32_t);
                     value_t *result = reinterpret_cast<raw_entry>(
                         cache->entry)(ts, def, args, argc);
-                    if (g_interrupted || fast_exec_budget_fail()) {
+                    if (runtime_interrupted() || fast_exec_budget_fail()) {
                         jit_free_value(result);
                         return nullptr;
                     }
@@ -5260,7 +5260,7 @@ __attribute__((noinline))
 static value_t *tiny_global_call_check(
     value_t *result, ski::bc::DirectCallCacheEntry *cache,
     ski::jit::thread_state *ts) {
-    if (g_interrupted) {
+    if (runtime_interrupted()) {
         jit_set_location(cache->line, cache->column);
         jit_free_value(result);
         return nullptr;
@@ -5394,7 +5394,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_global_call(
                             return tiny_global_call_cleanup(
                                 result, args, argc, reuse, cache, ts);
                         }
-                        if (g_interrupted ||
+                        if (runtime_interrupted() ||
                             !g_exec_budget_initialized ||
                             g_exec_deadline_ms != 0 ||
                             (ts->ctx->control == EVAL_CONTROL_FAIL ||
@@ -5568,7 +5568,7 @@ static SKI_JIT_ALWAYS_INLINE value_t *literal_call_tiny(
                     if (release_callee)
                         jit_free_value(callee);
                     handled = true;
-                    if (g_interrupted) {
+                    if (runtime_interrupted()) {
                         jit_set_location(call_line, call_column);
                         jit_free_value(result);
                         return nullptr;

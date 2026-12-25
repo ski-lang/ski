@@ -875,7 +875,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             return ScalarRunResult::ReturnedToCaller;
         }
         if (((++instruction_count_) & 1023u) == 0) {
-            if (g_interrupted || exec_budget_fail())
+            if (runtime_interrupted() || exec_budget_fail())
                 return abort_now();
             if (!g_package_loading)
                 gc_safepoint(context_.scopes);

@@ -845,7 +845,7 @@ public:
                     callee, call_args.data(), (uint32_t)call_args.size());
                 if (fast == FastCallResult::Pushed) {
                     freeval(callee);
-                    if (g_interrupted)
+                    if (runtime_interrupted())
                         return OpResult::Abort;
                     return OpResult::Continue;
                 }
@@ -1472,7 +1472,7 @@ private:
                                       jit_static_args)) {
                 if (!jit_result)
                     return FastCallResult::JitFailed;
-                if (g_interrupted) {
+                if (runtime_interrupted()) {
                     freeval(jit_result);
                     return FastCallResult::JitFailed;
                 }

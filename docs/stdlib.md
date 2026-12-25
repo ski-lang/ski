@@ -7958,6 +7958,10 @@ std.process.run_entry
 std.process.spawn_entry
 std.process.spawn_worker
 std.process.worker_call
+std.process.worker_submit
+std.process.worker_result
+std.process.worker_cancel
+std.process.worker_drain
 std.process.worker_ping
 std.process.worker_shutdown
 std.process.run_function
@@ -8312,6 +8316,10 @@ std.process.run_entry
 std.process.spawn_entry
 std.process.spawn_worker
 std.process.worker_call
+std.process.worker_submit
+std.process.worker_result
+std.process.worker_cancel
+std.process.worker_drain
 std.process.worker_ping
 std.process.worker_shutdown
 std.process.run_function
@@ -8375,9 +8383,14 @@ std.thread.broadcast
 - `std.process.spawn_worker(entry[, options])` 启动常驻 native worker（SKNP
   HELLO/HELLO_ACK 后保持连接，要求 native EntryDescriptor）；随后可多次调用
   `std.process.worker_call(worker, entry, message[, timeout_ms])` 复用同一
-  子进程，内部使用递增 `request_id` 并读取 RESULT/ERROR；`worker_ping` 发送
-  PING/PONG；`worker_shutdown` 发送 SHUTDOWN/SHUTDOWN_ACK、关闭 stdin 并等待
-  子进程退出。`std.process.result` 不适用于常驻 worker。
+  子进程，内部使用递增 `request_id` 并读取 RESULT/ERROR。需要多路并发时：
+  `worker_submit(worker, entry, message)` 发送 INVOKE 并返回 `request_id`
+  （不阻塞等待）；`worker_result(worker, request_id[, timeout_ms])` 按 id
+  读取结果，乱序到达的其他响应会暂存；`worker_cancel(worker, request_id)`
+  发送 CANCEL，被取消请求返回 `{ok: false, error: canceled}`；
+  `worker_drain(worker[, timeout_ms])` 发送 DRAIN 停止接收新请求；`worker_ping`
+  发送 PING/PONG；`worker_shutdown` 发送 SHUTDOWN/SHUTDOWN_ACK、关闭 stdin 并
+  等待子进程退出。`std.process.result` 不适用于常驻 worker。
 
 - `std.thread.Channel.unbounded` 是 `Channel` 的注册静态成员，等价于 `Channel(-1)`；
 - `std.thread.mutex(value)` 创建跨线程共享的带锁单元：`lock(fn)` /

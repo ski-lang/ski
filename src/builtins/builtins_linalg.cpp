@@ -7,11 +7,12 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "control_runtime.h"
 
 namespace {
 
 struct value_t *raise_linalg_error(const tensor_error &error) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return NULL;
     eval_raise(newerrorval(error.failed() ? error.kind : "linalg.error",
                            error.failed() ? error.message

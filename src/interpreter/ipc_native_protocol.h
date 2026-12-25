@@ -82,6 +82,7 @@ enum class ErrorCode : std::uint32_t {
     TypeConflict = 8,
     HandleUnsupported = 9,
     RuntimeError = 10,
+    Canceled = 11,
 };
 
 enum class ProviderKind : std::uint8_t {

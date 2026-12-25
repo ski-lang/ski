@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import zlib
 from pathlib import Path
 
@@ -82,7 +83,28 @@ std.console.write_line(str(rw1["ok"]) + ":" + str(rw1["value"]["v"]) + ":" +
 let rw2 = std.process.worker_call(worker, blob, msg, 10000);
 std.console.write_line(str(rw2["ok"]) + ":" + str(rw2["value"]["v"]) + ":" +
                        str(rw2["value"]["bumped"]));
+let sub1 = std.process.worker_submit(worker, blob, msg);
+let sub2 = std.process.worker_submit(worker, blob, msg);
+let sr2 = std.process.worker_result(worker, sub2, 10000);
+let sr1 = std.process.worker_result(worker, sub1, 10000);
+std.console.write_line("SUBMIT=" + str(sr1["ok"]) + ":" +
+                       str(sr1["value"]["v"]) + ":" +
+                       str(sr2["ok"]) + ":" + str(sr2["value"]["v"]));
+func spin_worker(ctx) {
+  let i = 0;
+  while (true) { i += 1; }
+  return i;
+}
+let spin_blob = std.entry.encode(spin_worker);
+let cancel_id = std.process.worker_submit(worker, spin_blob, msg);
+let cancel_sent = std.process.worker_cancel(worker, cancel_id);
+let cancel_res = std.process.worker_result(worker, cancel_id, 10000);
+std.console.write_line("CANCEL=" + str(cancel_sent) + ":" +
+                       str(cancel_res["ok"]) + ":" +
+                       std.error.kind(cancel_res["error"]));
 std.console.write_line(str(std.process.worker_ping(worker, 10000)));
+std.console.write_line("DRAIN=" +
+                       str(std.process.worker_drain(worker, 10000)));
 std.console.write_line(str(std.process.worker_shutdown(worker, 10000)));
 func noisy(ctx) {
   std.console.write_line("worker-stdout-noise");
@@ -99,7 +121,10 @@ let rpb = std.process.result(pb, 10000);
 std.console.write_line(str(rb["ok"]) + ":" + str(rpb["ok"]));
 """
 
-EXPECTED = (("true:191:7\n" * 7) + "true\ntrue\n" +
+EXPECTED = (("true:191:7\n" * 7) +
+            "SUBMIT=true:191:true:191\n" +
+            "CANCEL=true:false:canceled\n" +
+            "true\nDRAIN=true\ntrue\n" +
             "NOISY=true:9\n" + "false:false\n")
 TIMEOUT = 120
 
@@ -161,6 +186,25 @@ def _read_frame(stream):
     frame_type = header[8]
     request_id = struct.unpack_from("<I", header, 12)[0]
     return frame_type, request_id, meta, body
+
+
+def _read_frame_timeout(stream, timeout, label):
+    result = {}
+
+    def reader():
+        try:
+            result["frame"] = _read_frame(stream)
+        except BaseException as exc:
+            result["error"] = exc
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise TimeoutError(f"{label}: timed out waiting for worker frame")
+    if "error" in result:
+        raise result["error"]
+    return result["frame"]
 
 
 def _read_u32(data, pos):
@@ -290,7 +334,7 @@ def _parse_entry_descriptor(blob):
 
 def _hello_meta(providers):
     out = bytearray()
-    out += struct.pack("<HHI", 1, 0, 1 | 4 | 8 | 32)
+    out += struct.pack("<HHI", 1, 0, 1 | 4 | 8 | 16 | 32)
     limits = [16 * 1024 * 1024, 64 * 1024 * 1024, 64, 1000000, 1024,
               65536, 65536, 65536, 65536, 65536]
     for value in limits:
@@ -349,8 +393,11 @@ def _run_direct_worker_test(binary, image):
     simple.write_text(
         "import std;\n"
         "func ping(ctx) { return 42; }\n"
+        "func spin(ctx) { let i = 0; while (true) { i += 1; } return i; }\n"
         "let blob = std.entry.encode(ping);\n"
-        'std.fs.write_bytes("simple.bin", blob);\n',
+        'std.fs.write_bytes("simple.bin", blob);\n'
+        "let spin_blob = std.entry.encode(spin);\n"
+        'std.fs.write_bytes("spin.bin", spin_blob);\n',
         encoding="utf-8")
     built = run([binary, "image", "build", "--level=native",
                  "simple_worker.ski", "-o", "simple_app"], temp)
@@ -358,7 +405,8 @@ def _run_direct_worker_test(binary, image):
         return f"simple worker image build failed: {built.stderr[-1000:]!r}"
     simple_image = sorted(temp.glob("simple_app*.skim"))[0]
     produced = run([binary, "image", "run", simple_image], temp)
-    if produced.returncode != 0 or not (temp / "simple.bin").exists():
+    if (produced.returncode != 0 or not (temp / "simple.bin").exists() or
+            not (temp / "spin.bin").exists()):
         return f"simple worker image run failed: {produced.stderr[-1000:]!r}"
     providers, provider_index, code_id, upvalue_names, captures = \
         _parse_entry_descriptor((temp / "simple.bin").read_bytes())
@@ -412,6 +460,75 @@ def _run_direct_worker_test(binary, image):
             proc.wait()
 
     failures = []
+    # Multiplexed requests and real cooperative CANCEL: an infinite native
+    # loop must not block PING, and CANCEL must unwind it while keeping the
+    # worker reusable for later requests.
+    spin_providers, spin_index, spin_code_id, spin_upvalues, spin_captures = \
+        _parse_entry_descriptor((temp / "spin.bin").read_bytes())
+    proc_cancel = subprocess.Popen(
+        [str(binary), "--ipc-native-worker"], cwd=temp,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE)
+    try:
+        proc_cancel.stdin.write(_frame(1, 0, _hello_meta(spin_providers)))
+        proc_cancel.stdin.flush()
+        frame_type, request_id, meta, _ = _read_frame_timeout(
+            proc_cancel.stdout, 10, "cancel-worker HELLO_ACK")
+        if frame_type != 2 or request_id != 0:
+            failures.append(
+                f"cancel-worker HELLO_ACK mismatch: {frame_type}/{request_id}")
+        else:
+            ack_caps = struct.unpack_from("<I", meta, 4)[0]
+            if (ack_caps & 16) == 0:
+                failures.append("cancel-worker did not negotiate CANCEL")
+            spin_invoke = _frame(
+                3, 21, _invoke_meta(spin_index, spin_code_id,
+                                    spin_upvalues, spin_captures))
+            ping = _frame(10, 22, b"")
+            proc_cancel.stdin.write(spin_invoke + ping)
+            proc_cancel.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame_timeout(
+                proc_cancel.stdout, 10, "concurrent PING")
+            if frame_type != 11 or request_id != 22:
+                failures.append(
+                    f"concurrent PING mismatch: {frame_type}/{request_id}")
+            proc_cancel.stdin.write(_frame(6, 21, b""))
+            proc_cancel.stdin.flush()
+            frame_type, request_id, meta, _ = _read_frame_timeout(
+                proc_cancel.stdout, 10, "CANCEL response")
+            cancel_code = (struct.unpack_from("<I", meta, 0)[0]
+                           if len(meta) >= 4 else None)
+            if (frame_type != 5 or request_id != 21 or
+                    cancel_code != 11):
+                failures.append(
+                    f"CANCEL response mismatch: {frame_type}/{request_id}/"
+                    f"code={cancel_code}")
+            proc_cancel.stdin.write(invoke1)
+            proc_cancel.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame_timeout(
+                proc_cancel.stdout, 10, "post-cancel INVOKE")
+            if frame_type != 4 or request_id != 7:
+                failures.append(
+                    f"post-cancel INVOKE mismatch: {frame_type}/{request_id}")
+            proc_cancel.stdin.write(_frame(8, 25, b""))
+            proc_cancel.stdin.flush()
+            frame_type, request_id, _, _ = _read_frame_timeout(
+                proc_cancel.stdout, 10, "post-cancel SHUTDOWN")
+            if frame_type != 9 or request_id != 25:
+                failures.append(
+                    f"post-cancel SHUTDOWN mismatch: "
+                    f"{frame_type}/{request_id}")
+            proc_cancel.stdin.close()
+            rc = proc_cancel.wait(timeout=TIMEOUT)
+            if rc != 0:
+                failures.append(
+                    f"cancel-worker exited with {rc}: "
+                    f"{proc_cancel.stderr.read()!r}")
+    finally:
+        if proc_cancel.poll() is None:
+            proc_cancel.kill()
+            proc_cancel.wait()
+
     # Multi-provider bundle: duplicate the same provider artifact and route
     # the entry through provider index 1.
     multi_hello = _frame(1, 0, _hello_meta(providers + providers))

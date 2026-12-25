@@ -15,13 +15,14 @@
 #include <string>
 #include <system_error>
 #include <vector>
+#include "control_runtime.h"
 
 /* Shared helpers for the normalized std.fs builtins: options dicts,
  * structured errors, and filesystem task spawning. */
 namespace ski_fs {
 
 inline void raise_error(const char *kind, const std::string &message) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return;
     eval_raise(newerrorval(kind, message));
 }
@@ -225,14 +226,14 @@ inline const char *error_kind(const std::string &message) {
 
 inline void report_error(const std::error_code &error,
                          const std::string &fallback) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return;
     raise_error(error_kind(error), error ? error.message() : fallback);
 }
 
 inline void report_message_error(const std::string &message,
                                  const std::string &fallback) {
-    if (g_interrupted)
+    if (runtime_interrupted())
         return;
     raise_error(error_kind(message), message.empty() ? fallback : message);
 }
