@@ -178,9 +178,18 @@ struct ski_aot_helpers {
     void (*scalar_tail_request)(void *, void *, long long);
     void *(*scalar_tail_take_entry)();
     void *(*scalar_tail_args)();
+    /* Raw-name helpers avoid constructing temporary string values for
+     * compile-time constant global / field / method names. */
+    void *(*load_global_named)(long long, const char *, long long);
+    void *(*store_global_named)(long long, const char *, long long, void *);
+    long long (*check_redefine_named)(const char *, long long);
+    void *(*get_field_named)(void *, const char *, long long);
+    void *(*call_method_value_checked_named)(void *, const char *, long long,
+                                              void **, long long, long long,
+                                              void **);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 68;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 69;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

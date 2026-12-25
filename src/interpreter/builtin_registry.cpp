@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -1071,14 +1072,29 @@ const builtin_method_spec *find_builtin_method(builtin_receiver receiver,
                                               const char *name) {
     if (!name)
         return nullptr;
-    std::size_t count = 0;
-    const builtin_method_spec *specs = builtin_method_specs(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        if (specs[i].callable && specs[i].receiver == receiver &&
-            std::strcmp(specs[i].name, name) == 0)
-            return &specs[i];
-    }
-    return nullptr;
+    using method_map =
+        std::unordered_map<std::string_view, const builtin_method_spec *>;
+    static const std::vector<method_map> index = [] {
+        std::size_t count = 0;
+        const builtin_method_spec *specs = builtin_method_specs(count);
+        std::vector<method_map> out(
+            static_cast<std::size_t>(builtin_receiver::tensor) + 1);
+        for (std::size_t i = 0; i < count; ++i) {
+            if (!specs[i].callable)
+                continue;
+            const std::size_t slot =
+                static_cast<std::size_t>(specs[i].receiver);
+            if (slot >= out.size())
+                continue;
+            out[slot].emplace(std::string_view(specs[i].name), &specs[i]);
+        }
+        return out;
+    }();
+    const std::size_t slot = static_cast<std::size_t>(receiver);
+    if (slot >= index.size())
+        return nullptr;
+    auto found = index[slot].find(std::string_view(name));
+    return found == index[slot].end() ? nullptr : found->second;
 }
 
 const builtin_spec *find_builtin_spec(int id) {

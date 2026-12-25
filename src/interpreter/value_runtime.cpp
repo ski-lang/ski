@@ -3865,7 +3865,8 @@ struct value_t *read_member_value(struct value_t *container,
 
     /* Container methods are not stored members: bind the builtin to the
      * receiver.  A dict key (and every namespace member) still wins. */
-    if (field_access && index->type == T_string) {
+    if (field_access && index->type == T_string &&
+        builtin_receiver_for_value(container) != builtin_receiver::none) {
         bool stored_member = false;
         if (container->type == T_dict) {
             struct dict_value_t *dict = (struct dict_value_t *)container;

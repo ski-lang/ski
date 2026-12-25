@@ -144,6 +144,12 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 std::to_string(slot_count) + ")\n";
 
     const std::size_t iter_count = proto.iters.size();
+    /* Slot-backed frames do not need runtime block scopes unless names,
+     * defers, handlers, patterns, or iterators can observe them. */
+    const bool elide_block_scopes =
+        !proto.uses_block_scope_names && !proto.uses_defers &&
+        !proto.uses_handlers && proto.param_patterns.empty() &&
+        proto.patterns.empty() && proto.iters.empty();
     std::string globals;
     int string_id = 0;
     auto intern_string = [&](const std::string &text) {
@@ -865,12 +871,15 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 break;
             }
             case ski::bc::Op::PushScope:
-                body += "  call void %push_scope(ptr %frame)\n";
+                if (!elide_block_scopes)
+                    body += "  call void %push_scope(ptr %frame)\n";
                 break;
             case ski::bc::Op::PopScope: {
-                const bool rooted = emit_root_push({});
-                body += "  call void %pop_scope(ptr %frame)\n";
-                emit_root_pop(rooted);
+                if (!elide_block_scopes) {
+                    const bool rooted = emit_root_push({});
+                    body += "  call void %pop_scope(ptr %frame)\n";
+                    emit_root_pop(rooted);
+                }
                 break;
             }
             case ski::bc::Op::DeferPush:
@@ -1252,14 +1261,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error, "global name index out of range"); return -1; }
                 const std::string &name = proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %load_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ")\n";
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
+                body += "  " + reg + " = call ptr %load_global_named(i64 " +
+                        std::to_string(instruction.a) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ")\n";
                 stack.push_back({reg, true});
                 break;
             }
@@ -1280,14 +1285,11 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + value.reg + ")\n";
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
+                body += "  " + reg + " = call ptr %store_global_named(i64 " +
+                        std::to_string(instruction.a) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ", ptr " +
+                        value.reg + ")\n";
                 if (!emit_value_failure_check(reg))
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
@@ -1311,12 +1313,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const std::string old = "%v" + std::to_string(next++);
-                body += "  " + old + " = call ptr %load_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ")\n";
+                body += "  " + old + " = call ptr %load_global_named(i64 " +
+                        std::to_string(instruction.a) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ")\n";
                 const int source_op =
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
@@ -1328,9 +1328,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 body += "  call void %release_value(ptr " + value.reg +
                         ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + computed + ")\n";
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
+                body += "  " + reg + " = call ptr %store_global_named(i64 " +
+                        std::to_string(instruction.a) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ", ptr " +
+                        computed + ")\n";
                 stack.push_back({reg, true});
                 break;
             }
@@ -1341,12 +1342,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const std::string old = "%v" + std::to_string(next++);
-                body += "  " + old + " = call ptr %load_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ")\n";
+                body += "  " + old + " = call ptr %load_global_named(i64 " +
+                        std::to_string(instruction.a) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ")\n";
                 const std::string one = "%v" + std::to_string(next++);
                 body += "  " + one + " = call ptr %make_int(i64 " +
                         (instruction.a ? "1" : "-1") + ")\n";
@@ -1364,9 +1363,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 body += "  call void %release_value(ptr " + old + ")\n";
                 const std::string stored = "%v" + std::to_string(next++);
-                body += "  " + stored + " = call ptr %store_global(i64 " + std::to_string(instruction.a) + ", ptr " + name_reg + ", ptr " + updated + ")\n";
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
+                body += "  " + stored + " = call ptr %store_global_named(i64 " +
+                        std::to_string(instruction.a) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ", ptr " +
+                        updated + ")\n";
                 if (prefix) {
                     stack.push_back({stored, true});
                 } else {
@@ -1423,15 +1423,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const std::string repeated = "%v" + std::to_string(next++);
-                body += "  " + repeated + " = call i64 %check_redefine(ptr " +
-                        name_reg + ")\n";
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
+                body += "  " + repeated +
+                        " = call i64 %check_redefine_named(ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ")\n";
                 const std::string id = std::to_string(next++);
                 const std::string bad = "%redefine" + id;
                 body += "  " + bad + " = icmp ne i64 " + repeated + ", 0\n";
@@ -1804,10 +1799,6 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const bool write_back =
                     pc + 1 < proto.code.size() &&
                     ((ski::bc::Op)proto.code[pc + 1].op ==
@@ -1817,14 +1808,14 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string reg = "%v" + std::to_string(next++);
                 std::vector<std::string> method_roots;
                 method_roots.push_back(receiver.reg);
-                method_roots.push_back(name_reg);
                 for (const stack_item &item : call_args)
                     method_roots.push_back(item.reg);
                 const bool rooted = emit_root_push(method_roots);
                 body += "  " + reg +
-                        " = call ptr %call_method_value_checked(ptr " +
-                        receiver.reg + ", ptr " + name_reg + ", ptr " +
-                        array + ", i64 " + std::to_string(argc) + ", i64 " +
+                        " = call ptr %call_method_value_checked_named(ptr " +
+                        receiver.reg + ", ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ", ptr " + array +
+                        ", i64 " + std::to_string(argc) + ", i64 " +
                         (write_back ? "1" : "0") + ", ptr %error_slot)\n";
                 emit_root_pop(rooted);
                 if (receiver.owned)
@@ -1835,8 +1826,6 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         body += "  call void %release_value(ptr " +
                                 item.reg + ")\n";
                 }
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
                 const std::string id = std::to_string(next++);
                 const std::string err = "%v" + std::to_string(next++);
                 body += "  " + err + " = load ptr, ptr %error_slot\n";
@@ -2446,22 +2435,15 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     case ski::bc::IndexBaseKind::Name: {
                         const std::string &name = desc.base_name;
                         const std::string global = intern_string(name);
-                        const std::string name_reg =
-                            "%v" + std::to_string(next++);
-                        body += name_reg +
-                                " = call ptr %make_string(ptr " + global +
-                                ", i64 " + std::to_string(name.size()) +
-                                ")\n";
                         base = "%v" + std::to_string(next++);
                         body += base +
-                                " = call ptr %load_global(i64 " +
+                                " = call ptr %load_global_named(i64 " +
                                 (desc.base_kind ==
                                          ski::bc::IndexBaseKind::Global
                                      ? std::to_string(desc.base_index)
                                      : std::string("-1")) +
-                                ", ptr " + name_reg + ")\n";
-                        body += "  call void %release_value(ptr " +
-                                name_reg + ")\n";
+                                ", ptr " + global + ", i64 " +
+                                std::to_string(name.size()) + ")\n";
                         base_owned = true;
                         break;
                     }
@@ -2697,15 +2679,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 stack.pop_back();
                 const std::string &name = proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
-                const std::string name_reg = "%v" + std::to_string(next++);
-                body += "  " + name_reg +
-                        " = call ptr %make_string(ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %get_index(ptr " +
-                        container.reg + ", ptr " + name_reg + ", i64 1)\n";
-                body += "  call void %release_value(ptr " + name_reg +
-                        ")\n";
+                body += "  " + reg + " = call ptr %get_field_named(ptr " +
+                        container.reg + ", ptr " + global + ", i64 " +
+                        std::to_string(name.size()) + ")\n";
                 if (container.owned)
                     body += "  call void %release_value(ptr " +
                             container.reg + ")\n";
@@ -3759,6 +3736,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         {"set_location", 106}, {"gc_safepoint", 107},
         {"frame_roots_push", 108}, {"frame_roots_pop", 109},
         {"make_bytes", 110},
+        {"load_global_named", 130}, {"store_global_named", 131},
+        {"check_redefine_named", 132}, {"get_field_named", 133},
+        {"call_method_value_checked_named", 134},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

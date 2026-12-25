@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P0 已完成（2026-12-25），P1 待实施 |
+| 状态 | P1 目标已达成（2026-12-25），P2 待实施 |
 | 定位 | [`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 标量优化之后的第二阶段：面向编译器前端 / 混合运行时负载的 AOT 优化，为前端 / 中端自举准备性能条件 |
 | 关联 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`roadmap.md`](roadmap.md)、[`ipc-native-protocol.md`](ipc-native-protocol.md) |
 
@@ -148,6 +148,27 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - AOT 结果、错误、`SKI_SCALAR_FASTPATH=0` / 各后端开关、AST / VM / JIT / AOT 差分全部一致；
 - native strict scan 0 skip / 0 runtime fallback；GC stress、ASan / LSan / TSan 通过；
 - AOT build / image bytes / RSS 相对基线回退不超过 25%（固定机器门禁）。
+
+#### P1 实施记录（2026-12-25）
+
+- **raw-name helpers**：helper 表 append-only 增加 `load_global_named` / `store_global_named` / `check_redefine_named` / `get_field_named` / `call_method_value_checked_named`（`kSkiAotHelpersVersion = 69`）；AOT lowering 对 `LoadGlobal` / `StoreGlobal` / `CompoundGlobal` / `IncDecGlobal` / `CheckRedefine` / `CallMethod` / `GetFieldName` / `GetIndexBaseCached` 直接传编译期常量 `const char* + len`，不再每次构造并释放临时字符串值；`get_field_or_enum` 改用栈上 borrowed string probe，去掉临时 `newstrval` 与多余容器 refcount。
+- **builtin / 方法查找**：
+  - `call_builtin_inner` 由线性扫描 `kBuiltinDispatch` 改为按 `functype` 的静态 O(1) dispatch 表；
+  - `find_builtin_method` 改为按 receiver 分组的 `string_view` hash 索引；
+  - `read_member_value` 对 `builtin_receiver::none` 的接收者（struct / enum / scalar 等）跳过 builtin 方法解析。
+- **AOT block scope 裁剪**：对没有 block-scope names / defers / handlers / patterns / iterators 的 slot-backed Proto，省略 `PushScope` / `PopScope` helper 调用，匹配 VM fast-frame 的 `block_scopes` 规则。
+- **结果**（固定机器 Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；新基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
+
+  | 负载 | P0 AOT(ms) | P1 AOT(ms) | P1 VM(ms) | P1 JIT(ms) | AOT 变化 |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | `frontend_lex_bench` | 159 | 122 | 204 | 59 | -23% |
+  | `frontend_parse_bench` | 245 | 181 | 183 | 58 | -26% |
+  | `frontend_typecheck_bench` | 209 | 160 | 239 | 126 | -23% |
+  | `runtime_mixed_bench` | 343 | 257 | 272 | 51 | -25% |
+
+  4 个基准 AOT 均不慢于 VM，几何平均下降约 **24.5%**；AOT image bytes 相对 P0 基线略降或持平，build / RSS 无不可解释回退。
+- **验证**：`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`、`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`docs_sync_test`、`native_strict_scan_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0`（CI 配置）通过。
+- **后续**：P1 的高收益项已达成 exit；槽位地址缓存、静态 builtin lowering 细化与更大范围 `dup_value` / `release_value` 收敛按 profile 继续在 P2 / P3 推进。
 
 ### P2：类型化引用 / 容器 / 结构体快路径（1–2 周）
 

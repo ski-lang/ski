@@ -2752,8 +2752,13 @@ struct symbol *current_global_symbol(long long slot, const char *name) {
     return lookupsym(name);
 }
 
-void *load_global(long long slot, void *name_value) {
-    const char *name = name_text(name_value);
+std::string raw_name(const char *data, long long length) {
+    if (!data || length <= 0)
+        return std::string();
+    return std::string(data, static_cast<std::size_t>(length));
+}
+
+void *load_global_name(long long slot, const char *name) {
     if (name && *name && g_current_def && g_current_def->code) {
         const function_code *code = g_current_def->code.get();
         for (std::size_t i = 0;
@@ -2774,6 +2779,15 @@ void *load_global(long long slot, void *name_value) {
     if (!sym || sym->is_uninitialized || !sym->val)
         return nullptr;
     return dupval(sym->val);
+}
+
+void *load_global(long long slot, void *name_value) {
+    return load_global_name(slot, name_text(name_value));
+}
+
+void *load_global_named(long long slot, const char *data, long long length) {
+    const std::string name = raw_name(data, length);
+    return load_global_name(slot, name.c_str());
 }
 
 long long scalar_self_guard_op(long long slot, const char *name,
@@ -3138,8 +3152,7 @@ void scalar_call_leave_op(long long pushed) {
         diag_pop_call();
 }
 
-void *store_global(long long slot, void *name_value, void *value) {
-    const char *name = name_text(name_value);
+void *store_global_name(long long slot, const char *name, void *value) {
     struct symbol *sym = current_global_symbol(slot, name);
     if (!sym) {
         yyerror("symbol not found %s", name ? name : "");
@@ -3147,6 +3160,25 @@ void *store_global(long long slot, void *name_value, void *value) {
         return nullptr;
     }
     return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
+}
+
+void *store_global(long long slot, void *name_value, void *value) {
+    return store_global_name(slot, name_text(name_value), value);
+}
+
+void *store_global_named(long long slot, const char *data, long long length,
+                         void *value) {
+    const std::string name = raw_name(data, length);
+    return store_global_name(slot, name.c_str(), value);
+}
+
+void *get_field_named(void *container, const char *data, long long length) {
+    const std::string name = raw_name(data, length);
+    struct string_value_t probe{};
+    probe.type = T_string;
+    probe.value = const_cast<char *>(name.c_str());
+    return ski_vm_read_member_value((struct value_t *)container,
+                                    (struct value_t *)&probe, true);
 }
 
 void *get_field_or_enum(long long index) {
@@ -3157,13 +3189,11 @@ void *get_field_or_enum(long long index) {
         g_current_proto->field_or_enum[(std::size_t)index];
     struct symbol *base = lookupsym(desc.base.c_str());
     if (base && base->val) {
-        struct value_t *container = dupval(base->val);
-        struct value_t *name = newstrval(desc.field.c_str());
-        struct value_t *result =
-            ski_vm_read_member_value(container, name, true);
-        freeval(name);
-        freeval(container);
-        return result;
+        struct string_value_t probe{};
+        probe.type = T_string;
+        probe.value = const_cast<char *>(desc.field.c_str());
+        return ski_vm_read_member_value(base->val,
+                                        (struct value_t *)&probe, true);
     }
     structtype_lookup_result lookup;
     std::string error;
@@ -3201,12 +3231,12 @@ void *get_field_or_enum(long long index) {
     return nullptr;
 }
 
-void *call_method_value_impl(void *receiver, void *name, void **args,
-                             long long argc, bool write_back) {
-    if (!receiver || !name)
+void *call_method_value_impl_named(void *receiver, const char *method_name,
+                                   void **args, long long argc,
+                                   bool write_back) {
+    if (!receiver || !method_name)
         return nullptr;
     struct value_t *receiver_value = (struct value_t *)receiver;
-    const char *method_name = name_text(name);
     /*
      * `&self` methods cannot be turned into a bound method value, so resolve
      * them before the generic member read, exactly like the VM's CallMethod.
@@ -3283,8 +3313,11 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
             return result;
         }
     }
+    struct string_value_t method_key{};
+    method_key.type = T_string;
+    method_key.value = const_cast<char *>(method_name);
     struct value_t *callee = ski_vm_read_member_value(
-        receiver_value, (struct value_t *)name, true);
+        receiver_value, (struct value_t *)&method_key, true);
     if (!callee)
         return nullptr;
     if (callee->type == T_builtin) {
@@ -3328,6 +3361,14 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
         call_value_args(callee, std::move(owned));
     freeval(callee);
     return result;
+}
+
+void *call_method_value_impl(void *receiver, void *name, void **args,
+                             long long argc, bool write_back) {
+    if (!receiver || !name)
+        return nullptr;
+    return call_method_value_impl_named(receiver, name_text(name), args, argc,
+                                        write_back);
 }
 
 void *call_method_value(void *receiver, void *name, void **args,
@@ -3384,15 +3425,15 @@ void *call_method_value_wb(void *receiver, void *name, void **args,
     return call_method_value_impl(receiver, name, args, argc, true);
 }
 
-void *call_method_value_checked(void *receiver, void *name, void **args,
-                                long long argc, long long write_back,
-                                void **error_out) {
+void *call_method_value_checked_named_impl(
+    void *receiver, const char *method_name, void **args, long long argc,
+    long long write_back, void **error_out) {
     if (error_out)
         *error_out = nullptr;
     struct value_t *result = nullptr;
     try {
-        result = (struct value_t *)call_method_value_impl(
-            receiver, name, args, argc, write_back != 0);
+        result = (struct value_t *)call_method_value_impl_named(
+            receiver, method_name, args, argc, write_back != 0);
     } catch (ski::vm::vm_unwind &unwind) {
         if (unwind.kind != UnwindKind::Fail)
             throw;
@@ -3428,6 +3469,23 @@ void *call_method_value_checked(void *receiver, void *name, void **args,
         return nullptr;
     }
     return result;
+}
+
+void *call_method_value_checked(void *receiver, void *name, void **args,
+                                long long argc, long long write_back,
+                                void **error_out) {
+    const char *method_name = name ? name_text(name) : nullptr;
+    return call_method_value_checked_named_impl(
+        receiver, method_name, args, argc, write_back, error_out);
+}
+
+void *call_method_value_checked_named(void *receiver, const char *data,
+                                      long long length, void **args,
+                                      long long argc, long long write_back,
+                                      void **error_out) {
+    const std::string method_name = raw_name(data, length);
+    return call_method_value_checked_named_impl(
+        receiver, method_name.c_str(), args, argc, write_back, error_out);
 }
 
 void *store_back_place(long long desc_index, void *slot_address,
@@ -3676,13 +3734,21 @@ void bind_func(void *name_value, void *value, long long exported) {
     savesym(sym);
 }
 
-long long check_redefine(void *name_value) {
-    const char *name = name_text(name_value);
+long long check_redefine_name(const char *name) {
     if (isrepeated(name)) {
         yyerror("symbol repeated %s", name ? name : "");
         return 1;
     }
     return 0;
+}
+
+long long check_redefine(void *name_value) {
+    return check_redefine_name(name_text(name_value));
+}
+
+long long check_redefine_named(const char *data, long long length) {
+    const std::string name = raw_name(data, length);
+    return check_redefine_name(name.c_str());
 }
 
 void *define_decl(long long index, void *value, long long has_value,
@@ -3923,6 +3989,12 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_tail_request = &scalar_tail_request_op;
     helpers.scalar_tail_take_entry = &scalar_tail_take_entry_op;
     helpers.scalar_tail_args = &scalar_tail_args_op;
+    helpers.load_global_named = &load_global_named;
+    helpers.store_global_named = &store_global_named;
+    helpers.check_redefine_named = &check_redefine_named;
+    helpers.get_field_named = &get_field_named;
+    helpers.call_method_value_checked_named =
+        &call_method_value_checked_named;
 }
 
 

@@ -1201,11 +1201,32 @@ static void print_display_value(struct value_t *value) {
 static struct value_t *call_builtin_legacy(
     int functype, const std::vector<struct value_t *> &args);
 
+struct builtin_dispatch_table {
+    std::vector<builtin_dispatch_fn> handlers;
+
+    builtin_dispatch_table()
+        : handlers(static_cast<std::size_t>(B_thread_locked) + 1, nullptr) {
+        for (const builtin_dispatch_entry &entry : kBuiltinDispatch) {
+            const int first = entry.first < 0 ? 0 : entry.first;
+            const int last = entry.last > B_thread_locked
+                                 ? B_thread_locked
+                                 : entry.last;
+            for (int id = first; id <= last; ++id) {
+                if (!handlers[(std::size_t)id])
+                    handlers[(std::size_t)id] = entry.handler;
+            }
+        }
+    }
+};
+
 struct value_t *call_builtin_inner(int functype,
                                    const std::vector<struct value_t *> &args) {
-    for (const builtin_dispatch_entry &entry : kBuiltinDispatch) {
-        if (functype >= entry.first && functype <= entry.last)
-            return entry.handler(functype, args);
+    static const builtin_dispatch_table table;
+    if (functype >= 0 && functype <= B_thread_locked) {
+        builtin_dispatch_fn handler =
+            table.handlers[(std::size_t)functype];
+        if (handler)
+            return handler(functype, args);
     }
     return call_builtin_legacy(functype, args);
 }
