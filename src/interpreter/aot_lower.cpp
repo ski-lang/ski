@@ -1,6 +1,7 @@
 #include "aot_lower.h"
 
 #include "aot_scalar_lower.h"
+#include "ipc_native_protocol.h"
 #include "native_provider.h"
 #include "static_type.h"
 #include "valuetype.h"
@@ -3783,6 +3784,7 @@ bool native_module_builder::add(const ski::bc::Proto &proto,
     }
     entry item;
     item.hash = hash;
+    item.code_id = ski::ipc::code_id_from_proto(proto).bytes;
     item.symbol = "ski_native_" + std::to_string(entries_.size());
     item.name = proto.name.empty() ? item.symbol : proto.name;
     std::string function;
@@ -3800,12 +3802,12 @@ std::string native_module_builder::text() const {
     ir += "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
     ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
     ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
-    ir += "%aot_entry = type { i64, ptr, ptr, ptr }\n";
+    ir += "%aot_entry = type { i64, ptr, ptr, ptr, i64, i64 }\n";
     ir += "%aot_table = type { i64, i64, ptr }\n";
     ir += functions_;
     if (entries_.empty()) {
         ir += "@ski_aot_entry_table = global %aot_table "
-              "{ i64 1, i64 0, ptr null }\n";
+              "{ i64 3, i64 0, ptr null }\n";
         return ir;
     }
     for (std::size_t i = 0; i < entries_.size(); ++i) {
@@ -3817,6 +3819,15 @@ std::string native_module_builder::text() const {
     ir += "@ski_native_entries = global [" +
           std::to_string(entries_.size()) + " x %aot_entry] [";
     for (std::size_t i = 0; i < entries_.size(); ++i) {
+        std::uint64_t low = 0;
+        std::uint64_t high = 0;
+        for (int byte = 0; byte < 8; ++byte) {
+            low |= static_cast<std::uint64_t>(entries_[i].code_id[(size_t)byte])
+                   << (8 * byte);
+            high |= static_cast<std::uint64_t>(
+                        entries_[i].code_id[8 + (size_t)byte])
+                    << (8 * byte);
+        }
         ir += std::string(i == 0 ? "" : ", ") + "%aot_entry { i64 " +
               std::to_string(entries_[i].hash) + ", ptr @ski_native_" +
               std::to_string(i) + "_name, ptr @" + entries_[i].symbol +
@@ -3825,10 +3836,11 @@ std::string native_module_builder::text() const {
             ir += "null";
         else
             ir += "@" + entries_[i].scalar_abi;
-        ir += " }";
+        ir += ", i64 " + std::to_string(low) + ", i64 " +
+              std::to_string(high) + " }";
     }
     ir += "]\n";
-    ir += "@ski_aot_entry_table = global %aot_table { i64 2, i64 " +
+    ir += "@ski_aot_entry_table = global %aot_table { i64 3, i64 " +
           std::to_string(entries_.size()) + ", ptr @ski_native_entries }\n";
     return ir;
 }

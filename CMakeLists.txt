@@ -759,6 +759,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/vm_bridge.cpp
   src/interpreter/thread_transfer_serialize.cpp
   src/interpreter/thread_transfer_codec.cpp
+  src/interpreter/ipc_native_protocol.cpp
   src/interpreter/proto_codec.cpp
   src/interpreter/proto_store.cpp
   src/interpreter/aot_lower.cpp
@@ -2073,6 +2074,16 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME proto_codec_test COMMAND proto_codec_test)
   set_tests_properties(proto_codec_test PROPERTIES LABELS "core")
+
+  add_executable(ipc_native_protocol_test
+    tests/test_ipc_native_protocol.cpp
+  )
+  target_link_libraries(ipc_native_protocol_test PRIVATE ski_interpreter)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(ipc_native_protocol_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME ipc_native_protocol_test COMMAND ipc_native_protocol_test)
+  set_tests_properties(ipc_native_protocol_test PROPERTIES LABELS "core")
 
   # Regression: destroying unstarted/suspended generator fibers must survive
   # Boost.Context forced unwind under the normal Release -O3 build on Windows.

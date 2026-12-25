@@ -189,6 +189,11 @@ struct ski_aot_entry {
     void *entry;
     /* Internal unboxed scalar ABI for scalar-plan functions, or null. */
     void *scalar_abi;
+    /* 128-bit code identity assigned at AOT build time.  Stored as two
+     * little-endian 64-bit words so generated LLVM IR needs no byte array
+     * escaping.  Find by proto_hash remains available for legacy callers. */
+    std::uint64_t code_id_low;
+    std::uint64_t code_id_high;
 };
 
 /* Exported by a provider library as `ski_aot_entry_table`. */
@@ -198,7 +203,7 @@ struct ski_aot_entry_table {
     const struct ski_aot_entry *entries;
 };
 
-inline constexpr std::uint64_t kSkiAotEntryTableVersion = 2;
+inline constexpr std::uint64_t kSkiAotEntryTableVersion = 3;
 inline constexpr const char *kSkiAotEntryTableSymbol =
     "ski_aot_entry_table";
 

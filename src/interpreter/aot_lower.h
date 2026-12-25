@@ -3,6 +3,7 @@
 
 #include "bytecode.h"
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -29,6 +30,7 @@ class native_module_builder {
         std::string symbol;
         std::string name;
         std::string scalar_abi;
+        std::array<std::uint8_t, 16> code_id{};
     };
     std::vector<entry> entries_;
     std::string functions_;

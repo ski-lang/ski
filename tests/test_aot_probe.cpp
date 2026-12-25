@@ -63,6 +63,7 @@ struct compiled_provider {
     std::unique_ptr<ski::aot::native_provider> provider;
     std::filesystem::path directory;
     std::vector<std::uint64_t> hashes;
+    std::string artifact_bytes;
 };
 
 void collect_test_protos(const ski::bc::Proto &proto,
@@ -195,11 +196,10 @@ bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
         error = "native code generation failed";
         return false;
     }
-    std::string object_bytes;
-    if (!platform_read_file(object.string(), object_bytes, error))
+    if (!platform_read_file(object.string(), out.artifact_bytes, error))
         return false;
     out.provider = std::make_unique<ski::aot::native_provider>();
-    return out.provider->load_from_bytes(object_bytes, error);
+    return out.provider->load_from_bytes(out.artifact_bytes, error);
 #else
     /* Non-Linux probe fallback: use the platform compiler driver's shared
      * library output.  The ski CLI image builder itself always embeds an
@@ -214,6 +214,8 @@ bool compile_provider(const std::vector<const ski::bc::Proto *> &protos,
         error = "native code generation failed";
         return false;
     }
+    if (!platform_read_file(library.string(), out.artifact_bytes, error))
+        return false;
     out.provider = std::make_unique<ski::aot::native_provider>();
     return out.provider->load(library.string(), error);
 #endif
@@ -242,6 +244,30 @@ bool run_native(const ski::bc::Proto &proto,
     if (compiled.provider->find(compiled.hashes[0] ^ 1u)) {
         error = "native provider matched an unknown fingerprint";
         return false;
+    }
+    {
+        const ski::ipc::CodeId expected =
+            ski::ipc::code_id_from_proto(proto);
+        std::uint64_t low = 0;
+        std::uint64_t high = 0;
+        for (int byte = 0; byte < 8; ++byte) {
+            low |= static_cast<std::uint64_t>(expected.bytes[(size_t)byte])
+                   << (8 * byte);
+            high |= static_cast<std::uint64_t>(
+                        expected.bytes[8 + (size_t)byte])
+                    << (8 * byte);
+        }
+        if (registered->code_id_low != low ||
+            registered->code_id_high != high ||
+            compiled.provider->find_code(expected) != registered) {
+            error = "native entry code id is not registered";
+            return false;
+        }
+        if (compiled.provider->provider_id() !=
+            ski::ipc::provider_id_from_bytes(compiled.artifact_bytes)) {
+            error = "native provider id does not match object bytes";
+            return false;
+        }
     }
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     entry_type entry = (entry_type)registered->entry;

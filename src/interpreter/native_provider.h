@@ -3,6 +3,7 @@
 
 #include "aot_provider.h"
 #include "bytecode.h"
+#include "ipc_native_protocol.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -98,11 +99,14 @@ class native_provider {
     void *lookup(const std::string &name) const;
     ski_aot_helpers *helpers() { return &helpers_; }
     const ski_aot_entry *find(std::uint64_t proto_hash) const;
+    const ski_aot_entry *find_code(const ski::ipc::CodeId &code_id) const;
+    const ski::ipc::ProviderId &provider_id() const { return provider_id_; }
 
   private:
     void *handle_ = nullptr;
     ski_aot_helpers helpers_{};
     const ski_aot_entry_table *entries_ = nullptr;
+    ski::ipc::ProviderId provider_id_{};
     std::string temporary_root_;
 #if defined(__linux__)
     void *object_mapping_ = nullptr;

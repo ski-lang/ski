@@ -3542,6 +3542,14 @@ native_provider::~native_provider() {
 bool native_provider::load(const std::string &path, std::string &error) {
     unload();
     error.clear();
+    {
+        std::ifstream input(path, std::ios::binary);
+        if (input) {
+            std::string bytes((std::istreambuf_iterator<char>(input)),
+                              std::istreambuf_iterator<char>());
+            provider_id_ = ski::ipc::provider_id_from_bytes(bytes);
+        }
+    }
 #ifdef _WIN32
     handle_ = (void *)LoadLibraryA(path.c_str());
     if (!handle_) {
@@ -3577,6 +3585,7 @@ bool native_provider::load_from_bytes(const std::string &bytes,
                                       std::string &error) {
     error.clear();
     unload();
+    provider_id_ = ski::ipc::provider_id_from_bytes(bytes);
 #if defined(__linux__)
     if (is_elf_relocatable(bytes)) {
         elf_loaded_object object;
@@ -3660,6 +3669,7 @@ void native_provider::unload() {
     object_symbols_.clear();
     helpers_ = ski_aot_helpers{};
     entries_ = nullptr;
+    provider_id_ = ski::ipc::ProviderId{};
     if (!temporary_root_.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(temporary_root_, ec);
@@ -3674,6 +3684,27 @@ const ski_aot_entry *native_provider::find(
     for (std::uint64_t i = 0; i < entries_->count; ++i) {
         const ski_aot_entry &entry = entries_->entries[i];
         if (entry.proto_hash == proto_hash && entry.entry)
+            return &entry;
+    }
+    return nullptr;
+}
+
+const ski_aot_entry *native_provider::find_code(
+    const ski::ipc::CodeId &code_id) const {
+    if (!entries_)
+        return nullptr;
+    std::uint64_t low = 0;
+    std::uint64_t high = 0;
+    for (int byte = 0; byte < 8; ++byte) {
+        low |= static_cast<std::uint64_t>(code_id.bytes[(size_t)byte])
+               << (8 * byte);
+        high |= static_cast<std::uint64_t>(code_id.bytes[8 + (size_t)byte])
+                << (8 * byte);
+    }
+    for (std::uint64_t i = 0; i < entries_->count; ++i) {
+        const ski_aot_entry &entry = entries_->entries[i];
+        if (entry.entry && entry.code_id_low == low &&
+            entry.code_id_high == high)
             return &entry;
     }
     return nullptr;
