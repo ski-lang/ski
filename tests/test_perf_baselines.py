@@ -80,6 +80,11 @@ def test_bench_compare():
             assert script.exists(), script
     assert "frontend_lex_bench" in bench.SUITES["compiler"]
     assert "runtime_mixed_bench" in bench.SUITES["compiler"]
+    assert "micro_global_bench" in bench.SUITES["micro"]
+    for name in ("bench_compiler_baseline.json",
+                 "bench_micro_baseline.json"):
+        loaded = bench.load_baseline(ROOT / "benchmarks" / name)
+        assert loaded["benchmarks"], name
 
 
 def test_native_ipc_compare():
@@ -123,6 +128,9 @@ def test_native_ipc_compare():
             assert "schema" in str(exc)
         else:
             raise AssertionError("invalid native ipc baseline schema accepted")
+    committed = native_ipc.load_baseline(
+        ROOT / "benchmarks" / "bench_native_ipc_baseline.json")
+    assert committed["metrics"]["entry_bytes"] > 0
 
 
 def startup_result(wall, total=1.0, imports=0.0, eval_rest=0.05):

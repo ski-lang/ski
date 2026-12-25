@@ -1,0 +1,35 @@
+import std;
+
+/* Isolate bytes length/index/int conversion in a scan loop. */
+func scan_bytes(data: bytes, rounds: int): int {
+  let total: int = 0;
+  let round: int = 0;
+  let n: int = data.length();
+  while round < rounds {
+    let i: int = 0;
+    let state: int = 5381;
+    while (i < n) {
+      let code: int = int(data[i]);
+      state = (state * 131 + code) & 0x0FFFFFFF;
+      i += 1;
+    }
+    total = (total + state) & 0x7FFFFFFF;
+    round += 1;
+  }
+  return total;
+}
+
+let builder = std.bytes.builder();
+let line = "let alpha_123 = beta + 42; // token stream\n";
+let repeat: int = 0;
+while repeat < 256 {
+  builder.extend(line);
+  repeat += 1;
+}
+let data = builder.build();
+let warm = scan_bytes(data, 1);
+let started = std.time.monotonic_ms();
+let result = scan_bytes(data, 32);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(warm + result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

@@ -38,10 +38,23 @@ COMPILER_BENCHMARKS = [
     "frontend_typecheck_bench",
     "runtime_mixed_bench",
 ]
+MICRO_BENCHMARKS = [
+    "micro_global_bench",
+    "micro_struct_bench",
+    "micro_method_bench",
+    "micro_closure_bench",
+    "micro_builtin_bench",
+    "micro_bytes_bench",
+    "micro_string_bench",
+    "micro_list_bench",
+    "micro_dict_bench",
+    "micro_slot_bench",
+]
 SUITES = {
     "default": DEFAULT_BENCHMARKS,
     "compiler": COMPILER_BENCHMARKS,
-    "all": DEFAULT_BENCHMARKS + COMPILER_BENCHMARKS,
+    "micro": MICRO_BENCHMARKS,
+    "all": DEFAULT_BENCHMARKS + COMPILER_BENCHMARKS + MICRO_BENCHMARKS,
 }
 C_REFERENCE_BENCHMARKS = {
     "scalar_loop_bench",

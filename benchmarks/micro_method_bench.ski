@@ -1,0 +1,27 @@
+import std;
+
+/* Isolate method call dispatch in a tight loop. */
+struct Counter {
+  n: int;
+  func add(self, d: int): int {
+    return self.n + d;
+  }
+}
+
+func run_method(n: int): int {
+  let c = Counter { n: 1 };
+  let total: int = 0;
+  let i: int = 0;
+  while (i < n) {
+    total = (total + c.add(1)) & 0x7FFFFFFF;
+    i += 1;
+  }
+  return total;
+}
+
+run_method(1000);
+let started = std.time.monotonic_ms();
+let result = run_method(400000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

@@ -1,0 +1,23 @@
+import std;
+
+/* Isolate dict string-key lookup, has(), and indexed write. */
+func run_dict(n: int): int {
+  let table = {"a": 0, "b": 0, "c": 0, "d": 0};
+  let keys = ["a", "b", "c", "d"];
+  let total: int = 0;
+  let i: int = 0;
+  while (i < n) {
+    let key = keys[i & 3];
+    table[key] = (table[key] + 1) & 0xFFFF;
+    total = (total + table[key] + std.dict.has(table, key)) & 0x7FFFFFFF;
+    i += 1;
+  }
+  return total;
+}
+
+run_dict(1000);
+let started = std.time.monotonic_ms();
+let result = run_dict(120000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

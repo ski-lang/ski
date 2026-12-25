@@ -1,0 +1,55 @@
+import std;
+
+/* Isolate string length, indexing, comparison, and dict string-key hashing. */
+func run_string(texts: list[string], table: dict[string, int],
+                rounds: int): int {
+  let total: int = 0;
+  let round: int = 0;
+  let n: int = texts.length();
+  while round < rounds {
+    let i: int = 0;
+    let state: int = 5381;
+    while (i < n) {
+      let text = texts[i];
+      let first: int = int(text[0]);
+      let id = table[text];
+      state = (state * 131 + id + first + text.length()) & 0x0FFFFFFF;
+      if text == "protocol" {
+        state = (state ^ 0x5A5A) & 0x0FFFFFFF;
+      } else if text < "m" {
+        state = (state + 17) & 0x0FFFFFFF;
+      }
+      i += 1;
+    }
+    total = (total + state) & 0x7FFFFFFF;
+    round += 1;
+  }
+  return total;
+}
+
+let type_names = [
+  "int", "string", "bool", "byte", "char", "float", "list", "dict",
+  "set", "struct", "enum", "protocol", "option", "result", "tuple", "function"
+];
+let table: dict[string, int] = {};
+let i: int = 0;
+while i < type_names.length() {
+  table[type_names[i]] = i * 3 + 1;
+  i += 1;
+}
+let texts: list[string] = [];
+let repeat: int = 0;
+while repeat < 32 {
+  let j: int = 0;
+  while j < type_names.length() {
+    texts = std.list.append(texts, type_names[j]);
+    j += 1;
+  }
+  repeat += 1;
+}
+let warm = run_string(texts, table, 1);
+let started = std.time.monotonic_ms();
+let result = run_string(texts, table, 128);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(warm + result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

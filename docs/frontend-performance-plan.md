@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 草案（2026-12-25），待实施 |
+| 状态 | P0 已完成（2026-12-25），P1 待实施 |
 | 定位 | [`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 标量优化之后的第二阶段：面向编译器前端 / 混合运行时负载的 AOT 优化，为前端 / 中端自举准备性能条件 |
 | 关联 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`roadmap.md`](roadmap.md)、[`ipc-native-protocol.md`](ipc-native-protocol.md) |
 
@@ -14,21 +14,21 @@ U0–U8 已完成标量快路径并签核，AOT 在纯标量循环 / 状态机�
 - AOT 在 string / dict / list / struct / closure / 方法路径上仍慢于 VM / JIT；
 - 当前 AOT 主要依赖 generic helper lowering，标量计划不覆盖这些函数。
 
-本机 Linux x86-64 Release 基线（`python3 tools/bench_backends.py --bin ./build/ski --suite compiler --backends vm,jit,aot --repeats 3 --rss --check`）：
+本机 Linux x86-64 Release 基线（`benchmarks/bench_compiler_baseline.json`，由 `python3 tools/bench_backends.py --bin ./build/ski --suite compiler --backends vm,jit,aot --repeats 3 --rss --write-baseline ... --check` 生成）：
 
 | 负载 | VM(ms) | JIT(ms) | AOT(ms) | AOT/VM | AOT/JIT |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `frontend_lex_bench` | 210 | 64 | 153 | 0.73× | 2.39× |
-| `frontend_parse_bench` | 180 | 57 | 215 | 1.19× | 3.77× |
-| `frontend_typecheck_bench` | 244 | 129 | 190 | 0.78× | 1.47× |
-| `runtime_mixed_bench` | 268 | 51 | 308 | 1.15× | 6.04× |
+| `frontend_lex_bench` | 219 | 66 | 159 | 0.73× | 2.41× |
+| `frontend_parse_bench` | 203 | 60 | 245 | 1.21× | 4.08× |
+| `frontend_typecheck_bench` | 260 | 138 | 209 | 0.80× | 1.51× |
+| `runtime_mixed_bench` | 313 | 52 | 343 | 1.10× | 6.60× |
 
-Native IPC 基线（`python3 tools/bench_native_ipc.py --bin ./build/ski --samples 3 --iterations 30`）：
+Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 --iterations 30`）：
 
-- `entry_bytes=298`、`image_bytes=71085`、`aot_build_ms≈135`
-- `worker_start_ms≈6.8`、`first_call_ms≈8.2`
-- `repeat_p50_ms≈0.82`、`repeat_p95_ms≈0.99`
-- `worker_rss_mb≈23.7`
+- `entry_bytes=298`、`image_bytes=71085`、`aot_build_ms≈132`
+- `worker_start_ms≈7.0`、`first_call_ms≈8.4`
+- `repeat_p50_ms≈0.81`、`repeat_p95_ms≈0.99`
+- `worker_rss_mb≈25.0`
 
 基线是机器本地参考，固定机器上使用 `--write-baseline` / `--baseline` 建立相对门禁；共享 CI 只校验结果一致和 smoke。
 
@@ -82,6 +82,36 @@ Native IPC 基线（`python3 tools/bench_native_ipc.py --bin ./build/ski --sampl
 - 能指出每个 compiler suite 基准的主要耗时来源和首要 helper / 指令路径；
 - 基线命令与阈值记录在文档中。
 
+#### P0 实施记录（2026-12-25）
+
+- 新增 `--suite micro` 共 10 个聚焦基准：`micro_global_bench`、`micro_struct_bench`、`micro_method_bench`、`micro_closure_bench`、`micro_builtin_bench`、`micro_bytes_bench`、`micro_string_bench`、`micro_list_bench`、`micro_dict_bench`、`micro_slot_bench`；`micro_bench_test` 作为 CI smoke。
+- 固定机器基线文件：
+  - `benchmarks/bench_compiler_baseline.json`
+  - `benchmarks/bench_micro_baseline.json`
+  - `benchmarks/bench_native_ipc_baseline.json`
+- Micro 基线（ms，`--suite micro --backends vm,jit,aot --repeats 3 --rss`）：
+
+  | 微基准 | VM | JIT | AOT | AOT/VM |
+  | --- | ---: | ---: | ---: | ---: |
+  | `micro_global_bench` | 167 | 3 | 224 | 1.34× |
+  | `micro_struct_bench` | 156 | 47 | 159 | 1.02× |
+  | `micro_method_bench` | 276 | 9 | 382 | 1.38× |
+  | `micro_closure_bench` | 252 | 22 | 254 | 1.01× |
+  | `micro_builtin_bench` | 202 | 158 | 163 | 0.81× |
+  | `micro_bytes_bench` | 178 | 79 | 141 | 0.79× |
+  | `micro_string_bench` | 75 | 37 | 58 | 0.77× |
+  | `micro_list_bench` | 146 | 64 | 120 | 0.82× |
+  | `micro_dict_bench` | 131 | 72 | 107 | 0.82× |
+  | `micro_slot_bench` | 249 | 15 | 191 | 0.77× |
+
+- AOT 镜像 `perf record -e cycles:u -F 4000` 采样结论（热点按占比较高的符号归纳）：
+  - `frontend_lex_bench`：`freeval` 11.3%、`dupval` 6.7%、`push_scope_impl` 5.0%、`do_compare` 3.9%、`truthy` 3.9%、`diag_set_location` 3.9%、`call_builtin_inner` 2.8%；主因是 generic boxed 栈 / 引用计数 / scope / 比较 / builtin 分派，bytes 类型化快路径（P2）之外 P1 的 scope / refcount 也有明显收益。
+  - `frontend_parse_bench`：`find_builtin_method` 10.2%、`freeval` 4.7%、`dupval` 4.3%、`memmove/strlen/hash/malloc` 显著、`newstrval` 1.8%；主因是字段 / 方法查找、名称字符串和结构体分配。
+  - `frontend_typecheck_bench`：`freeval` 10.0%、`dupval` 5.8%、`call_builtin_inner` 5.8%、`strlen` 3.9%、`newstrval` 3.6%、string ref_release 2.9%、`value_equals` 2.8%、`dict_find_index_raw` 2.7%；主因是 generic boxing / refcount、builtin 分派、字符串分配与 dict 查找。
+  - `runtime_mixed_bench`：`find_builtin_method` 7.4%、`push_scope_impl` 6.5%、`freeval` 4.7%、`strlen` 3.6%、`dupval` 3.4%、`gc_roots_push_visitor` 1.9%、`try_native_call` 1.8%、`apply_binary_value` 1.8%；主因是方法查找、scope / frame 生命周期和 boxing。
+  - 微基准进一步确认：`micro_global_bench` 的 `newstrval` 8.7% + `strlen` 5.1% 来自全局名称重复构造；`micro_method_bench` 的 `find_builtin_method` 12.1% 来自每次方法调用都先查 builtin 方法表；`micro_closure_bench` 的 `push_scope_impl` / `popscope` / `frame_values::reset` / `gc_roots_push_visitor` 来自每次闭包调用的帧 / scope 生命周期。
+- 风险记录：`micro_string_bench` 在把迭代放大到 512 rounds（或 texts 扩大到 2048）时 AOT 出现 `SIGSEGV`，VM / JIT 正常；当前基线保留可稳定运行的 128 rounds，并把该稳定性问题列为 P1/P2 优化前必须单独定位的前置项。
+
 ### P1：消除 generic lowering 的固定开销（2–4 天）
 
 优先级最高、语义风险最低。
@@ -102,9 +132,14 @@ Native IPC 基线（`python3 tools/bench_native_ipc.py --bin ./build/ski --sampl
    - 对静态已知 struct / enum 类型，记录字段索引或方法入口，生成带类型 guard 的字段 / 方法快路径；未知 / 动态目标回退 generic。
    - 至少先消除字段 / 方法名临时字符串和通用 `get_field_or_enum` 二次查找。
 
-4. **generic 帧槽位地址缓存**
+4. **generic 帧槽位地址缓存与 scope / frame 生命周期**
    - 在函数 prologue 缓存 `frame_slot_address` / `frame_param_address`（或提供更轻量的 slot get/store helper），减少逐 op 的 `frame_slot` / `slot_store` 调用。
+   - 优化函数 / 循环块的 `PushScope` / `PopScope` 与 `scope_t` 分配，减少 `push_scope_impl` / `popscope` / `scope_t::~scope_t` / `register_scope` 开销；不能改变块作用域、闭包捕获和错误清理语义。
    - 保持现有所有权与 GC root 规则；对借用值不引入悬垂引用。
+
+5. **临时 `dup_value` / `release_value` 收敛**
+   - 在 generic lowering 中优先消除没有所有权变化的临时 `dup_value` / `release_value`（借用读取、栈值 move、只读参数 / 槽位访问）。
+   - 先做保守的局部模式，任何可能逃逸 / 跨 GC safepoint / 存入容器的值仍按现有所有权规则处理；不改变 COW / GC 语义。
 
 验收（P1 exit）：
 

@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "platform": "linux-x86_64",
+  "result": "ok",
+  "metrics": {
+    "entry_bytes": 298,
+    "image_bytes": 71085,
+    "aot_build_ms": 131.93087699619355,
+    "worker_start_ms": 7.0027870024205185,
+    "first_call_ms": 8.412392999161966,
+    "repeat_p50_ms": 0.8116419994621538,
+    "repeat_p95_ms": 0.9880059951683506,
+    "worker_rss_mb": 25.01953125
+  }
+}

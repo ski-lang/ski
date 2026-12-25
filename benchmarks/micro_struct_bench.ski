@@ -1,0 +1,30 @@
+import std;
+
+/* Isolate struct construction, return, and field read/write. */
+struct Pair {
+  a: int;
+  b: int;
+}
+
+func make_pair(x: int): Pair {
+  return Pair { a: x, b: x + 1 };
+}
+
+func run_struct(n: int): int {
+  let total: int = 0;
+  let i: int = 0;
+  while (i < n) {
+    let p = make_pair(i);
+    p.a = p.a + 1;
+    total = (total + p.a + p.b) & 0x7FFFFFFF;
+    i += 1;
+  }
+  return total;
+}
+
+run_struct(1000);
+let started = std.time.monotonic_ms();
+let result = run_struct(120000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

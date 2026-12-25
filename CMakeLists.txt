@@ -3166,6 +3166,21 @@ if(BUILD_TESTING)
           TIMEOUT 300
         )
         add_test(
+          NAME micro_bench_test
+          COMMAND ${Python3_EXECUTABLE}
+                  ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_backends.py
+                  --bin $<TARGET_FILE:${PROJECT_NAME}>
+                  --backends vm,jit,aot
+                  --suite micro
+                  --repeats 1
+                  --check
+        )
+        set_tests_properties(micro_bench_test PROPERTIES
+          LABELS "bench"
+          RUN_SERIAL TRUE
+          TIMEOUT 300
+        )
+        add_test(
           NAME native_ipc_bench_test
           COMMAND ${Python3_EXECUTABLE}
                   ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_native_ipc.py

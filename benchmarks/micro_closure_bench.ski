@@ -1,0 +1,24 @@
+import std;
+
+/* Isolate closure/upvalue invocation through a callable parameter. */
+func make_bias(base: int) {
+  return func(x: int): int { return x + base; };
+}
+
+func run_closure(fn, n: int): int {
+  let total: int = 0;
+  let i: int = 0;
+  while (i < n) {
+    total = (total + fn(i & 255)) & 0x7FFFFFFF;
+    i += 1;
+  }
+  return total;
+}
+
+let bias = make_bias(9);
+run_closure(bias, 1000);
+let started = std.time.monotonic_ms();
+let result = run_closure(bias, 400000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

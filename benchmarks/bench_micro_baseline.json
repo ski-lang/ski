@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "platform": "linux-x86_64",
+  "benchmarks": {
+    "micro_global_bench": {
+      "vm_ms": 167.0,
+      "vm_rss_mb": 21.48828125,
+      "jit_ms": 3.0,
+      "jit_rss_mb": 26.08203125,
+      "aot_ms": 224.0,
+      "aot_build_ms": 135.5759060024866,
+      "aot_image_bytes": 69726,
+      "aot_rss_mb": 22.91015625,
+      "result": "1001000"
+    },
+    "micro_struct_bench": {
+      "vm_ms": 156.0,
+      "vm_rss_mb": 23.328125,
+      "jit_ms": 47.0,
+      "jit_rss_mb": 21.53125,
+      "aot_ms": 159.0,
+      "aot_build_ms": 138.90807600546395,
+      "aot_image_bytes": 75287,
+      "aot_rss_mb": 23.99609375,
+      "result": "1515218112"
+    },
+    "micro_method_bench": {
+      "vm_ms": 276.0,
+      "vm_rss_mb": 21.6796875,
+      "jit_ms": 9.0,
+      "jit_rss_mb": 21.76171875,
+      "aot_ms": 382.0,
+      "aot_build_ms": 139.33316199836554,
+      "aot_image_bytes": 73492,
+      "aot_rss_mb": 28.80859375,
+      "result": "800000"
+    },
+    "micro_closure_bench": {
+      "vm_ms": 252.0,
+      "vm_rss_mb": 21.31640625,
+      "jit_ms": 22.0,
+      "jit_rss_mb": 21.59375,
+      "aot_ms": 254.0,
+      "aot_build_ms": 144.0767460007919,
+      "aot_image_bytes": 75182,
+      "aot_rss_mb": 28.26171875,
+      "result": "54591808"
+    },
+    "micro_builtin_bench": {
+      "vm_ms": 202.0,
+      "vm_rss_mb": 22.46484375,
+      "jit_ms": 158.0,
+      "jit_rss_mb": 22.58984375,
+      "aot_ms": 163.0,
+      "aot_build_ms": 137.00042799609946,
+      "aot_image_bytes": 74922,
+      "aot_rss_mb": 29.73828125,
+      "result": "8152320"
+    },
+    "micro_bytes_bench": {
+      "vm_ms": 178.0,
+      "vm_rss_mb": 21.4453125,
+      "jit_ms": 79.0,
+      "jit_rss_mb": 21.78515625,
+      "aot_ms": 141.0,
+      "aot_build_ms": 149.46334399428451,
+      "aot_image_bytes": 82463,
+      "aot_rss_mb": 30.234375,
+      "result": "1671090597"
+    },
+    "micro_string_bench": {
+      "vm_ms": 75.0,
+      "vm_rss_mb": 21.625,
+      "jit_ms": 37.0,
+      "jit_rss_mb": 21.81640625,
+      "aot_ms": 58.0,
+      "aot_build_ms": 164.76975799741922,
+      "aot_image_bytes": 95332,
+      "aot_rss_mb": 24.5703125,
+      "result": "1203435397"
+    },
+    "micro_list_bench": {
+      "vm_ms": 146.0,
+      "vm_rss_mb": 21.95703125,
+      "jit_ms": 64.0,
+      "jit_rss_mb": 21.46875,
+      "aot_ms": 120.0,
+      "aot_build_ms": 129.53051600197796,
+      "aot_image_bytes": 71669,
+      "aot_rss_mb": 28.703125,
+      "result": "354216352"
+    },
+    "micro_dict_bench": {
+      "vm_ms": 131.0,
+      "vm_rss_mb": 21.3359375,
+      "jit_ms": 72.0,
+      "jit_rss_mb": 21.60546875,
+      "aot_ms": 107.0,
+      "aot_build_ms": 131.17337300354848,
+      "aot_image_bytes": 73248,
+      "aot_rss_mb": 25.98828125,
+      "result": "1800180000"
+    },
+    "micro_slot_bench": {
+      "vm_ms": 249.0,
+      "vm_rss_mb": 21.49609375,
+      "jit_ms": 15.0,
+      "jit_rss_mb": 21.41796875,
+      "aot_ms": 191.0,
+      "aot_build_ms": 133.30155600124272,
+      "aot_image_bytes": 70681,
+      "aot_rss_mb": 22.26171875,
+      "result": "319999620993"
+    }
+  }
+}

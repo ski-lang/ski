@@ -464,12 +464,18 @@ python3 tools/bench_backends.py --backends vm,jit,aot,c --c-reference \
 `--baseline` 隐含采集 RSS（当基线含 RSS 指标时）；基线按平台 / 架构记录，换机器
 或升级工具链后应重新采集，不要在共享 CI runner 上用绝对基线失败作为性能断言。
 
-编译器前端 / 运行时混合类基准使用 `--suite compiler`：
+编译器前端 / 运行时混合类基准使用 `--suite compiler`，聚焦微基准使用 `--suite micro`：
 
 ```bash
 python3 tools/bench_backends.py --bin ./build/ski --suite compiler \
   --backends vm,jit,aot --repeats 3 --rss --check
+python3 tools/bench_backends.py --bin ./build/ski --suite micro \
+  --backends vm,jit,aot --repeats 3 --rss --check
 ```
+
+当前仓库记录的本机参考基线位于 `benchmarks/bench_compiler_baseline.json`、
+`benchmarks/bench_micro_baseline.json` 与 `benchmarks/bench_native_ipc_baseline.json`；
+换机器后应使用 `--write-baseline` 重新采集。
 
 Native IPC entry 大小 / worker 调用延迟 / RSS 基线：
 

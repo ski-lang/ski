@@ -1,0 +1,24 @@
+import std;
+
+/* Force a generic (non-scalar-plan) frame and isolate slot/param access. */
+func run_slots(n: int, tag: string): int {
+  let total: int = 0;
+  let acc: int = 1;
+  let i: int = 0;
+  while (i < n) {
+    total = total + i;
+    acc = ((acc * 3) + 7) & 0xFFFF;
+    i += 1;
+  }
+  if tag.length() == 0 {
+    return 0;
+  }
+  return total + acc;
+}
+
+run_slots(1000, "x");
+let started = std.time.monotonic_ms();
+let result = run_slots(800000, "x");
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));

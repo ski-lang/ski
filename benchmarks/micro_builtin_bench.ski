@@ -1,0 +1,26 @@
+import std;
+
+/* Isolate static builtin call dispatch: dict helpers, string length, str/int. */
+func run_builtin(n: int): int {
+  let table = {"alpha": 1, "beta": 2};
+  let text = "abcdef";
+  let total: int = 0;
+  let i: int = 0;
+  while (i < n) {
+    let key = (i & 1) == 0 ? "alpha" : "beta";
+    total = (total + std.dict.has(table, key) +
+             std.dict.get(table, key, 0) +
+             std.string.length(text)) & 0x7FFFFFFF;
+    let rendered = str(i & 255);
+    total = (total + int(rendered)) & 0x7FFFFFFF;
+    i += 1;
+  }
+  return total;
+}
+
+run_builtin(1000);
+let started = std.time.monotonic_ms();
+let result = run_builtin(60000);
+let elapsed = std.time.monotonic_ms() - started;
+std.console.write_line(str(result));
+std.console.write_line("SKI_BENCH_MS=" + str(elapsed));
