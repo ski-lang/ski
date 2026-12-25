@@ -473,9 +473,9 @@ CI 策略：
   - 基准与回归门禁：rebase 后 `bench_backends.py --backends vm,jit,aot,c --c-reference --repeats 2 --rss --baseline /tmp/opencode/u8_bench_baseline.json --check` 通过 **40 项指标**；四基准结果与 C 对照一致；AOT 在数值 / 编译器类负载接近 C `-O3`（约 `0.9×–1.2×`，随机器波动），调用密集 `scalar_call_bench` 约 `4.8×`，相对各自 generic 基线仍显著加速；各后端相对本机基线与 C 对照门禁通过；
   - allocator 决策：继续使用系统 / CRT 分配器，不引入替换全局 `operator new/delete` 的第三方分配器；
   - DoD 全部签核；后续非阻塞事项：
-    - 独立 `SKI_SCALAR_STATS=1` 细粒度观测增强；
+    - 独立 `SKI_SCALAR_STATS=1` 细粒度观测增强（当前已覆盖 scalar guard / resolve 命中与未命中分类，slow helper / box-unbox 细粒度计数可后续补充）；
     - 固定性能 runner 上的长期相对基线门禁（共享 CI runner 不设绝对耗时断言）；
-    - JIT 槽位寄存器化 / 窥孔合并、通用 VM（非 eligible 帧）低风险快路、跨模块 / 动态 scalar 目标 guard 缓存等进一步优化；
+    - JIT 槽位寄存器化 / 窥孔合并、通用 VM（非 eligible 帧）低风险快路、跨模块 / 动态 scalar 目标 guard 缓存等进一步优化（跨模块 guard 缓存见下方 profiling 结论，暂缓）；
     - 前端 / 中端自举按独立 roadmap 条件立项。
 - **U8 部分落地（默认启用冻结 / 开关与基准回归门禁）**
   - `backend_switches_test`：覆盖 VM / JIT / AOT × scalar 总开关 / 各后端开关 / VM param-pool / slot-pool / static-fastpath 组合（当前 55 个配置）、错误诊断一致性；并增加默认启用探针，确认 JIT 默认生成 `scalar compile`、关闭开关后不生成，VM 默认未装箱标量帧相较关闭开关显著减少 `dup`；
@@ -497,3 +497,8 @@ CI 策略：
   - 新增 `tests/scalar_stress.py`：在 `SKI_GC_STRESS=1` / `SKI_GC_VERIFY_ROOTS=1` / `SKI_GC_STATS=1` 下覆盖标量 direct / tail call、byte / char / float 边界与除零诊断，对比 VM / JIT / AOT 默认与 scalar 开关关闭路径（当前 18 个配置）；注册 `scalar_stress_test`，并在 sanitizer 构建注册 `scalar_stress_sanitize_test`（ASan + UBSan）与 `scalar_stress_lsan_test`（LSan），TSAN 构建注册 `scalar_stress_tsan_test`；sanitizer CI 同时安装 `clang` / `llvm` 并设置 `SKI_ENABLE_JIT=ON`，覆盖 JIT 与 native AOT 路径及 `aot_probe_test`；
   - sanitizer / LSan 复跑发现并修复 JIT 标量 wrapper 泄漏：wrapper 将 boxed 参数解箱为 raw i64 数组后，未释放原 boxed 参数值；现在在 guard 通过后通过 `ski_jit_drop_slots` 释放并清空参数槽（x86-64 / AArch64 同步），guard 失败回退 generic entry 时仍由 generic frame 接管所有权；`scalar_stress_lsan_test` 复跑通过；
   - 当前已记录基线并补齐标量快路径 sanitizer / GC stress 门禁，后续仍需完成长跑 soak 与自举性能前置最终签核。
+- **后续评估：跨模块 scalar guard 缓存（2026-12-25，profiling 后暂缓）**
+  - 新增可选 `SKI_SCALAR_STATS=1` 观测：在 AOT wrapper guard / AOT direct resolve、JIT wrapper guard / JIT direct resolve、VM scalar frame 校验处统计 `checks` / `hits` / `miss_cross_module` / `miss_other`，退出时输出 `[scalar-stats] <channel> ...`；关闭时只检查缓存 bool，不改变任何执行路径；`value_stats_test` 补充关闭静默、同模块命中与跨模块未命中计数校验；
+  - 在真实应用/示例（`examples/llm/llm_test.ski`、`examples/train/mlp.ski`、`tests/ski/web.ski`、`web_auth.ski`、`route.ski`、`auth.ski`、`collections_more.ski`、`train.ski`、`ipc.ski`、`metrics.ski` 以及 `benchmarks/*` 基准）下分别以 VM / JIT 运行，`miss_cross_module` 均为 0；扩展跑完 `tests/ski/*.ski`（78 个文件，VM）同样未观测到 `miss_cross_module`；仅有同模块 `scalar_call_bench` 的 VM scalar frame 校验命中 3 次（自递归 graph 首次校验），其余应用/基准 guard checks 均为 0；
+  - 静态扫描仓库 158 个 `.ski` 文件：45 处 selective import 全部是类型 / protocol，未导入 scalar 函数；应用/库示例未发现跨模块 scalar direct-call 站点；构造的跨模块同签名 scalar 样例可在 VM 观测到 `miss_cross_module=1`，确认统计口径有效；
+  - 结论：真实应用没有明确的跨模块 scalar 调用热点，收益不足以抵消跨模块目标校验缓存、模块重绑定失效与差分维护成本；本次不实现 guard cache，继续保留现有同模块 scalar 快路与跨模块保守回退。若后续真实应用出现稳定热点，再基于 `SKI_SCALAR_STATS=1` 数据按独立低风险变更推进。

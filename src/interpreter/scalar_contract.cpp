@@ -3,11 +3,93 @@
 #include "symbol.h"
 #include "valuetype.h"
 
+#include <atomic>
 #include <climits>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 
 namespace ski {
 namespace scalar {
+
+namespace {
+
+enum StatIndex : std::size_t {
+    kStatGuardChecks = 0,
+    kStatGuardHits,
+    kStatGuardMissCrossModule,
+    kStatGuardMissOther,
+    kStatCount
+};
+
+std::atomic<unsigned long long> g_guard_stats[
+    static_cast<std::size_t>(ScalarGuardChannel::Count)][kStatCount];
+
+bool scalar_stats_env_enabled() {
+    const char *raw = std::getenv("SKI_SCALAR_STATS");
+    if (!raw || !*raw)
+        return false;
+    return std::strcmp(raw, "0") != 0 &&
+           std::strcmp(raw, "false") != 0 &&
+           std::strcmp(raw, "off") != 0 &&
+           std::strcmp(raw, "no") != 0;
+}
+
+const char *guard_channel_name(ScalarGuardChannel channel) {
+    switch (channel) {
+        case ScalarGuardChannel::AotGuard: return "aot guard";
+        case ScalarGuardChannel::AotResolve: return "aot resolve";
+        case ScalarGuardChannel::JitGuard: return "jit guard";
+        case ScalarGuardChannel::JitResolve: return "jit resolve";
+        case ScalarGuardChannel::VmFrame: return "vm frame";
+        default: return "unknown";
+    }
+}
+
+} // namespace
+
+bool scalar_stats_enabled = scalar_stats_env_enabled();
+
+void scalar_stats_note_guard_impl(ScalarGuardChannel channel, bool ok,
+                                  bool cross_module) {
+    const std::size_t index = static_cast<std::size_t>(channel);
+    if (index >= static_cast<std::size_t>(ScalarGuardChannel::Count))
+        return;
+    auto &stats = g_guard_stats[index];
+    stats[kStatGuardChecks].fetch_add(1, std::memory_order_relaxed);
+    if (ok)
+        stats[kStatGuardHits].fetch_add(1, std::memory_order_relaxed);
+    else if (cross_module)
+        stats[kStatGuardMissCrossModule].fetch_add(
+            1, std::memory_order_relaxed);
+    else
+        stats[kStatGuardMissOther].fetch_add(1, std::memory_order_relaxed);
+}
+
+void scalar_stats_report() {
+    if (!scalar_stats_enabled)
+        return;
+    for (std::size_t i = 0;
+         i < static_cast<std::size_t>(ScalarGuardChannel::Count); ++i) {
+        const auto &stats = g_guard_stats[i];
+        const unsigned long long checks =
+            stats[kStatGuardChecks].load(std::memory_order_relaxed);
+        const unsigned long long hits =
+            stats[kStatGuardHits].load(std::memory_order_relaxed);
+        const unsigned long long miss_cross =
+            stats[kStatGuardMissCrossModule].load(
+                std::memory_order_relaxed);
+        const unsigned long long miss_other =
+            stats[kStatGuardMissOther].load(std::memory_order_relaxed);
+        std::fprintf(
+            stderr,
+            "[scalar-stats] %s checks=%llu hits=%llu "
+            "miss_cross_module=%llu miss_other=%llu\n",
+            guard_channel_name(static_cast<ScalarGuardChannel>(i)), checks,
+            hits, miss_cross, miss_other);
+    }
+}
 
 bool int_binary(char op, long long lhs, long long rhs, long long &out) {
     const __int128 x = lhs;

@@ -2642,17 +2642,21 @@ static void *jit_ensure_scalar_internal(function_def *def) {
 static bool jit_validate_scalar_direct_graph(
     function_def *root_def, function_def *def,
     const ski::bc::Proto &proto, uint64_t signature,
-    std::unordered_set<const ski::bc::Proto *> &visited) {
+    std::unordered_set<const ski::bc::Proto *> &visited,
+    bool &cross_module) {
     if (!root_def || !root_def->code || !def || !def->code)
         return false;
     function_code *code = def->code.get();
     function_code *root_code = root_def->code.get();
     if (!code || code->variadic || code->is_generator || code->is_method ||
-        !code->generic_params.empty() ||
-        def->closure != root_def->closure ||
-        code->package != root_code->package ||
-        code->source != root_code->source)
+        !code->generic_params.empty())
         return false;
+    if (def->closure != root_def->closure ||
+        code->package != root_code->package ||
+        code->source != root_code->source) {
+        cross_module = true;
+        return false;
+    }
     if (!jit_scalar_proto_matches_signature(proto, signature))
         return false;
     if (!ski::jit::can_compile_scalar_proto(proto))
@@ -2691,6 +2695,12 @@ static bool jit_validate_scalar_direct_graph(
                 jit_scalar_resolve_def(root_def, slot, name);
             if (!bound || bound->code.get() != def->code.get())
                 return false;
+            if (bound->closure != root_def->closure ||
+                bound->code->package != root_code->package ||
+                bound->code->source != root_code->source) {
+                cross_module = true;
+                return false;
+            }
             continue;
         }
         if (op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
@@ -2748,7 +2758,7 @@ static bool jit_validate_scalar_direct_graph(
             return false;
         if (!jit_validate_scalar_direct_graph(
                 root_def, target.get(), *target_proto, target_sig,
-                visited))
+                visited, cross_module))
             return false;
     }
     return true;
@@ -2758,32 +2768,42 @@ static void *jit_scalar_direct_resolve_callback(
     function_def *caller_def, const ski::bc::Proto *caller_proto,
     uint32_t slot, uint32_t name_index, uint64_t signature,
     function_def **target_def_out) {
+    using Channel = ski::scalar::ScalarGuardChannel;
+    const Channel channel = target_def_out ? Channel::JitResolve
+                                          : Channel::JitGuard;
     if (target_def_out)
         *target_def_out = nullptr;
+    auto fail = [&](bool cross_module = false) -> void * {
+        ski::scalar::scalar_stats_note_guard(channel, false, cross_module);
+        return nullptr;
+    };
     if (!caller_def || !caller_def->code || !caller_proto ||
         name_index >= caller_proto->consts.size())
-        return nullptr;
+        return fail();
     const char *name = caller_proto->consts[name_index].name.c_str();
     if (!name || !*name)
-        return nullptr;
+        return fail();
     const long long resolved_slot =
         slot == UINT32_MAX ? -1LL : static_cast<long long>(slot);
     ski::intrusive_ptr<function_def> target =
         jit_scalar_resolve_def(caller_def, resolved_slot, name);
     if (!target || !target->code)
-        return nullptr;
+        return fail();
     ski::bc::ProtoPtr target_proto = prepare_function_body(target);
     if (!target_proto)
-        return nullptr;
+        return fail();
     std::unordered_set<const ski::bc::Proto *> visited;
+    bool cross_module = false;
     if (!jit_validate_scalar_direct_graph(
-            caller_def, target.get(), *target_proto, signature, visited))
-        return nullptr;
+            caller_def, target.get(), *target_proto, signature, visited,
+            cross_module))
+        return fail(cross_module);
     void *entry = jit_ensure_scalar_internal(target.get());
     if (!entry)
-        return nullptr;
+        return fail();
     if (target_def_out)
         *target_def_out = target.get();
+    ski::scalar::scalar_stats_note_guard(channel, true, false);
     return entry;
 }
 

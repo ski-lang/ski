@@ -21,6 +21,7 @@
 #include "refvalue.h"
 #include "runtime_context.h"
 #include "runtime_state.h"
+#include "scalar_contract.h"
 #include "scopestack.h"
 #include "startup_profile.h"
 #include "structtype.h"
@@ -410,5 +411,6 @@ int main(int argc, char **argv) {
     if (diag_error_count() > 0)
         status = 1;
     drain_finish();
+    ski::scalar::scalar_stats_report();
     return status;
 }

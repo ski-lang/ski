@@ -57,6 +57,28 @@ bool unpack_scalar_direct_signature(
     std::uint64_t packed, std::uint8_t &return_kind,
     std::vector<std::uint8_t> &param_kinds);
 
+/* Opt-in scalar guard profiling (SKI_SCALAR_STATS=1).  Counters classify
+ * guard misses by whether the rejected target is cross-module (different
+ * package/source); disabled runs only test the cached bool. */
+enum class ScalarGuardChannel : std::uint8_t {
+    AotGuard,
+    AotResolve,
+    JitGuard,
+    JitResolve,
+    VmFrame,
+    Count,
+};
+
+extern bool scalar_stats_enabled;
+void scalar_stats_note_guard_impl(ScalarGuardChannel channel, bool ok,
+                                  bool cross_module);
+inline void scalar_stats_note_guard(ScalarGuardChannel channel, bool ok,
+                                    bool cross_module) {
+    if (scalar_stats_enabled)
+        scalar_stats_note_guard_impl(channel, ok, cross_module);
+}
+void scalar_stats_report();
+
 } // namespace scalar
 } // namespace ski
 

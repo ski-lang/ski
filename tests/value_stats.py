@@ -75,7 +75,8 @@ def main():
             sys.stderr.write(f"VM scalar frame did not stay unboxed: {line}\n")
             return 1
 
-        env.pop("SKI_VALUE_STATS")
+        env.pop("SKI_VALUE_STATS", None)
+        env.pop("SKI_SCALAR_STATS", None)
         quiet = subprocess.run(
             [BIN, str(script)], env=env, text=True, encoding="utf-8",
             capture_output=True, timeout=60,
@@ -85,6 +86,83 @@ def main():
             return 1
         if "[value-stats]" in quiet.stderr:
             sys.stderr.write("value stats emitted while disabled\n")
+            return 1
+        if "[scalar-stats]" in quiet.stderr:
+            sys.stderr.write("scalar stats emitted while disabled\n")
+            return 1
+
+        direct_script = Path(tmp) / "direct_stats.ski"
+        direct_script.write_text(
+            "import std;\n"
+            "func add(a: int, b: int): int { return a + b; }\n"
+            "func run(n: int): int {\n"
+            "  let total: int = 0;\n"
+            "  let i: int = 0;\n"
+            "  while (i < n) { total = total + add(i, 1); i += 1; }\n"
+            "  return total;\n"
+            "}\n"
+            "std.console.write_line(str(run(1000)));\n",
+            encoding="utf-8",
+        )
+        scalar_env = os.environ.copy()
+        scalar_env.update({"SKI_VM": "1", "SKI_JIT": "0",
+                           "SKI_SCALAR_STATS": "1"})
+        direct_proc = subprocess.run(
+            [BIN, str(direct_script)], env=scalar_env, text=True,
+            encoding="utf-8", capture_output=True, timeout=60,
+        )
+        if direct_proc.returncode != 0 or direct_proc.stdout.strip() != "500500":
+            sys.stderr.write(direct_proc.stderr)
+            return 1
+        direct_line = next(
+            (line for line in direct_proc.stderr.splitlines()
+             if line.startswith("[scalar-stats] vm frame ")), "")
+        if direct_line != (
+                "[scalar-stats] vm frame checks=1 hits=1 "
+                "miss_cross_module=0 miss_other=0"):
+            sys.stderr.write(f"unexpected VM guard stats: {direct_line!r}\n")
+            return 1
+
+        (Path(tmp) / "cross_lib.ski").write_text(
+            "package cross_lib {\n"
+            "  export func add(a: int, b: int): int { return a + b; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (Path(tmp) / "cross_app.ski").write_text(
+            "import {add} from cross_lib;\n"
+            "package cross_app {\n"
+            "  export func sum(n: int): int {\n"
+            "    let total: int = 0;\n"
+            "    let i: int = 0;\n"
+            "    while (i < n) { total = total + add(i, 1); i += 1; }\n"
+            "    return total;\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        cross_script = Path(tmp) / "cross_main.ski"
+        cross_script.write_text(
+            "import std;\n"
+            "import {sum} from cross_app;\n"
+            "std.console.write_line(str(sum(10)));\n",
+            encoding="utf-8",
+        )
+        cross_proc = subprocess.run(
+            [BIN, str(cross_script)], env=scalar_env, cwd=tmp, text=True,
+            encoding="utf-8", capture_output=True, timeout=60,
+        )
+        if cross_proc.returncode != 0 or cross_proc.stdout.strip() != "55":
+            sys.stderr.write(cross_proc.stderr)
+            return 1
+        cross_line = next(
+            (line for line in cross_proc.stderr.splitlines()
+             if line.startswith("[scalar-stats] vm frame ")), "")
+        if cross_line != (
+                "[scalar-stats] vm frame checks=1 hits=0 "
+                "miss_cross_module=1 miss_other=0"):
+            sys.stderr.write(
+                f"unexpected cross-module guard stats: {cross_line!r}\n")
             return 1
 
         scope_script = Path(tmp) / "scope_loop.ski"

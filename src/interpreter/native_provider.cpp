@@ -2833,7 +2833,7 @@ static bool validate_scalar_direct_graph(
     struct function_def *root_def, struct function_def *def,
     const ski::bc::Proto &proto, std::uint64_t signature,
     std::unordered_set<const ski::bc::Proto *> &visited,
-    native_provider *provider) {
+    native_provider *provider, bool &cross_module) {
     if (!root_def || !root_def->code || !def || !def->code || !provider)
         return false;
     std::uint8_t return_kind = 0;
@@ -2844,11 +2844,14 @@ static bool validate_scalar_direct_graph(
     function_code *code = def->code.get();
     function_code *root_code = root_def->code.get();
     if (!code || code->variadic || code->is_generator || code->is_method ||
-        !code->generic_params.empty() ||
-        def->closure != root_def->closure ||
-        code->package != root_code->package ||
-        code->source != root_code->source)
+        !code->generic_params.empty())
         return false;
+    if (def->closure != root_def->closure ||
+        code->package != root_code->package ||
+        code->source != root_code->source) {
+        cross_module = true;
+        return false;
+    }
     const ski_aot_entry *entry = find_proto_entry(provider, proto);
     if (!entry || !entry->scalar_abi)
         return false;
@@ -2886,6 +2889,12 @@ static bool validate_scalar_direct_graph(
                 resolve_scalar_direct_def(slot, name, 0);
             if (!bound || bound->code.get() != def->code.get())
                 return false;
+            if (bound->closure != root_def->closure ||
+                bound->code->package != root_code->package ||
+                bound->code->source != root_code->source) {
+                cross_module = true;
+                return false;
+            }
             continue;
         }
         if (op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
@@ -2942,7 +2951,7 @@ static bool validate_scalar_direct_graph(
             return false;
         if (!validate_scalar_direct_graph(root_def, target.get(),
                                           *target_proto, target_sig,
-                                          visited, provider))
+                                          visited, provider, cross_module))
             return false;
     }
     return true;
@@ -2950,52 +2959,87 @@ static bool validate_scalar_direct_graph(
 
 void *scalar_direct_resolve_op(long long slot, const char *name,
                                long long length, long long signature) {
+    using Channel = ski::scalar::ScalarGuardChannel;
     ski::intrusive_ptr<function_def> target =
         resolve_scalar_direct_def(slot, name, length);
-    if (!target || !g_current_def || !g_current_def->code)
+    if (!target || !g_current_def || !g_current_def->code) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
+                                            false);
         return nullptr;
+    }
     function_code *code = target->code.get();
     function_code *root_code = g_current_def->code.get();
     if (!code || code->variadic || code->is_generator || code->is_method ||
-        !code->generic_params.empty() ||
-        target->closure != g_current_def->closure ||
+        !code->generic_params.empty()) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
+                                            false);
+        return nullptr;
+    }
+    if (target->closure != g_current_def->closure ||
         code->package != root_code->package ||
-        code->source != root_code->source)
+        code->source != root_code->source) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
+                                            true);
         return nullptr;
+    }
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(target);
-    if (!proto)
+    if (!proto) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
+                                            false);
         return nullptr;
+    }
     std::uint8_t return_kind = 0;
     std::vector<std::uint8_t> param_kinds;
     if (!scalar_proto_matches_signature(*proto,
                                         static_cast<std::uint64_t>(signature),
-                                        return_kind, param_kinds))
+                                        return_kind, param_kinds)) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
+                                            false);
         return nullptr;
+    }
     native_provider *provider = active_native_provider();
-    if (!provider)
+    if (!provider) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
+                                            false);
         return nullptr;
+    }
     const ski_aot_entry *entry = find_proto_entry(provider, *proto);
-    return entry && entry->scalar_abi ? entry->scalar_abi : nullptr;
+    const bool ok = entry && entry->scalar_abi;
+    ski::scalar::scalar_stats_note_guard(Channel::AotResolve, ok, false);
+    return ok ? entry->scalar_abi : nullptr;
 }
 
 long long scalar_direct_guard_op(long long slot, const char *name,
                                  long long length, long long signature) {
+    using Channel = ski::scalar::ScalarGuardChannel;
     ski::intrusive_ptr<function_def> target =
         resolve_scalar_direct_def(slot, name, length);
-    if (!target || !g_current_def || !g_current_def->code)
+    if (!target || !g_current_def || !g_current_def->code) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotGuard, false,
+                                            false);
         return 0;
+    }
     native_provider *provider = active_native_provider();
-    if (!provider)
+    if (!provider) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotGuard, false,
+                                            false);
         return 0;
+    }
     ski::bc::ProtoPtr proto = ski_vm_cached_function_body(target);
-    if (!proto)
+    if (!proto) {
+        ski::scalar::scalar_stats_note_guard(Channel::AotGuard, false,
+                                            false);
         return 0;
+    }
     std::unordered_set<const ski::bc::Proto *> visited;
-    return validate_scalar_direct_graph(
-               g_current_def, target.get(), *proto,
-               static_cast<std::uint64_t>(signature), visited, provider)
-               ? 1
-               : 0;
+    bool cross_module = false;
+    const bool ok = validate_scalar_direct_graph(
+        g_current_def, target.get(), *proto,
+        static_cast<std::uint64_t>(signature), visited, provider,
+        cross_module);
+    ski::scalar::scalar_stats_note_guard(Channel::AotGuard, ok,
+                                        cross_module);
+    return ok ? 1 : 0;
 }
 
 struct scalar_tail_state {

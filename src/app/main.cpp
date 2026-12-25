@@ -38,6 +38,7 @@
 #include "repl.h"
 #include "runtime_context.h"
 #include "runtime_state.h"
+#include "scalar_contract.h"
 #include "scopestack.h"
 #include "source_encoding.h"
 #include "startup_profile.h"
@@ -836,6 +837,7 @@ int main(int argc, char **argv) {
     ski::startup_profile::mark("shutdown");
 
     ski_vm_stats_report();
+    ski::scalar::scalar_stats_report();
 
     if (sys_exit_requested()) {
         status = sys_exit_code();

@@ -576,6 +576,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         const std::shared_ptr<scope_t> root_closure = current_def_->closure;
         const function_code *root_code = current_def_->code.get();
         std::unordered_set<const Proto *> validated;
+        bool validation_cross_module = false;
         auto resolve_scalar_load = [&](const Proto &fp, const Instr &ins,
                                        Op op, struct symbol **out) -> bool {
             *out = nullptr;
@@ -656,6 +657,12 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     if (!fn->def || !fn->def->code ||
                         fn->def->code.get() != def->code.get())
                         return false;
+                    if (fn->def->closure != root_closure ||
+                        fn->def->code->package != root_code->package ||
+                        fn->def->code->source != root_code->source) {
+                        validation_cross_module = true;
+                        return false;
+                    }
                     continue;
                 }
                 if (op != Op::Call && op != Op::TailCall)
@@ -724,11 +731,15 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     return false;
                 const ski::intrusive_ptr<function_def> &target_def = fn->def;
                 function_code *target_code = target_def->code.get();
-                if (!target_code ||
-                    target_def->closure != root_closure ||
+                if (!target_code)
+                    return false;
+                if (target_def->closure != root_closure ||
                     target_code->package != root_code->package ||
-                    target_code->source != root_code->source ||
-                    target_code->variadic || target_code->is_generator ||
+                    target_code->source != root_code->source) {
+                    validation_cross_module = true;
+                    return false;
+                }
+                if (target_code->variadic || target_code->is_generator ||
                     target_code->is_method ||
                     !target_code->generic_params.empty())
                     return false;
@@ -768,7 +779,11 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             }
             return true;
         };
-        if (!validate_frame(current_def_.get(), root_proto)) {
+        const bool frame_valid = validate_frame(current_def_.get(), root_proto);
+        ski::scalar::scalar_stats_note_guard(
+            ski::scalar::ScalarGuardChannel::VmFrame, frame_valid,
+            validation_cross_module);
+        if (!frame_valid) {
             scalar_frame_ = false;
             scalar_has_self_calls_ = false;
             return ScalarRunResult::ContinueGeneric;
