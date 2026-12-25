@@ -91,6 +91,18 @@ struct ValueRuntimeStatsTLS {
     unsigned long long shared_release[kValueStatsTypeCount] = {};
     unsigned long long cow_detach_total = 0;
     unsigned long long cow_detach[kValueStatsTypeCount] = {};
+    unsigned long long fn_def_make = 0;
+    unsigned long long fn_def_copy = 0;
+    unsigned long long fn_def_destroy = 0;
+    unsigned long long fn_def_ref_copy = 0;
+    unsigned long long fn_def_ref_release = 0;
+    unsigned long long fn_code_make = 0;
+    unsigned long long fn_code_destroy = 0;
+    unsigned long long scope_make = 0;
+    unsigned long long scope_destroy = 0;
+    unsigned long long scope_weak_lock = 0;
+    unsigned long long cell_make = 0;
+    unsigned long long cell_destroy = 0;
     ValuePoolCounters pools[kPoolCount];
     bool reported = false;
 };
@@ -271,6 +283,18 @@ void print_value_stats() {
     }
     if (first)
         line += "none";
+    line += " closure=fn_def:m" + std::to_string(s.fn_def_make);
+    line += "/c" + std::to_string(s.fn_def_copy);
+    line += "/d" + std::to_string(s.fn_def_destroy);
+    line += "/rc" + std::to_string(s.fn_def_ref_copy);
+    line += "/rr" + std::to_string(s.fn_def_ref_release);
+    line += ",fn_code:m" + std::to_string(s.fn_code_make);
+    line += "/d" + std::to_string(s.fn_code_destroy);
+    line += ",scope:m" + std::to_string(s.scope_make);
+    line += "/d" + std::to_string(s.scope_destroy);
+    line += "/lk" + std::to_string(s.scope_weak_lock);
+    line += ",cell:m" + std::to_string(s.cell_make);
+    line += "/d" + std::to_string(s.cell_destroy);
     static const char *const pool_names[kPoolCount] = {"string", "list", "dict",
                                                        "func", "int"};
     line += " pools=";
@@ -308,6 +332,51 @@ void ski_value_stats_note_cow_detach(int type) {
     if (!ski_value_stats_enabled)
         return;
     value_stats_note_cow_detach(type);
+}
+
+void ski_value_stats_note_scope_construct() {
+    if (!ski_value_stats_enabled)
+        return;
+    ++value_stats_tls.scope_make;
+}
+
+void ski_value_stats_note_scope_destroy() {
+    if (!ski_value_stats_enabled)
+        return;
+    ++value_stats_tls.scope_destroy;
+}
+
+void ski_value_stats_note_scope_weak_lock() {
+    if (!ski_value_stats_enabled)
+        return;
+    ++value_stats_tls.scope_weak_lock;
+}
+
+function_code::function_code() {
+    if (ski_value_stats_enabled)
+        value_stats_tls.fn_code_make++;
+}
+
+function_code::~function_code() {
+    if (ski_value_stats_enabled)
+        value_stats_tls.fn_code_destroy++;
+}
+
+function_def::function_def() {
+    if (ski_value_stats_enabled)
+        value_stats_tls.fn_def_make++;
+}
+
+function_def::function_def(const function_def &other)
+    : code(other.code), closure(other.closure), upvalues(other.upvalues),
+      type_env(other.type_env), out_token(other.out_token) {
+    if (ski_value_stats_enabled)
+        value_stats_tls.fn_def_copy++;
+}
+
+function_def::~function_def() {
+    if (ski_value_stats_enabled)
+        value_stats_tls.fn_def_destroy++;
 }
 
 
@@ -825,6 +894,8 @@ struct value_t *newfuncval(
 }
 
 upvalue_cell::upvalue_cell() {
+    if (ski_value_stats_enabled)
+        value_stats_tls.cell_make++;
     ++gc_cell_allocations_since_collect;
     gc_next = gc_cell_head;
     gc_prev = nullptr;
@@ -834,6 +905,8 @@ upvalue_cell::upvalue_cell() {
 }
 
 upvalue_cell::~upvalue_cell() {
+    if (ski_value_stats_enabled)
+        value_stats_tls.cell_destroy++;
     if (gc_prev)
         gc_prev->gc_next = gc_next;
     else
@@ -1374,6 +1447,8 @@ struct value_t *dupval(struct value_t *v) {
                     (src->def ? 1ull : 0ull) + src->type_args.size();
                 if (count)
                     value_stats_note_shared_copy(T_func, count);
+                if (src->def)
+                    value_stats_tls.fn_def_ref_copy++;
             }
             return (struct value_t *)dst;
         }
@@ -1637,6 +1712,8 @@ void freeval(struct value_t *v) {
                     (f->def ? 1ull : 0ull) + f->type_args.size();
                 if (count)
                     value_stats_note_shared_release(T_func, count);
+                if (f->def)
+                    value_stats_tls.fn_def_ref_release++;
                 break;
             }
             case T_native: {

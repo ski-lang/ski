@@ -325,6 +325,8 @@ void collect_cycles(scope_context &context) {
     std::vector<std::shared_ptr<scope_t>> scopes;
     scopes.reserve(context.all_scopes.size());
     for (auto &w : context.all_scopes) {
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_scope_weak_lock();
         if (std::shared_ptr<scope_t> s = w.lock())
             scopes.push_back(std::move(s));
     }
@@ -521,6 +523,8 @@ void gc_get_stats(struct gc_stats &out) {
     out.swept_refs = gc_swept_refs_total;
     scope_context &context = active_scope_context();
     for (const auto &weak : context.all_scopes) {
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_scope_weak_lock();
         if (std::shared_ptr<scope_t> scope = weak.lock())
             ++out.live_scopes;
     }

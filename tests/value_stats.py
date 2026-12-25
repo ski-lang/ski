@@ -66,6 +66,9 @@ def main():
         if not dup:
             sys.stderr.write(f"missing dup count: {line}\n")
             return 1
+        if "closure=" not in line:
+            sys.stderr.write(f"missing closure breakdown: {line}\n")
+            return 1
         # Before the self-call flag fix, CompoundSlot's '+' operator byte
         # (0x2b & 0x20) disabled the scalar frame and produced ~440k dups.
         if int(dup.group(1)) > 10000:

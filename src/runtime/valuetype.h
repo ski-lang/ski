@@ -42,15 +42,17 @@ struct type_constraint;
 struct scope_context;
 
 struct function_code : std::enable_shared_from_this<function_code> {
-    struct symlist *sl;
-    int nparams;
-    int required_params;
+    function_code();
+    ~function_code();
+    struct symlist *sl = nullptr;
+    int nparams = 0;
+    int required_params = 0;
     std::string name;
-    bool is_method;
+    bool is_method = false;
     /* Decorated &self wrapper: do not capture self on Return. */
     bool suppress_inout_capture = false;
-    bool variadic;
-    bool is_generator;
+    bool variadic = false;
+    bool is_generator = false;
     int def_line = 0;
     int def_column = 0;
     /* Package that defined this function, used for lazy compilation. */
@@ -187,6 +189,13 @@ struct type_env_capture {
 };
 
 struct function_def {
+    function_def();
+    ~function_def();
+    function_def(const function_def &other);
+    function_def(function_def &&other) noexcept = default;
+    function_def &operator=(const function_def &other) = default;
+    function_def &operator=(function_def &&other) noexcept = default;
+
     std::shared_ptr<function_code> code;
     std::shared_ptr<scope_t> closure;
     std::vector<std::shared_ptr<upvalue_cell>> upvalues;
@@ -1022,6 +1031,9 @@ void ski_value_stats_note_int_hit();
 void ski_value_stats_note_shared_make(int type,
                                       unsigned long long count = 1);
 void ski_value_stats_note_cow_detach(int type);
+void ski_value_stats_note_scope_construct();
+void ski_value_stats_note_scope_destroy();
+void ski_value_stats_note_scope_weak_lock();
 value_t *ski_small_int_value(long long i);
 struct value_t *newintval(long long i);
 SKI_VALUE_ALWAYS_INLINE struct value_t *newintval_fast(long long i) {

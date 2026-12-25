@@ -76,7 +76,14 @@ void clear_scope(scope_t *s) {
     s->syms.clear();
 }
 
+scope_t::scope_t() {
+    if (ski_value_stats_enabled)
+        ski_value_stats_note_scope_construct();
+}
+
 scope_t::~scope_t() {
+    if (ski_value_stats_enabled)
+        ski_value_stats_note_scope_destroy();
     clear_scope(this);
     if (ret) {
         freeval(ret);
@@ -285,6 +292,8 @@ void donescope(scope_context &context) {
      * cycles, so the remaining shared_ptr references can be released.
      */
     for (auto &w : context.all_scopes) {
+        if (ski_value_stats_enabled)
+            ski_value_stats_note_scope_weak_lock();
         if (std::shared_ptr<scope_t> s = w.lock())
             clear_scope(s.get());
     }

@@ -32,15 +32,16 @@ struct symbol_table {
 
 struct scope_t {
     std::shared_ptr<scope_t> parent;
-    bool is_function;
-    bool is_global;
-    value_t *ret;
+    bool is_function = false;
+    bool is_global = false;
+    value_t *ret = nullptr;
     /* True when the executed AST return expression was statically proven to
      * match a closed exact return type. */
-    bool ret_exact;
+    bool ret_exact = false;
     symbol_table syms;
-    scope_t *function_scope;
+    scope_t *function_scope = nullptr;
 
+    scope_t();
     ~scope_t();
 };
 
