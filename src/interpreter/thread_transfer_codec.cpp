@@ -489,10 +489,15 @@ bool write_heap_comparator(writer &out, const struct value_t *less,
     if (!prepare_heap_comparator(less, proto, error))
         return false;
     std::string proto_bytes;
-    if (!ski_vm_encode_proto_payload(*proto, proto_bytes, error))
+    if (!ski_vm_encode_thread_proto_payload(*proto, proto_bytes, error))
         return false;
     out.str(function->def->code->name);
     out.str(proto_bytes);
+    out.u8(proto->has_native_code_id ? 1 : 0);
+    if (proto->has_native_code_id) {
+        for (std::uint8_t byte : proto->native_code_id)
+            out.u8(byte);
+    }
     return true;
 }
 
@@ -506,8 +511,23 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
         return false;
     }
     std::shared_ptr<ski::bc::Proto> proto;
-    if (!ski_vm_decode_proto_payload(proto_bytes, proto, error))
+    if (!ski_vm_decode_thread_proto_payload(proto_bytes, proto, error))
         return false;
+    std::uint8_t has_native_code_id = 0;
+    if (!in.u8(has_native_code_id) || has_native_code_id > 1) {
+        error = in.error.empty() ? "invalid heap comparator native code id"
+                                 : in.error;
+        return false;
+    }
+    if (has_native_code_id) {
+        for (std::uint8_t &byte : proto->native_code_id) {
+            if (!in.u8(byte)) {
+                error = in.error;
+                return false;
+            }
+        }
+        proto->has_native_code_id = true;
+    }
     for (const std::string &upvalue : proto->upvalues) {
         if (upvalue != "std") {
             error = "heap comparator captures an unsupported upvalue";

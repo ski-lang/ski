@@ -104,5 +104,13 @@ bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
 bool ski_vm_decode_proto_payload(std::string_view bytes,
                                  std::shared_ptr<ski::bc::Proto> &proto,
                                  std::string &error);
+/* Thread-transfer codec helper; also linked in native-AOT runtimes so heap
+ * comparators can be snapshotted. */
+bool ski_vm_encode_thread_proto_payload(const ski::bc::Proto &proto,
+                                        std::string &bytes,
+                                        std::string &error);
+bool ski_vm_decode_thread_proto_payload(std::string_view bytes,
+                                        std::shared_ptr<ski::bc::Proto> &proto,
+                                        std::string &error);
 
 #endif

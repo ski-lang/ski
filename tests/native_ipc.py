@@ -144,7 +144,7 @@ std.console.write_line("CAPW=" + str(cap_r2["ok"]) + ":" +
                        str(cap_r2["value"]["text"]) + ":" +
                        std.fs.read_text("cap_out2.txt"));
 std.console.write_line(str(std.process.worker_shutdown(cap_worker, 10000)));
-let cap_bad = std.thread.mutex(0);
+let cap_bad = std.thread.Locked(0);
 let cap_bad_msg = std.thread.Message.from({}, {"m": cap_bad});
 func cap_bad_call() {
   return std.process.run_entry(cap_blob, cap_bad_msg);

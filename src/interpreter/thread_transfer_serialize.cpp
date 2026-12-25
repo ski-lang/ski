@@ -22,9 +22,7 @@
 #include "platform.h"
 #include "sha256.h"
 #include "typecheck.h"
-#ifndef SKI_NATIVE_AOT_RUNTIME
 #include "proto_codec.h"
-#endif
 
 #include <cstdint>
 #include <cstring>
@@ -54,12 +52,10 @@ thread_local std::unordered_map<
     std::shared_ptr<thread_transfer_function>>
     g_inline_function_payloads;
 
-#ifndef SKI_NATIVE_AOT_RUNTIME
-bool write_proto(writer &out, const ski::bc::Proto &proto,
+bool write_thread_proto(writer &out, const ski::bc::Proto &proto,
                  std::string &error);
-bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
+bool read_thread_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
                 std::string &error);
-#endif
 
 struct type_record {
     bool is_enum = false;
@@ -1319,7 +1315,6 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
 }
 
 
-#ifndef SKI_NATIVE_AOT_RUNTIME
 struct transfer_write_memo {
     std::unordered_map<const thread_transfer_container *, uint32_t> containers;
     std::unordered_set<const thread_transfer_container *> active;
@@ -1670,7 +1665,6 @@ bool read_transfer(
     }
 }
 
-#endif
 
 bool build_decl_function(const std::shared_ptr<function_code> &code,
                          const char *what,
@@ -1757,14 +1751,13 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
     return true;
 }
 
-#ifndef SKI_NATIVE_AOT_RUNTIME
 bool write_default_protos(writer &out,
                           const std::vector<ski::bc::ProtoPtr> &defaults,
                           std::string &error) {
     out.u32((uint32_t)defaults.size());
     for (const ski::bc::ProtoPtr &proto : defaults) {
         out.u8(proto ? 1 : 0);
-        if (proto && !write_proto(out, *proto, error))
+        if (proto && !write_thread_proto(out, *proto, error))
             return false;
     }
     return true;
@@ -1790,7 +1783,7 @@ bool read_default_protos(reader &in,
             continue;
         }
         std::shared_ptr<ski::bc::Proto> proto;
-        if (!read_proto(in, proto, error))
+        if (!read_thread_proto(in, proto, error))
             return false;
         defaults.push_back(std::move(proto));
     }
@@ -1811,7 +1804,7 @@ bool write_inline_function(writer &out,
         function = prepared->second;
     else if (!build_decl_function(code, what, function, error, context))
         return false;
-    if (!write_proto(out, *function->proto, error))
+    if (!write_thread_proto(out, *function->proto, error))
         return false;
     std::unordered_map<const thread_transfer_function *, uint32_t> no_functions;
     transfer_write_memo transfer_memo;
@@ -1828,7 +1821,7 @@ bool write_inline_function(writer &out,
         return false;
     out.u8(function->pattern_proto ? 1 : 0);
     if (function->pattern_proto &&
-        !write_proto(out, *function->pattern_proto, error))
+        !write_thread_proto(out, *function->pattern_proto, error))
         return false;
     out.u32((uint32_t)function->pattern_roots.size());
     for (uint32_t root : function->pattern_roots)
@@ -1850,7 +1843,7 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
     std::shared_ptr<thread_transfer_function> function =
         std::make_shared<thread_transfer_function>();
     std::shared_ptr<ski::bc::Proto> proto;
-    if (!read_proto(in, proto, error))
+    if (!read_thread_proto(in, proto, error))
         return false;
     function->proto = proto;
     std::vector<std::shared_ptr<thread_transfer_function>> no_functions;
@@ -1891,7 +1884,7 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
     }
     if (has_patterns) {
         std::shared_ptr<ski::bc::Proto> pattern_proto;
-        if (!read_proto(in, pattern_proto, error))
+        if (!read_thread_proto(in, pattern_proto, error))
             return false;
         function->pattern_proto = std::move(pattern_proto);
     }
@@ -1986,19 +1979,18 @@ ski::bc::codec::proto_codec_hooks make_proto_hooks() {
     return hooks;
 }
 
-bool write_proto(writer &out, const ski::bc::Proto &proto,
+bool write_thread_proto(writer &out, const ski::bc::Proto &proto,
                  std::string &error) {
     return ski::bc::codec::write_proto(out, proto, make_proto_hooks(),
                                        error);
 }
 
-bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
+bool read_thread_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
                 std::string &error) {
     return ski::bc::codec::read_proto(in, proto, make_proto_hooks(),
                                       error);
 }
 
-#endif
 
 void collect_transfer_impl(
     const thread_transfer_value &value,
@@ -2254,9 +2246,9 @@ bool build_thread_payload_types(
 
 } // namespace
 
-#ifndef SKI_NATIVE_AOT_RUNTIME
-bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
-                                 std::string &bytes, std::string &error) {
+bool ski_vm_encode_thread_proto_payload(const ski::bc::Proto &proto,
+                                        std::string &bytes,
+                                        std::string &error) {
     g_inline_function_payloads.clear();
     struct inline_map_guard {
         ~inline_map_guard() { g_inline_function_payloads.clear(); }
@@ -2264,24 +2256,35 @@ bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
     if (!prepare_inline_functions(proto, nullptr, error))
         return false;
     writer out;
-    if (!write_proto(out, proto, error))
+    if (!write_thread_proto(out, proto, error))
         return false;
     bytes = std::move(out.data);
     return true;
 }
 
-
-bool ski_vm_decode_proto_payload(std::string_view bytes,
-                                 std::shared_ptr<ski::bc::Proto> &proto,
-                                 std::string &error) {
+bool ski_vm_decode_thread_proto_payload(std::string_view bytes,
+                                        std::shared_ptr<ski::bc::Proto> &proto,
+                                        std::string &error) {
     reader in(bytes);
-    if (!read_proto(in, proto, error))
+    if (!read_thread_proto(in, proto, error))
         return false;
     if (in.pos != in.data.size()) {
         error = "trailing bytes in Proto payload";
         return false;
     }
     return true;
+}
+
+#ifndef SKI_NATIVE_AOT_RUNTIME
+bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
+                                 std::string &bytes, std::string &error) {
+    return ski_vm_encode_thread_proto_payload(proto, bytes, error);
+}
+
+bool ski_vm_decode_proto_payload(std::string_view bytes,
+                                 std::shared_ptr<ski::bc::Proto> &proto,
+                                 std::string &error) {
+    return ski_vm_decode_thread_proto_payload(bytes, proto, error);
 }
 #endif
 
@@ -2325,7 +2328,7 @@ bool ski_vm_serialize_thread_payload(
     /* Function metadata first so captures can reference any function. */
     for (const auto &function : order) {
         out.str(function->name);
-        if (!write_proto(out, *function->proto, error))
+        if (!write_thread_proto(out, *function->proto, error))
             return false;
     }
     for (const auto &function : order) {
@@ -2338,7 +2341,7 @@ bool ski_vm_serialize_thread_payload(
             return false;
         out.u8(function->pattern_proto ? 1 : 0);
         if (function->pattern_proto &&
-            !write_proto(out, *function->pattern_proto, error))
+            !write_thread_proto(out, *function->pattern_proto, error))
             return false;
         out.u32((uint32_t)function->pattern_roots.size());
         for (uint32_t root : function->pattern_roots)
@@ -2519,7 +2522,7 @@ bool ski_vm_deserialize_thread_payload(
         std::shared_ptr<thread_transfer_function> function =
             std::make_shared<thread_transfer_function>();
         std::shared_ptr<ski::bc::Proto> proto;
-        if (!in.str(function->name) || !read_proto(in, proto, error)) {
+        if (!in.str(function->name) || !read_thread_proto(in, proto, error)) {
             if (error.empty())
                 error = in.error;
             return false;
@@ -2549,7 +2552,7 @@ bool ski_vm_deserialize_thread_payload(
         }
         if (has_patterns) {
             std::shared_ptr<ski::bc::Proto> pattern_proto;
-            if (!read_proto(in, pattern_proto, error))
+            if (!read_thread_proto(in, pattern_proto, error))
                 return false;
             functions[i]->pattern_proto = std::move(pattern_proto);
         }
