@@ -27,6 +27,20 @@ namespace jit {
 struct JitCode;
 
 /*
+ * Pending unboxed scalar tail-call request.  Generated scalar code stores the
+ * resolved target entry/definition and raw arguments here before unwinding its
+ * frame; a caller-side tail loop consumes it and invokes the next target
+ * without growing the native stack.
+ */
+struct scalar_tail_request {
+    void *entry = nullptr;
+    function_def *def = nullptr;
+    uint64_t args[16] = {};
+    uint32_t argc = 0;
+    bool pending = false;
+};
+
+/*
  * Per-call state passed to generated code.  The struct lives on the caller's
  * C++ stack for the duration of the JIT call, so it is also used by nested
  * JIT entries.
@@ -83,6 +97,10 @@ struct thread_state {
     uint64_t poll_countdown = 32;
     size_t frame_root_mark = static_cast<size_t>(-1);
     uint32_t fast_recursion_depth = 0;
+    scalar_tail_request scalar_tail;
+    /* Handoff signal: the next unboxed scalar tail target reuses the current
+     * diagnostic frame instead of pushing a new one. */
+    bool scalar_tail_shared_diag = false;
 
     /* Nested direct JIT calls reuse this state; save one entry per call.
      * Enter assigns every field, so the default constructor deliberately

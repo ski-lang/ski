@@ -1401,6 +1401,117 @@ bool run_from_source() {
         }
     }
     if (ok) {
+        struct value_t *direct_tail_pair = nullptr;
+        std::string direct_tail_error;
+        const bool made = script_eval(
+            "func sink(n: int, acc: int): int {\n"
+            "  if (n <= 0) { return acc; }\n"
+            "  return sink(n - 1, acc + 1);\n"
+            "}\n"
+            "func mid(n: int, acc: int): int {\n"
+            "  if (n <= 0) { return sink(0, acc); }\n"
+            "  return mid(n - 1, acc + 1);\n"
+            "}\n"
+            "func continue_after(n: int): int { return mid(n, 5) + 1; }\n"
+            "[continue_after, mid, sink]\n",
+            options, direct_tail_pair, direct_tail_error);
+        bool direct_tail_ok = made && direct_tail_pair &&
+                              direct_tail_pair->type == T_list &&
+                              ((struct list_value_t *)direct_tail_pair)
+                                      ->payload &&
+                              ((struct list_value_t *)direct_tail_pair)
+                                      ->payload->items.size() == 3;
+        struct value_t *direct_tail_fn = nullptr;
+        struct value_t *direct_mid = nullptr;
+        struct value_t *direct_sink = nullptr;
+        if (direct_tail_ok) {
+            auto *items = &((struct list_value_t *)direct_tail_pair)
+                                ->payload->items;
+            direct_tail_fn = (*items)[0];
+            direct_mid = (*items)[1];
+            direct_sink = (*items)[2];
+            direct_tail_ok =
+                direct_tail_fn && direct_tail_fn->type == T_func &&
+                direct_mid && direct_mid->type == T_func &&
+                direct_sink && direct_sink->type == T_func;
+        }
+        if (!direct_tail_ok) {
+            std::fprintf(stderr, "direct-tail scalar compile failed: %s\n",
+                         direct_tail_error.c_str());
+        } else {
+            ski::bc::ProtoPtr fn_proto = ski_vm_prepare_function_body(
+                ((struct func_value_t *)direct_tail_fn)->def);
+            ski::bc::ProtoPtr mid_proto = ski_vm_prepare_function_body(
+                ((struct func_value_t *)direct_mid)->def);
+            ski::bc::ProtoPtr sink_proto = ski_vm_prepare_function_body(
+                ((struct func_value_t *)direct_sink)->def);
+            direct_tail_ok = fn_proto && mid_proto && sink_proto &&
+                             fn_proto->scalar_plan.eligible &&
+                             mid_proto->scalar_plan.eligible &&
+                             sink_proto->scalar_plan.eligible;
+            if (!direct_tail_ok)
+                std::fprintf(stderr,
+                             "direct-tail scalar probe missing scalar plan\n");
+            compiled_provider compiled;
+            if (direct_tail_ok &&
+                !compile_provider({fn_proto.get(), mid_proto.get(),
+                                   sink_proto.get()},
+                                  compiled, direct_tail_error)) {
+                std::fprintf(stderr,
+                             "direct-tail scalar lowering failed: %s\n",
+                             direct_tail_error.c_str());
+                direct_tail_ok = false;
+            }
+            if (direct_tail_ok) {
+                for (const ski::bc::Proto *proto :
+                     {mid_proto.get(), sink_proto.get()}) {
+                    const ski_aot_entry *entry =
+                        compiled.provider->find(
+                            ski::aot::proto_fingerprint(*proto));
+                    if (!entry || !entry->entry || !entry->scalar_abi) {
+                        std::fprintf(
+                            stderr,
+                            "direct-tail scalar ABI was not registered\n");
+                        direct_tail_ok = false;
+                    }
+                }
+            }
+            if (direct_tail_ok) {
+                struct value_t *vm_result =
+                    call_value_args(direct_tail_fn, {newintval(10)});
+                ski::aot::set_active_native_provider(
+                    compiled.provider.get());
+                struct value_t *native_result =
+                    call_value_args(direct_tail_fn, {newintval(10)});
+                struct value_t *native_mid = call_value_args(
+                    direct_mid, {newintval(100000), newintval(0)});
+                ski::aot::set_active_native_provider(nullptr);
+                const bool match =
+                    vm_result && vm_result->type == T_int &&
+                    ((struct int_value_t *)vm_result)->value == 16 &&
+                    native_result && native_result->type == T_int &&
+                    ((struct int_value_t *)native_result)->value == 16 &&
+                    native_mid && native_mid->type == T_int &&
+                    ((struct int_value_t *)native_mid)->value == 100000;
+                freeval(vm_result);
+                freeval(native_result);
+                freeval(native_mid);
+                if (!match) {
+                    std::fprintf(stderr,
+                                 "direct-tail scalar mismatch\n");
+                    direct_tail_ok = false;
+                }
+                std::error_code ec;
+                std::filesystem::remove_all(compiled.directory, ec);
+            }
+        }
+        freeval(direct_tail_pair);
+        if (!direct_tail_ok) {
+            std::fprintf(stderr, "direct-tail scalar probe failed\n");
+            ok = false;
+        }
+    }
+    if (ok) {
         struct value_t *guard_pair = nullptr;
         std::string guard_error;
         const bool made = script_eval(

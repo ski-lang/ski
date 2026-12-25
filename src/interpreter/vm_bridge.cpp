@@ -2673,8 +2673,7 @@ static bool jit_validate_scalar_direct_graph(
             return false;
         if (!direct_call)
             continue;
-        if (op == ski::bc::Op::TailCall ||
-            ins.a >= proto.call_descs.size() || direct_loads.empty())
+        if (ins.a >= proto.call_descs.size() || direct_loads.empty())
             return false;
         const ski::bc::CallDesc *desc = &proto.call_descs[ins.a];
         if (!desc->scalar_direct ||

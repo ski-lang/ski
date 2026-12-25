@@ -171,9 +171,14 @@ struct ski_aot_helpers {
     /* Push one diagnostic frame for a direct scalar call target. */
     long long (*scalar_direct_call_enter)(long long, const char *, long long,
                                           long long, long long);
+    /* Unboxed scalar tail-call trampoline: store target ABI + raw arguments,
+     * then retrieve the pending target/argument buffer for the next call. */
+    void (*scalar_tail_request)(void *, void *, long long);
+    void *(*scalar_tail_take_entry)();
+    void *(*scalar_tail_args)();
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 66;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 67;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

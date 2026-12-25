@@ -2337,6 +2337,41 @@ long long scalar_direct_guard_op(long long slot, const char *name,
                : 0;
 }
 
+struct scalar_tail_state {
+    void *entry = nullptr;
+    std::uint64_t args[16] = {};
+    long long argc = 0;
+    bool pending = false;
+};
+
+thread_local scalar_tail_state g_scalar_tail;
+
+void scalar_tail_request_op(void *entry, void *raw_args, long long argc) {
+    if (!entry || argc < 0 || argc > 16 ||
+        (argc > 0 && !raw_args)) {
+        g_scalar_tail.pending = false;
+        return;
+    }
+    const std::uint64_t *args =
+        static_cast<const std::uint64_t *>(raw_args);
+    for (long long i = 0; i < argc; ++i)
+        g_scalar_tail.args[i] = args[i];
+    g_scalar_tail.entry = entry;
+    g_scalar_tail.argc = argc;
+    g_scalar_tail.pending = true;
+}
+
+void *scalar_tail_take_entry_op() {
+    if (!g_scalar_tail.pending)
+        return nullptr;
+    g_scalar_tail.pending = false;
+    return g_scalar_tail.entry;
+}
+
+void *scalar_tail_args_op() {
+    return g_scalar_tail.args;
+}
+
 long long scalar_direct_call_enter_op(long long slot, const char *name,
                                        long long length, long long line,
                                        long long column) {
@@ -3167,6 +3202,9 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_direct_resolve = &scalar_direct_resolve_op;
     helpers.scalar_direct_guard = &scalar_direct_guard_op;
     helpers.scalar_direct_call_enter = &scalar_direct_call_enter_op;
+    helpers.scalar_tail_request = &scalar_tail_request_op;
+    helpers.scalar_tail_take_entry = &scalar_tail_take_entry_op;
+    helpers.scalar_tail_args = &scalar_tail_args_op;
 }
 
 

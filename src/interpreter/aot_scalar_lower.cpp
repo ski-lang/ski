@@ -64,10 +64,6 @@ bool analyze_scalar_direct_sites(
             return false;
         if (!direct_call)
             continue;
-        /* Direct cross-function tail calls stay on the boxed generic path
-         * until the native scalar ABI supports cross-frame tail reuse. */
-        if (op == ski::bc::Op::TailCall)
-            return false;
         if (ins.a >= proto.call_descs.size() || loads.empty())
             return false;
         const ski::bc::CallDesc &desc = proto.call_descs[ins.a];
@@ -295,7 +291,7 @@ class scalar_lowerer {
 
     void load_helper_fields(const std::vector<std::pair<const char *, int>> &fields) {
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 126; ++i)
+        for (int i = 0; i < 129; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (const auto &field : fields) {
@@ -808,7 +804,7 @@ class scalar_lowerer {
         const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
                                       113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 126; ++i)
+        for (int i = 0; i < 129; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -913,6 +909,9 @@ class scalar_lowerer {
             {"scalar_call_enter", 122}, {"scalar_call_leave", 123},
             {"scalar_direct_resolve", 124},
             {"scalar_direct_call_enter", 126},
+            {"scalar_tail_request", 127},
+            {"scalar_tail_take_entry", 128},
+            {"scalar_tail_args", 129},
         });
         for (uint32_t i = 0; i < proto_.nparams; ++i) {
             const ScalarParamInfo *param = param_info(i);
@@ -1027,6 +1026,8 @@ class scalar_lowerer {
             {"bool_value", 113}, {"char_value", 117},
             {"byte_value", 118}, {"scalar_self_guard", 121},
             {"scalar_direct_guard", 125},
+            {"scalar_tail_take_entry", 128},
+            {"scalar_tail_args", 129},
         });
 
         struct self_guard_site {
@@ -1193,9 +1194,27 @@ class scalar_lowerer {
             line("store i64 " + bits + ", ptr " + slot);
         }
         line("%self_out_bits = alloca i64");
+        line("%self_status_slot = alloca i32");
         line("%self_status = call i32 @" + internal_symbol +
              "(ptr %table, ptr %raw_args, ptr %self_out_bits)");
-        line("%self_ok = icmp ne i32 %self_status, 0");
+        line("store i32 %self_status, ptr %self_status_slot");
+        line("br label %Lselfcheck");
+        label_line("Lselfcheck");
+        line("%self_cur = load i32, ptr %self_status_slot");
+        line("%self_is_tail = icmp eq i32 %self_cur, 2");
+        line("br i1 %self_is_tail, label %Lselftail, label %Lselfdone");
+        label_line("Lselftail");
+        line("%tail_entry = call ptr %h_scalar_tail_take_entry()");
+        line("%tail_none = icmp eq ptr %tail_entry, null");
+        line("br i1 %tail_none, label %Linnerfail, label %Lselftailcall");
+        label_line("Lselftailcall");
+        line("%tail_args = call ptr %h_scalar_tail_args()");
+        line("%tail_status = call i32 %tail_entry(ptr %table, ptr "
+             "%tail_args, ptr %self_out_bits)");
+        line("store i32 %tail_status, ptr %self_status_slot");
+        line("br label %Lselfcheck");
+        label_line("Lselfdone");
+        line("%self_ok = icmp ne i32 %self_cur, 0");
         line("br i1 %self_ok, label %Lbox, label %Linnerfail");
         label_line("Linnerfail");
         line("ret ptr null");
@@ -1315,6 +1334,9 @@ class scalar_lowerer {
                         const std::string out_slot =
                             "%self_out_" + id;
                         line(out_slot + " = alloca i64");
+                        const std::string status_slot =
+                            "%self_status_slot_" + id;
+                        line(status_slot + " = alloca i32");
                         const std::string pushed =
                             "%self_diag_" + id;
                         line(pushed +
@@ -1326,15 +1348,62 @@ class scalar_lowerer {
                         line(status + " = call i32 @" + symbol_ +
                              "(ptr %table, ptr " + args_ptr + ", ptr " +
                              out_slot + ")");
-                        line("call void %h_scalar_call_leave(i64 " +
-                             pushed + ")");
-                        const std::string failed =
-                            "%self_failed_" + id;
+                        line("store i32 " + status + ", ptr " + status_slot);
+                        const std::string check_label = label("Lselfcheck");
+                        const std::string tail_label = label("Lselftail");
+                        const std::string tailcall_label =
+                            label("Lselftailcall");
+                        const std::string null_label =
+                            label("Lselfcallnull");
+                        const std::string done_label =
+                            label("Lselfcalldone");
                         const std::string fail_label =
                             label("Lselffail");
                         const std::string ok_label =
                             label("Lselfok");
-                        line(failed + " = icmp eq i32 " + status +
+                        line("br label %" + check_label);
+                        label_line(check_label);
+                        const std::string cur = fresh("selfcur");
+                        line(cur + " = load i32, ptr " + status_slot);
+                        const std::string is_tail = fresh("selftail");
+                        line(is_tail + " = icmp eq i32 " + cur + ", 2");
+                        line("br i1 " + is_tail + ", label %" +
+                             tail_label + ", label %" + done_label);
+                        label_line(tail_label);
+                        const std::string entry =
+                            fresh("tailentry");
+                        line(entry +
+                             " = call ptr %h_scalar_tail_take_entry()");
+                        const std::string none = fresh("tailnone");
+                        line(none + " = icmp eq ptr " + entry + ", null");
+                        line("br i1 " + none + ", label %" + null_label +
+                             ", label %" + tailcall_label);
+                        label_line(null_label);
+                        line("store i32 0, ptr " + status_slot);
+                        line("br label %" + done_label);
+                        label_line(tailcall_label);
+                        const std::string tail_args =
+                            fresh("tailargs");
+                        line(tail_args +
+                             " = call ptr %h_scalar_tail_args()");
+                        const std::string next_status =
+                            fresh("tailstatus");
+                        line(next_status + " = call i32 " + entry +
+                             "(ptr %table, ptr " + tail_args + ", ptr " +
+                             out_slot + ")");
+                        line("store i32 " + next_status + ", ptr " +
+                             status_slot);
+                        line("br label %" + check_label);
+                        label_line(done_label);
+                        line("call void %h_scalar_call_leave(i64 " +
+                             pushed + ")");
+                        const std::string final_status =
+                            fresh("selfstatus");
+                        line(final_status + " = load i32, ptr " +
+                             status_slot);
+                        const std::string failed =
+                            "%self_failed_" + id;
+                        line(failed + " = icmp eq i32 " + final_status +
                              ", 0");
                         line("br i1 " + failed + ", label %" +
                              fail_label + ", label %" + ok_label);
@@ -1388,6 +1457,9 @@ class scalar_lowerer {
                     }
                     const std::string out_slot = "%direct_out_" + id;
                     line(out_slot + " = alloca i64");
+                    const std::string status_slot =
+                        "%direct_status_slot_" + id;
+                    line(status_slot + " = alloca i32");
                     if (site.load_pc >= proto_.code.size())
                         return false;
                     const ski::bc::Instr &load_ins =
@@ -1421,12 +1493,61 @@ class scalar_lowerer {
                     line(status + " = call i32 " + fn +
                          "(ptr %table, ptr " + args_ptr + ", ptr " +
                          out_slot + ")");
-                    line("call void %h_scalar_call_leave(i64 " + pushed +
-                         ")");
-                    const std::string failed = "%direct_failed_" + id;
+                    line("store i32 " + status + ", ptr " + status_slot);
+                    const std::string check_label =
+                        label("Ldirectcheck");
+                    const std::string tail_label =
+                        label("Ldirecttail");
+                    const std::string tailcall_label =
+                        label("Ldirecttailcall");
+                    const std::string null_label =
+                        label("Ldirectcallnull");
+                    const std::string done_label =
+                        label("Ldirectcalldone");
                     const std::string fail_label = label("Ldirectfail");
                     const std::string ok_label = label("Ldirectok");
-                    line(failed + " = icmp eq i32 " + status + ", 0");
+                    line("br label %" + check_label);
+                    label_line(check_label);
+                    const std::string cur = fresh("directcur");
+                    line(cur + " = load i32, ptr " + status_slot);
+                    const std::string is_tail = fresh("directistail");
+                    line(is_tail + " = icmp eq i32 " + cur + ", 2");
+                    line("br i1 " + is_tail + ", label %" +
+                         tail_label + ", label %" + done_label);
+                    label_line(tail_label);
+                    const std::string entry = fresh("tailentry");
+                    line(entry +
+                         " = call ptr %h_scalar_tail_take_entry()");
+                    const std::string none = fresh("tailnone");
+                    line(none + " = icmp eq ptr " + entry + ", null");
+                    line("br i1 " + none + ", label %" + null_label +
+                         ", label %" + tailcall_label);
+                    label_line(null_label);
+                    line("store i32 0, ptr " + status_slot);
+                    line("br label %" + done_label);
+                    label_line(tailcall_label);
+                    const std::string tail_args = fresh("tailargs");
+                    line(tail_args +
+                         " = call ptr %h_scalar_tail_args()");
+                    const std::string next_status =
+                        fresh("tailstatus");
+                    line(next_status + " = call i32 " + entry +
+                         "(ptr %table, ptr " + tail_args + ", ptr " +
+                         out_slot + ")");
+                    line("store i32 " + next_status + ", ptr " +
+                         status_slot);
+                    line("br label %" + check_label);
+                    label_line(done_label);
+                    line("call void %h_scalar_call_leave(i64 " + pushed +
+                         ")");
+                    const std::string final_status =
+                        fresh("directstatus");
+                    line(final_status + " = load i32, ptr " +
+                         status_slot);
+                    const std::string failed =
+                        "%direct_failed_" + id;
+                    line(failed + " = icmp eq i32 " + final_status +
+                         ", 0");
                     line("br i1 " + failed + ", label %" + fail_label +
                          ", label %" + ok_label);
                     label_line(fail_label);
@@ -1441,33 +1562,93 @@ class scalar_lowerer {
                     break;
                 }
                 case ski::bc::Op::TailCall: {
-                    if (!internal_ ||
-                        (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
+                    if (!internal_)
+                        return false;
+                    const bool self_call =
                         (ins.flags &
-                         ski::bc::kInstrFlagScalarDirectCall) != 0)
+                         ski::bc::kInstrFlagScalarSelfCall) != 0;
+                    const bool direct_call =
+                        (ins.flags &
+                         ski::bc::kInstrFlagScalarDirectCall) != 0;
+                    if (self_call == direct_call)
                         return false;
                     const uint32_t argc = ins.b;
-                    if (argc != proto_.nparams ||
-                        depth < static_cast<int>(argc) + 1)
+                    if (depth < static_cast<int>(argc) + 1)
                         return false;
+                    if (self_call) {
+                        if (argc != proto_.nparams)
+                            return false;
+                        for (uint32_t i = 0; i < argc; ++i) {
+                            const ScalarParamInfo *param = param_info(i);
+                            if (!param ||
+                                param->kind == ScalarKind::None)
+                                return false;
+                            const uint32_t arg_depth =
+                                static_cast<uint32_t>(
+                                    depth - static_cast<int>(argc) + i);
+                            const std::string value =
+                                load_stack(arg_depth, param->kind);
+                            store_param(i, param->kind, value);
+                        }
+                        for (const ScalarSlotInfo &slot : plan_.slots) {
+                            if (slot.kind == ScalarKind::None)
+                                continue;
+                            line("store " +
+                                 std::string(scalar_type(slot.kind)) + " " +
+                                 scalar_zero(slot.kind) + ", ptr %slot_" +
+                                 std::to_string(slot.index));
+                        }
+                        line("br label %L0");
+                        falls_through = false;
+                        break;
+                    }
+                    const int site_index =
+                        direct_site_index(static_cast<uint32_t>(pc));
+                    if (site_index < 0)
+                        return false;
+                    const scalar_direct_site &site =
+                        (*direct_sites_)[site_index];
+                    const ski::bc::CallDesc &desc = *site.desc;
+                    if (argc != desc.scalar_param_kinds.size())
+                        return false;
+                    const std::string id = std::to_string(next_++);
+                    const uint32_t arg_count = argc > 0 ? argc : 1;
+                    const std::string args_ptr =
+                        "%tail_args_" + id;
+                    line(args_ptr + " = alloca [" +
+                         std::to_string(arg_count) + " x i64]");
                     for (uint32_t i = 0; i < argc; ++i) {
-                        const ScalarParamInfo *param = param_info(i);
-                        if (!param || param->kind == ScalarKind::None)
+                        const ScalarKind kind =
+                            static_cast<ScalarKind>(
+                                desc.scalar_param_kinds[i]);
+                        if (kind == ScalarKind::None)
                             return false;
                         const uint32_t arg_depth =
-                            static_cast<uint32_t>(depth - static_cast<int>(argc) + i);
+                            static_cast<uint32_t>(
+                                depth - static_cast<int>(argc) + i);
                         const std::string value =
-                            load_stack(arg_depth, param->kind);
-                        store_param(i, param->kind, value);
+                            load_stack(arg_depth, kind);
+                        std::string bits = value;
+                        if (kind == ScalarKind::Float) {
+                            bits = fresh("tail_arg_bits");
+                            line(bits + " = bitcast double " + value +
+                                 " to i64");
+                        }
+                        const std::string slot =
+                            "%tail_arg_slot_" + id + "_" +
+                            std::to_string(i);
+                        line(slot + " = getelementptr [" +
+                             std::to_string(arg_count) +
+                             " x i64], ptr " + args_ptr +
+                             ", i64 0, i64 " + std::to_string(i));
+                        line("store i64 " + bits + ", ptr " + slot);
                     }
-                    for (const ScalarSlotInfo &slot : plan_.slots) {
-                        if (slot.kind == ScalarKind::None)
-                            continue;
-                        line("store " + std::string(scalar_type(slot.kind)) +
-                             " " + scalar_zero(slot.kind) + ", ptr %slot_" +
-                             std::to_string(slot.index));
-                    }
-                    line("br label %L0");
+                    const std::string fn =
+                        "%direct_fn_" + std::to_string(site_index);
+                    line("call void %h_scalar_tail_request(ptr " + fn +
+                         ", ptr " + args_ptr + ", i64 " +
+                         std::to_string(argc) + ")");
+                    line("ret i32 2");
                     falls_through = false;
                     break;
                 }

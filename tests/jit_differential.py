@@ -897,6 +897,38 @@ CASES = [
         expect_debug="[jit] enter countdown",
     ),
     case(
+        "scalar-direct-tail-graph",
+        "import std;\n"
+        "func sink(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return acc; }\n"
+        "  return sink(n - 1, acc + 1);\n"
+        "}\n"
+        "func mid(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return sink(0, acc); }\n"
+        "  return mid(n - 1, acc + 1);\n"
+        "}\n"
+        "func top(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return mid(0, acc); }\n"
+        "  return top(n - 1, acc + 1);\n"
+        "}\n"
+        "func call_mid(n: int): int { return mid(n, 5); }\n"
+        "func continue_after(n: int): int { return call_mid(n) + 1; }\n"
+        "std.console.write_line(str(top(100000, 0)));\n"
+        "std.console.write_line(str(continue_after(10)));\n",
+        expect_debug="[jit] enter top",
+    ),
+    case(
+        "scalar-direct-tail-error",
+        "import std;\n"
+        "func finish(n: int, acc: int): int { return acc / n; }\n"
+        "func countdown(n: int, acc: int): int {\n"
+        "  if (n <= 0) { return finish(n, acc); }\n"
+        "  return countdown(n - 1, acc + 1);\n"
+        "}\n"
+        "std.console.write_line(str(countdown(3, 0)));\n",
+        expect_debug="[jit] enter countdown",
+    ),
+    case(
         "scalar-direct-guard-fallback",
         "import std;\n"
         "func add(a: int, b: int): int { return a + b; }\n"

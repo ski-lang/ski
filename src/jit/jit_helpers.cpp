@@ -656,6 +656,31 @@ extern "C" SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
                     target_def_out);
 }
 
+extern "C" SKI_JIT_SYSV void ski_jit_scalar_tail_request(
+    ski::jit::thread_state *ts, void *entry, function_def *def,
+    uint64_t *raw_args, uint32_t argc) {
+    if (!ts)
+        return;
+    if (!entry || !def || argc > 16 || (argc > 0 && !raw_args)) {
+        ts->scalar_tail.pending = false;
+        return;
+    }
+    ts->scalar_tail.entry = entry;
+    ts->scalar_tail.def = def;
+    for (uint32_t i = 0; i < argc; ++i)
+        ts->scalar_tail.args[i] = raw_args[i];
+    ts->scalar_tail.argc = argc;
+    ts->scalar_tail.pending = true;
+}
+
+extern "C" SKI_JIT_SYSV ski::jit::scalar_tail_request *
+ski_jit_scalar_tail_take(ski::jit::thread_state *ts) {
+    if (!ts || !ts->scalar_tail.pending)
+        return nullptr;
+    ts->scalar_tail.pending = false;
+    return &ts->scalar_tail;
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     jit_set_location(line, column);
@@ -5835,6 +5860,11 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
             ++ts->fast_recursion_depth;
             ++context.vm_call_depth;
             ts->depth_counted = true;
+            if (ts->scalar_tail_shared_diag) {
+                ts->scalar_tail_shared_diag = false;
+                ts->diag_pushed = true;
+                return 1;
+            }
             const char *name =
                 !code->name.empty() ? code->name.c_str()
                                     : "<anonymous>";
@@ -5912,7 +5942,10 @@ static int enter_impl(ski::jit::thread_state *ts, function_def *def,
     }
     context.handler_depth = 0;
 
-    if (!ts->top_level) {
+    if (ts->scalar_tail_shared_diag) {
+        ts->scalar_tail_shared_diag = false;
+        ts->diag_pushed = true;
+    } else if (!ts->top_level) {
         const char *name = "<anonymous>";
         if (code && !code->name.empty())
             name = code->name.c_str();
@@ -5987,6 +6020,11 @@ extern "C" SKI_JIT_SYSV int ski_jit_enter_frame(
             ++ts->fast_recursion_depth;
             ++context.vm_call_depth;
             ts->depth_counted = true;
+            if (ts->scalar_tail_shared_diag) {
+                ts->scalar_tail_shared_diag = false;
+                ts->diag_pushed = true;
+                return enter_frame_finish_roots(ts, values, count);
+            }
             const char *name =
                 !code->name.empty() ? code->name.c_str()
                                     : "<anonymous>";
@@ -6048,19 +6086,25 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         context.handler_depth = ts->saved_handler_depth;
         if (ts->depth_counted && context.vm_call_depth > 0)
             --context.vm_call_depth;
+        bool scalar_tail_handoff = false;
         if (ts->diag_pushed && ts->diag_hot) {
             if (ts->tail_pending)
                 ++ts->retained_diag_frames;
+            else if (ts->scalar_tail.pending)
+                scalar_tail_handoff = true;
             else
                 ts->diag_hot->call_stack.pop_back_inline();
         }
         --ts->fast_recursion_depth;
+        if (scalar_tail_handoff)
+            ts->scalar_tail_shared_diag = true;
         return;
     }
+    const bool scalar_tail_pending = ts->scalar_tail.pending;
     while (context.scopes.restore_stack.size() > ts->scope_mark)
         ski_vm_eval_popscope();
     context.handler_depth = ts->saved_handler_depth;
-    if (!ts->tail_pending) {
+    if (!ts->tail_pending && !scalar_tail_pending) {
         diag_runtime_state &diag = *ts->diag_hot;
         if (ts->saved_package_valid) {
             diag.package_name = ts->saved_package;
@@ -6074,6 +6118,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
     }
     if (ts->depth_counted && context.vm_call_depth > 0)
         --context.vm_call_depth;
+    bool scalar_tail_handoff = false;
     if (!ts->top_level && ts->diag_pushed) {
         static const bool debug_enabled =
             read_bool_env("SKI_JIT_DEBUG", false);
@@ -6084,6 +6129,8 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
                          ts->tail_pending ? 1 : 0);
         if (ts->tail_pending)
             ++ts->retained_diag_frames;
+        else if (scalar_tail_pending)
+            scalar_tail_handoff = true;
         else if (!diag.call_stack.empty())
             diag.call_stack.pop_back();
     }
@@ -6128,6 +6175,8 @@ extern "C" SKI_JIT_SYSV void ski_jit_leave(ski::jit::thread_state *ts) {
         ts->saved_package_valid = false;
         ts->saved_source_valid = false;
     }
+    if (scalar_tail_handoff)
+        ts->scalar_tail_shared_diag = true;
 }
 
 static void free_frame_values(value_t **values, uint32_t count) {
