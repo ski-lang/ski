@@ -258,6 +258,20 @@ struct ValueEncoder {
                     error = "protocol code ref is too large";
                     return false;
                 }
+                if (value.function.upvalue_names.size() >
+                    limits.max_captures) {
+                    error = "protocol upvalue name count is too large";
+                    return false;
+                }
+                meta.u32(static_cast<std::uint32_t>(
+                    value.function.upvalue_names.size()));
+                for (const std::string &name :
+                     value.function.upvalue_names) {
+                    if (!write_string(meta, name)) {
+                        error = "protocol upvalue name is too large";
+                        return false;
+                    }
+                }
                 if (value.function.captures.size() >
                     limits.max_captures) {
                     error = "protocol function capture count is too large";
@@ -463,6 +477,21 @@ struct ValueDecoder {
                                 : meta.error;
                     return false;
                 }
+                std::uint32_t upvalue_count = 0;
+                if (!meta.u32(upvalue_count) ||
+                    upvalue_count > limits.max_captures) {
+                    error = meta.error.empty()
+                                ? "protocol upvalue count exceeds budget"
+                                : meta.error;
+                    return false;
+                }
+                value.function.upvalue_names.reserve(upvalue_count);
+                for (std::uint32_t i = 0; i < upvalue_count; ++i) {
+                    std::string name;
+                    if (!read_string_limited(name))
+                        return false;
+                    value.function.upvalue_names.push_back(std::move(name));
+                }
                 std::uint32_t count = 0;
                 if (!meta.u32(count) || count > limits.max_captures) {
                     error = meta.error.empty()
@@ -521,6 +550,18 @@ bool write_function_ref(ValueEncoder &encoder, const FunctionRef &function) {
         encoder.error = "protocol code ref is invalid";
         return false;
     }
+    if (function.upvalue_names.size() > encoder.limits.max_captures) {
+        encoder.error = "protocol upvalue name count is too large";
+        return false;
+    }
+    encoder.meta.u32(
+        static_cast<std::uint32_t>(function.upvalue_names.size()));
+    for (const std::string &name : function.upvalue_names) {
+        if (!write_string(encoder.meta, name)) {
+            encoder.error = "protocol upvalue name is too large";
+            return false;
+        }
+    }
     if (function.captures.size() > encoder.limits.max_captures) {
         encoder.error = "protocol function capture count is too large";
         return false;
@@ -539,6 +580,26 @@ bool read_function_ref(ValueDecoder &decoder, FunctionRef &function) {
                             ? "protocol code ref is invalid"
                             : decoder.meta.error;
         return false;
+    }
+    std::uint32_t upvalue_count = 0;
+    if (!decoder.meta.u32(upvalue_count) ||
+        upvalue_count > decoder.limits.max_captures) {
+        decoder.error = decoder.meta.error.empty()
+                            ? "protocol upvalue count exceeds budget"
+                            : decoder.meta.error;
+        return false;
+    }
+    function.upvalue_names.reserve(upvalue_count);
+    for (std::uint32_t i = 0; i < upvalue_count; ++i) {
+        std::string name;
+        if (!read_string(decoder.meta, name,
+                         decoder.limits.max_meta_bytes)) {
+            decoder.error = decoder.meta.error.empty()
+                                ? "protocol upvalue name is invalid"
+                                : decoder.meta.error;
+            return false;
+        }
+        function.upvalue_names.push_back(std::move(name));
     }
     std::uint32_t count = 0;
     if (!decoder.meta.u32(count) ||

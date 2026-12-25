@@ -29,6 +29,7 @@
 #include "symbol.h"
 #include "task.h"
 #include "vm.h"
+#include "vm_internal.h"
 #include "ipc_native_protocol.h"
 #ifdef SKI_ENABLE_FFI
 #include "ffi_module.h"
@@ -609,6 +610,16 @@ struct thread_payload_builder {
             out.function = existing->second;
             return true;
         }
+        if (!ski_vm_native_ipc_available()) {
+            for (struct symlist *param = def->code->sl; param;
+                 param = param->next) {
+                if (param->has_pattern) {
+                    error = "cannot transfer a function with pattern "
+                            "parameters";
+                    return false;
+                }
+            }
+        }
         ski::bc::ProtoPtr proto;
         std::string prepare_error;
         if (!ski_vm_prepare_thread_helper(value, proto, prepare_error)) {
@@ -619,6 +630,7 @@ struct thread_payload_builder {
             std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
         payload->proto = std::move(proto);
+        copy_pattern_metadata(payload, def->code.get());
         if (!ski_vm_prepare_function_defaults(def, payload, prepare_error)) {
             error = std::string(what ? what : "function") + ": " +
                     prepare_error;
@@ -732,6 +744,20 @@ struct thread_payload_builder {
         return true;
     }
 
+    void copy_pattern_metadata(
+        const std::shared_ptr<thread_transfer_function> &payload,
+        const function_code *code) {
+        if (!payload || !code)
+            return;
+        ski::bc::ProtoPtr pattern_proto;
+        std::vector<std::uint32_t> pattern_roots;
+        if (ski_vm_cached_param_pattern_proto(code, pattern_proto,
+                                              pattern_roots)) {
+            payload->pattern_proto = std::move(pattern_proto);
+            payload->pattern_roots = std::move(pattern_roots);
+        }
+    }
+
     bool build_entry(
         struct value_t *entry,
         std::shared_ptr<thread_transfer_function> &payload,
@@ -745,6 +771,7 @@ struct thread_payload_builder {
         payload = std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
         payload->proto = std::move(proto);
+        copy_pattern_metadata(payload, def->code.get());
         functions.emplace(def.get(), payload);
         if (!fill_captures(payload, def))
             return false;

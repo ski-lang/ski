@@ -2647,6 +2647,7 @@ bool encode_native_function_ref(
     out = FunctionRef{};
     out.code.provider_index = context.provider_index;
     out.code.code_id = id;
+    out.upvalue_names = function->proto->upvalues;
     out.captures.reserve(function->captures.size());
     for (const thread_transfer_value &capture : function->captures) {
         WireValue wire_capture;
@@ -3228,13 +3229,24 @@ bool resolve_native_function(
         error = "native function template is invalid";
         return false;
     }
-    if (ref.captures.size() > tmpl->proto->upvalues.size()) {
-        error = "native function capture count exceeds upvalue layout";
+    if (ref.captures.size() > ref.upvalue_names.size()) {
+        error = "native function capture count (" +
+                std::to_string(ref.captures.size()) +
+                ") exceeds upvalue layout (" +
+                std::to_string(ref.upvalue_names.size()) + ") for " +
+                tmpl->name;
         return false;
+    }
+    ski::bc::ProtoPtr effective_proto = tmpl->proto;
+    if (!effective_proto ||
+        effective_proto->upvalues != ref.upvalue_names) {
+        auto copy = std::make_shared<ski::bc::Proto>(*tmpl->proto);
+        copy->upvalues = ref.upvalue_names;
+        effective_proto = std::move(copy);
     }
     out = std::make_shared<thread_transfer_function>();
     out->name = tmpl->name;
-    out->proto = tmpl->proto;
+    out->proto = std::move(effective_proto);
     out->defaults = tmpl->defaults;
     out->pattern_proto = tmpl->pattern_proto;
     out->pattern_roots = tmpl->pattern_roots;

@@ -190,6 +190,7 @@ struct CodeRef {
 
 struct FunctionRef {
     CodeRef code;
+    std::vector<std::string> upvalue_names;
     std::vector<struct WireValue> captures;
 };
 

@@ -13,24 +13,40 @@ import sys
 import tempfile
 from pathlib import Path
 
+HELPER_PROGRAM = """package ipc_helper {
+  let base = 10;
+  func inner(x) { return x + base; }
+  export func calc(x) { return inner(x) * 2; }
+}
+"""
+
 PROGRAM = """import std;
+import ipc_helper;
 struct Point {
   x: int;
   y: int;
   func sum(self): int { return self.x + self.y; }
+  func bump(&self, d: int): int { self.x += d; return self.x; }
 }
 enum Kind { Num { n: int; } Empty; }
 let base = 10;
 func make_worker(k: int) {
+  func pat([a, b], v: int = 2): int {
+    return a * 100 + b * 10 + v + k;
+  }
   func helper(v: int = 2): int { return v * k; }
   func worker(ctx) {
     let n = ctx.payload["n"];
     let p = Point { x: n, y: 3 };
+    let bumped = p.bump(2);
     let kk = match (ctx.payload["kind"]) {
       case Kind.Num { n } => n;
       default => 0;
     };
-    return {"v": p.sum() + helper() + base + kk};
+    let xs = [1, 2];
+    let total = p.sum() + helper() + base + kk + pat(xs) +
+                ipc_helper.calc(n);
+    return {"v": total, "bumped": bumped};
   }
   return worker;
 }
@@ -39,18 +55,22 @@ let msg = std.thread.Message.from({"n": 5, "kind": Kind.Num { n: 7 }});
 let blob = std.entry.encode(w);
 std.fs.write_bytes("blob.bin", blob);
 let r = std.process.run_entry(blob, msg);
-std.console.write_line(str(r["ok"]) + ":" + str(r["value"]["v"]));
+std.console.write_line(str(r["ok"]) + ":" + str(r["value"]["v"]) + ":" +
+                      str(r["value"]["bumped"]));
 let p = std.process.spawn_entry(blob, msg);
 let r2 = std.process.result(p, 10000);
-std.console.write_line(str(r2["ok"]) + ":" + str(r2["value"]["v"]));
+std.console.write_line(str(r2["ok"]) + ":" + str(r2["value"]["v"]) + ":" +
+                       str(r2["value"]["bumped"]));
 let rf = std.process.run_function(w, msg);
-std.console.write_line(str(rf["ok"]) + ":" + str(rf["value"]["v"]));
+std.console.write_line(str(rf["ok"]) + ":" + str(rf["value"]["v"]) + ":" +
+                       str(rf["value"]["bumped"]));
 let t = std.thread.spawn_entry(blob, msg);
 let tr = t.join();
-std.console.write_line(str(tr["ok"]) + ":" + str(tr["value"]["v"]));
+std.console.write_line(str(tr["ok"]) + ":" + str(tr["value"]["v"]) + ":" +
+                       str(tr["value"]["bumped"]));
 """
 
-EXPECTED = "true:33\ntrue:33\ntrue:33\ntrue:33\n"
+EXPECTED = ("true:191:7\n" * 4)
 TIMEOUT = 120
 
 
@@ -96,9 +116,11 @@ def main():
         temp = Path(raw)
         script = temp / "program.ski"
         script.write_text(PROGRAM, encoding="utf-8")
+        (temp / "ipc_helper.ski").write_text(HELPER_PROGRAM,
+                                              encoding="utf-8")
         image_base = temp / "app"
         built = run([binary, "image", "build", "--level=native",
-                     script, "-o", image_base], temp)
+                     "program.ski", "-o", image_base], temp)
         if built.returncode != 0:
             print(f"native image build failed: rc={built.returncode} "
                   f"err={built.stderr[-2000:]!r}", file=sys.stderr)

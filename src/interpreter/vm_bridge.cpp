@@ -3116,12 +3116,6 @@ bool ski_vm_prepare_thread_helper(
         error = "cannot transfer a variadic function";
         return false;
     }
-    for (struct symlist *param = def->code->sl; param; param = param->next) {
-        if (param->has_pattern) {
-            error = "cannot transfer a function with pattern parameters";
-            return false;
-        }
-    }
     populate_ast_upvalues(def);
     ski::bc::ProtoPtr source = ski_vm_prepare_function_body(def);
     if (!source) {

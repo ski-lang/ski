@@ -2103,6 +2103,22 @@ struct symbol *current_global_symbol(long long slot, const char *name) {
 
 void *load_global(long long slot, void *name_value) {
     const char *name = name_text(name_value);
+    if (name && *name && g_current_def && g_current_def->code) {
+        const function_code *code = g_current_def->code.get();
+        for (std::size_t i = 0;
+             i < code->upvalues.size() &&
+             i < g_current_def->upvalues.size();
+             ++i) {
+            if (code->upvalues[i] != name ||
+                !g_current_def->upvalues[i])
+                continue;
+            const ski::intrusive_ptr<upvalue_cell> &cell =
+                g_current_def->upvalues[i];
+            value_t *value = cell->slot ? *cell->slot : cell->value;
+            if (value)
+                return dupval(value);
+        }
+    }
     struct symbol *sym = current_global_symbol(slot, name);
     if (!sym || sym->is_uninitialized || !sym->val)
         return nullptr;
