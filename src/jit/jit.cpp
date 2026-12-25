@@ -9721,6 +9721,11 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             }
             frame_store(w_raw_base + static_cast<int>(i) * 8, rax);
         }
+        if (nparams > 0) {
+            a.mov(rdi, qword_ptr(rbp, w_args));
+            a.mov(rsi, asmjit::imm(nparams));
+            call_addr(fn_address(&ski_jit_drop_slots));
+        }
         a.mov(rdi, qword_ptr(rbp, w_ts));
         a.mov(rsi, qword_ptr(rbp, w_def));
         a.lea(rdx, ptr(rbp, w_raw_base));
@@ -16506,6 +16511,11 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                     return nullptr;
             }
             w_store(w_raw_base + static_cast<int>(i) * 8, x10);
+        }
+        if (nparams > 0) {
+            w_load(x0, w_args);
+            a.mov(x1, asmjit::imm(nparams));
+            call_addr(fn_address(&ski_jit_drop_slots));
         }
         w_load(x0, w_ts);
         w_load(x1, w_def);

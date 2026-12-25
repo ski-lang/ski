@@ -2194,6 +2194,64 @@ if(BUILD_TESTING)
         TIMEOUT 600
       )
     endif()
+    set(SKI_SCALAR_STRESS_COMMAND
+      ${Python3_EXECUTABLE}
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests/scalar_stress.py
+      $<TARGET_FILE:${PROJECT_NAME}>
+    )
+    if(SKI_ENABLE_JIT)
+      list(APPEND SKI_SCALAR_STRESS_COMMAND --require-jit)
+    endif()
+    if(NOT WIN32 AND SKI_CLANG_EXECUTABLE AND SKI_OPT_EXECUTABLE
+       AND SKI_LLC_EXECUTABLE)
+      list(APPEND SKI_SCALAR_STRESS_COMMAND --require-aot)
+    endif()
+    if(SKI_SANITIZE)
+      add_test(
+        NAME scalar_stress_sanitize_test
+        COMMAND ${SKI_SCALAR_STRESS_COMMAND}
+      )
+      set_tests_properties(scalar_stress_sanitize_test PROPERTIES
+        ENVIRONMENT
+          "ASAN_OPTIONS=detect_leaks=0;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1;SKI_FIBER_STACK_KB=8192"
+        LABELS "core;sanitize;sanitize-shard"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
+      add_test(
+        NAME scalar_stress_lsan_test
+        COMMAND ${SKI_SCALAR_STRESS_COMMAND}
+      )
+      set_tests_properties(scalar_stress_lsan_test PROPERTIES
+        ENVIRONMENT
+          "ASAN_OPTIONS=detect_leaks=1;UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1;SKI_FIBER_STACK_KB=8192"
+        LABELS "sanitize;lsan"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
+    elseif(SKI_TSAN)
+      add_test(
+        NAME scalar_stress_tsan_test
+        COMMAND ${SKI_SCALAR_STRESS_COMMAND}
+      )
+      set_tests_properties(scalar_stress_tsan_test PROPERTIES
+        ENVIRONMENT
+          "TSAN_OPTIONS=halt_on_error=1:ignore_noninstrumented_modules=1"
+        LABELS "sanitize;tsan"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
+    else()
+      add_test(
+        NAME scalar_stress_test
+        COMMAND ${SKI_SCALAR_STRESS_COMMAND}
+      )
+      set_tests_properties(scalar_stress_test PROPERTIES
+        LABELS "core"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
+    endif()
     if(NOT SKI_SANITIZE)
       foreach(tool_module IN ITEMS lint fmt lsp get build)
         if(tool_module STREQUAL "fmt")

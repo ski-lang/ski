@@ -135,6 +135,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             bison \
+            clang \
             cmake \
             flex \
             g++ \
@@ -148,6 +149,7 @@ jobs:
             libssl-dev \
             libuv1-dev \
             libzstd-dev \
+            llvm \
             ninja-build \
             pkg-config \
             python3 \
@@ -159,6 +161,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DBUILD_TESTING=ON \
             -DSKI_SANITIZE=ON \
+            -DSKI_ENABLE_JIT=ON \
             -DSKI_ENABLE_SQLITE=ON
 
       - name: Build
@@ -170,7 +173,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           ctest --test-dir build --output-on-failure \
-            -R '^(http1_parser|repl_ui|lexer|static_type|type_text_parser|bytecode_verifier|runtime_link|gc_roots|vm_link|tensor_kernel|engine_c_api|encoding_tables|docs_sync|boundary_check)_test(_vm)?$'
+            -R '^(http1_parser|repl_ui|lexer|static_type|type_text_parser|bytecode_verifier|runtime_link|gc_roots|vm_link|aot_probe|tensor_kernel|engine_c_api|encoding_tables|docs_sync|boundary_check)_test(_vm)?$'
 
       # ASan/UBSan shards cover the language, stdlib, tensor and typecheck
       # suites.  LeakSanitizer shards stay separate: worker std teardown still

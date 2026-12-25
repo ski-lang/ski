@@ -491,4 +491,7 @@ CI 策略：
     | `scalar_call_bench` | 223.5 | 35.5 | 32.0 | 6.8 | 21.25 / 21.30 / 20.20 | 137.7 | 52924 |
 
     C 对照 RSS 约 1.97 MiB；启动基线（`startup_profile.py --runs 5`，默认 VM/JIT 配置）empty wall/main 7.278/1.065 ms，`import std` 6.604/1.079 ms，`import web` 20.032/13.254 ms（其中 imports 11.922 ms）；
-  - 基线为机器本地参考：用 `--write-baseline` 在目标固定机器重新采集，再用 `--baseline` 设置相对回归门限；共享 CI runner 不做绝对耗时断言。当前已记录基线，后续仍需完成 sanitizer / soak 复跑与自举性能前置最终签核。
+  - 基线为机器本地参考：用 `--write-baseline` 在目标固定机器重新采集，再用 `--baseline` 设置相对回归门限；共享 CI runner 不做绝对耗时断言；
+  - 新增 `tests/scalar_stress.py`：在 `SKI_GC_STRESS=1` / `SKI_GC_VERIFY_ROOTS=1` / `SKI_GC_STATS=1` 下覆盖标量 direct / tail call、byte / char / float 边界与除零诊断，对比 VM / JIT / AOT 默认与 scalar 开关关闭路径（当前 18 个配置）；注册 `scalar_stress_test`，并在 sanitizer 构建注册 `scalar_stress_sanitize_test`（ASan + UBSan）与 `scalar_stress_lsan_test`（LSan），TSAN 构建注册 `scalar_stress_tsan_test`；sanitizer CI 同时安装 `clang` / `llvm` 并设置 `SKI_ENABLE_JIT=ON`，覆盖 JIT 与 native AOT 路径及 `aot_probe_test`；
+  - sanitizer / LSan 复跑发现并修复 JIT 标量 wrapper 泄漏：wrapper 将 boxed 参数解箱为 raw i64 数组后，未释放原 boxed 参数值；现在在 guard 通过后通过 `ski_jit_drop_slots` 释放并清空参数槽（x86-64 / AArch64 同步），guard 失败回退 generic entry 时仍由 generic frame 接管所有权；`scalar_stress_lsan_test` 复跑通过；
+  - 当前已记录基线并补齐标量快路径 sanitizer / GC stress 门禁，后续仍需完成长跑 soak 与自举性能前置最终签核。
