@@ -240,18 +240,23 @@ bool read_value(reader &in, value_owner &value, int depth,
  * intra-thread sharing instead of duplicating exponentially many copies. */
 struct value_memo_key {
     const void *payload = nullptr;
-    const void *instance = nullptr;
+    const void *aux = nullptr;
+    uint8_t kind = 0;
     bool operator==(const value_memo_key &other) const {
-        return payload == other.payload && instance == other.instance;
+        return payload == other.payload && aux == other.aux &&
+               kind == other.kind;
     }
 };
 
 struct value_memo_key_hash {
     std::size_t operator()(const value_memo_key &key) const noexcept {
         const std::size_t first = std::hash<const void *>{}(key.payload);
-        const std::size_t second = std::hash<const void *>{}(key.instance);
-        return first ^ (second + 0x9e3779b97f4a7c15ull + (first << 6) +
-                        (first >> 2));
+        const std::size_t second = std::hash<const void *>{}(key.aux);
+        const std::size_t third = std::hash<uint8_t>{}(key.kind);
+        std::size_t hash = first ^ (second + 0x9e3779b97f4a7c15ull +
+                                    (first << 6) + (first >> 2));
+        return hash ^ (third + 0x9e3779b97f4a7c15ull + (hash << 6) +
+                       (hash >> 2));
     }
 };
 
@@ -264,18 +269,47 @@ value_memo_key value_memo_identity(const struct value_t *value) {
         case T_set:
         case T_deque:
         case T_heap:
-            return value_memo_key{value_payload(value), nullptr};
+            return value_memo_key{value_payload(value), nullptr,
+                                  (uint8_t)value->type};
         case T_struct: {
             const struct struct_value_t *structure =
                 (const struct struct_value_t *)value;
             return value_memo_key{structure->payload.get(),
-                                  structure->instance};
+                                  structure->instance,
+                                  (uint8_t)value->type};
         }
         case T_enum: {
             const struct enum_value_t *enumeration =
                 (const struct enum_value_t *)value;
             return value_memo_key{enumeration->payload.get(),
-                                  enumeration->instance};
+                                  enumeration->instance,
+                                  (uint8_t)value->type};
+        }
+        case T_string: {
+            const struct string_value_t *string =
+                (const struct string_value_t *)value;
+            if (string->storage)
+                return value_memo_key{string->storage.get(),
+                                      string->value,
+                                      (uint8_t)value->type};
+            return value_memo_key{value, nullptr, (uint8_t)value->type};
+        }
+        case T_bytes: {
+            const struct bytes_value_t *bytes =
+                (const struct bytes_value_t *)value;
+            if (bytes->value.storage)
+                return value_memo_key{bytes->value.storage.get(), nullptr,
+                                      (uint8_t)value->type};
+            return value_memo_key{value, nullptr, (uint8_t)value->type};
+        }
+        case T_tensor: {
+            const struct tensor_value_t *tensor =
+                (const struct tensor_value_t *)value;
+            const tensor_storage_ptr &storage = tensor->value.read();
+            if (storage)
+                return value_memo_key{storage.get(), nullptr,
+                                      (uint8_t)value->type};
+            return value_memo_key{value, nullptr, (uint8_t)value->type};
         }
         default:
             return value_memo_key();
@@ -296,7 +330,8 @@ bool value_tag_is_memoized(value_tag tag) {
     return tag == value_tag::List || tag == value_tag::Dict ||
            tag == value_tag::Set || tag == value_tag::Deque ||
            tag == value_tag::Struct || tag == value_tag::Enum ||
-           tag == value_tag::Heap;
+           tag == value_tag::Heap || tag == value_tag::String ||
+           tag == value_tag::Bytes || tag == value_tag::Tensor;
 }
 
 bool write_value_ctx(writer &out, const struct value_t *value, int depth,

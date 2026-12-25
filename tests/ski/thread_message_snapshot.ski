@@ -95,6 +95,30 @@ check.test("Shared DAG payload snapshot stays linear", func() {
   check.equal(other["v"], 1);
 });
 
+check.test("Shared bytes and strings roundtrip through snapshots", func() {
+  let body = std.bytes.from_string("abcdef");
+  let text = "hello-snapshot";
+  let value = {"b1": body, "b2": body, "s1": text, "s2": text};
+  let msg = std.thread.Message.from(value);
+  let view = msg.payload;
+  check.equal(std.bytes.to_string(view["b1"]), "abcdef");
+  check.equal(std.bytes.to_string(view["b2"]), "abcdef");
+  check.equal(view["s1"], text);
+  check.equal(view["s2"], text);
+  check.equal(std.bytes.to_string(msg.payload["b1"]), "abcdef");
+  let raw = std.entry.encode_value(value);
+  let decoded = std.entry.decode_value(raw);
+  check.equal(std.bytes.to_string(decoded["b2"]), "abcdef");
+  check.equal(decoded["s2"], text);
+});
+
+check.test("Shared tensor snapshot backref", func() {
+  let t = std.tensor.from_list([1, 2, 3]);
+  let raw = std.entry.encode_value({"a": t, "b": t});
+  let got = std.entry.decode_value(raw);
+  check.equal(str(std.tensor.to_list(got["b"])), "[1.0, 2.0, 3.0]");
+});
+
 struct SnapshotBox { n: int; label: string; }
 
 func mutate_worker(ctx) {
