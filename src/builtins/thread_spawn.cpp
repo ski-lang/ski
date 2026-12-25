@@ -10,12 +10,14 @@
 #include "dict.h"
 #include "error_report.h"
 #include "eval.h"
+#include "image_store.h"
 #include "eval_context.h"
 #include "event_loop.h"
 #include "fiber.h"
 #include "gc.h"
 #include "gc_roots.h"
 #include "native_async.h"
+#include "native_provider.h"
 #include "os_info_builtin.h"
 #include "package.h"
 #include "parser_lock.h"
@@ -999,8 +1001,13 @@ void thread_proto_entry_main(
 void thread_entry_main(
     std::shared_ptr<thread_state> state, const std::string &script,
     const std::string &entry, struct value_t *argument,
-    std::shared_ptr<const thread_env_snapshot> env_snapshot) {
+    std::shared_ptr<const thread_env_snapshot> env_snapshot,
+    ski::aot::native_provider *native_provider,
+    const ski::bc::store::application_image *active_image) {
     thread_env_install(env_snapshot);
+    if (active_image)
+        ski::bc::store::install_active_image(*active_image);
+    ski::aot::set_active_native_provider(native_provider);
     struct ski_context hooks = {
         pool_worker_call,
         pool_worker_call_builtin,
@@ -1198,7 +1205,9 @@ struct value_t *thread_spawn_script(
         state->thread = std::thread(thread_entry_main, state,
                                     ((string_value_t *)args[0])->value,
                                     entry, argument,
-                                    thread_env_capture());
+                                    thread_env_capture(),
+                                    ski::aot::active_native_provider(),
+                                    ski::bc::store::active_image());
     } catch (const std::exception &) {
         freeval(argument);
         yyerror("std.thread.spawn_script could not start thread");

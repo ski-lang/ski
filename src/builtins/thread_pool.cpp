@@ -11,7 +11,9 @@
 #include "fiber.h"
 #include "gc.h"
 #include "gc_roots.h"
+#include "image_store.h"
 #include "native_async.h"
+#include "native_provider.h"
 #include "os_info_builtin.h"
 #include "package.h"
 #include "parser_lock.h"
@@ -251,8 +253,13 @@ void spawn_worker_thread(pool_state *pool, size_t slot_index);
 
 void worker_thread_main(
     pool_state *pool, size_t slot_index,
-    std::shared_ptr<const thread_env_snapshot> env_snapshot) {
+    std::shared_ptr<const thread_env_snapshot> env_snapshot,
+    ski::aot::native_provider *native_provider,
+    const ski::bc::store::application_image *active_image) {
     thread_env_install(env_snapshot);
+    if (active_image)
+        ski::bc::store::install_active_image(*active_image);
+    ski::aot::set_active_native_provider(native_provider);
     std::string error;
     thread_worker_begin(pool->worker_vm, error);
 
@@ -499,7 +506,9 @@ void worker_thread_main(
 
 void spawn_worker_thread(pool_state *pool, size_t slot_index) {
     std::thread thread(worker_thread_main, pool, slot_index,
-                       thread_env_capture());
+                       thread_env_capture(),
+                       ski::aot::active_native_provider(),
+                       ski::bc::store::active_image());
     std::lock_guard<std::mutex> lock(pool->threads_mutex);
     pool->threads.push_back(std::move(thread));
 }

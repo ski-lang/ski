@@ -358,6 +358,21 @@ bool validate_heap_comparator_proto_impl(
                 "'; only parameters and std.* are available across threads";
         return false;
     };
+    std::unordered_set<std::string> local_names;
+    for (const std::string &name : proto.param_names)
+        if (!name.empty())
+            local_names.insert(name);
+    for (const std::string &name : proto.upvalues)
+        if (!name.empty())
+            local_names.insert(name);
+    for (const ski::bc::SlotDesc &slot : proto.slots)
+        if (!slot.name.empty())
+            local_names.insert(slot.name);
+    auto check_name_ref = [&](const std::string &name) -> bool {
+        if (name.empty() || name == "std" || local_names.count(name))
+            return true;
+        return check_global(name);
+    };
     for (const ski::bc::Instr &ins : proto.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadGlobal:
@@ -371,6 +386,17 @@ bool validate_heap_comparator_proto_impl(
                         return false;
                 }
                 break;
+            case ski::bc::Op::LoadName:
+            case ski::bc::Op::StoreName:
+            case ski::bc::Op::CompoundName:
+            case ski::bc::Op::IncDecName:
+                if (ins.b < proto.consts.size()) {
+                    const ski::bc::Constant &constant = proto.consts[ins.b];
+                    if (constant.kind == ski::bc::ConstantKind::Name &&
+                        !check_name_ref(constant.name))
+                        return false;
+                }
+                break;
             default:
                 break;
         }
@@ -378,6 +404,9 @@ bool validate_heap_comparator_proto_impl(
     for (const ski::bc::IndexDesc &index : proto.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Global &&
             !check_global(index.base_name))
+            return false;
+        if (index.base_kind == ski::bc::IndexBaseKind::Name &&
+            !check_name_ref(index.base_name))
             return false;
     }
     for (const ski::bc::ImportDesc &import : proto.imports) {

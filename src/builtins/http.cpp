@@ -17,6 +17,8 @@
 #include "http1_server_io.h"
 #include "http1_server_host.h"
 #include "http_server_internal.h"
+#include "image_store.h"
+#include "native_provider.h"
 #include "tls_server_options.h"
 #include "io_options.h"
 
@@ -437,8 +439,13 @@ value_t *make_reuse_handler(
 void reuse_port_worker_main(
     std::shared_ptr<reuse_port_server_state> server,
     std::size_t worker_index,
-    std::shared_ptr<const thread_env_snapshot> env_snapshot) {
+    std::shared_ptr<const thread_env_snapshot> env_snapshot,
+    ski::aot::native_provider *native_provider,
+    const ski::bc::store::application_image *active_image) {
     thread_env_install(env_snapshot);
+    if (active_image)
+        ski::bc::store::install_active_image(*active_image);
+    ski::aot::set_active_native_provider(native_provider);
     server->alive.fetch_add(1);
     std::string error;
     thread_worker_begin(server->worker_vm, error);
@@ -542,9 +549,14 @@ std::shared_ptr<reuse_port_server_state> create_reuse_port_server(
     server->certs = sni_certs;
 
     try {
+        ski::aot::native_provider *native_provider =
+            ski::aot::active_native_provider();
+        const ski::bc::store::application_image *active_image =
+            ski::bc::store::active_image();
         for (std::size_t i = 0; i < workers; ++i)
             server->threads.emplace_back(reuse_port_worker_main, server, i,
-                                         thread_env_capture());
+                                         thread_env_capture(),
+                                         native_provider, active_image);
     } catch (const std::exception &) {
         error = "could not start reuse_port workers";
         server->stop_server();

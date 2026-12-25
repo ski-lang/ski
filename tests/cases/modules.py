@@ -1479,6 +1479,48 @@ def run_cases():
                 timeout=60)
             assert proc.returncode == 0, proc.stderr
             assert proc.stdout.strip() == "42", proc.stdout
+            native_thread_entry = write(
+                tmp,
+                "native_thread_entry.ski",
+                "import std;\n"
+                "import std.math;\n"
+                "func less_abs(a, b) { return std.math.abs(a) < std.math.abs(b); }\n"
+                "func worker(ctx) {\n"
+                "  let s = ctx.handles[\"s\"];\n"
+                "  let l = ctx.handles[\"l\"];\n"
+                "  let h = ctx.payload[\"h\"];\n"
+                "  let pushed = std.heap.push(h, 4);\n"
+                "  l.lock(func(v) { return v + 5; });\n"
+                "  return {\"v\": s.get()[\"n\"], \"h\": std.heap.peek(pushed), "
+                "\"l\": l.get()};\n"
+                "}\n"
+                "let s = std.thread.Shared({\"n\": 7});\n"
+                "let l: Locked[int] = std.thread.Locked(1);\n"
+                "let h = std.heap.from_list([3, -1, 2], less_abs);\n"
+                "let msg = std.thread.Message.from({\"h\": h}, {\"s\": s, \"l\": l});\n"
+                "let r1 = std.thread.spawn_function(worker, msg).join();\n"
+                "let blob = std.entry.encode(worker);\n"
+                "let r2 = std.thread.spawn_entry(blob, msg).join();\n"
+                "std.console.write_line("
+                "str(r1[\"ok\"]) + \":\" + str(r1[\"value\"][\"v\"]) + \":\" + "
+                "str(r1[\"value\"][\"h\"]) + \":\" + str(r1[\"value\"][\"l\"]) + \":\" + "
+                "str(r2[\"ok\"]) + \":\" + str(r2[\"value\"][\"v\"]) + \":\" + "
+                "str(r2[\"value\"][\"h\"]) + \":\" + str(r2[\"value\"][\"l\"]));\n",
+            )
+            native_thread_image = native_image_path(
+                os.path.join(tmp, "native_thread_entry.skim"))
+            proc = subprocess.run(
+                [BIN, "image", "build", native_thread_entry, "-o",
+                 native_thread_image, "--level=native"],
+                text=True, capture_output=True, env=image_env, timeout=120)
+            assert proc.returncode == 0, proc.stderr
+            proc = subprocess.run(
+                [native_runtime, "--image", native_thread_image],
+                text=True, capture_output=True, env=image_env, cwd=isolated,
+                timeout=60)
+            assert proc.returncode == 0, proc.stderr
+            assert proc.stdout.strip() == (
+                "true:7:-1:6:true:7:-1:11"), proc.stdout
             packed_native = os.path.join(isolated_bin, "app_native_aot")
             # Packing without --runtime selects the sibling native-AOT
             # runtime for an image that carries a native provider.

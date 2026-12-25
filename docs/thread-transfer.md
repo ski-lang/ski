@@ -27,6 +27,8 @@
   全局或 import；引用外部全局/模块在 `Message.from` / `Shared` / `Locked` 构造时直接拒绝。
 - `Shared` / `Locked` / Channel / Endpoint 等能力句柄只能通过 `Message.from(..., handles)` 传递，
   不能作为函数 upvalue / entry global 直接捕获；直接捕获会给出指向 `Message.handles` 的诊断。
+- 线程入口继承创建线程的 native provider 与活动应用镜像（`SKI_NATIVE_AOT_RUNTIME` / `.skim`），
+  因而 native standalone 中的 `spawn_function` / `spawn_entry` 以及子线程内 `std.*` 模块可用。
 
 ## 2. 可传输的值
 
