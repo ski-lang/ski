@@ -58,6 +58,9 @@ ProviderRef make_provider(ProviderKind kind, const char *path) {
         for (std::size_t i = 0; i < ref.artifact_sha256.size(); ++i)
             ref.artifact_sha256[i] = static_cast<std::uint8_t>(0xF0 - i);
     }
+    ref.runtime_abi_hash = 0x12345678u;
+    ref.helper_table_version = 67u;
+    ref.platform = "linux-x86_64";
     return ref;
 }
 
@@ -149,7 +152,10 @@ void test_hello_roundtrip() {
               decoded.providers[1].path == "/tmp/app-linux-arm64.skim" &&
               decoded.providers[1].has_artifact_sha256 &&
               decoded.providers[1].artifact_sha256 ==
-                  hello.providers[1].artifact_sha256,
+                  hello.providers[1].artifact_sha256 &&
+              decoded.providers[1].runtime_abi_hash == 0x12345678u &&
+              decoded.providers[1].helper_table_version == 67u &&
+              decoded.providers[1].platform == "linux-x86_64",
           "file provider round-trip");
 
     /* Peer limits can only tighten local limits. */

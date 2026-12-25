@@ -284,6 +284,11 @@ bool ski_vm_prepare_function_defaults(
  * The native path is used when an active native provider/image is loaded;
  * otherwise callers keep the legacy Proto payload during migration. */
 bool ski_vm_native_ipc_available();
+/* Development/source-script Proto fallback policy.  Always false in
+ * SKI_NO_SOURCE_FALLBACK / native runtimes; can be disabled in the CLI with
+ * SKI_IPC_NATIVE_ONLY=1, SKI_IPC_STRICT_NATIVE=1, or
+ * SKI_IPC_PROTO_FALLBACK=0. */
+bool ski_vm_native_ipc_source_fallback_allowed();
 bool ski_vm_serialize_thread_payload_native(
     const std::shared_ptr<struct thread_transfer_function> &entry,
     const std::vector<std::pair<std::string, thread_transfer_value>> &globals,

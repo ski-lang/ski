@@ -175,6 +175,10 @@ struct ProviderRef {
     std::string path;
     std::array<std::uint8_t, 32> artifact_sha256{};
     bool has_artifact_sha256 = false;
+    /* Fast compatibility rejection before loading a provider artifact. */
+    std::uint32_t runtime_abi_hash = 0;
+    std::uint32_t helper_table_version = 0;
+    std::string platform;
 };
 
 struct CodeRef {

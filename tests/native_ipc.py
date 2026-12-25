@@ -162,11 +162,18 @@ def _parse_provider_ref(data, pos):
     digest = data[pos:pos + 32] if has_hash else b""
     if has_hash:
         pos += 32
-    return (provider_id, kind, path, has_hash, digest), pos
+    runtime_abi, pos = _read_u32(data, pos)
+    helper_version, pos = _read_u32(data, pos)
+    length, pos = _read_u32(data, pos)
+    platform = data[pos:pos + length]
+    pos += length
+    return (provider_id, kind, path, has_hash, digest, runtime_abi,
+            helper_version, platform), pos
 
 
 def _encode_provider_ref(provider):
-    provider_id, kind, path, has_hash, digest = provider
+    (provider_id, kind, path, has_hash, digest, runtime_abi,
+     helper_version, platform) = provider
     out = bytearray(provider_id)
     out.append(kind)
     out += struct.pack("<I", len(path))
@@ -174,6 +181,9 @@ def _encode_provider_ref(provider):
     out.append(1 if has_hash else 0)
     if has_hash:
         out += digest
+    out += struct.pack("<II", runtime_abi, helper_version)
+    out += struct.pack("<I", len(platform))
+    out += platform
     return bytes(out)
 
 
@@ -294,6 +304,27 @@ def _invoke_meta(provider_index, code_id, upvalue_names, captures,
     return bytes(out)
 
 
+def _expect_worker_rejects(binary, cwd, providers, env_extra, label):
+    proc = subprocess.Popen(
+        [str(binary), "--ipc-native-worker"], cwd=cwd,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE, env=env_extra)
+    try:
+        proc.stdin.write(_frame(1, 0, _hello_meta(providers)))
+        proc.stdin.flush()
+        frame_type, request_id, _, _ = _read_frame(proc.stdout)
+        if frame_type != 5 or request_id != 0:
+            return f"{label}: expected ERROR frame, got {frame_type}/{request_id}"
+        rc = proc.wait(timeout=TIMEOUT)
+        if rc == 0:
+            return f"{label}: worker accepted invalid provider"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    return None
+
+
 def _run_direct_worker_test(binary, image):
     temp = image.parent
     simple = temp / "simple_worker.ski"
@@ -361,8 +392,42 @@ def _run_direct_worker_test(binary, image):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
-    return None
 
+    failures = []
+    provider = providers[0]
+    if provider[1] != 1:
+        failures.append(f"expected File provider, got kind {provider[1]}")
+    else:
+        bad_hash = list(provider)
+        bad_hash[4] = bytes([bad_hash[4][0] ^ 0xFF]) + bad_hash[4][1:]
+        missing_hash = list(provider)
+        missing_hash[3] = False
+        missing_hash[4] = b""
+        bad_abi = list(provider)
+        bad_abi[5] ^= 1
+        bad_helper = list(provider)
+        bad_helper[6] += 1
+        bad_platform = list(provider)
+        bad_platform[7] = b"other-platform"
+        for label, bad, env in [
+            ("bad-hash", bad_hash, None),
+            ("missing-hash", missing_hash, None),
+            ("bad-abi", bad_abi, None),
+            ("bad-helper", bad_helper, None),
+            ("bad-platform", bad_platform, None),
+            ("file-policy-disabled", provider,
+             {"SKI_IPC_ALLOW_FILE_PROVIDERS": "0"}),
+            ("file-path-policy", provider,
+             {"SKI_IPC_ALLOWED_PROVIDER_PATHS": "/nonexistent/provider"}),
+        ]:
+            env_extra = dict(os.environ)
+            if env:
+                env_extra.update(env)
+            failure = _expect_worker_rejects(
+                binary, temp, [tuple(bad)], env_extra, label)
+            if failure:
+                failures.append(failure)
+    return "; ".join(failures) if failures else None
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -426,6 +491,23 @@ def main():
         direct = _run_direct_worker_test(binary, image)
         if direct:
             failures.append(f"direct-worker: {direct}")
+
+        strict_script = temp / "strict_source.ski"
+        strict_script.write_text(
+            "import std;\n"
+            "func worker(ctx) { return ctx.payload[\"n\"] + 1; }\n"
+            "let blob = std.entry.encode(worker);\n"
+            "let r = std.process.run_entry(blob, "
+            "std.thread.Message.from({\"n\": 1}));\n"
+            "std.console.write_line(str(r[\"ok\"]));\n",
+            encoding="utf-8")
+        strict = run([binary, strict_script.name], temp,
+                     env={"SKI_IPC_NATIVE_ONLY": "1"})
+        if (strict.returncode == 0 or
+                "ipc.native_code_unavailable" not in strict.stderr):
+            failures.append(
+                f"strict-source-fallback: rc={strict.returncode} "
+                f"err={strict.stderr[-1000:]!r}")
 
     if failures:
         for failure in failures:

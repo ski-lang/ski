@@ -3963,6 +3963,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
         g_statement_record_suspend == 0)
         g_statement_positions[statement] = g_statement_record->size() - 1;
 #endif
+#ifndef SKI_NO_SOURCE_FALLBACK
     if (statement && statement->nodetype == 'K') {
         if (ski::bc::store::cache_slot *slot =
                 ski::bc::store::active_cache_slot()) {
@@ -3975,6 +3976,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
             }
         }
     }
+#endif
 #ifdef SKI_ENABLE_JIT
     static const bool top_level_jit =
         read_bool_env("SKI_JIT_TOP_LEVEL", true);

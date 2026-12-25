@@ -2094,6 +2094,7 @@ bool build_thread_payload_types(
 
 } // namespace
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
                                  std::string &bytes, std::string &error) {
     g_inline_function_payloads.clear();
@@ -2109,6 +2110,8 @@ bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
     return true;
 }
 
+#endif
+
 bool ski_vm_decode_proto_payload(std::string_view bytes,
                                  std::shared_ptr<ski::bc::Proto> &proto,
                                  std::string &error) {
@@ -2122,11 +2125,17 @@ bool ski_vm_decode_proto_payload(std::string_view bytes,
     return true;
 }
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 bool ski_vm_serialize_thread_payload(
     const std::shared_ptr<struct thread_transfer_function> &entry,
     const std::vector<std::pair<std::string, thread_transfer_value>> &globals,
     const std::vector<struct thread_transfer_module> &modules,
     std::string &bytes, std::string &error) {
+    if (!ski_vm_native_ipc_source_fallback_allowed()) {
+        error = "ipc.native_code_unavailable: source-script Proto IPC "
+                "fallback is disabled; build a --level=native image";
+        return false;
+    }
     if (!entry || !entry->proto) {
         error = "invalid thread payload entry";
         return false;
@@ -2199,6 +2208,23 @@ bool ski_vm_serialize_thread_payload(
     return true;
 }
 
+
+#else
+bool ski_vm_serialize_thread_payload(
+    const std::shared_ptr<struct thread_transfer_function> &entry,
+    const std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    const std::vector<struct thread_transfer_module> &modules,
+    std::string &bytes, std::string &error) {
+    (void)entry;
+    (void)globals;
+    (void)modules;
+    bytes.clear();
+    error = "ipc.native_code_unavailable: source-script Proto IPC "
+            "fallback is disabled in this runtime; build a --level=native "
+            "image";
+    return false;
+}
+#endif
 
 bool ski_vm_prepare_function_defaults(
     const ski::intrusive_ptr<struct function_def> &def,
@@ -2279,6 +2305,7 @@ bool ski_vm_collect_thread_types(
     return true;
 }
 
+#ifndef SKI_NO_SOURCE_FALLBACK
 bool ski_vm_deserialize_thread_payload(
     const std::string &bytes,
     std::shared_ptr<struct thread_transfer_function> &entry,
@@ -2286,6 +2313,11 @@ bool ski_vm_deserialize_thread_payload(
     std::vector<struct thread_transfer_module> &modules,
     std::vector<struct thread_transfer_type> &types,
     std::string &error) {
+    if (!ski_vm_native_ipc_source_fallback_allowed()) {
+        error = "ipc.native_code_unavailable: legacy Proto IPC payloads are "
+                "disabled; use a native --level=native entry descriptor";
+        return false;
+    }
     reader in(bytes);
     uint32_t magic = 0;
     uint32_t version = 0;
@@ -2457,6 +2489,25 @@ bool ski_vm_deserialize_thread_payload(
     return true;
 }
 
+#else
+bool ski_vm_deserialize_thread_payload(
+    const std::string &bytes,
+    std::shared_ptr<struct thread_transfer_function> &entry,
+    std::vector<std::pair<std::string, thread_transfer_value>> &globals,
+    std::vector<struct thread_transfer_module> &modules,
+    std::vector<struct thread_transfer_type> &types,
+    std::string &error) {
+    (void)bytes;
+    entry.reset();
+    globals.clear();
+    modules.clear();
+    types.clear();
+    error = "ipc.native_code_unavailable: legacy Proto IPC payloads are "
+            "disabled in this runtime; use a native --level=native entry "
+            "descriptor";
+    return false;
+}
+#endif
 
 namespace {
 
@@ -2497,12 +2548,90 @@ bool get_current_provider_ref(ProviderRef &out, std::string &error) {
         error = "active native provider has no provider id";
         return false;
     }
+    const ski::bc::store::runtime_profile profile =
+        ski::bc::store::current_runtime_profile();
+    out.runtime_abi_hash = profile.runtime_abi_hash;
+    out.helper_table_version =
+        static_cast<std::uint32_t>(kSkiAotHelpersVersion);
+    out.platform = profile.platform_key;
     const std::string &path = ski::bc::store::active_image_path();
     if (!path.empty()) {
         out.kind = ProviderKind::File;
         out.path = path;
+        std::string image_bytes;
+        if (!platform_read_file(path, image_bytes, error))
+            return false;
+        const std::string digest = ski_sha256_bytes(image_bytes);
+        if (digest.size() != out.artifact_sha256.size()) {
+            error = "cannot hash native provider artifact";
+            return false;
+        }
+        std::memcpy(out.artifact_sha256.data(), digest.data(),
+                    digest.size());
+        out.has_artifact_sha256 = true;
     } else {
         out.kind = ProviderKind::EmbeddedSelf;
+    }
+    return true;
+}
+
+bool provider_profile_compatible(const ProviderRef &ref, std::string &error) {
+    const ski::bc::store::runtime_profile profile =
+        ski::bc::store::current_runtime_profile();
+    if (ref.helper_table_version !=
+        static_cast<std::uint32_t>(kSkiAotHelpersVersion)) {
+        error = "native provider helper table version mismatch";
+        return false;
+    }
+    if (ref.runtime_abi_hash != profile.runtime_abi_hash) {
+        error = "native provider runtime ABI mismatch";
+        return false;
+    }
+    if (ref.platform != profile.platform_key) {
+        error = "native provider platform mismatch";
+        return false;
+    }
+    return true;
+}
+
+bool provider_file_policy_allows(const std::string &path,
+                                 std::string &error) {
+    const char *allow = std::getenv("SKI_IPC_ALLOW_FILE_PROVIDERS");
+    if (allow && *allow && (std::strcmp(allow, "0") == 0 ||
+                            std::strcmp(allow, "false") == 0 ||
+                            std::strcmp(allow, "off") == 0 ||
+                            std::strcmp(allow, "no") == 0)) {
+        error = "external native provider files are disabled by policy";
+        return false;
+    }
+    const char *allowed = std::getenv("SKI_IPC_ALLOWED_PROVIDER_PATHS");
+    if (allowed && *allowed) {
+#ifdef _WIN32
+        const char separator = ';';
+#else
+        const char separator = ':';
+#endif
+        const std::string list(allowed);
+        std::size_t start = 0;
+        bool matched = false;
+        while (start <= list.size()) {
+            const std::size_t end = list.find(separator, start);
+            const std::string candidate =
+                end == std::string::npos
+                    ? list.substr(start)
+                    : list.substr(start, end - start);
+            if (!candidate.empty() && candidate == path) {
+                matched = true;
+                break;
+            }
+            if (end == std::string::npos)
+                break;
+            start = end + 1;
+        }
+        if (!matched) {
+            error = "native provider path is not permitted by policy";
+            return false;
+        }
     }
     return true;
 }
@@ -2525,6 +2654,8 @@ struct NativeProviderSession {
     }
 
     bool open(const ProviderRef &ref, std::string &error) {
+        if (!provider_profile_compatible(ref, error))
+            return false;
         switch (ref.kind) {
             case ProviderKind::EmbeddedSelf:
             case ProviderKind::Preloaded: {
@@ -2549,10 +2680,16 @@ struct NativeProviderSession {
                     error = "native provider file path is empty";
                     return false;
                 }
+                if (!ref.has_artifact_sha256) {
+                    error = "native provider artifact hash is required";
+                    return false;
+                }
+                if (!provider_file_policy_allows(ref.path, error))
+                    return false;
                 std::string image_bytes;
                 if (!platform_read_file(ref.path, image_bytes, error))
                     return false;
-                if (ref.has_artifact_sha256) {
+                {
                     const std::string digest = ski_sha256_bytes(image_bytes);
                     if (digest.size() != ref.artifact_sha256.size() ||
                         std::memcmp(digest.data(), ref.artifact_sha256.data(),
@@ -3708,6 +3845,30 @@ bool encode_native_wire_data(
 bool ski_vm_native_ipc_available() {
     ski::aot::native_provider *provider = ski::aot::active_native_provider();
     return provider && !is_zero_provider_id(provider->provider_id());
+}
+
+bool ski_vm_native_ipc_source_fallback_allowed() {
+#ifdef SKI_NO_SOURCE_FALLBACK
+    return false;
+#else
+    auto enabled = [](const char *value) {
+        return value && *value && std::strcmp(value, "0") != 0 &&
+               std::strcmp(value, "false") != 0 &&
+               std::strcmp(value, "off") != 0 &&
+               std::strcmp(value, "no") != 0;
+    };
+    if (enabled(std::getenv("SKI_IPC_NATIVE_ONLY")) ||
+        enabled(std::getenv("SKI_IPC_STRICT_NATIVE")))
+        return false;
+    const char *fallback = std::getenv("SKI_IPC_PROTO_FALLBACK");
+    if (fallback && *fallback &&
+        (std::strcmp(fallback, "0") == 0 ||
+         std::strcmp(fallback, "false") == 0 ||
+         std::strcmp(fallback, "off") == 0 ||
+         std::strcmp(fallback, "no") == 0))
+        return false;
+    return true;
+#endif
 }
 
 bool ski_vm_serialize_thread_payload_native(

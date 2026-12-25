@@ -1032,6 +1032,12 @@ value_t *spawn_entry_process(const value_t *entry, const value_t *message,
     const std::string &entry_bytes =
         ((const bytes_value_t *)entry)->value.read();
     const bool native_entry = thread_entry_is_native(entry_bytes);
+    if (!native_entry && !ski_vm_native_ipc_source_fallback_allowed()) {
+        freeval(payload);
+        error = "ipc.native_code_unavailable: legacy Proto IPC entry blobs "
+                "are disabled; build a --level=native entry descriptor";
+        return nullptr;
+    }
     std::string request;
     std::string hello_frame;
     std::string invoke_frame;

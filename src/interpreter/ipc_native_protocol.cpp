@@ -1235,6 +1235,12 @@ bool encode_hello(std::uint32_t request_id, const HelloMessage &message,
         meta.u8(provider.has_artifact_sha256 ? 1 : 0);
         if (provider.has_artifact_sha256)
             write_fixed(meta, provider.artifact_sha256);
+        meta.u32(provider.runtime_abi_hash);
+        meta.u32(provider.helper_table_version);
+        if (!write_string(meta, provider.platform)) {
+            error = "provider platform is too large";
+            return false;
+        }
     }
     return write_frame_message(FrameType::Hello, kFrameFlagNone, request_id,
                                meta, std::string(), out, error);
@@ -1299,6 +1305,14 @@ bool decode_hello(std::string_view bytes, HelloMessage &message,
         if (provider.has_artifact_sha256 &&
             !read_fixed(meta, provider.artifact_sha256)) {
             error = meta.error;
+            return false;
+        }
+        if (!meta.u32(provider.runtime_abi_hash) ||
+            !meta.u32(provider.helper_table_version) ||
+            !read_string(meta, provider.platform,
+                         message.limits.max_meta_bytes)) {
+            error = meta.error.empty() ? "provider profile is invalid"
+                                       : meta.error;
             return false;
         }
         message.providers.push_back(std::move(provider));
@@ -1775,6 +1789,12 @@ bool encode_entry_descriptor(std::uint32_t request_id,
         if (provider.has_artifact_sha256) {
             write_fixed(encoder.meta, provider.artifact_sha256);
         }
+        encoder.meta.u32(provider.runtime_abi_hash);
+        encoder.meta.u32(provider.helper_table_version);
+        if (!write_string(encoder.meta, provider.platform)) {
+            error = "provider platform is too large";
+            return false;
+        }
     }
     if (!write_function_ref(encoder, message.entry))
         return false;
@@ -1882,6 +1902,13 @@ bool decode_entry_descriptor(std::string_view bytes,
         if (provider.has_artifact_sha256 &&
             !read_fixed(meta, provider.artifact_sha256)) {
             error = meta.error;
+            return false;
+        }
+        if (!meta.u32(provider.runtime_abi_hash) ||
+            !meta.u32(provider.helper_table_version) ||
+            !read_string(meta, provider.platform, limits.max_meta_bytes)) {
+            error = meta.error.empty() ? "entry provider profile is invalid"
+                                       : meta.error;
             return false;
         }
         message.providers.push_back(std::move(provider));

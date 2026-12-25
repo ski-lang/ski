@@ -1336,6 +1336,12 @@ struct value_t *thread_spawn_entry(
         decoded = ski_vm_deserialize_thread_payload_native(
             bytes, entry, globals, modules, types, error);
     } else {
+        if (!ski_vm_native_ipc_source_fallback_allowed()) {
+            yyerror("std.thread.spawn_entry: ipc.native_code_unavailable: "
+                    "legacy Proto IPC payloads are disabled; use a native "
+                    "--level=native entry descriptor");
+            return nullptr;
+        }
         decoded = ski_vm_deserialize_thread_payload(bytes, entry, globals,
                                                     modules, types, error);
     }
@@ -1588,6 +1594,12 @@ bool thread_entry_encode(struct value_t *value, std::string &bytes,
         error = "expected a function";
         return false;
     }
+    if (!ski_vm_native_ipc_available() &&
+        !ski_vm_native_ipc_source_fallback_allowed()) {
+        error = "ipc.native_code_unavailable: function transfer requires a "
+                "native provider; build the application with --level=native";
+        return false;
+    }
     thread_payload_builder builder;
     std::shared_ptr<thread_transfer_function> entry;
     std::vector<std::pair<std::string, thread_transfer_value>> globals;
@@ -1626,6 +1638,11 @@ bool thread_entry_decode(const std::string &bytes,
         return ski_vm_deserialize_thread_payload_native(
             bytes, decoded.entry, decoded.globals, decoded.modules,
             decoded.types, error);
+    }
+    if (!ski_vm_native_ipc_source_fallback_allowed()) {
+        error = "ipc.native_code_unavailable: legacy Proto IPC payloads are "
+                "disabled; use a native --level=native entry descriptor";
+        return false;
     }
     return ski_vm_deserialize_thread_payload(
         bytes, decoded.entry, decoded.globals, decoded.modules, decoded.types,
