@@ -36,7 +36,7 @@
 当前进入维护与按需演进模式；已确认下一阶段方向为 **native AOT 运行效率优化**，以及在此基础上推进的 **前端 / 中端自举**，均未设固定发布日期：
 
 1. **Native AOT 性能**：先建立编译器类负载与 C / Rust 对照基准，再按数据优化未装箱标量 / 槽位、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；不重写 C++ 运行时。
-2. **前端 / 中端自举**：在 `ski_native_runtime`、运行时与 builtins 保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造逐步迁到 Ski；先打通 stage0 → stage1 → stage2 与镜像闭环；直接脚本 / REPL 需在前端性能达标后再替换 C++ 前端。
+2. **前端 / 中端自举**：在 `ski_native_runtime`、运行时与 builtins 保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造逐步迁到 Ski；先打通 stage0 → stage1 → stage2 与镜像闭环；直接脚本 / REPL 需在前端性能达标后再替换 C++ 前端（实现路线与嵌入式 / AOT 交付边界见 [`bootstrap-plan.md`](bootstrap-plan.md)）。
 
 出现其他新需求时按以下优先级选择：
 
@@ -84,7 +84,7 @@
 | K0–K3 极简嵌入内核 | 需要其他语言动态加载 shared library、裁剪运行时体积、宿主函数回调或 per-engine 限额 | K0 shared library + install → K1 最小 profile → K2 宿主函数/结构化错误/中断限额 → K3 能力边界与资源限制；不等同于不可信代码沙箱，当前仅规划 | [`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 | AOT / 磁盘字节码缓存 A2–A3 | A0/A1 使用数据明确，且需要更高启动/加载性能 | A0 字节码缓存与 A1 应用镜像已落地；standalone 有 `bytecode` 与 `native` 两级（需要原生能力时直接编译本地代码，否则用字节码），A2 若实现只作为运行时内部优化、不单独设 level；A3 的 LLVM 为可选后端；前端裁剪已达 0 符号；不冻结字节码 ABI，不预编译 stdlib | [`aot-plan.md`](aot-plan.md) |
 | Native AOT 性能优化 | 推进前端 / 中端自举前，先建立编译器工作负载的性能基线并达到最低可用效率；或生产 AOT 性能出现明确需求 | 按 [`backend-optimization-plan.md`](backend-optimization-plan.md) 建立 VM / JIT / AOT 共享的 `ScalarPlan` 与标量契约，AOT 先行做未装箱标量 / 槽位 / 参数 / 返回值与算术比较，再反哺 JIT 受限快路径与 VM 专用快路；保持 C++ runtime、默认构建与字节码镜像不引入 LLVM 依赖、不改变语义和 `bytecode` / `native` 级别；以编译器类负载与 C / Rust 对照基准验收 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md) |
-| 前端 / 中端自举 | Native AOT 关键性能达到基线，且最小闭环能在 `ski_native_runtime` 中生成可运行的 native 镜像 | 编译器前端（lexer / parser / AST / typechecker）与中端（字节码 / Proto 构造）逐步用 Ski 实现；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与对象加载器保持 C++；现有 C++ AOT lowering 可在过渡期作为 runtime / 后端库复用；先实现「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」固定点，并以脚本冷启动 / REPL 前端性能不回退为门槛；未达标前直接脚本与 REPL 保留 C++ 前端；不重写 runtime | [`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md) |
+| 前端 / 中端自举 | Native AOT 关键性能达到基线，且最小闭环能在 `ski_native_runtime` 中生成可运行的 native 镜像 | 编译器前端（lexer / parser / AST / typechecker）与中端（字节码 / Proto 构造）逐步用 Ski 实现；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与对象加载器保持 C++；现有 C++ AOT lowering 可在过渡期作为 runtime / 后端库复用；先实现「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」固定点，并以脚本冷启动 / REPL 前端性能不回退为门槛；未达标前直接脚本与 REPL 保留 C++ 前端；不重写 runtime | [`bootstrap-plan.md`](bootstrap-plan.md)、[`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md) |
 | JSON API 部署增强 | 多进程部署需要账户锁定；需要本地 DAP debugger；需要 OTLP exporter | 在现有 JSON API 边界内追加，不改变 API 范围；不引入 SSR / 模板等 | [`architecture.md`](architecture.md) |
 | 挂起分析缓存（第三方库） | 跨运行复用三方库 mutex / 挂起分析结果，且版本会变化 | 按“包路径 + 版本 + 依赖闭包 hash”缓存，hash 变化自动失效；内置函数继续走 `builtin_suspend.h` 元数据 | [`architecture.md`](architecture.md) |
 | FFI fuzz 扩展 | 需要对 manifest / bindgen / 类型布局输入做持续健壮性验证 | 扩展 fuzz target 与 seed corpus，配合 sanitizers；按需不阻塞主线 | [`ffi.md`](ffi.md) |
@@ -129,7 +129,7 @@
 
 - JIT 后续优化冻结：per-pc liveness / OSR / deopt / 多级优化不因 GC 重启；GC 不引入 moving / compacting。唯一例外是三后端共同优化计划中共享 `ScalarPlan` 的受限标量快路径。
 - 不冻结字节码 ABI，不预编译 stdlib；AOT 在现有 A0–A3 边界内继续优化运行性能与 lowering 覆盖，不因自举重写 C++ 运行时。
-- 自举边界：只把编译器前端与中端逐步迁移到 Ski；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与 native provider 加载器保持 C++；前端性能未达标前不替换直接脚本 / REPL 的 C++ 前端。
+- 自举边界：只把编译器前端与中端逐步迁移到 Ski；`ski_native_runtime`、值运行时、GC / fiber、builtins、镜像与 native provider 加载器保持 C++；前端性能未达标前不替换直接脚本 / REPL 的 C++ 前端；lexer / parser 采用手写路线，嵌入式 / AOT / 共享库交付边界见 [`bootstrap-plan.md`](bootstrap-plan.md)。
 - rope / 分块字符串表示不做；批量构建使用 `std.string.builder`。
 - 冷启动优化以现有 profiling、AST arena、内存输入 fast path 等为界；不做延迟解析函数体、std 动态插件或跨进程 AST 缓存。
 - 不在 kernel 元素循环中 yield；CPU 密集并行优先使用现有 worker / thread pool，避免 OpenBLAS / CUDA 过度订阅。
