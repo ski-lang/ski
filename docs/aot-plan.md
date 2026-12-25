@@ -196,7 +196,7 @@ platform_key             // os-arch-compiler
 实现：
 
 - 镜像作为链接节嵌入（`.incbin` 或生成的 C 数组），入口为生成的 `main`，调用 `ski_run_image(memory, size)`；
-- Ski 运行时与非系统第三方库静态链接（libuv、Boost.Context、PCRE2、OpenSSL、zlib/brotli/nghttp2、SQLite/libpq/MariaDB、libffi、mimalloc）；
+- Ski 运行时与非系统第三方库静态链接（libuv、Boost.Context、PCRE2、OpenSSL、zlib/brotli/nghttp2、SQLite/libpq/MariaDB、libffi）；
 - 0 依赖 profile 关闭动态 native module / tensor plugin 加载，或改为静态注册；
 - `std` 已内嵌；用户模块进镜像；
 - JIT 仍是能力位：完整 CLI 与 `ski_bytecode_runtime`（bytecode/.skim）构建遵循 `SKI_ENABLE_JIT`；`ski_native_runtime` 始终不链接 JIT，即使全局开启；

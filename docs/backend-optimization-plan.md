@@ -66,7 +66,7 @@
   - 总开关：`SKI_SCALAR_FASTPATH=0`；
   - 分后端开关：`SKI_AOT_SCALAR_FASTPATH=0`、`SKI_JIT_SCALAR_FASTPATH=0`、`SKI_VM_SCALAR_FASTPATH=0`；
   - 统计：当前由 `SKI_VALUE_STATS` / `SKI_VM_STATS` / `SKI_JIT_DUMP` 与基准 / 基线工具覆盖；独立 `SKI_SCALAR_STATS=1` 作为可选观测增强保留，不阻塞本次 DoD；
-  - 默认值：U8 根据双架构 CI、开关矩阵与基准对照，把总开关 / 三后端开关 / VM 参数与槽位池冻结为默认 on；显式 `=0` 始终回退 generic 路径。`SKI_USE_MIMALLOC` 保持默认 off（opt-in）。
+  - 默认值：U8 根据双架构 CI、开关矩阵与基准对照，把总开关 / 三后端开关 / VM 参数与槽位池冻结为默认 on；显式 `=0` 始终回退 generic 路径。
 - **D10 与既有 JIT 冻结边界的关系**：`aot-plan.md` 中“不重启 JIT 优化”仍指不恢复多级优化 / 推测优化 / OSR / deopt / per-pc liveness；本计划允许的唯一例外是 JIT 读取共享 `ScalarPlan` 做受限标量快路径。
 
 ## 4. 共享元数据设计：`ScalarPlan`
@@ -319,7 +319,6 @@ CI 策略：
   - `SKI_SCALAR_FASTPATH=0` 全局关闭；
   - 后端粒度开关用于对照与问题定位；
   - 当前默认值：`SKI_SCALAR_FASTPATH`、`SKI_AOT_SCALAR_FASTPATH`、`SKI_JIT_SCALAR_FASTPATH`、`SKI_VM_SCALAR_FASTPATH`、`SKI_VM_PARAM_POOL`、`SKI_VM_SLOT_POOL` 均默认 ON；任一项 `=0` 回退对应 generic 路径，`backend_switches_test` 覆盖组合矩阵与错误诊断一致性；
-  - `SKI_USE_MIMALLOC` 默认 OFF，只在显式构建选项 `-DSKI_USE_MIMALLOC=ON` 时启用。
 - 指标：
   - 现有 `SKI_VALUE_STATS` / `SKI_VM_STATS` / `SKI_JIT_DUMP` 保留并作为当前验证手段；
   - `SKI_STARTUP_STATS=1` 与 `tools/startup_profile.py`、`tools/bench_backends.py` 输出启动 / 耗时 / AOT 构建 / 镜像大小 / RSS 可解析指标，支持本机相对基线门禁；
@@ -472,19 +471,18 @@ CI 策略：
   - sanitizer / TSAN：`scalar_stress_sanitize_test`（ASan + UBSan）、`scalar_stress_lsan_test`（LSan）、`aot_probe_test`（ASan）与 `scalar_stress_tsan_test`（TSAN）通过；CI sanitizer job 已补齐 `clang` / `llvm` 与 `SKI_ENABLE_JIT=ON`；
   - 长跑 soak：`tools/soak_memory.py --mode both --rounds 600 --http-rounds 300 --http-requests 5 --max-growth-mb 64 --check` 通过；threads growth `+18.7 MiB`（预算 64 MiB），HTTP growth `+0.3 MiB`；另 300/150 轮 threads `+9.4 MiB` / HTTP `+0.5 MiB`；
   - 基准与回归门禁：rebase 后 `bench_backends.py --backends vm,jit,aot,c --c-reference --repeats 2 --rss --baseline /tmp/opencode/u8_bench_baseline.json --check` 通过 **40 项指标**；四基准结果与 C 对照一致；AOT 在数值 / 编译器类负载接近 C `-O3`（约 `0.9×–1.2×`，随机器波动），调用密集 `scalar_call_bench` 约 `4.8×`，相对各自 generic 基线仍显著加速；各后端相对本机基线与 C 对照门禁通过；
-  - mimalloc 决策：opt-in mimalloc 构建复跑四基准，RSS 约 `21–25 MiB`，不低于默认分配器且绝对耗时无稳定优势；保持 `SKI_USE_MIMALLOC` 默认 OFF，不做默认启用；
+  - allocator 决策：继续使用系统 / CRT 分配器，不引入替换全局 `operator new/delete` 的第三方分配器；
   - DoD 全部签核；后续非阻塞事项：
     - 独立 `SKI_SCALAR_STATS=1` 细粒度观测增强；
     - 固定性能 runner 上的长期相对基线门禁（共享 CI runner 不设绝对耗时断言）；
     - JIT 槽位寄存器化 / 窥孔合并、通用 VM（非 eligible 帧）低风险快路、跨模块 / 动态 scalar 目标 guard 缓存等进一步优化；
-    - `SKI_USE_MIMALLOC` 在更长版本周期 / 长跑 RSS 数据支持下再评估；
     - 前端 / 中端自举按独立 roadmap 条件立项。
 - **U8 部分落地（默认启用冻结 / 开关与基准回归门禁）**
   - `backend_switches_test`：覆盖 VM / JIT / AOT × scalar 总开关 / 各后端开关 / VM param-pool / slot-pool / static-fastpath 组合（当前 55 个配置）、错误诊断一致性；并增加默认启用探针，确认 JIT 默认生成 `scalar compile`、关闭开关后不生成，VM 默认未装箱标量帧相较关闭开关显著减少 `dup`；
   - `bench_backends.py`：默认基准集加入 `scalar_call_bench`（共 4 项）；AOT 行记录 `aot_build_ms` / `aot_image_bytes`，`--rss` 采样各后端与 C 对照峰值 RSS；新增 `--write-baseline` / `--baseline` / `--max-regression`（所有时间 / RSS / 镜像字节均为越小越好，默认允许 25% 增长），同时校验结果行与基线一致；
   - `startup_profile.py`：新增 `--json` / `--write-baseline` / `--baseline` / `--max-regression` / `--floor-ms`，对 wall / main / imports / std namespace / 其余 eval 记录并比较，默认 50% + 2 ms 噪声下限；
   - 新增 `perf_baseline_test`（脚本单测 + CLI 基线写入 / 通过 / 超限失败）与 `backend_bench_test`（Linux CI 上四基准 × VM/JIT/AOT，结果一致 + AOT 构建 + RSS 采集，不断言绝对耗时）；
-  - 默认启用冻结：总开关、三后端标量快路、VM 参数 / 槽位池默认 ON；`SKI_USE_MIMALLOC` 保持默认 OFF（opt-in），等待长跑 RSS / 版本间证据；
+  - 默认启用冻结：总开关、三后端标量快路、VM 参数 / 槽位池默认 ON；
   - 当前机器基线（2026-12-25，Linux x86-64 Release，`--repeats 2 --rss --c-reference`，单位 ms / MiB）：
 
     | 负载 | VM(ms) | JIT(ms) | AOT(ms) | C -O3(ms) | VM/JIT/AOT RSS(MiB) | AOT build(ms) | AOT image(bytes) |

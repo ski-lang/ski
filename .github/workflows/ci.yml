@@ -453,54 +453,6 @@ jobs:
       - name: Core language tests
         run: python3 tools/run_core_tests.py build/ski
 
-  mimalloc:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            bison \
-            cmake \
-            flex \
-            g++ \
-            libboost-context-dev \
-            libbrotli-dev \
-            libffi-dev \
-            liblz4-dev \
-            libmimalloc-dev \
-            libnghttp2-dev \
-            libpcre2-dev \
-            libsqlite3-dev \
-            libssl-dev \
-            libuv1-dev \
-            libzstd-dev \
-            ninja-build \
-            pkg-config \
-            python3 \
-            zlib1g-dev
-
-      - name: Configure
-        run: |
-          cmake -S . -B build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DBUILD_TESTING=ON \
-            -DSKI_ENABLE_JIT=ON \
-            -DSKI_ENABLE_SQLITE=ON \
-            -DSKI_USE_MIMALLOC=ON
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        run: |
-          ctest --test-dir build --output-on-failure \
-            -E '^thread_bench_test$'
-
   standalone:
     runs-on: ubuntu-latest
     timeout-minutes: 60
