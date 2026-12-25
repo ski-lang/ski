@@ -114,6 +114,9 @@ class native_provider {
     const ski_aot_entry *find_code(const ski::ipc::CodeId &code_id) const;
     bool find_metadata(const ski::ipc::CodeId &code_id,
                        native_metadata_function &out) const;
+    /* Resolve a provider-manifest type descriptor by stable type_id. */
+    bool find_type(const ski::ipc::CodeId &type_id,
+                   ski::ipc::TypeDesc &out) const;
     const ski::ipc::ProviderId &provider_id() const { return provider_id_; }
     const std::string &manifest() const { return manifest_; }
 
@@ -131,6 +134,8 @@ class native_provider {
     bool find_metadata_at(std::size_t index,
                           const ski::ipc::CodeId &code_id,
                           native_metadata_function &out) const;
+    bool find_type_at(std::size_t index, const ski::ipc::CodeId &type_id,
+                      ski::ipc::TypeDesc &out) const;
 
   private:
     bool load_manifest_metadata(std::string &error);
@@ -149,6 +154,7 @@ class native_provider {
     std::unordered_map<std::string, std::shared_ptr<ski::bc::Proto>>
         metadata_protos_;
     std::unordered_map<std::string, native_metadata_function> metadata_functions_;
+    std::unordered_map<std::string, ski::ipc::TypeDesc> types_;
     std::string temporary_root_;
 #if defined(__linux__)
     void *object_mapping_ = nullptr;

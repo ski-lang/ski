@@ -2168,7 +2168,10 @@ void native_worker_execute_invoke(
         ~active_scope() { context->finish_request(request_id); }
     } active_scope_instance{context, request_id};
     struct value_pool_cleanup {
-        ~value_pool_cleanup() { value_runtime_thread_shutdown(); }
+        ~value_pool_cleanup() {
+            ski_vm_shutdown();
+            value_runtime_thread_shutdown();
+        }
     } value_pool_cleanup_instance;
     struct fd_cleanup {
         std::vector<capability_native_handle> &handles;

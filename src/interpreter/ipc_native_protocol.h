@@ -164,6 +164,7 @@ std::string provider_id_hex(const ProviderId &id);
 CodeId code_id_from_proto(const ski::bc::Proto &proto);
 ProviderId provider_id_from_bytes(std::string_view bytes);
 
+
 struct Limits {
     std::uint32_t max_meta_bytes = kDefaultMaxMetaBytes;
     std::uint32_t max_body_bytes = kDefaultMaxBodyBytes;
@@ -300,6 +301,11 @@ struct TypeDesc {
     std::vector<TypeVariantDesc> variants;
     std::vector<TypeMethodDesc> methods;
 };
+
+/* Stable 128-bit identity for a struct/enum descriptor.  It covers the type
+ * shape, method code ids and field-default code ids, but not the provider
+ * index, capture values or provider-reference wrapper. */
+CodeId type_id_from_desc(const TypeDesc &type);
 
 struct HelloMessage {
     std::uint16_t major = kProtocolMajor;

@@ -175,6 +175,16 @@ function_vm_cache *cache_for(function_code *code) {
             entry->proto->call_method_ic.clear();
             entry->param_patterns = source->param_patterns;
             entry->failure = source->failure;
+        } else if (code->retained_proto) {
+            entry->proto =
+                std::make_shared<ski::bc::Proto>(*code->retained_proto);
+            entry->proto->name_ic.clear();
+            entry->proto->member_ic.clear();
+            entry->proto->index_read_ic.clear();
+            entry->proto->index_write_ic.clear();
+            entry->proto->global_ic.clear();
+            entry->proto->call_ic.clear();
+            entry->proto->call_method_ic.clear();
         }
     }
     function_vm_cache *raw = entry.get();
@@ -283,6 +293,19 @@ ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
         return nullptr;
     if (cache.proto)
         return cache.proto;
+    if (code->retained_proto) {
+        ski::bc::ProtoPtr proto =
+            std::make_shared<ski::bc::Proto>(*code->retained_proto);
+        proto->name_ic.clear();
+        proto->member_ic.clear();
+        proto->index_read_ic.clear();
+        proto->index_write_ic.clear();
+        proto->global_ic.clear();
+        proto->call_ic.clear();
+        proto->call_method_ic.clear();
+        cache.proto = proto;
+        return proto;
+    }
 
     ski_vm_ensure_stats_flags();
     const auto compile_start = std::chrono::steady_clock::now();
@@ -3220,6 +3243,8 @@ std::shared_ptr<function_code> make_transfer_code(
     function_vm_cache &cache = *cache_for(code.get());
     cache.proto = payload.proto;
     cache.failure = CompileFailure::None;
+    if (proto.has_native_code_id)
+        code->retained_proto = payload.proto;
     if (payload.pattern_proto && !payload.pattern_roots.empty()) {
         std::shared_ptr<compiled_pattern_set> compiled =
             std::make_shared<compiled_pattern_set>();

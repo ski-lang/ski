@@ -41,6 +41,12 @@ struct value_t;
 struct type_constraint;
 struct scope_context;
 
+namespace ski {
+namespace bc {
+struct Proto;
+}
+}
+
 struct function_code : std::enable_shared_from_this<function_code> {
     function_code();
     ~function_code();
@@ -101,6 +107,10 @@ struct function_code : std::enable_shared_from_this<function_code> {
      * void* so the runtime layer does not depend on interpreter/JIT types.
      */
     void *vm_cache = nullptr;
+    /* Provider-manifest metadata retained for transferred native functions
+     * so a function code created on a short-lived worker thread can still be
+     * serialized or invoked after that thread's VM cache is torn down. */
+    std::shared_ptr<const ski::bc::Proto> retained_proto;
     /* Unique static-check identity used to name implicit generic variables.
      * Stable for this function code across repeated checks, but never reused
      * when an AST is freed and a new function is allocated at the same address. */

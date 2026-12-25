@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 实施中（2026-12-25）：N0/N1/N2 核心已落地（manifest v3 元数据、native-image 跨进程/线程入口、SKNP 流式 worker、多 provider、并发多路复用与协作取消、POSIX/Windows capability 句柄带外传递）；SKPR Bytecode Entry Transport 兼容路径与严格切换策略已落地 |
+| 状态 | 实施中（2026-12-25）：N0/N1/N2 核心已落地（manifest v4 元数据与 ProviderTypeRef 类型表、native-image 跨进程/线程入口、SKNP 流式 worker、多 provider、并发多路复用与协作取消、POSIX/Windows capability 句柄带外传递）；SKPR Bytecode Entry Transport 兼容路径与严格切换策略已落地 |
 | 定位 | 替换跨进程 `std.entry.encode` / `std.process.*_entry` 中以 Proto 字节码作为 IPC 负载的方案，改为 Native AOT-first 的代码引用 + 数据/实例传输协议 |
 | 关联 | [`thread-transfer.md`](thread-transfer.md)、[`aot-plan.md`](aot-plan.md)、[`building.md`](building.md)、[`architecture.md`](architecture.md)、[`backend-optimization-plan.md`](backend-optimization-plan.md) |
 
@@ -97,13 +97,15 @@ Instance plane（每次 IPC 帧传输）
 - 同一函数体的 generic native entry 与 scalar ABI 共享同一个 `code_id`，manifest entry 同时记录 `entry` 与 `scalar_abi`（nullable）。
 - `provider_id`：SHA-256 覆盖规范化 manifest（线路协议版本、目标平台/ABI、helper table 版本、按 `code_id` 排序的 entry 元数据与依赖信息），不覆盖重定位后的 ELF/PE/Mach-O 机器码字节，避免重定位/时间戳造成不稳定。文件完整性另由 `artifact_sha256` 校验。
 
-### 3.3 Provider manifest 与 `ski_aot_entry_table` v3
+### 3.3 Provider manifest（`SKAM` v4）与 `ski_aot_entry_table` v3
 
 现有 `ski_aot_entry_table`（v2）只有 `proto_hash/name/entry/scalar_abi`，不足以在不发送 Proto 的情况下重建调用元数据。建议 v3 导出（append/新版本，不复用旧布局）：
 
+> 实现中 `ski_aot_manifest.version` 是 C 结构版本（1），payload `SKAM` 版本为 4；实际二进制布局由 `aot_lower.cpp` 写出并由 `native_provider.cpp` 校验。
+
 ```text
 ski_aot_provider_manifest (由镜像头或 provider 文件导出)
-  u32 manifest_version = 1
+  u32 manifest_version = 4
   u8  protocol_major/minor
   u32 helper_table_version
   target: os / arch / abi / pointer_width / endianness / runtime_profile_hash
@@ -124,9 +126,9 @@ ski_aot_provider_manifest (由镜像头或 provider 文件导出)
     default_thunks[]      // 参数索引 → code_id
     pattern_thunks[]      // pattern 索引 → code_id + roots
   types[count]:
-    type_id[16]
+    type_id[16]           // canonical type shape + method/default code_id refs
     module_id / name / package / flags / 泛型参数与约束
-    fields/variants 元数据
+    fields/variants 元数据（type constraints、default flags、default_code_id）
     method_code_refs[]    // name → code_id
     field_default_refs[]  // field/variant → code_id
   dependencies?（可由 code/type 元数据推导）
@@ -240,7 +242,7 @@ providers[provider_count]:
 
 - `FunctionRef` 不携带函数名、Proto、默认参数或 pattern 元数据；这些全部由 provider manifest 的 `code_id` 记录提供。接收端按 manifest 校验 `capture_count`、upvalue 布局、默认/pattern 是否存在，再创建 manifest-backed `function_def`/closure。
 - **类型描述**分为两类：
-  1. `ProviderTypeRef { provider_index, type_id }`：方法和字段默认全部从 provider manifest 解析，线路只传 id。
+  1. `ProviderTypeRef { provider_index, type_id }`：方法和字段默认全部从 provider manifest 解析，线路只传 id。`type_id` 由类型形状、字段默认/方法 `code_id` 规范化计算；manifest 已收录且方法/字段默认不含运行时捕获值的类型自动使用该形式，动态类型或带捕获默认函数的类型回退 `InlineTypeDesc`。
   2. `InlineTypeDesc`：形状（kind/name/package/module/generic params/fields/variants/field flags/type constraints）+ `method_code_refs` + `field_default_refs`（均为 `CodeRef`）。用于运行时动态构造但方法来自 provider 的类型；不包含任何函数体。
 - 类型约束（type constraint）有独立稳定的递归 tag 集，禁止传输指向运行时 C++ 对象的指针。字段 `has_default` / `implicit_default` / `type_omitted` 用 flags 位保存。
 - 全局与模块绑定：
@@ -305,7 +307,7 @@ INVOKE {
 
 ### 5.2 运行期
 
-- `native_provider` 增加 v3 manifest 加载、`find_code(provider_id, code_id)`、type/method manifest 注册。`try_native_call` / `execute_native_proto` 对 manifest-backed 函数直接按 `code_id` 绑定，不再先 `ski_vm_cached_function_body` 取 Proto。
+- `native_provider` 增加 v4 manifest 加载、`find_code(provider_id, code_id)`、`find_type(type_id)` / `find_type_at(provider_index, type_id)` 与 type/method manifest 注册；加载时校验 type_id、重复类型以及方法/字段默认 `code_id` 的 metadata 与 entry。`try_native_call` / `execute_native_proto` 对 manifest-backed 函数直接按 `code_id` 绑定，不再先 `ski_vm_cached_function_body` 取 Proto。
 - `function_def` / `function_code` 增加 native 身份（provider_id + code_id + manifest entry）：
   - 从 manifest 创建的函数拥有参数/默认/pattern/闭包布局元数据，但不拥有字节码；
   - 调用、默认参数、pattern matcher、类型方法、`inout`、错误位置全部走 native 入口与共享 helper；
@@ -349,7 +351,7 @@ INVOKE {
 
 | 阶段 | 内容 | 验收 |
 | --- | --- | --- |
-| **N0 契约与 manifest** | 定义 `code_id`、`provider_id`、manifest v1、entry table v3；AOT lowering/镜像生成 manifest；runtime 增加 native 身份侧表 | AOT 镜像包含 manifest；已有 VM/JIT/AOT 测试不回退 | **已完成基础**：entry table v3 携带 128-bit `code_id`，provider 导出并校验 `ski_aot_manifest`（`SKAM` v3），`provider_id` 由 manifest 计算，`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()` / `find_metadata()`；manifest 内嵌 metadata-only Proto 图、defaults/pattern 布局与 upvalue slot |
+| **N0 契约与 manifest** | 定义 `code_id`、`provider_id`、manifest v1、entry table v3；AOT lowering/镜像生成 manifest；runtime 增加 native 身份侧表 | AOT 镜像包含 manifest；已有 VM/JIT/AOT 测试不回退 | **已完成基础**：entry table v3 携带 128-bit `code_id`，provider 导出并校验 `ski_aot_manifest`（`SKAM` v4），`provider_id` 由 manifest 计算，`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()` / `find_metadata()` / `find_type()` / `find_type_at()`；manifest 内嵌 metadata-only Proto 图、defaults/pattern 布局、upvalue slot 与完整 type/method/default 类型表 |
 | **N1 协议 codec** | `SKNP` 帧、值/类型/FunctionRef/CodeRef codec、限制与两阶段校验；不接入公开 API | 单测 + fuzz 通过；解码器不依赖 Proto | **已完成基础**：`ipc_native_protocol.{h,cpp}` 实现帧/CRC/预算、HELLO/INVOKE/RESULT/ERROR/ENTRY、WireValue（含 Error/Result）/TypeDesc/FunctionRef/ProviderRef，INVOKE 携带入口 closure 布局，RESULT 携带结果类型表，由 `ipc_native_protocol_test` 覆盖 |
 | **N2 Native 子进程入口** | `--ipc-native-worker` 先加载 provider，再握手；`ski_native_runtime` 可处理 manifest-backed function | 子进程只靠 provider 执行简单入口/closures；无 Proto/VM fallback | **已完成基础**：native-image 跨进程使用 SKNP HELLO/HELLO_ACK/INVOKE/RESULT/ERROR 帧流，消息 payload 与结果 types 走 WireValue/TypeDesc；worker 循环支持多请求、PING/PONG、DRAIN、SHUTDOWN；`ski image run` 与 `ski_native_runtime` 宿主均可启动 `--ipc-native-worker` |
 | **N3 跨进程 API 切换** | `std.process.*_entry`/`*_function`、`std.entry.encode`、`std.thread.spawn_entry` 默认走新协议；补齐默认/pattern/方法/类型/全局/模块 | 跨进程全套语义测试、native strict scan、旧协议拒绝测试通过 |
@@ -360,7 +362,7 @@ INVOKE {
 - **已完成（2026-12-25）**
   - **Native-image 入口路径（N2/N3 部分）**：
     - `thread_transfer_serialize.cpp` 新增 `ski_vm_serialize_thread_payload_native` / `ski_vm_deserialize_thread_payload_native`：在 active native provider 存在时，`std.entry.encode` 输出 `SKNP EntryDescriptor`（FunctionRef + captures/globals/modules/TypeDesc，无 Proto）；接收端按 `provider_id` 加载/校验 File 或 EmbeddedSelf provider，直接从 provider manifest 的 metadata-only Proto/默认参数/pattern/upvalue 布局解析 `code_id`，不再解码本地镜像 Proto 来建立代码索引。
-    - `aot_lower.cpp` 生成 `SKAM` v3 manifest：每个代码身份携带 metadata-only Proto 图（常量、调用/索引/模式/声明侧表等）、默认参数 code_id、pattern proto code_id/roots 与 upvalue slots；`native_provider` 加载时重建带 `native_code_id` 的元数据 Proto，AOT 调用/默认参数/pattern/嵌套闭包直接按 `code_id` 分派。
+    - `aot_lower.cpp` 生成 `SKAM` v4 manifest：每个代码身份携带 metadata-only Proto 图（常量、调用/索引/模式/声明侧表等）、默认参数 code_id、pattern proto code_id/roots 与 upvalue slots，并新增 `types[type_id]` 表（struct/enum 完整形状、字段默认 code_id、方法 code_id）；`native_provider` 加载时校验 type_id 与所有默认/方法 code 引用，重建带 `native_code_id` 的元数据 Proto，AOT 调用/默认参数/pattern/嵌套闭包直接按 `code_id` 分派。
     - `thread_spawn.cpp` 自动识别 `SKNP` 入口 blob；`std.process.run_entry` / `spawn_entry` / `run_function` 及 `std.thread.spawn_entry` 在 native provider 镜像下走无字节码路径；worker 线程传播 active provider/image 环境。
     - `main.cpp` / `standalone_main.cpp` 记录 active image path；standalone native runtime 增加 `--run-entry` worker 分支，可处理 packed 镜像或按描述符加载 File provider。
     - 协议 `FunctionRef` 携带 upvalue 名称布局；接收端按本地镜像提供 defaults/pattern/method 元数据并用 wire upvalue 布局重建函数，AOT `LoadName`/`load_global` 支持 captured upvalue 回退；修复镜像模块私有 helper/变量跨进程快照、pattern 参数与 `&self` 方法传输。
@@ -379,13 +381,14 @@ INVOKE {
     - `tests/native_ipc.py` 覆盖 `std.entry.encode` 字节格式（`SKNP`、frame type 12、无 `STTH`）、闭包/default/global/type-method/enum/pattern/`&self`/模块私有依赖/错误结果场景、`run_entry`/`spawn_entry`/`run_function`/`spawn_function`/`thread.spawn_entry`，以及 `ski image run` 与 `ski_native_runtime --image` 两条宿主路径。
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
   - **`std.ipc Protocol.Native`**：新增 `std.ipc.Protocol.Native`、`max_frame_bytes` 与 `_ipc_shared` 原生帧辅助入口；`write_frame/read_frame/Channel` 使用 SKNP `Data` 帧（32 字节头、CRC32、二进制 meta + 原始 body、无换行），同时保留 `Jsonl`/`Hybrid` 作为既有数据帧模式。
-  - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；provider 导出 `ski_aot_manifest`（`SKAM` v3：额外包含 metadata-only Proto 元数据、function defaults/pattern/upvalue 布局，以及 cached upvalue/global 使用表），`provider_id` 由规范化 manifest 计算并校验与 entry table 一致；`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()` / `find_metadata()`。`proto_fingerprint`/`code_id` 扩展覆盖 import、pattern、类型/声明、slot、调用与索引侧表，避免无字节码不同的顶层语句碰撞。
+  - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；provider 导出 `ski_aot_manifest`（`SKAM` v4：额外包含 metadata-only Proto 元数据、function defaults/pattern/upvalue 布局、cached upvalue/global 使用表与 `types[]` 类型/方法/字段默认 code_id 表），`provider_id` 由规范化 manifest 计算并校验与 entry table 一致；`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()` / `find_metadata()` / `find_type()` / `find_type_at()`。`proto_fingerprint`/`code_id` 扩展覆盖 import、pattern、类型/声明、slot、调用与索引侧表，避免无字节码不同的顶层语句碰撞。
+  - **ProviderTypeRef manifest 收尾**：新增 `type_id_from_desc()` 规范化类型身份（覆盖类型形状、方法/字段默认 code_id，不覆盖 provider index/captures）；native 编码在 manifest 命中且无捕获函数时输出 `ProviderTypeRef`，动态类型回退 `InlineTypeDesc`；接收端从 provider manifest 解析类型形状、方法/字段默认可执行函数并注册类型，缺失类型、type_id 冲突、provider 不匹配和 `ProviderTypeRef` 字段不一致返回明确错误。`tests/native_ipc.py` 断言 native entry 类型均以 `ProviderTypeRef` 传输，覆盖字段默认函数、类型方法、返回 struct 结果、多 provider 类型解析、缺失类型与 type 冲突拒绝；`tests/test_ipc_native_protocol.cpp` 覆盖 type_id 稳定性与敏感性。同时修复 worker 请求线程退出时释放 VM cache 以及 provider 元数据 Proto 跨线程保留，保证复用 worker 连续返回/构造带默认值类型的稳定性。
   - **镜像原生执行路径**：image 格式 v9 为 entry/internal module 保存 `native_code_id`；`SKI_NATIVE_AOT_RUNTIME` 的 `standalone_main` 与 `package_eval` 直接按 code_id 从 provider manifest 取 metadata Proto 并进入 native entry，不再解码镜像 Proto；`thread_transfer_serialize.cpp` 在 `SKI_NATIVE_AOT_RUNTIME` 下编译掉 legacy `write_proto/read_proto` 与 `ski_vm_decode_proto_payload`。
   - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
-  - N2 收尾：将完整类型/方法 metadata 也纳入 manifest 的 `ProviderTypeRef` 解析（当前类型形状仍随 TypeDesc 传输）；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
+  - N2 收尾：`ProviderTypeRef` 与完整类型/方法 metadata 已纳入 manifest；进一步把 `code_id` 从 `proto_fingerprint` 扩展为覆盖调用/闭包/default/pattern 布局的规范化语义描述。
   - N3 收尾：保持 SKPR Bytecode Entry Transport 对 `--level=bytecode` 镜像与 `ski_bytecode_runtime` 长期可用；native provider 模式默认走 SKNP；严格开关只用于显式拒绝，不作为删除 bytecode 功能的前置步骤。
-  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 SKPR/STTH serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义、父端多路复用 API 与 POSIX/Windows capability 句柄带外传递已落地；bytecode runtime 已恢复 SKPR Bytecode Entry Transport 并长期支持 bytecode 模式；继续补齐性能/体积基线与 ProviderTypeRef manifest 收尾，只清理重复兼容代码，不移除 bytecode 传输功能。
+  - N4：native runtime 镜像 entry/module Proto 解码已切换为 manifest code_id metadata（跨进程 SKPR/STTH serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义、父端多路复用 API、POSIX/Windows capability 句柄带外传递与 ProviderTypeRef 类型 manifest 已落地；bytecode runtime 已恢复 SKPR Bytecode Entry Transport 并长期支持 bytecode 模式；继续补齐性能/体积基线，只清理重复兼容代码，不移除 bytecode 传输功能。
 
 ## 10. 关键决策摘要
 

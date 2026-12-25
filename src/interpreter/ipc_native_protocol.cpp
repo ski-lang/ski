@@ -1063,6 +1063,78 @@ ProviderId provider_id_from_bytes(std::string_view bytes) {
     return id;
 }
 
+CodeId type_id_from_desc(const TypeDesc &type) {
+    transfer_codec::writer out;
+    out.str(type.is_enum ? "enum" : "struct");
+    out.str(type.source);
+    out.str(type.package);
+    out.str(type.module);
+    out.str(type.name);
+    out.u8(type.exported ? 1 : 0);
+    for (const std::vector<std::string> *list :
+         {&type.generic_params, &type.generic_defaults,
+          &type.generic_constraints}) {
+        out.u32(static_cast<std::uint32_t>(list->size()));
+        for (const std::string &item : *list)
+            out.str(item);
+    }
+    auto write_field = [&](const TypeFieldDesc &field) {
+        out.str(field.name);
+        transfer_codec::write_type(out, field.type.get());
+        std::uint8_t flags = 0;
+        if (field.has_default)
+            flags |= 1u << 0;
+        if (field.implicit_default)
+            flags |= 1u << 1;
+        if (field.type_omitted)
+            flags |= 1u << 2;
+        if (field.has_default_function)
+            flags |= 1u << 3;
+        out.u8(flags);
+        if (field.has_default_function) {
+            out.data.append(
+                reinterpret_cast<const char *>(
+                    field.default_function.code.code_id.bytes.data()),
+                field.default_function.code.code_id.bytes.size());
+        }
+    };
+    out.u32(static_cast<std::uint32_t>(type.fields.size()));
+    for (const TypeFieldDesc &field : type.fields)
+        write_field(field);
+    out.u32(static_cast<std::uint32_t>(type.variants.size()));
+    for (const TypeVariantDesc &variant : type.variants) {
+        out.str(variant.name);
+        out.u32(static_cast<std::uint32_t>(variant.fields.size()));
+        for (const TypeFieldDesc &field : variant.fields)
+            write_field(field);
+    }
+    std::vector<const TypeMethodDesc *> methods;
+    methods.reserve(type.methods.size());
+    for (const TypeMethodDesc &method : type.methods)
+        methods.push_back(&method);
+    std::sort(methods.begin(), methods.end(),
+              [](const TypeMethodDesc *left, const TypeMethodDesc *right) {
+                  if (left->name != right->name)
+                      return left->name < right->name;
+                  return left->function.code.code_id.bytes <
+                         right->function.code.code_id.bytes;
+              });
+    out.u32(static_cast<std::uint32_t>(methods.size()));
+    for (const TypeMethodDesc *method : methods) {
+        out.str(method->name);
+        out.data.append(
+            reinterpret_cast<const char *>(
+                method->function.code.code_id.bytes.data()),
+            method->function.code.code_id.bytes.size());
+    }
+    std::string material = "ski-type-v1";
+    material.append(out.data);
+    const std::string digest = ski_sha256_bytes(material);
+    CodeId id;
+    std::memcpy(id.bytes.data(), digest.data(), id.bytes.size());
+    return id;
+}
+
 std::uint32_t crc32(std::string_view data) {
     std::uint32_t crc = 0xFFFFFFFFu;
     for (unsigned char byte : data)

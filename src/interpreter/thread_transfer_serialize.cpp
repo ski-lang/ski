@@ -2536,6 +2536,7 @@ bool ski_vm_deserialize_thread_payload(
 namespace {
 
 using ski::ipc::CodeId;
+using ski::ipc::CodeRef;
 using ski::ipc::EntryDescriptorMessage;
 using ski::ipc::ErrorCode;
 using ski::ipc::FunctionRef;
@@ -2835,7 +2836,7 @@ bool encode_native_function_ref(
     } else {
         id = ski::ipc::code_id_from_proto(*function->proto);
     }
-    if (!context.provider->find_code(id)) {
+    if (!context.provider->find_code_at(context.provider_index, id)) {
         error = "function has no native entry in the active provider: " +
                 function->name;
         return false;
@@ -3156,10 +3157,11 @@ owned_type clone_owned_type(
 
 bool encode_native_type_desc(const type_record &record, TypeDesc &out,
                              NativeEncodeContext &context, std::string &error) {
-    out = TypeDesc{};
-    out.is_enum = record.is_enum;
-    out.kind = record.is_enum ? TypeDescKind::InlineEnum
-                              : TypeDescKind::InlineStruct;
+    TypeDesc inline_desc;
+    inline_desc.is_enum = record.is_enum;
+    inline_desc.kind = record.is_enum ? TypeDescKind::InlineEnum
+                                      : TypeDescKind::InlineStruct;
+    bool manifest_candidate = true;
     auto encode_fields = [&](const std::vector<struct field_def> &fields,
                              const std::function<std::string(
                                  const struct field_def &)> &key_fn,
@@ -3179,6 +3181,8 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
                                                 wire.default_function,
                                                 context, 0, error))
                     return false;
+                if (!wire.default_function.captures.empty())
+                    manifest_candidate = false;
             }
             wire_fields.push_back(std::move(wire));
         }
@@ -3190,14 +3194,14 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
             error = "native IPC enum record has no definition";
             return false;
         }
-        out.source = def->source;
-        out.package = def->package;
-        out.module = def->module;
-        out.name = def->name;
-        out.exported = def->exported;
-        out.generic_params = def->generic_params;
-        out.generic_defaults = def->generic_defaults;
-        out.generic_constraints = def->generic_constraints;
+        inline_desc.source = def->source;
+        inline_desc.package = def->package;
+        inline_desc.module = def->module;
+        inline_desc.name = def->name;
+        inline_desc.exported = def->exported;
+        inline_desc.generic_params = def->generic_params;
+        inline_desc.generic_defaults = def->generic_defaults;
+        inline_desc.generic_constraints = def->generic_constraints;
         for (const struct variant_def &variant : def->variants) {
             TypeVariantDesc wire_variant;
             wire_variant.name = variant.name;
@@ -3208,7 +3212,7 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
                     },
                     wire_variant.fields))
                 return false;
-            out.variants.push_back(std::move(wire_variant));
+            inline_desc.variants.push_back(std::move(wire_variant));
         }
     } else {
         const struct struct_def *def = record.structure;
@@ -3216,18 +3220,18 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
             error = "native IPC struct record has no definition";
             return false;
         }
-        out.source = def->source;
-        out.package = def->package;
-        out.module = def->module;
-        out.name = def->name;
-        out.exported = def->exported;
-        out.generic_params = def->generic_params;
-        out.generic_defaults = def->generic_defaults;
-        out.generic_constraints = def->generic_constraints;
+        inline_desc.source = def->source;
+        inline_desc.package = def->package;
+        inline_desc.module = def->module;
+        inline_desc.name = def->name;
+        inline_desc.exported = def->exported;
+        inline_desc.generic_params = def->generic_params;
+        inline_desc.generic_defaults = def->generic_defaults;
+        inline_desc.generic_constraints = def->generic_constraints;
         if (!encode_fields(
                 def->fields,
                 [](const struct field_def &field) { return field.name; },
-                out.fields))
+                inline_desc.fields))
             return false;
     }
     for (const auto &method : record.methods) {
@@ -3236,8 +3240,35 @@ bool encode_native_type_desc(const type_record &record, TypeDesc &out,
         if (!encode_native_function_ref(method.second, wire_method.function,
                                         context, 0, error))
             return false;
-        out.methods.push_back(std::move(wire_method));
+        if (!wire_method.function.captures.empty())
+            manifest_candidate = false;
+        inline_desc.methods.push_back(std::move(wire_method));
     }
+
+    if (context.provider && manifest_candidate) {
+        const CodeId type_id = ski::ipc::type_id_from_desc(inline_desc);
+        const std::size_t provider_count =
+            context.provider->provider_count();
+        for (std::size_t attempt = 0; attempt < provider_count;
+             ++attempt) {
+            const std::size_t index =
+                attempt == 0
+                    ? context.provider_index
+                    : (context.provider_index + attempt) % provider_count;
+            TypeDesc manifest_type;
+            if (!context.provider->find_type_at(index, type_id,
+                                                manifest_type))
+                continue;
+            out = TypeDesc{};
+            out.kind = TypeDescKind::ProviderType;
+            out.type_id = type_id;
+            out.provider_type.provider_index =
+                static_cast<std::uint32_t>(index);
+            out.provider_type.code_id = type_id;
+            return true;
+        }
+    }
+    out = std::move(inline_desc);
     return true;
 }
 
@@ -3491,7 +3522,8 @@ bool decode_native_value(const WireValue &value, struct value_t *&out,
             const TypeDesc &type = context.descriptor->types[value.type_index];
             if (value.kind == ValueKind::Struct) {
                 if (type.is_enum) {
-                    error = "native struct refers to an enum type";
+                    error = "native struct refers to an enum type: " +
+                            type.source + "." + type.name;
                     return false;
                 }
                 struct_def *def = structtype_find_struct(
@@ -3519,7 +3551,11 @@ bool decode_native_value(const WireValue &value, struct value_t *&out,
                 return true;
             }
             if (!type.is_enum) {
-                error = "native enum refers to a struct type";
+                error = "native enum refers to a struct type: " +
+                        type.source + "." + type.name +
+                        " index=" + std::to_string(value.type_index) +
+                        " kinds=" +
+                        std::to_string(static_cast<int>(type.kind));
                 return false;
             }
             enum_def *def = structtype_find_enum(
@@ -3673,6 +3709,78 @@ bool decode_native_transfer(const WireValue &value,
     return false;
 }
 
+bool resolve_native_type_descriptor(const TypeDesc &wire,
+                                    NativeDecodeContext &context,
+                                    TypeDesc &out, std::string &error) {
+    if (wire.kind == TypeDescKind::InlineStruct ||
+        wire.kind == TypeDescKind::InlineEnum) {
+        out = wire;
+        return true;
+    }
+    if (wire.kind != TypeDescKind::ProviderType) {
+        error = "invalid native type descriptor kind";
+        return false;
+    }
+    if (!context.descriptor) {
+        error = "native type descriptor has no entry context";
+        return false;
+    }
+    const std::uint32_t provider_index = wire.provider_type.provider_index;
+    if (provider_index >= context.descriptor->providers.size()) {
+        error = "native type references an unknown provider";
+        return false;
+    }
+    if (wire.provider_type.code_id != wire.type_id) {
+        error = "native provider type reference conflicts with type id: " +
+                ski::ipc::code_id_hex(wire.type_id);
+        return false;
+    }
+    const ProviderRef &provider_ref =
+        context.descriptor->providers[provider_index];
+    if (!context.provider ||
+        provider_index >= context.provider->provider_count() ||
+        context.provider->component_provider_id(provider_index) !=
+            provider_ref.provider_id) {
+        error = "native type provider does not match the active provider";
+        return false;
+    }
+    TypeDesc resolved;
+    if (!context.provider->find_type_at(provider_index, wire.type_id,
+                                        resolved) ||
+        resolved.type_id != wire.type_id) {
+        error = "native type is missing from the provider manifest: " +
+                ski::ipc::code_id_hex(wire.type_id);
+        return false;
+    }
+    if (ski::ipc::type_id_from_desc(resolved) != wire.type_id) {
+        error = "native type manifest conflict for type id: " +
+                ski::ipc::code_id_hex(wire.type_id);
+        return false;
+    }
+    resolved.kind = resolved.is_enum ? TypeDescKind::InlineEnum
+                                     : TypeDescKind::InlineStruct;
+    resolved.type_id = wire.type_id;
+    resolved.provider_type = CodeRef{};
+    out = std::move(resolved);
+    return true;
+}
+
+bool resolve_native_type_list(const EntryDescriptorMessage &descriptor,
+                              NativeDecodeContext &context,
+                              std::vector<TypeDesc> &out,
+                              std::string &error) {
+    out.clear();
+    out.reserve(descriptor.types.size());
+    for (const TypeDesc &wire_type : descriptor.types) {
+        TypeDesc resolved;
+        if (!resolve_native_type_descriptor(wire_type, context, resolved,
+                                            error))
+            return false;
+        out.push_back(std::move(resolved));
+    }
+    return true;
+}
+
 bool decode_native_type_shape(const TypeDesc &wire, thread_transfer_type &out,
                               std::string &error) {
     if (wire.kind != TypeDescKind::InlineStruct &&
@@ -3820,9 +3928,13 @@ bool decode_native_descriptor_payload(
     context.descriptor = &descriptor;
     context.provider = provider;
 
+    std::vector<TypeDesc> resolved_types;
+    if (!resolve_native_type_list(descriptor, context, resolved_types,
+                                  error))
+        return false;
     std::vector<thread_transfer_type> decoded_types;
-    decoded_types.reserve(descriptor.types.size());
-    for (const TypeDesc &wire_type : descriptor.types) {
+    decoded_types.reserve(resolved_types.size());
+    for (const TypeDesc &wire_type : resolved_types) {
         thread_transfer_type type;
         if (!decode_native_type_shape(wire_type, type, error))
             return false;
@@ -3831,7 +3943,7 @@ bool decode_native_descriptor_payload(
     if (!register_thread_types(decoded_types, error))
         return false;
     for (std::size_t i = 0; i < decoded_types.size(); ++i) {
-        if (!attach_native_type_functions(descriptor.types[i],
+        if (!attach_native_type_functions(resolved_types[i],
                                           decoded_types[i], context, error))
             return false;
     }
@@ -4262,6 +4374,13 @@ bool ski_vm_native_worker_decode_invoke(
     NativeDecodeContext context;
     context.descriptor = &descriptor;
     context.provider = provider;
+    std::vector<TypeDesc> resolved_types;
+    if (!resolve_native_type_list(descriptor, context, resolved_types,
+                                  error))
+        return false;
+    EntryDescriptorMessage resolved_descriptor = descriptor;
+    resolved_descriptor.types = std::move(resolved_types);
+    context.descriptor = &resolved_descriptor;
     return decode_native_value(message_value, message_payload, context, 0,
                                error);
 }
@@ -4298,9 +4417,23 @@ bool ski_vm_native_worker_decode_result_frame(
     if (!ski::ipc::decode_result(frame, result, error))
         return false;
     EntryDescriptorMessage descriptor;
+    ski::aot::native_provider *provider =
+        ski::aot::active_native_provider();
+    if (provider) {
+        for (std::size_t i = 0; i < provider->provider_count(); ++i) {
+            ProviderRef ref;
+            ref.provider_id = provider->component_provider_id(i);
+            descriptor.providers.push_back(std::move(ref));
+        }
+    }
     descriptor.types = std::move(result.types);
     NativeDecodeContext context;
     context.descriptor = &descriptor;
-    context.provider = ski::aot::active_native_provider();
+    context.provider = provider;
+    std::vector<TypeDesc> resolved_types;
+    if (!resolve_native_type_list(descriptor, context, resolved_types,
+                                  error))
+        return false;
+    descriptor.types = std::move(resolved_types);
     return decode_native_value(result.value, envelope, context, 0, error);
 }

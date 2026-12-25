@@ -5,11 +5,13 @@
 #include "native_provider.h"
 #include "proto_codec.h"
 #include "static_type.h"
+#include "structeval.h"
 #include "thread_transfer_codec.h"
 #include "valuetype.h"
 #include "vm.h"
 #include "vm_internal.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -4105,9 +4107,141 @@ std::string native_module_builder::text() {
         metadata_blobs.emplace_back(item.first, std::move(blob.data));
     }
 
+    std::map<std::string, ski::ipc::TypeDesc> manifest_types;
+    auto manifest_type_key = [](const std::string &source,
+                                const std::string &name) {
+        return source + '\x1f' + name;
+    };
+    auto function_code_id = [](const std::shared_ptr<function_code> &code,
+                               ski::ipc::CodeId &id) {
+        if (!code)
+            return false;
+        const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+        if (!body)
+            return false;
+        id = ski::ipc::code_id_from_proto(*body);
+        return true;
+    };
+    auto make_manifest_field =
+        [&](const ski::bc::DeclFieldMeta &field) {
+            ski::ipc::TypeFieldDesc wire;
+            wire.name = field.name;
+            type_constraint *copy = new_type_constraint(TYPE_ANY);
+            *copy = copy_type_constraint(&field.type);
+            wire.type = ski::transfer_codec::make_owned_type(copy);
+            wire.implicit_default = field.implicit_default;
+            wire.type_omitted = field.type_omitted;
+            wire.has_default =
+                field.default_code != nullptr ||
+                (field.implicit_default &&
+                 type_constraint_has_default(&field.type));
+            ski::ipc::CodeId default_id;
+            if (function_code_id(field.default_code, default_id)) {
+                wire.has_default_function = true;
+                wire.default_function.code.code_id = default_id;
+            }
+            return wire;
+        };
+    for (const auto &item : metadata_protos_) {
+        const ski::bc::Proto &proto = *item.second;
+        for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+            const std::string key =
+                manifest_type_key(decl.source, decl.name);
+            if (manifest_types.count(key))
+                continue;
+            ski::ipc::TypeDesc type;
+            type.kind = ski::ipc::TypeDescKind::InlineStruct;
+            type.is_enum = false;
+            type.source = decl.source;
+            type.package = proto.package;
+            type.module = decl.module;
+            type.name = decl.name;
+            type.exported = decl.exported;
+            type.generic_params = decl.generic_params;
+            type.generic_defaults = decl.generic_defaults;
+            type.generic_constraints = decl.generic_constraints;
+            for (const ski::bc::DeclFieldMeta &field : decl.fields)
+                type.fields.push_back(make_manifest_field(field));
+            manifest_types.emplace(key, std::move(type));
+        }
+        for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+            const std::string key =
+                manifest_type_key(decl.source, decl.name);
+            if (manifest_types.count(key))
+                continue;
+            ski::ipc::TypeDesc type;
+            type.kind = ski::ipc::TypeDescKind::InlineEnum;
+            type.is_enum = true;
+            type.source = decl.source;
+            type.package = proto.package;
+            type.module = decl.module;
+            type.name = decl.name;
+            type.exported = decl.exported;
+            type.generic_params = decl.generic_params;
+            type.generic_defaults = decl.generic_defaults;
+            type.generic_constraints = decl.generic_constraints;
+            for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
+                ski::ipc::TypeVariantDesc wire_variant;
+                wire_variant.name = variant.name;
+                for (const ski::bc::DeclFieldMeta &field : variant.fields)
+                    wire_variant.fields.push_back(
+                        make_manifest_field(field));
+                type.variants.push_back(std::move(wire_variant));
+            }
+            manifest_types.emplace(key, std::move(type));
+        }
+    }
+    for (const auto &item : metadata_protos_) {
+        const ski::bc::Proto &proto = *item.second;
+        for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+            ski::ipc::TypeDesc *target = nullptr;
+            auto exact = manifest_types.find(
+                manifest_type_key(decl.source, decl.type_name));
+            if (exact != manifest_types.end()) {
+                target = &exact->second;
+            } else {
+                for (auto &candidate : manifest_types) {
+                    if (candidate.second.package == proto.package &&
+                        candidate.second.name == decl.type_name) {
+                        if (target) {
+                            target = nullptr;
+                            break;
+                        }
+                        target = &candidate.second;
+                    }
+                }
+            }
+            if (!target)
+                continue;
+            for (const ski::bc::DeclMethodMeta &method : decl.methods) {
+                ski::ipc::CodeId code_id;
+                if (!function_code_id(method.code, code_id))
+                    continue;
+                bool replaced = false;
+                for (ski::ipc::TypeMethodDesc &existing :
+                     target->methods) {
+                    if (existing.name != method.name)
+                        continue;
+                    existing.function.code.code_id = code_id;
+                    existing.function.code.provider_index = 0;
+                    replaced = true;
+                    break;
+                }
+                if (replaced)
+                    continue;
+                ski::ipc::TypeMethodDesc wire;
+                wire.name = method.name;
+                wire.function.code.code_id = code_id;
+                target->methods.push_back(std::move(wire));
+            }
+        }
+    }
+    for (auto &item : manifest_types)
+        item.second.type_id = ski::ipc::type_id_from_desc(item.second);
+
     ski::transfer_codec::writer manifest;
     manifest.data.append("SKAM", 4);
-    manifest.u32(3u); /* manifest version */
+    manifest.u32(4u); /* manifest version */
     manifest.u32(static_cast<std::uint32_t>(kSkiAotHelpersVersion));
     manifest.u32(static_cast<std::uint32_t>(kSkiAotEntryTableVersion));
     manifest.u32(static_cast<std::uint32_t>(entries_.size()));
@@ -4159,6 +4293,79 @@ std::string native_module_builder::text() {
             static_cast<std::uint32_t>(item.second.global_names.size()));
         for (const std::string &name : item.second.global_names)
             manifest.str(name);
+    }
+    manifest.u32(static_cast<std::uint32_t>(manifest_types.size()));
+    for (const auto &item : manifest_types) {
+        const ski::ipc::TypeDesc &type = item.second;
+        manifest.data.append(
+            reinterpret_cast<const char *>(type.type_id.bytes.data()),
+            type.type_id.bytes.size());
+        manifest.u8(type.is_enum ? 1 : 0);
+        manifest.str(type.source);
+        manifest.str(type.package);
+        manifest.str(type.module);
+        manifest.str(type.name);
+        manifest.u8(type.exported ? 1 : 0);
+        for (const std::vector<std::string> *list :
+             {&type.generic_params, &type.generic_defaults,
+              &type.generic_constraints}) {
+            manifest.u32(static_cast<std::uint32_t>(list->size()));
+            for (const std::string &value : *list)
+                manifest.str(value);
+        }
+        auto write_fields =
+            [&](const std::vector<ski::ipc::TypeFieldDesc> &fields) {
+                manifest.u32(
+                    static_cast<std::uint32_t>(fields.size()));
+                for (const ski::ipc::TypeFieldDesc &field : fields) {
+                    manifest.str(field.name);
+                    ski::transfer_codec::write_type(manifest,
+                                                    field.type.get());
+                    std::uint8_t flags = 0;
+                    if (field.has_default)
+                        flags |= 1u << 0;
+                    if (field.implicit_default)
+                        flags |= 1u << 1;
+                    if (field.type_omitted)
+                        flags |= 1u << 2;
+                    if (field.has_default_function)
+                        flags |= 1u << 3;
+                    manifest.u8(flags);
+                    if (field.has_default_function) {
+                        const auto &id =
+                            field.default_function.code.code_id;
+                        manifest.data.append(
+                            reinterpret_cast<const char *>(
+                                id.bytes.data()),
+                            id.bytes.size());
+                    }
+                }
+            };
+        write_fields(type.fields);
+        manifest.u32(
+            static_cast<std::uint32_t>(type.variants.size()));
+        for (const ski::ipc::TypeVariantDesc &variant :
+             type.variants) {
+            manifest.str(variant.name);
+            write_fields(variant.fields);
+        }
+        std::vector<const ski::ipc::TypeMethodDesc *> methods;
+        methods.reserve(type.methods.size());
+        for (const ski::ipc::TypeMethodDesc &method : type.methods)
+            methods.push_back(&method);
+        std::sort(methods.begin(), methods.end(),
+                  [](const ski::ipc::TypeMethodDesc *left,
+                     const ski::ipc::TypeMethodDesc *right) {
+                      return left->name < right->name;
+                  });
+        manifest.u32(static_cast<std::uint32_t>(methods.size()));
+        for (const ski::ipc::TypeMethodDesc *method : methods) {
+            manifest.str(method->name);
+            const auto &id = method->function.code.code_id;
+            manifest.data.append(
+                reinterpret_cast<const char *>(id.bytes.data()),
+                id.bytes.size());
+        }
     }
 
     std::string ir;

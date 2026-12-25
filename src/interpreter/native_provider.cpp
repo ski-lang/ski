@@ -3941,6 +3941,7 @@ static std::string provider_metadata_key(const ski::ipc::CodeId &id) {
 void native_provider::clear_manifest_metadata() {
     metadata_functions_.clear();
     metadata_protos_.clear();
+    types_.clear();
 }
 
 bool native_provider::find_metadata(const ski::ipc::CodeId &code_id,
@@ -3953,6 +3954,21 @@ bool native_provider::find_metadata(const ski::ipc::CodeId &code_id,
     for (const bundle_component &component : components_) {
         if (component.provider &&
             component.provider->find_metadata(code_id, out))
+            return true;
+    }
+    return false;
+}
+
+bool native_provider::find_type(const ski::ipc::CodeId &type_id,
+                                ski::ipc::TypeDesc &out) const {
+    auto found = types_.find(provider_metadata_key(type_id));
+    if (found != types_.end()) {
+        out = found->second;
+        return true;
+    }
+    for (const bundle_component &component : components_) {
+        if (component.provider &&
+            component.provider->find_type(type_id, out))
             return true;
     }
     return false;
@@ -3987,7 +4003,7 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         error = "native provider manifest is truncated";
         return false;
     }
-    if (version != 3u || helper_version != kSkiAotHelpersVersion ||
+    if (version != 4u || helper_version != kSkiAotHelpersVersion ||
         table_version != kSkiAotEntryTableVersion) {
         error = "native provider manifest version mismatch";
         return false;
@@ -4303,6 +4319,135 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         }
         raw_functions.emplace(key, std::move(meta));
     }
+
+    std::uint32_t type_count = 0;
+    if (!in.u32(type_count) || type_count > 1000000u) {
+        error = "native provider manifest type table is invalid";
+        return false;
+    }
+    std::vector<ski::ipc::TypeDesc> parsed_types;
+    parsed_types.reserve(type_count);
+    auto read_type_fields =
+        [&](std::vector<ski::ipc::TypeFieldDesc> &fields) -> bool {
+        std::uint32_t field_count = 0;
+        if (!in.u32(field_count) || field_count > 1000000u) {
+            error = "native provider manifest type field table is invalid";
+            return false;
+        }
+        fields.reserve(field_count);
+        for (std::uint32_t i = 0; i < field_count; ++i) {
+            ski::ipc::TypeFieldDesc field;
+            if (!in.str(field.name)) {
+                error = "native provider manifest type field is truncated";
+                return false;
+            }
+            std::string type_error;
+            if (!transfer_codec::read_type_ptr(in, field.type,
+                                               type_error)) {
+                error = "native provider manifest type field type is invalid: " +
+                        (type_error.empty() ? in.error : type_error);
+                return false;
+            }
+            std::uint8_t flags = 0;
+            if (!in.u8(flags) || (flags & ~0x0Fu) != 0) {
+                error = "native provider manifest type field flags are invalid";
+                return false;
+            }
+            field.has_default = (flags & (1u << 0)) != 0;
+            field.implicit_default = (flags & (1u << 1)) != 0;
+            field.type_omitted = (flags & (1u << 2)) != 0;
+            field.has_default_function = (flags & (1u << 3)) != 0;
+            if (field.has_default_function) {
+                if (!in.need(16)) {
+                    error = "native provider manifest type field default is truncated";
+                    return false;
+                }
+                std::memcpy(
+                    field.default_function.code.code_id.bytes.data(),
+                    in.data.data() + in.pos, 16);
+                in.pos += 16;
+            }
+            fields.push_back(std::move(field));
+        }
+        return true;
+    };
+    for (std::uint32_t i = 0; i < type_count; ++i) {
+        ski::ipc::TypeDesc type;
+        if (!in.need(16)) {
+            error = "native provider manifest type table is truncated";
+            return false;
+        }
+        std::memcpy(type.type_id.bytes.data(), in.data.data() + in.pos, 16);
+        in.pos += 16;
+        std::uint8_t is_enum = 0;
+        std::uint8_t exported = 0;
+        if (!in.u8(is_enum) || is_enum > 1 ||
+            !in.str(type.source) || !in.str(type.package) ||
+            !in.str(type.module) || !in.str(type.name) ||
+            !in.u8(exported) || exported > 1) {
+            error = "native provider manifest type descriptor is invalid";
+            return false;
+        }
+        type.is_enum = is_enum != 0;
+        type.kind = type.is_enum
+                        ? ski::ipc::TypeDescKind::InlineEnum
+                        : ski::ipc::TypeDescKind::InlineStruct;
+        type.exported = exported != 0;
+        for (std::vector<std::string> *list :
+             {&type.generic_params, &type.generic_defaults,
+              &type.generic_constraints}) {
+            std::uint32_t item_count = 0;
+            if (!in.u32(item_count) || item_count > 1024u) {
+                error = "native provider manifest type generic table is invalid";
+                return false;
+            }
+            list->reserve(item_count);
+            for (std::uint32_t j = 0; j < item_count; ++j) {
+                std::string value;
+                if (!in.str(value)) {
+                    error = "native provider manifest type generic string is truncated";
+                    return false;
+                }
+                list->push_back(std::move(value));
+            }
+        }
+        if (!read_type_fields(type.fields))
+            return false;
+        std::uint32_t variant_count = 0;
+        if (!in.u32(variant_count) || variant_count > 1000000u) {
+            error = "native provider manifest type variant table is invalid";
+            return false;
+        }
+        type.variants.reserve(variant_count);
+        for (std::uint32_t v = 0; v < variant_count; ++v) {
+            ski::ipc::TypeVariantDesc variant;
+            if (!in.str(variant.name) ||
+                !read_type_fields(variant.fields)) {
+                if (error.empty())
+                    error = "native provider manifest type variant is truncated";
+                return false;
+            }
+            type.variants.push_back(std::move(variant));
+        }
+        std::uint32_t method_count = 0;
+        if (!in.u32(method_count) || method_count > 1000000u) {
+            error = "native provider manifest type method table is invalid";
+            return false;
+        }
+        type.methods.reserve(method_count);
+        for (std::uint32_t m = 0; m < method_count; ++m) {
+            ski::ipc::TypeMethodDesc method;
+            if (!in.str(method.name) || !in.need(16)) {
+                error = "native provider manifest type method is truncated";
+                return false;
+            }
+            std::memcpy(method.function.code.code_id.bytes.data(),
+                        in.data.data() + in.pos, 16);
+            in.pos += 16;
+            type.methods.push_back(std::move(method));
+        }
+        parsed_types.push_back(std::move(type));
+    }
     if (in.pos != std::string_view(bytes).size() - 4) {
         error = "native provider manifest has trailing bytes";
         return false;
@@ -4349,6 +4494,72 @@ bool native_provider::load_manifest_metadata(std::string &error) {
             }
         }
         metadata_functions_.emplace(item.first, std::move(meta));
+    }
+
+    std::unordered_set<std::string> seen_type_ids;
+    auto bind_type_function = [&](ski::ipc::FunctionRef &ref,
+                                  const char *what) -> bool {
+        const std::string key = provider_metadata_key(ref.code.code_id);
+        auto found = metadata_functions_.find(key);
+        if (found == metadata_functions_.end()) {
+            error = std::string("native provider manifest type ") + what +
+                    " metadata is missing: " +
+                    ski::ipc::code_id_hex(ref.code.code_id);
+            return false;
+        }
+        if (!find_code(ref.code.code_id)) {
+            error = std::string("native provider manifest type ") + what +
+                    " entry is missing: " +
+                    ski::ipc::code_id_hex(ref.code.code_id);
+            return false;
+        }
+        ref.code.provider_index = 0;
+        ref.captures.clear();
+        ref.upvalue_names.clear();
+        if (found->second.proto)
+            ref.upvalue_names = found->second.proto->upvalues;
+        return true;
+    };
+    for (ski::ipc::TypeDesc &type : parsed_types) {
+        const std::string key = provider_metadata_key(type.type_id);
+        if (!seen_type_ids.insert(key).second) {
+            error = "native provider manifest has duplicate type id: " +
+                    ski::ipc::code_id_hex(type.type_id);
+            clear_manifest_metadata();
+            return false;
+        }
+        for (ski::ipc::TypeFieldDesc &field : type.fields) {
+            if (field.has_default_function &&
+                !bind_type_function(field.default_function,
+                                    "field default")) {
+                clear_manifest_metadata();
+                return false;
+            }
+        }
+        for (ski::ipc::TypeVariantDesc &variant : type.variants) {
+            for (ski::ipc::TypeFieldDesc &field : variant.fields) {
+                if (field.has_default_function &&
+                    !bind_type_function(field.default_function,
+                                        "variant field default")) {
+                    clear_manifest_metadata();
+                    return false;
+                }
+            }
+        }
+        for (ski::ipc::TypeMethodDesc &method : type.methods) {
+            if (!bind_type_function(method.function, "method")) {
+                clear_manifest_metadata();
+                return false;
+            }
+        }
+        const ski::ipc::CodeId expected = ski::ipc::type_id_from_desc(type);
+        if (expected != type.type_id) {
+            error = "native provider manifest type id mismatch: " +
+                    ski::ipc::code_id_hex(type.type_id);
+            clear_manifest_metadata();
+            return false;
+        }
+        types_.emplace(key, std::move(type));
     }
 
     std::unordered_map<std::string, std::shared_ptr<function_code>> resolved;
@@ -4536,6 +4747,16 @@ bool native_provider::find_metadata_at(
     if (index >= components_.size() || !components_[index].provider)
         return false;
     return components_[index].provider->find_metadata(code_id, out);
+}
+
+bool native_provider::find_type_at(
+    std::size_t index, const ski::ipc::CodeId &type_id,
+    ski::ipc::TypeDesc &out) const {
+    if (components_.empty())
+        return index == 0 && find_type(type_id, out);
+    if (index >= components_.size() || !components_[index].provider)
+        return false;
+    return components_[index].provider->find_type(type_id, out);
 }
 
 const ski_aot_entry *native_provider::find(

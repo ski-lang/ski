@@ -643,6 +643,48 @@ void test_entry_descriptor() {
           "wrong frame type rejected as entry descriptor");
 }
 
+void test_type_identity() {
+    TypeDesc type;
+    type.kind = TypeDescKind::InlineStruct;
+    type.source = "app.ski";
+    type.package = "app";
+    type.module = "m";
+    type.name = "Point";
+    TypeFieldDesc field;
+    field.name = "x";
+    field.type = ski::transfer_codec::make_owned_type(
+        new_type_constraint(TYPE_INT));
+    field.has_default = true;
+    field.has_default_function = true;
+    field.default_function.code = make_code_ref(0, 0x41);
+    type.fields.push_back(std::move(field));
+    TypeMethodDesc method;
+    method.name = "sum";
+    method.function.code = make_code_ref(0, 0x55);
+    type.methods.push_back(std::move(method));
+
+    TypeDesc wrapped = type;
+    wrapped.kind = TypeDescKind::ProviderType;
+    wrapped.provider_type = make_code_ref(3, 0x99);
+    wrapped.type_id = make_code_ref(4, 0x77).code_id;
+    wrapped.methods[0].function.upvalue_names = {"self"};
+    wrapped.methods[0].function.captures = {make_string("capture")};
+    wrapped.fields[0].default_function.captures = {scalar_int(3)};
+    const CodeId base = type_id_from_desc(type);
+    CHECK(base == type_id_from_desc(wrapped),
+          "type id ignores provider wrapper and captures");
+
+    TypeDesc changed_method = type;
+    changed_method.methods[0].function.code = make_code_ref(0, 0x56);
+    CHECK(base != type_id_from_desc(changed_method),
+          "type id covers method code ids");
+    TypeDesc changed_default = type;
+    changed_default.fields[0].default_function.code =
+        make_code_ref(0, 0x42);
+    CHECK(base != type_id_from_desc(changed_default),
+          "type id covers field default code ids");
+}
+
 void test_code_identity() {
     auto first = std::make_shared<ski::bc::Proto>();
     first->name = "worker";
@@ -676,6 +718,7 @@ int main() {
     test_wire_values();
     test_invoke_and_messages();
     test_entry_descriptor();
+    test_type_identity();
     test_code_identity();
     if (failures != 0) {
         std::fprintf(stderr, "ipc_native_protocol_test: %d failure(s)\n",

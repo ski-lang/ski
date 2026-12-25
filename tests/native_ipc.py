@@ -28,8 +28,9 @@ PROGRAM = """import std;
 import ipc_helper;
 struct Point {
   x: int;
-  y: int;
-  func sum(self): int { return self.x + self.y; }
+  y: int = 3;
+  tag: int = 7;
+  func sum(self): int { return self.x + self.y + self.tag; }
   func bump(&self, d: int): int { self.x += d; return self.x; }
 }
 enum Kind { Num { n: int; } Empty; }
@@ -41,7 +42,7 @@ func make_worker(k: int) {
   func helper(v: int = 2): int { return v * k; }
   func worker(ctx) {
     let n = ctx.payload["n"];
-    let p = Point { x: n, y: 3 };
+    let p = Point { x: n };
     let bumped = p.bump(2);
     let kk = match (ctx.payload["kind"]) {
       case Kind.Num { n } => n;
@@ -50,7 +51,7 @@ func make_worker(k: int) {
     let xs = [1, 2];
     let total = p.sum() + helper() + base + kk + pat(xs) +
                 ipc_helper.calc(n);
-    return {"v": total, "bumped": bumped};
+    return {"v": total, "bumped": bumped, "point": p};
   }
   return worker;
 }
@@ -170,8 +171,8 @@ let rpb = std.process.result(pb, 10000);
 std.console.write_line(str(rb["ok"]) + ":" + str(rpb["ok"]));
 """
 
-EXPECTED = (("true:191:7\n" * 7) +
-            "SUBMIT=true:191:true:191\n" +
+EXPECTED = (("true:198:7\n" * 7) +
+            "SUBMIT=true:198:true:198\n" +
             "CANCEL=true:false:canceled\n" +
             "true\nDRAIN=true\ntrue\n" +
             "CAP=true:hello-cap:file:worker:hello-cap\n" +
@@ -355,6 +356,121 @@ def _skip_wire(data, pos):
     raise ValueError(f"unsupported wire tag {tag}")
 
 
+def _read_string(data, pos):
+    length, pos = _read_u32(data, pos)
+    return data[pos:pos + length], pos + length
+
+
+def _skip_type_node(data, pos):
+    present = data[pos]
+    pos += 1
+    if not present:
+        return pos
+    pos += 4  # kind
+    _, pos = _read_string(data, pos)  # name
+    _, pos = _read_string(data, pos)  # source
+    pos += 1  # nullable
+    pos += 4  # optional_params
+    pos += 1  # variadic
+    count, pos = _read_u32(data, pos)
+    for _ in range(count):
+        pos = _skip_type_node(data, pos)
+    return _skip_type_node(data, pos)
+
+
+def _skip_type_value(data, pos):
+    present = data[pos]
+    pos += 1
+    if not present:
+        return pos
+    pos += 1  # constraint kind
+    _, pos = _read_string(data, pos)  # name
+    _, pos = _read_string(data, pos)  # source
+    pos += 1  # nullable
+    pos += 4  # arity
+    _, pos = _read_string(data, pos)  # display
+    return _skip_type_node(data, pos)
+
+
+def _skip_function_ref(data, pos):
+    pos += 4 + 16  # CodeRef
+    count, pos = _read_u32(data, pos)
+    for _ in range(count):
+        _, pos = _read_string(data, pos)
+    count, pos = _read_u32(data, pos)
+    for _ in range(count):
+        pos = _skip_wire(data, pos)
+    return pos
+
+
+def _parse_type_fields(data, pos):
+    fields = []
+    count, pos = _read_u32(data, pos)
+    for _ in range(count):
+        name, pos = _read_string(data, pos)
+        pos = _skip_type_value(data, pos)
+        flags = data[pos]
+        pos += 1
+        if flags & 8:
+            pos = _skip_function_ref(data, pos)
+        fields.append({"name": name, "flags": flags})
+    return fields, pos
+
+
+def _parse_type_desc(data, pos):
+    start = pos
+    kind = data[pos]
+    pos += 1
+    if kind == 0:
+        provider_index, pos = _read_u32(data, pos)
+        ref_code_id = data[pos:pos + 16]
+        pos += 16
+        type_id = data[pos:pos + 16]
+        pos += 16
+        return pos, {
+            "kind": kind, "provider_index": provider_index,
+            "ref_code_id": ref_code_id, "type_id": type_id,
+            "start": start, "end": pos,
+        }
+    if kind not in (1, 2):
+        raise ValueError(f"unsupported type descriptor kind {kind}")
+    source, pos = _read_string(data, pos)
+    package, pos = _read_string(data, pos)
+    module, pos = _read_string(data, pos)
+    name, pos = _read_string(data, pos)
+    is_enum = data[pos]
+    exported = data[pos + 1]
+    pos += 2
+    generics = []
+    for _ in range(3):
+        count, pos = _read_u32(data, pos)
+        values = []
+        for _ in range(count):
+            value, pos = _read_string(data, pos)
+            values.append(value)
+        generics.append(values)
+    fields, pos = _parse_type_fields(data, pos)
+    variant_count, pos = _read_u32(data, pos)
+    variants = []
+    for _ in range(variant_count):
+        variant_name, pos = _read_string(data, pos)
+        variant_fields, pos = _parse_type_fields(data, pos)
+        variants.append({"name": variant_name, "fields": variant_fields})
+    method_count, pos = _read_u32(data, pos)
+    methods = []
+    for _ in range(method_count):
+        method_name, pos = _read_string(data, pos)
+        pos = _skip_function_ref(data, pos)
+        methods.append(method_name)
+    return pos, {
+        "kind": kind, "source": source, "package": package,
+        "module": module, "name": name, "is_enum": bool(is_enum),
+        "exported": bool(exported), "generics": generics,
+        "fields": fields, "variants": variants, "methods": methods,
+        "start": start, "end": pos,
+    }
+
+
 def _parse_entry_descriptor(blob):
     if blob[:4] != b"SKNP" or blob[8] != 12:
         raise ValueError("entry blob is not a SKNP EntryDescriptor")
@@ -381,8 +497,30 @@ def _parse_entry_descriptor(blob):
         start = pos
         pos = _skip_wire(meta, pos)
         captures.append(meta[start:pos])
-    return providers, provider_index, code_id, upvalue_names, captures
+    type_count, pos = _read_u32(meta, pos)
+    types = []
+    for _ in range(type_count):
+        pos, type_desc = _parse_type_desc(meta, pos)
+        types.append(type_desc)
+    return providers, provider_index, code_id, upvalue_names, captures, types
 
+
+def _provider_type_desc(provider_index, type_id, ref_code_id=None):
+    if ref_code_id is None:
+        ref_code_id = type_id
+    return (bytes([0]) + struct.pack("<I", provider_index) +
+            ref_code_id + type_id)
+
+
+def _retarget_provider_types(blobs, provider_index):
+    result = []
+    for blob in blobs:
+        if blob and blob[0] == 0:
+            result.append(bytes([0]) + struct.pack("<I", provider_index) +
+                          blob[5:])
+        else:
+            result.append(blob)
+    return result
 
 def _hello_meta(providers):
     out = bytearray()
@@ -398,7 +536,7 @@ def _hello_meta(providers):
 
 
 def _invoke_meta(provider_index, code_id, upvalue_names, captures,
-                 null_message=True, handles=()):
+                 null_message=True, handles=(), type_blobs=()):
     out = bytearray()
     out += struct.pack("<I", provider_index)
     out += code_id
@@ -413,7 +551,10 @@ def _invoke_meta(provider_index, code_id, upvalue_names, captures,
     out += struct.pack("<I", 1 if null_message else 0)
     if null_message:
         out += b"\x00"
-    out += struct.pack("<III", 0, 0, 0)  # types, globals, modules
+    out += struct.pack("<I", len(type_blobs))
+    for blob in type_blobs:
+        out += blob
+    out += struct.pack("<II", 0, 0)  # globals, modules
     out += struct.pack("<I", len(handles))
     for kind, _name in handles:
         out += struct.pack("<I", kind)
@@ -452,7 +593,12 @@ def _run_direct_worker_test(binary, image):
     simple = temp / "simple_worker.ski"
     simple.write_text(
         "import std;\n"
-        "func ping(ctx) { return 42; }\n"
+        "struct SP {\n"
+        "  x: int;\n"
+        "  y: int = 2;\n"
+        "  func sum(self): int { return self.x + self.y; }\n"
+        "}\n"
+        "func ping(ctx) { let p = SP { x: 40 }; return p.sum(); }\n"
         "func spin(ctx) { let i = 0; while (true) { i += 1; } return i; }\n"
         "let blob = std.entry.encode(ping);\n"
         'std.fs.write_bytes("simple.bin", blob);\n'
@@ -468,15 +614,25 @@ def _run_direct_worker_test(binary, image):
     if (produced.returncode != 0 or not (temp / "simple.bin").exists() or
             not (temp / "spin.bin").exists()):
         return f"simple worker image run failed: {produced.stderr[-1000:]!r}"
-    providers, provider_index, code_id, upvalue_names, captures = \
-        _parse_entry_descriptor((temp / "simple.bin").read_bytes())
+    providers, provider_index, code_id, upvalue_names, captures, \
+        type_descs = _parse_entry_descriptor(
+            (temp / "simple.bin").read_bytes())
     if captures or upvalue_names:
         return "simple worker entry unexpectedly captured values"
+    if not type_descs or any(desc["kind"] != 0 for desc in type_descs):
+        return "simple worker entry types are not provider type refs"
+    # Re-slice the exact serialized type descriptors from the entry frame.
+    blob_bytes = (temp / "simple.bin").read_bytes()
+    meta_len = struct.unpack_from("<I", blob_bytes, 16)[0]
+    meta = blob_bytes[32:32 + meta_len]
+    type_blobs = [meta[desc["start"]:desc["end"]] for desc in type_descs]
     hello = _frame(1, 0, _hello_meta(providers))
     invoke1 = _frame(3, 7, _invoke_meta(provider_index, code_id,
-                                        upvalue_names, captures))
+                                        upvalue_names, captures,
+                                        type_blobs=type_blobs))
     invoke2 = _frame(3, 9, _invoke_meta(provider_index, code_id,
-                                        upvalue_names, captures))
+                                        upvalue_names, captures,
+                                        type_blobs=type_blobs))
     ping = _frame(10, 8, b"")
     shutdown = _frame(8, 10, b"")
 
@@ -521,6 +677,35 @@ def _run_direct_worker_test(binary, image):
         if frame_type != 5 or request_id != 12 or error_code != 9:
             return (f"unnegotiated handle INVOKE mismatch: "
                     f"{frame_type}/{request_id}/code={error_code}")
+        missing_id = bytes([0xA5]) * 16
+        missing_type = _provider_type_desc(0, missing_id)
+        missing_invoke = _frame(
+            3, 14, _invoke_meta(provider_index, code_id, upvalue_names,
+                                captures, type_blobs=(missing_type,)))
+        proc.stdin.write(missing_invoke)
+        proc.stdin.flush()
+        frame_type, request_id, meta, _ = _read_frame(proc.stdout)
+        error_code = (struct.unpack_from("<I", meta, 0)[0]
+                      if len(meta) >= 4 else None)
+        if (frame_type != 5 or request_id != 14 or error_code != 4 or
+                b"manifest" not in meta):
+            return (f"missing provider type mismatch: "
+                    f"{frame_type}/{request_id}/code={error_code}/meta={meta!r}")
+        conflict_id = bytes([0x5A]) * 16
+        conflict_type = _provider_type_desc(
+            0, conflict_id, bytes([0x5B]) * 16)
+        conflict_invoke = _frame(
+            3, 15, _invoke_meta(provider_index, code_id, upvalue_names,
+                                captures, type_blobs=(conflict_type,)))
+        proc.stdin.write(conflict_invoke)
+        proc.stdin.flush()
+        frame_type, request_id, meta, _ = _read_frame(proc.stdout)
+        error_code = (struct.unpack_from("<I", meta, 0)[0]
+                      if len(meta) >= 4 else None)
+        if (frame_type != 5 or request_id != 15 or error_code != 4 or
+                b"conflict" not in meta):
+            return (f"conflicting provider type mismatch: "
+                    f"{frame_type}/{request_id}/code={error_code}/meta={meta!r}")
         proc.stdin.write(shutdown)
         proc.stdin.flush()
         frame_type, request_id, _, _ = _read_frame(proc.stdout)
@@ -539,8 +724,9 @@ def _run_direct_worker_test(binary, image):
     # Multiplexed requests and real cooperative CANCEL: an infinite native
     # loop must not block PING, and CANCEL must unwind it while keeping the
     # worker reusable for later requests.
-    spin_providers, spin_index, spin_code_id, spin_upvalues, spin_captures = \
-        _parse_entry_descriptor((temp / "spin.bin").read_bytes())
+    spin_providers, spin_index, spin_code_id, spin_upvalues, spin_captures, \
+        spin_types = _parse_entry_descriptor(
+            (temp / "spin.bin").read_bytes())
     proc_cancel = subprocess.Popen(
         [str(binary), "--ipc-native-worker"], cwd=temp,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -712,8 +898,10 @@ def _run_direct_worker_test(binary, image):
     # Multi-provider bundle: duplicate the same provider artifact and route
     # the entry through provider index 1.
     multi_hello = _frame(1, 0, _hello_meta(providers + providers))
+    multi_types = _retarget_provider_types(type_blobs, 1)
     multi_invoke = _frame(3, 77, _invoke_meta(1, code_id,
-                                               upvalue_names, captures))
+                                               upvalue_names, captures,
+                                               type_blobs=multi_types))
     multi_shutdown = _frame(8, 78, b"")
     multi = subprocess.Popen(
         [str(binary), "--ipc-native-worker"], cwd=temp,
@@ -838,6 +1026,11 @@ def main():
             if b"STTH" in blob:
                 failures.append(
                     "SKNP entry descriptor still contains SKPR/STTH payload")
+            _, _, _, _, _, entry_types = _parse_entry_descriptor(blob)
+            if (not entry_types or
+                    any(desc["kind"] != 0 for desc in entry_types)):
+                failures.append(
+                    "native entry types were not encoded as ProviderTypeRef")
 
         native = (Path(args.native_runtime).resolve()
                   if args.native_runtime else binary.parent / "ski_native_runtime")

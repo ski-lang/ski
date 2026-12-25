@@ -1582,6 +1582,12 @@ instance_args_from(struct generic_type_arg *args) {
     return out;
 }
 
+
+bool type_constraint_has_default(const struct type_constraint *type) {
+    std::unordered_set<const type_def *> active;
+    return type_node_has_default(type_from_constraint(type), active);
+}
+
 struct value_t *eval_struct_lit(struct struct_lit_node *lit) {
     struct_def *def = nullptr;
     qualified_literal_type qualified;
