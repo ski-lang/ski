@@ -634,6 +634,28 @@ extern "C" SKI_JIT_SYSV int ski_jit_scalar_self_guard(
     return fn->def->code.get() == def->code.get() ? 1 : 0;
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
+    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    uint32_t name_index, uint64_t signature) {
+    ski::jit::scalar_direct_resolve_fn resolver =
+        ski::jit::scalar_direct_resolve();
+    if (!resolver)
+        return 0;
+    return resolver(def, proto, slot, name_index, signature, nullptr) ? 1 : 0;
+}
+
+extern "C" SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
+    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    uint32_t name_index, uint64_t signature,
+    function_def **target_def_out) {
+    ski::jit::scalar_direct_resolve_fn resolver =
+        ski::jit::scalar_direct_resolve();
+    if (!resolver)
+        return nullptr;
+    return resolver(def, proto, slot, name_index, signature,
+                    target_def_out);
+}
+
 extern "C" SKI_JIT_SYSV value_t *ski_jit_binary(value_t *left, value_t *right, int op,
                                     int line, int column) {
     jit_set_location(line, column);

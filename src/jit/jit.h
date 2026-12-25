@@ -281,6 +281,19 @@ void set_direct(direct_fn fn);
 direct_fn direct();
 
 /*
+ * Resolve and validate a static scalar direct-call target for the JIT scalar
+ * ABI.  Installed by the VM bridge; the callback guarantees the target has a
+ * compiled internal scalar entry and recursively validates its reachable
+ * scalar bindings.  `target_def_out` may be null for pure guard checks.
+ */
+using scalar_direct_resolve_fn = void *(*)(
+    function_def *caller_def, const ski::bc::Proto *caller_proto,
+    uint32_t slot, uint32_t name_index, uint64_t signature,
+    function_def **target_def_out);
+void set_scalar_direct_resolve(scalar_direct_resolve_fn fn);
+scalar_direct_resolve_fn scalar_direct_resolve();
+
+/*
  * Cached method dispatch installed by the VM bridge.  Generated CALL_METHOD
  * sites use this to skip the generic member lookup when the receiver's type
  * and method are already known.  On success it consumes the receiver and the
@@ -307,6 +320,9 @@ bool available();
 bool can_compile(const ski::bc::Proto &proto, bool top_level = false,
                  bool pattern_frame = false);
 
+/* True when proto is eligible for the unboxed scalar JIT entry. */
+bool can_compile_scalar_proto(const ski::bc::Proto &proto);
+
 /*
  * Compile one Proto.  `top_level` selects statement semantics for the
  * implicit end-of-code result (the VM returns the top operand for statements,
@@ -321,6 +337,9 @@ value_t *enter(JitCode *code, thread_state *ts, function_def *def,
 
 /* Raw native entry point of compiled code, for direct JIT-to-JIT calls. */
 void *entry(JitCode *code);
+
+/* Internal unboxed scalar ABI entry, or null for non-scalar code. */
+void *scalar_internal_entry(JitCode *code);
 
 /* Release executable memory and the JitCode object. */
 void release(JitCode *code);

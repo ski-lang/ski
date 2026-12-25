@@ -850,6 +850,41 @@ CASES = [
         expect_debug="[jit] enter calc",
     ),
     case(
+        "scalar-direct-chain-rebind",
+        "import std;\n"
+        "func leaf(a: int, b: int): int { return a * 2 + b; }\n"
+        "func mid(a: int, b: int): int { return leaf(a, b) + 1; }\n"
+        "func top(n: int): int { return mid(n, 3) + 1; }\n"
+        "func fl(a: float, b: float): float { return a * 0.5 + b; }\n"
+        "func use_fl(x: float): float { return fl(x, 1.5); }\n"
+        "func pick(b: bool, c: byte): int { return (b ? 1 : 0) + c; }\n"
+        "func use_pick(n: int): int { return pick(n > 0, byte(10)) + 1; }\n"
+        "func add(a: int, b: int): int { return a + b; }\n"
+        "func other(a: int, b: int): int { return 100 + a + b; }\n"
+        "func calc(n: int): int { return add(n, 2); }\n"
+        "let g = calc;\n"
+        "std.console.write_line(str(top(10)));\n"
+        "std.console.write_line(str(use_fl(8.0)));\n"
+        "std.console.write_line(str(use_pick(1)));\n"
+        "std.console.write_line(str(use_pick(0)));\n"
+        "std.console.write_line(str(g(1)));\n"
+        "add = other;\n"
+        "std.console.write_line(str(g(10)));\n"
+        "std.console.write_line(str(calc(5)));\n",
+        expect_debug="[jit] enter top",
+    ),
+    case(
+        "scalar-direct-recursive-target",
+        "import std;\n"
+        "func fib(n: int): int {\n"
+        "  if (n < 2) { return n; }\n"
+        "  return fib(n - 1) + fib(n - 2);\n"
+        "}\n"
+        "func use_fib(n: int): int { return fib(n) + 1; }\n"
+        "std.console.write_line(str(use_fib(15)));\n",
+        expect_debug="[jit] enter use_fib",
+    ),
+    case(
         "scalar-direct-tail-call",
         "import std;\n"
         "func finish(n: int, acc: int): int { return acc + n; }\n"

@@ -14,6 +14,7 @@
 #include "native_provider.h"
 #include "proto_store.h"
 #include "refvalue.h"
+#include "scalar_contract.h"
 #include "scopestack.h"
 #include "source_compile.h"
 #include "structtype.h"
@@ -273,11 +274,9 @@ int read_int_env(const char *name, int fallback) {
     return true;
 }
 
-ski::bc::ProtoPtr prepare_function_body(
-    const std::shared_ptr<function_def> &def) {
-    if (!def || !def->code)
+ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
+    if (!code)
         return nullptr;
-    function_code *code = def->code.get();
     function_vm_cache &cache = *cache_for(code);
     if (cache.failure != CompileFailure::None)
         return nullptr;
@@ -324,6 +323,13 @@ ski::bc::ProtoPtr prepare_function_body(
     if (!keep_function_ast())
         clear_function_body_ast(code);
     return proto;
+}
+
+ski::bc::ProtoPtr prepare_function_body(
+    const std::shared_ptr<function_def> &def) {
+    if (!def || !def->code)
+        return nullptr;
+    return prepare_function_body_code(def->code.get());
 }
 
 struct bridge_depth_guard {
@@ -2488,6 +2494,268 @@ static void analyze_direct_call_args(function_code *code, uint32_t argc,
     entry.arg_simple_ok = true;
 }
 
+static bool jit_scalar_direct_kind_valid(uint8_t raw) {
+    return raw >= static_cast<uint8_t>(ski::bc::ScalarKind::Int) &&
+           raw <= static_cast<uint8_t>(ski::bc::ScalarKind::Byte);
+}
+
+static bool jit_scalar_proto_matches_signature(
+    const ski::bc::Proto &proto, uint64_t packed) {
+    uint8_t return_kind = 0;
+    std::vector<uint8_t> param_kinds;
+    if (!ski::scalar::unpack_scalar_direct_signature(
+            packed, return_kind, param_kinds))
+        return false;
+    if (!jit_scalar_direct_kind_valid(return_kind))
+        return false;
+    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    if (!plan.eligible || plan.version != 1 ||
+        plan.ops.size() != proto.code.size() ||
+        proto.stack_depth.size() < proto.code.size() ||
+        plan.params.size() != proto.nparams ||
+        plan.slots.size() != proto.slots.size() ||
+        plan.return_kind == ski::bc::ScalarKind::None ||
+        static_cast<uint8_t>(plan.return_kind) != return_kind ||
+        plan.params.size() != param_kinds.size())
+        return false;
+    for (size_t i = 0; i < param_kinds.size(); ++i) {
+        if (!jit_scalar_direct_kind_valid(param_kinds[i]) ||
+            static_cast<uint8_t>(plan.params[i].kind) != param_kinds[i])
+            return false;
+    }
+    return true;
+}
+
+static struct symbol *jit_scalar_resolve_symbol(function_def *ctx_def,
+                                                long long slot,
+                                                const char *name) {
+    if (!name || !*name)
+        return nullptr;
+    scope_context &scope = active_scope_context();
+    if (slot >= 0 && static_cast<size_t>(slot) < scope.global_slots.size()) {
+        struct symbol *sym = scope.global_slots[static_cast<size_t>(slot)];
+        if (sym && sym->name && std::strcmp(sym->name, name) == 0)
+            return sym;
+    }
+    scope_t *current = ctx_def ? ctx_def->closure.get() : nullptr;
+    if (!current)
+        current = scope.global_scope.get();
+    for (; current; current = current->parent.get()) {
+        if (struct symbol *sym = current->syms.find(name))
+            return sym;
+    }
+    if (struct symbol *sym = lookupsym(name))
+        return sym;
+    if (scope.global_scope) {
+        if (struct symbol *sym = scope.global_scope->syms.find(name))
+            return sym;
+    }
+    return nullptr;
+}
+
+static std::shared_ptr<function_def> jit_scalar_resolve_def(
+    function_def *ctx_def, long long slot, const char *name) {
+    struct symbol *sym = jit_scalar_resolve_symbol(ctx_def, slot, name);
+    if (!sym || sym->is_uninitialized || !sym->val ||
+        sym->val->type != T_func)
+        return nullptr;
+    struct func_value_t *fn = (struct func_value_t *)sym->val;
+    if (!fn->def || !fn->def->code)
+        return nullptr;
+    return fn->def;
+}
+
+static void *jit_ensure_scalar_internal(function_def *def) {
+    if (!def || !def->code)
+        return nullptr;
+    function_code *code = def->code.get();
+    function_vm_cache *cache = cache_for(code);
+    if (cache->jit) {
+        void *entry = ski::jit::scalar_internal_entry(cache->jit);
+        if (entry)
+            return entry;
+        return nullptr;
+    }
+    if (cache->jit_failed || !jit_function_eligible(code) ||
+        jit_code_may_suspend(code))
+        return nullptr;
+    ski::bc::ProtoPtr proto = prepare_function_body_code(code);
+    if (!proto || ski::bc::proto_may_suspend(*proto) ||
+        !ski::jit::can_compile_scalar_proto(*proto) ||
+        !ski::jit::can_compile(*proto, false, false))
+        return nullptr;
+    const auto jit_compile_start = std::chrono::steady_clock::now();
+    cache->jit = ski::jit::compile(*proto, false, false);
+    if (vm_stats_enabled)
+        vm_stats.jit_compile_ns += elapsed_ns(jit_compile_start);
+    if (!cache->jit) {
+        cache->jit_failed = true;
+        if (vm_stats_enabled)
+            ++vm_stats.jit_compile_failures;
+        return nullptr;
+    }
+    cache->jit_pattern_frame = false;
+    cache->jit_has_tail_call = false;
+    for (const ski::bc::Instr &ins : proto->code) {
+        if (static_cast<ski::bc::Op>(ins.op) == ski::bc::Op::TailCall) {
+            cache->jit_has_tail_call = true;
+            break;
+        }
+    }
+    if (vm_stats_enabled)
+        ++vm_stats.jit_functions_compiled;
+    return ski::jit::scalar_internal_entry(cache->jit);
+}
+
+static bool jit_validate_scalar_direct_graph(
+    function_def *root_def, function_def *def,
+    const ski::bc::Proto &proto, uint64_t signature,
+    std::unordered_set<const ski::bc::Proto *> &visited) {
+    if (!root_def || !root_def->code || !def || !def->code)
+        return false;
+    function_code *code = def->code.get();
+    function_code *root_code = root_def->code.get();
+    if (!code || code->variadic || code->is_generator || code->is_method ||
+        !code->generic_params.empty() ||
+        def->closure != root_def->closure ||
+        code->package != root_code->package ||
+        code->source != root_code->source)
+        return false;
+    if (!jit_scalar_proto_matches_signature(proto, signature))
+        return false;
+    if (!ski::jit::can_compile_scalar_proto(proto))
+        return false;
+    if (!jit_ensure_scalar_internal(def))
+        return false;
+    if (!visited.insert(&proto).second)
+        return true;
+
+    std::vector<uint32_t> direct_loads;
+    std::vector<std::pair<uint32_t, const ski::bc::CallDesc *>> direct_calls;
+    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op == ski::bc::Op::LoadGlobal ||
+            op == ski::bc::Op::LoadName) {
+            const bool self_load =
+                (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+            const bool direct_load =
+                (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+            if (!self_load && !direct_load)
+                continue;
+            if (self_load == direct_load ||
+                ins.b >= proto.consts.size())
+                return false;
+            const char *name = proto.consts[ins.b].name.c_str();
+            if (direct_load) {
+                direct_loads.push_back(static_cast<uint32_t>(pc));
+                continue;
+            }
+            const long long slot =
+                op == ski::bc::Op::LoadGlobal
+                    ? static_cast<long long>(ins.a)
+                    : -1LL;
+            std::shared_ptr<function_def> bound =
+                jit_scalar_resolve_def(root_def, slot, name);
+            if (!bound || bound->code.get() != def->code.get())
+                return false;
+            continue;
+        }
+        if (op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
+            continue;
+        const bool self_call =
+            (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+        const bool direct_call =
+            (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+        if (!self_call && !direct_call)
+            continue;
+        if (self_call == direct_call)
+            return false;
+        if (!direct_call)
+            continue;
+        if (op == ski::bc::Op::TailCall ||
+            ins.a >= proto.call_descs.size() || direct_loads.empty())
+            return false;
+        const ski::bc::CallDesc *desc = &proto.call_descs[ins.a];
+        if (!desc->scalar_direct ||
+            static_cast<size_t>(ins.b) !=
+                desc->scalar_param_kinds.size())
+            return false;
+        const uint32_t load_pc = direct_loads.back();
+        direct_loads.pop_back();
+        direct_calls.emplace_back(load_pc, desc);
+    }
+    if (!direct_loads.empty())
+        return false;
+    for (const auto &site : direct_calls) {
+        const uint32_t load_pc = site.first;
+        const ski::bc::CallDesc *desc = site.second;
+        if (load_pc >= proto.code.size())
+            return false;
+        const ski::bc::Instr &load_ins = proto.code[load_pc];
+        const ski::bc::Op load_op = static_cast<ski::bc::Op>(load_ins.op);
+        if ((load_op != ski::bc::Op::LoadGlobal &&
+             load_op != ski::bc::Op::LoadName) ||
+            load_ins.b >= proto.consts.size())
+            return false;
+        const long long slot =
+            load_op == ski::bc::Op::LoadGlobal
+                ? static_cast<long long>(load_ins.a)
+                : -1LL;
+        const char *name = proto.consts[load_ins.b].name.c_str();
+        std::shared_ptr<function_def> target =
+            jit_scalar_resolve_def(root_def, slot, name);
+        if (!target)
+            return false;
+        const uint64_t target_sig =
+            ski::scalar::pack_scalar_direct_signature(
+                desc->scalar_return_kind, desc->scalar_param_kinds);
+        if (target_sig == 0)
+            return false;
+        ski::bc::ProtoPtr target_proto = prepare_function_body(target);
+        if (!target_proto)
+            return false;
+        if (!jit_validate_scalar_direct_graph(
+                root_def, target.get(), *target_proto, target_sig,
+                visited))
+            return false;
+    }
+    return true;
+}
+
+static void *jit_scalar_direct_resolve_callback(
+    function_def *caller_def, const ski::bc::Proto *caller_proto,
+    uint32_t slot, uint32_t name_index, uint64_t signature,
+    function_def **target_def_out) {
+    if (target_def_out)
+        *target_def_out = nullptr;
+    if (!caller_def || !caller_def->code || !caller_proto ||
+        name_index >= caller_proto->consts.size())
+        return nullptr;
+    const char *name = caller_proto->consts[name_index].name.c_str();
+    if (!name || !*name)
+        return nullptr;
+    const long long resolved_slot =
+        slot == UINT32_MAX ? -1LL : static_cast<long long>(slot);
+    std::shared_ptr<function_def> target =
+        jit_scalar_resolve_def(caller_def, resolved_slot, name);
+    if (!target || !target->code)
+        return nullptr;
+    ski::bc::ProtoPtr target_proto = prepare_function_body(target);
+    if (!target_proto)
+        return nullptr;
+    std::unordered_set<const ski::bc::Proto *> visited;
+    if (!jit_validate_scalar_direct_graph(
+            caller_def, target.get(), *target_proto, signature, visited))
+        return nullptr;
+    void *entry = jit_ensure_scalar_internal(target.get());
+    if (!entry)
+        return nullptr;
+    if (target_def_out)
+        *target_def_out = target.get();
+    return entry;
+}
+
 static void *jit_resolve_direct_target(value_t *callee, value_t **args,
                                        uint32_t argc,
                                        ski::jit::thread_state *ts,
@@ -2597,6 +2865,8 @@ static void ensure_vm_host() {
         ski::jit::set_invoke_typed(&ski_vm_jit_invoke_typed);
         ski::jit::set_raw_invoke(&ski_vm_jit_invoke_raw);
         ski::jit::set_direct(&jit_resolve_direct_target);
+        ski::jit::set_scalar_direct_resolve(
+            &jit_scalar_direct_resolve_callback);
         ski::jit::set_tail_invoke(&ski_vm_jit_tail_invoke);
         ski::jit::set_invoke_method_cached(
             &ski_vm_jit_invoke_method_cached);

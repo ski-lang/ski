@@ -7,6 +7,7 @@
 #include "eval_context.h"
 #include "gc.h"
 #include "gc_roots.h"
+#include "scalar_contract.h"
 #include "scopestack.h"
 #include "structtype.h"
 #include "symbol.h"
@@ -78,6 +79,13 @@ SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
 SKI_JIT_SYSV int ski_jit_scalar_self_guard(
     function_def *def, const ski::bc::Proto *proto, uint32_t slot,
     uint32_t name_index);
+SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
+    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    uint32_t name_index, uint64_t signature);
+SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
+    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    uint32_t name_index, uint64_t signature,
+    function_def **target_def_out);
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
                       int line, int column);
 SKI_JIT_SYSV int ski_jit_truthy(value_t *value);
@@ -622,6 +630,8 @@ struct JitCode {
     void (*entry)() = nullptr;
     /* Generic compiled entry used by the scalar JIT entry guard fallback. */
     void (*fallback_entry)() = nullptr;
+    /* Internal unboxed scalar ABI entry when this is scalar-compiled code. */
+    void *scalar_internal = nullptr;
     size_t size = 0;
     bool top_level = false;
 };
@@ -637,6 +647,7 @@ enum_construct_fn g_enum_construct = nullptr;
 bind_frame_fn g_bind_frame = nullptr;
 match_op_fn g_match_op = nullptr;
 direct_fn g_direct = nullptr;
+scalar_direct_resolve_fn g_scalar_direct_resolve = nullptr;
 /*
  * The VM bridge installs the cached method dispatcher at runtime.  Keeping it
  * behind a callback lets libski_jit stay independent of the interpreter
@@ -670,6 +681,12 @@ void set_match_op(match_op_fn fn) { g_match_op = fn; }
 match_op_fn match_op() { return g_match_op; }
 void set_direct(direct_fn fn) { g_direct = fn; }
 direct_fn direct() { return g_direct; }
+void set_scalar_direct_resolve(scalar_direct_resolve_fn fn) {
+    g_scalar_direct_resolve = fn;
+}
+scalar_direct_resolve_fn scalar_direct_resolve() {
+    return g_scalar_direct_resolve;
+}
 void set_invoke_method_cached(invoke_method_cached_fn fn) {
     g_invoke_method_cached = fn;
 }
@@ -1976,6 +1993,102 @@ bool scalar_constant_bits(const ski::bc::Constant &constant,
     }
 }
 
+namespace {
+
+struct jit_scalar_direct_site {
+    uint32_t load_pc = 0;
+    uint32_t call_pc = 0;
+    uint32_t load_slot = UINT32_MAX; /* UINT32_MAX means LoadName. */
+    uint32_t name_index = 0;
+    const ski::bc::CallDesc *desc = nullptr;
+    uint64_t signature = 0;
+};
+
+bool jit_scalar_direct_kind_valid(uint8_t raw) {
+    return raw >= static_cast<uint8_t>(ski::bc::ScalarKind::Int) &&
+           raw <= static_cast<uint8_t>(ski::bc::ScalarKind::Byte);
+}
+
+bool analyze_jit_scalar_direct_sites(
+    const ski::bc::Proto &proto,
+    std::vector<jit_scalar_direct_site> &out) {
+    out.clear();
+    std::vector<uint32_t> loads;
+    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        if (op == ski::bc::Op::LoadGlobal ||
+            op == ski::bc::Op::LoadName) {
+            const bool self_load =
+                (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+            const bool direct_load =
+                (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+            if (!self_load && !direct_load)
+                continue;
+            if (self_load == direct_load ||
+                ins.b >= proto.consts.size() ||
+                proto.consts[ins.b].kind !=
+                    ski::bc::ConstantKind::Name)
+                return false;
+            if (direct_load)
+                loads.push_back(static_cast<uint32_t>(pc));
+            continue;
+        }
+        if (op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
+            continue;
+        const bool self_call =
+            (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+        const bool direct_call =
+            (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+        if (!self_call && !direct_call)
+            continue;
+        if (self_call == direct_call)
+            return false;
+        if (!direct_call)
+            continue;
+        /* Cross-function direct tail calls stay on the boxed generic path. */
+        if (op != ski::bc::Op::Call || loads.empty() ||
+            ins.a >= proto.call_descs.size())
+            return false;
+        const ski::bc::CallDesc &desc = proto.call_descs[ins.a];
+        if (!desc.scalar_direct ||
+            !jit_scalar_direct_kind_valid(desc.scalar_return_kind) ||
+            static_cast<size_t>(ins.b) !=
+                desc.scalar_param_kinds.size())
+            return false;
+        for (uint8_t kind : desc.scalar_param_kinds) {
+            if (!jit_scalar_direct_kind_valid(kind))
+                return false;
+        }
+        const uint64_t signature =
+            ski::scalar::pack_scalar_direct_signature(
+                desc.scalar_return_kind, desc.scalar_param_kinds);
+        if (signature == 0)
+            return false;
+        const uint32_t load_pc = loads.back();
+        loads.pop_back();
+        const ski::bc::Instr &load_ins = proto.code[load_pc];
+        const ski::bc::Op load_op = static_cast<ski::bc::Op>(load_ins.op);
+        if ((load_op != ski::bc::Op::LoadGlobal &&
+             load_op != ski::bc::Op::LoadName) ||
+            load_ins.b >= proto.consts.size())
+            return false;
+        jit_scalar_direct_site site;
+        site.load_pc = load_pc;
+        site.call_pc = static_cast<uint32_t>(pc);
+        site.load_slot = load_op == ski::bc::Op::LoadGlobal
+                             ? load_ins.a
+                             : UINT32_MAX;
+        site.name_index = load_ins.b;
+        site.desc = &desc;
+        site.signature = signature;
+        out.push_back(site);
+    }
+    return loads.empty();
+}
+
+} // namespace
+
 bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
                         bool pattern_frame) {
     if (top_level || pattern_frame || !proto.scalar_plan.eligible)
@@ -2040,7 +2153,11 @@ bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
                 break;
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::LoadName: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
+                const bool self_load =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_load =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_load == direct_load ||
                     ins.b >= proto.consts.size() ||
                     proto.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
@@ -2049,10 +2166,22 @@ bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
             }
             case ski::bc::Op::Call:
             case ski::bc::Op::TailCall: {
-                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 ||
-                    (ins.flags & (1u | 2u | 4u | 8u)) != 0 ||
-                    ins.b != proto.nparams)
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_call == direct_call ||
+                    (ins.flags & (1u | 2u | 4u | 8u)) != 0)
                     return false;
+                if (self_call) {
+                    if (ins.b != proto.nparams)
+                        return false;
+                } else {
+                    if (op == ski::bc::Op::TailCall ||
+                        ins.a >= proto.call_descs.size() ||
+                        !proto.call_descs[ins.a].scalar_direct)
+                        return false;
+                }
                 break;
             }
             case ski::bc::Op::LoadConst: {
@@ -2105,7 +2234,15 @@ bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
         if (proto.stack_depth[pc] < 0)
             return false;
     }
+    std::vector<jit_scalar_direct_site> direct_sites;
+    if (!analyze_jit_scalar_direct_sites(proto, direct_sites))
+        return false;
     return true;
+}
+
+bool can_compile_scalar_proto(const ski::bc::Proto &proto) {
+    return jit_scalar_fastpath_enabled() &&
+           can_compile_scalar(proto, false, false);
 }
 
 constexpr int kScalarScratchSlots = 1;
@@ -9344,6 +9481,9 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         }
     }
 
+    std::vector<jit_scalar_direct_site> direct_sites;
+    if (!analyze_jit_scalar_direct_sites(proto, direct_sites))
+        return nullptr;
     bool has_self_calls = false;
     for (const ski::bc::Instr &ins : proto.code) {
         if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
@@ -9351,7 +9491,9 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             break;
         }
     }
-    const bool recursive = has_self_calls;
+    /* Every scalar function gets the boxed wrapper plus the internal unboxed
+     * ABI so direct scalar callers can invoke it without boxing. */
+    const bool recursive = true;
     const asmjit::Label internal_entry = a.new_label();
 
     const uint32_t nparams = proto.nparams;
@@ -9359,11 +9501,22 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         static_cast<uint32_t>(proto.slots.size());
     const uint32_t max_stack = proto.max_stack;
     const uint32_t raw_arg_count = nparams > 0 ? nparams : 1;
+    uint32_t max_call_args = nparams;
+    for (const jit_scalar_direct_site &site : direct_sites) {
+        const uint32_t param_count =
+            static_cast<uint32_t>(site.desc->scalar_param_kinds.size());
+        if (param_count > max_call_args)
+            max_call_args = param_count;
+    }
+    const bool has_calls = has_self_calls || !direct_sites.empty();
     const uint32_t scratch_count =
-        recursive ? raw_arg_count + 1 : kScalarScratchSlots;
-    const uint32_t out_scratch_index = raw_arg_count;
-    const uint32_t value_count =
+        has_calls ? max_call_args + 1 : kScalarScratchSlots;
+    const uint32_t out_scratch_index = has_calls ? max_call_args : 0;
+    const uint32_t direct_base_index =
         nparams + nslots + max_stack + scratch_count;
+    const uint32_t value_count = nparams + nslots + max_stack +
+                                 scratch_count +
+                                 static_cast<uint32_t>(direct_sites.size()) * 2;
     if (value_count > 512)
         return nullptr;
     const int values_low = kHeaderSize + static_cast<int>(value_count) * 8;
@@ -9388,6 +9541,17 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
     auto scratch_off = [&](uint32_t index) -> int {
         return value_off(nparams + nslots + max_stack + index);
     };
+    auto direct_entry_off = [&](size_t index) -> int {
+        return value_off(direct_base_index +
+                         static_cast<uint32_t>(index) * 2);
+    };
+    auto direct_def_off = [&](size_t index) -> int {
+        return value_off(direct_base_index +
+                         static_cast<uint32_t>(index) * 2 + 1);
+    };
+    std::vector<int> direct_site_at_pc(code_size, -1);
+    for (size_t i = 0; i < direct_sites.size(); ++i)
+        direct_site_at_pc[direct_sites[i].call_pc] = static_cast<int>(i);
     auto target_label = [&](uint32_t target) -> asmjit::Label {
         return target < labels.size() ? labels[target] : end_label;
     };
@@ -9495,6 +9659,17 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             a.mov(edx, asmjit::imm(guard.slot));
             a.mov(ecx, asmjit::imm(guard.name));
             call_addr(fn_address(&ski_jit_scalar_self_guard));
+            a.test(eax, eax);
+            a.jz(fallback_label);
+        }
+        for (const jit_scalar_direct_site &site : direct_sites) {
+            a.mov(rdi, qword_ptr(rbp, w_def));
+            a.mov(rsi, asmjit::imm(static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(&proto))));
+            a.mov(edx, asmjit::imm(site.load_slot));
+            a.mov(ecx, asmjit::imm(site.name_index));
+            a.mov(r8, asmjit::imm(site.signature));
+            call_addr(fn_address(&ski_jit_scalar_direct_guard));
             a.test(eax, eax);
             a.jz(fallback_label);
         }
@@ -9625,6 +9800,20 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         call_addr(fn_address(&ski_jit_enter_frame));
         a.test(eax, eax);
         a.jz(abort_label);
+        for (size_t i = 0; i < direct_sites.size(); ++i) {
+            const jit_scalar_direct_site &site = direct_sites[i];
+            a.mov(rdi, qword_ptr(rbp, -kDefOff));
+            a.mov(rsi, asmjit::imm(static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(&proto))));
+            a.mov(edx, asmjit::imm(site.load_slot));
+            a.mov(ecx, asmjit::imm(site.name_index));
+            a.mov(r8, asmjit::imm(site.signature));
+            a.lea(r9, ptr(rbp, direct_def_off(i)));
+            call_addr(fn_address(&ski_jit_scalar_direct_resolve));
+            a.test(rax, rax);
+            a.jz(abort_label);
+            frame_store(direct_entry_off(i), rax);
+        }
     } else {
         /* Entry guard: validate argument count and scalar kinds without
          * disturbing the incoming ABI registers, then jump to the generic
@@ -10162,21 +10351,46 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 break;
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::LoadName: {
-                if (!recursive ||
-                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                if (!recursive)
+                    return nullptr;
+                const uint8_t call_flags = static_cast<uint8_t>(
+                    ins.flags & (ski::bc::kInstrFlagScalarSelfCall |
+                                 ski::bc::kInstrFlagScalarDirectCall));
+                if (call_flags != ski::bc::kInstrFlagScalarSelfCall &&
+                    call_flags != ski::bc::kInstrFlagScalarDirectCall)
                     return nullptr;
                 a.xor_(eax, eax);
                 frame_store(stack_off(depth), rax);
                 break;
             }
             case ski::bc::Op::Call: {
-                if (!recursive ||
-                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                if (!recursive)
+                    return nullptr;
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_call == direct_call)
                     return nullptr;
                 const uint32_t argc = ins.b;
-                if (argc != nparams ||
-                    depth < static_cast<int>(argc) + 1)
+                if (depth < static_cast<int>(argc) + 1)
                     return nullptr;
+                int direct_site = -1;
+                if (self_call) {
+                    if (argc != nparams)
+                        return nullptr;
+                } else {
+                    if (pc >= direct_site_at_pc.size())
+                        return nullptr;
+                    direct_site = direct_site_at_pc[pc];
+                    if (direct_site < 0 ||
+                        static_cast<size_t>(pc) >= code_size)
+                        return nullptr;
+                    if (argc !=
+                        direct_sites[static_cast<size_t>(direct_site)]
+                            .desc->scalar_param_kinds.size())
+                        return nullptr;
+                }
                 for (uint32_t i = 0; i < argc; ++i) {
                     const int arg_depth =
                         depth - static_cast<int>(argc) +
@@ -10196,10 +10410,19 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                                         error_column_slot))));
                 a.mov(dword_ptr(r11, 0), asmjit::imm(loc.column));
                 a.mov(rdi, qword_ptr(rbp, -kTsOff));
-                a.mov(rsi, qword_ptr(rbp, -kDefOff));
-                a.lea(rdx, ptr(rbp, scratch_off(0)));
-                a.lea(rcx, ptr(rbp, scratch_off(out_scratch_index)));
-                a.call(internal_entry);
+                if (self_call) {
+                    a.mov(rsi, qword_ptr(rbp, -kDefOff));
+                    a.lea(rdx, ptr(rbp, scratch_off(0)));
+                    a.lea(rcx, ptr(rbp, scratch_off(out_scratch_index)));
+                    a.call(internal_entry);
+                } else {
+                    const size_t si = static_cast<size_t>(direct_site);
+                    a.mov(rsi, qword_ptr(rbp, direct_def_off(si)));
+                    a.lea(rdx, ptr(rbp, scratch_off(0)));
+                    a.lea(rcx, ptr(rbp, scratch_off(out_scratch_index)));
+                    a.mov(r10, qword_ptr(rbp, direct_entry_off(si)));
+                    a.call(r10);
+                }
                 a.test(eax, eax);
                 a.jz(abort_label);
                 frame_load(rax, scratch_off(out_scratch_index));
@@ -10558,10 +10781,14 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         if (err != asmjit::kErrorOk)
             return nullptr;
     }
+    const uint64_t internal_offset =
+        code.label_offset_from_base(internal_entry);
     JitCode *result = new JitCode;
     result->proto = &proto;
     result->runtime = &rt;
     result->entry = entry;
+    result->scalar_internal = static_cast<void *>(
+        reinterpret_cast<uint8_t *>(entry) + internal_offset);
     result->size = code.code_size();
     result->top_level = false;
     return result;
@@ -15926,6 +16153,9 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         }
     }
 
+    std::vector<jit_scalar_direct_site> direct_sites;
+    if (!analyze_jit_scalar_direct_sites(proto, direct_sites))
+        return nullptr;
     bool has_self_calls = false;
     for (const ski::bc::Instr &ins : proto.code) {
         if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0) {
@@ -15933,7 +16163,9 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             break;
         }
     }
-    const bool recursive = has_self_calls;
+    /* Every scalar function gets the boxed wrapper plus the internal unboxed
+     * ABI so direct scalar callers can invoke it without boxing. */
+    const bool recursive = true;
     const asmjit::Label internal_entry = a.new_label();
 
     const uint32_t nparams = proto.nparams;
@@ -15941,11 +16173,22 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         static_cast<uint32_t>(proto.slots.size());
     const uint32_t max_stack = proto.max_stack;
     const uint32_t raw_arg_count = nparams > 0 ? nparams : 1;
+    uint32_t max_call_args = nparams;
+    for (const jit_scalar_direct_site &site : direct_sites) {
+        const uint32_t param_count =
+            static_cast<uint32_t>(site.desc->scalar_param_kinds.size());
+        if (param_count > max_call_args)
+            max_call_args = param_count;
+    }
+    const bool has_calls = has_self_calls || !direct_sites.empty();
     const uint32_t scratch_count =
-        recursive ? raw_arg_count + 1 : kScalarScratchSlots;
-    const uint32_t out_scratch_index = raw_arg_count;
-    const uint32_t value_count =
+        has_calls ? max_call_args + 1 : kScalarScratchSlots;
+    const uint32_t out_scratch_index = has_calls ? max_call_args : 0;
+    const uint32_t direct_base_index =
         nparams + nslots + max_stack + scratch_count;
+    const uint32_t value_count = nparams + nslots + max_stack +
+                                 scratch_count +
+                                 static_cast<uint32_t>(direct_sites.size()) * 2;
     if (value_count > 512)
         return nullptr;
     const int values_low = kHeaderSize + static_cast<int>(value_count) * 8;
@@ -15966,6 +16209,17 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
     auto scratch_off = [&](uint32_t index) -> int {
         return value_off(nparams + nslots + max_stack + index);
     };
+    auto direct_entry_off = [&](size_t index) -> int {
+        return value_off(direct_base_index +
+                         static_cast<uint32_t>(index) * 2);
+    };
+    auto direct_def_off = [&](size_t index) -> int {
+        return value_off(direct_base_index +
+                         static_cast<uint32_t>(index) * 2 + 1);
+    };
+    std::vector<int> direct_site_at_pc(code_size, -1);
+    for (size_t i = 0; i < direct_sites.size(); ++i)
+        direct_site_at_pc[direct_sites[i].call_pc] = static_cast<int>(i);
     auto target_label = [&](uint32_t target) -> asmjit::Label {
         return target < labels.size() ? labels[target] : end_label;
     };
@@ -16111,6 +16365,16 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
             call_addr(fn_address(&ski_jit_scalar_self_guard));
             a.cbz(w0, fallback_label);
         }
+        for (const jit_scalar_direct_site &site : direct_sites) {
+            w_load(x0, w_def);
+            a.mov(x1, asmjit::imm(static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(&proto))));
+            a.mov(x2, asmjit::imm(site.load_slot));
+            a.mov(x3, asmjit::imm(site.name_index));
+            a.mov(x4, asmjit::imm(site.signature));
+            call_addr(fn_address(&ski_jit_scalar_direct_guard));
+            a.cbz(w0, fallback_label);
+        }
         for (uint32_t i = 0; i < nparams; ++i) {
             w_load(x9, w_args);
             a.ldr(x10, ptr(x9, static_cast<int>(i) * 8));
@@ -16219,6 +16483,19 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         a.mov(x5, xzr);
         call_addr(fn_address(&ski_jit_enter_frame));
         a.cbz(w0, abort_label);
+        for (size_t i = 0; i < direct_sites.size(); ++i) {
+            const jit_scalar_direct_site &site = direct_sites[i];
+            frame_load(x0, -kDefOff);
+            a.mov(x1, asmjit::imm(static_cast<uint64_t>(
+                            reinterpret_cast<uintptr_t>(&proto))));
+            a.mov(x2, asmjit::imm(site.load_slot));
+            a.mov(x3, asmjit::imm(site.name_index));
+            a.mov(x4, asmjit::imm(site.signature));
+            w_addr(x5, direct_def_off(i));
+            call_addr(fn_address(&ski_jit_scalar_direct_resolve));
+            a.cbz(x0, abort_label);
+            frame_store(direct_entry_off(i), x0);
+        }
     } else {
         /* Entry guard. */
         a.cmp(x3, asmjit::imm(nparams));
@@ -16679,20 +16956,44 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 break;
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::LoadName: {
-                if (!recursive ||
-                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                if (!recursive)
+                    return nullptr;
+                const uint8_t call_flags = static_cast<uint8_t>(
+                    ins.flags & (ski::bc::kInstrFlagScalarSelfCall |
+                                 ski::bc::kInstrFlagScalarDirectCall));
+                if (call_flags != ski::bc::kInstrFlagScalarSelfCall &&
+                    call_flags != ski::bc::kInstrFlagScalarDirectCall)
                     return nullptr;
                 frame_store(stack_off(depth), xzr);
                 break;
             }
             case ski::bc::Op::Call: {
-                if (!recursive ||
-                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
+                if (!recursive)
+                    return nullptr;
+                const bool self_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
+                const bool direct_call =
+                    (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
+                if (self_call == direct_call)
                     return nullptr;
                 const uint32_t argc = ins.b;
-                if (argc != nparams ||
-                    depth < static_cast<int>(argc) + 1)
+                if (depth < static_cast<int>(argc) + 1)
                     return nullptr;
+                int direct_site = -1;
+                if (self_call) {
+                    if (argc != nparams)
+                        return nullptr;
+                } else {
+                    if (pc >= direct_site_at_pc.size())
+                        return nullptr;
+                    direct_site = direct_site_at_pc[pc];
+                    if (direct_site < 0)
+                        return nullptr;
+                    if (argc !=
+                        direct_sites[static_cast<size_t>(direct_site)]
+                            .desc->scalar_param_kinds.size())
+                        return nullptr;
+                }
                 for (uint32_t i = 0; i < argc; ++i) {
                     const int arg_depth =
                         depth - static_cast<int>(argc) +
@@ -16714,10 +17015,19 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
                 a.mov(x11, asmjit::imm(loc.column));
                 a.str(w11, ptr(x10, 0));
                 frame_load(x0, -kTsOff);
-                frame_load(x1, -kDefOff);
-                address_of(x2, scratch_off(0));
-                address_of(x3, scratch_off(out_scratch_index));
-                a.bl(internal_entry);
+                if (self_call) {
+                    frame_load(x1, -kDefOff);
+                    address_of(x2, scratch_off(0));
+                    address_of(x3, scratch_off(out_scratch_index));
+                    a.bl(internal_entry);
+                } else {
+                    const size_t si = static_cast<size_t>(direct_site);
+                    frame_load(x1, direct_def_off(si));
+                    w_addr(x2, scratch_off(0));
+                    w_addr(x3, scratch_off(out_scratch_index));
+                    frame_load(x9, direct_entry_off(si));
+                    a.blr(x9);
+                }
                 a.cbz(w0, abort_label);
                 frame_load(x10, scratch_off(out_scratch_index));
                 frame_store(stack_off(depth -
@@ -17064,10 +17374,14 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
         if (err != asmjit::kErrorOk)
             return nullptr;
     }
+    const uint64_t internal_offset =
+        code.label_offset_from_base(internal_entry);
     JitCode *result = new JitCode;
     result->proto = &proto;
     result->runtime = &rt;
     result->entry = entry;
+    result->scalar_internal = static_cast<void *>(
+        reinterpret_cast<uint8_t *>(entry) + internal_offset);
     result->size = code.code_size();
     result->top_level = false;
     return result;
@@ -17107,6 +17421,10 @@ value_t *enter(JitCode *code, thread_state *ts, function_def *def,
 
 void *entry(JitCode *code) {
     return code ? reinterpret_cast<void *>(code->entry) : nullptr;
+}
+
+void *scalar_internal_entry(JitCode *code) {
+    return code ? code->scalar_internal : nullptr;
 }
 
 void release(JitCode *code) {
