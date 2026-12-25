@@ -64,7 +64,7 @@ void ski_vm_stats_merge_thread();
 /* Executor entry points used by the AST/compiler bridge. */
 struct value_t *ski_vm_execute_proto(
     const ski::bc::Proto &proto,
-    const std::shared_ptr<function_def> &def = nullptr);
+    const ski::intrusive_ptr<function_def> &def = nullptr);
 bool ski_vm_match_pattern_proto(
     const ski::bc::Proto &proto, uint32_t index, struct value_t *value,
     std::vector<pattern_binding> &bindings);
@@ -74,7 +74,7 @@ std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
 /* Already compiled body for a function, or null.  Unlike prepare, this never
  * triggers compilation and is safe on the hot call path. */
 ski::bc::ProtoPtr ski_vm_cached_function_body(
-    const std::shared_ptr<function_def> &def);
+    const ski::intrusive_ptr<function_def> &def);
 /* Already compiled Proto for a function_code, or null. */
 ski::bc::ProtoPtr ski_vm_cached_code_proto(
     const std::shared_ptr<function_code> &code);
@@ -86,7 +86,7 @@ void ski_vm_ensure_stats_flags();
 
 /* Compile/cache a function body.  Implemented by vm_bridge.cpp. */
 ski::bc::ProtoPtr ski_vm_prepare_function_body(
-    const std::shared_ptr<function_def> &def);
+    const ski::intrusive_ptr<function_def> &def);
 
 /* Install the VM host services (idempotent).  Required before executing a
  * Proto outside the normal statement bridge. */

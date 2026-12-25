@@ -346,7 +346,7 @@ static bool receiver_method_accepts(const value_t *receiver,
         def = ((const struct enum_value_t *)receiver)->def;
     if (!def)
         return false;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, method_name);
     if (!method || !method->code ||
         structtype_is_constructor(method.get()))
@@ -742,7 +742,7 @@ static struct value_t *call_compound_operator_method(struct value_t *old,
                   ((struct enum_value_t *)old)->def);
     if (!def)
         return nullptr;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, method_name);
     if (!method || !method->code ||
         structtype_is_constructor(method.get()))
@@ -927,7 +927,7 @@ static struct value_t *call_incdec_operator_method(struct value_t *old,
                   ((struct enum_value_t *)old)->def);
     if (!def)
         return nullptr;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, method_name);
     if (!method || !method->code ||
         structtype_is_constructor(method.get()))
@@ -1081,7 +1081,7 @@ static value_t *invoke_index_method(value_t *receiver, value_t *index,
         yyerror("invalid receiver for indexing");
         return nullptr;
     }
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, method_name);
     if (!method || structtype_is_constructor(method.get())) {
         yyerror("type %s does not implement %s", def->name.c_str(),
@@ -1140,7 +1140,7 @@ static value_t *invoke_struct_method_args(value_t *receiver,
         yyerror("invalid receiver for indexing");
         return nullptr;
     }
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, method_name);
     if (!method || structtype_is_constructor(method.get())) {
         release();
@@ -2015,7 +2015,7 @@ static bool assign_chain_in_place(value_t *container,
     if (container->type == T_struct && !field_access && idx) {
         struct struct_value_t *sv = (struct struct_value_t *)container;
         if (sv->def) {
-            std::shared_ptr<function_def> set_method =
+            ski::intrusive_ptr<function_def> set_method =
                 structtype_method(sv->def, "set_at");
             if (set_method && !structtype_is_constructor(set_method.get())) {
                 if (final) {
@@ -2031,7 +2031,7 @@ static bool assign_chain_in_place(value_t *container,
                     assigned_out = stored;
                     return true;
                 }
-                std::shared_ptr<function_def> at_method =
+                ski::intrusive_ptr<function_def> at_method =
                     structtype_method(sv->def, "at");
                 if (!at_method ||
                     structtype_is_constructor(at_method.get())) {
@@ -3093,7 +3093,7 @@ struct value_t *read_member_cached(struct value_t *container,
             value_propagate_readonly(container, result);
             return result;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
             if (structtype_method_self_is_inout(method.get())) {
@@ -3156,7 +3156,7 @@ struct value_t *read_member_cached(struct value_t *container,
             value_propagate_readonly(container, result);
             return result;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(ev->def, name);
         if (method && !structtype_is_constructor(method.get())) {
             if (cache) {
@@ -4021,7 +4021,7 @@ struct value_t *read_member_value(struct value_t *container,
             make_read_result(container, result);
             return result;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
             if (structtype_method_self_is_inout(method.get())) {
@@ -4071,7 +4071,7 @@ struct value_t *read_member_value(struct value_t *container,
             make_read_result(container, result);
             return result;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(ev->def, name);
         if (method && !structtype_is_constructor(method.get()))
             return newmethodval(dupval(container), method);

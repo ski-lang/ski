@@ -883,7 +883,7 @@ struct value_t *newfuncval(
     std::vector<std::shared_ptr<const struct type_constraint>> type_args) {
     struct func_value_t *v = alloc_func_value();
     v->type = T_func;
-    v->def = std::make_shared<function_def>();
+    v->def = ski::make_intrusive<function_def>();
     if (ski_value_stats_enabled)
         value_stats_note_shared_make(T_func);
     v->def->code = code;

@@ -501,7 +501,7 @@ static value_t *call_struct_slice_method(value_t *container,
         for (value_t *arg : args) freeval(arg);
         return NULL;
     }
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(sv->def, method_name);
     if (!method || structtype_is_constructor(method.get())) {
         for (value_t *arg : args) freeval(arg);
@@ -537,7 +537,7 @@ static bool struct_has_method(value_t *container, const char *method_name) {
     struct struct_value_t *sv = (struct struct_value_t *)container;
     if (!sv->def)
         return false;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(sv->def, method_name);
     return method && !structtype_is_constructor(method.get());
 }
@@ -902,8 +902,8 @@ static struct value_t *call_inout_builtin(
             struct method_value_t *source = (struct method_value_t *)fn;
             if (!source->method)
                 return dupval(fn);
-            std::shared_ptr<function_def> copy =
-                std::make_shared<function_def>(*source->method);
+            ski::intrusive_ptr<function_def> copy =
+                ski::make_intrusive<function_def>(*source->method);
             copy->out_token = token;
             return newmethodval(dupval(source->receiver), copy);
         }

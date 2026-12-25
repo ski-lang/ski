@@ -14,7 +14,7 @@ namespace {
 
 bool key_method_matches(const type_def *def, const char *name, int nparams,
                         enum type_constraint_kind result_kind) {
-    std::shared_ptr<function_def> method = structtype_method(def, name);
+    ski::intrusive_ptr<function_def> method = structtype_method(def, name);
     if (!method || !method->code)
         return false;
     const function_code *code = method->code.get();
@@ -44,11 +44,11 @@ KeyContract key_contract_named(const TypeNode *type,
     if (!def)
         return KeyContract::Unknown;
 
-    std::shared_ptr<function_def> hash = structtype_method(def, "dict_hash");
+    ski::intrusive_ptr<function_def> hash = structtype_method(def, "dict_hash");
     if (hash) {
         if (!key_method_matches(def, "dict_hash", 1, TYPE_INT))
             return KeyContract::No;
-        std::shared_ptr<function_def> eq = structtype_method(def, "key_eq");
+        ski::intrusive_ptr<function_def> eq = structtype_method(def, "key_eq");
         if (eq && !key_method_matches(def, "key_eq", 2, TYPE_BOOL))
             return KeyContract::No;
         return KeyContract::Yes;

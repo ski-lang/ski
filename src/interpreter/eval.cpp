@@ -1616,7 +1616,7 @@ struct value_t *eval(struct ast *a) {
                               ((struct struct_value_t *)iter)->def)
                         : static_cast<const type_def *>(
                               ((struct enum_value_t *)iter)->def);
-                std::shared_ptr<function_def> method;
+                ski::intrusive_ptr<function_def> method;
                 if (!def || !structtype_find_iter_method(def, method)) {
                     yyerror("type %s does not implement Iterable",
                             def ? def->name.c_str() : "value");
@@ -2372,7 +2372,7 @@ struct value_t *eval(struct ast *a) {
                         bool called = false;
                         bool rejected = false;
                         if (sv->def) {
-                            std::shared_ptr<function_def> method =
+                            ski::intrusive_ptr<function_def> method =
                                 structtype_method(sv->def, name);
                             if (method &&
                                 !structtype_is_constructor(method.get())) {

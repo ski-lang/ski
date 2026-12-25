@@ -161,7 +161,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     return OpResult::Abort;
                 }
 
-                std::shared_ptr<function_def> method = lookup_method_cached(
+                ski::intrusive_ptr<function_def> method = lookup_method_cached(
                     receiver, name, member_cache(ins.b));
                 if (method && structtype_method_self_is_inout(method.get()) &&
                     (ins.flags & 1) == 0) {
@@ -197,10 +197,10 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                      * StoreBack after this call consumes it.  Ref
                      * receivers already share their target; wrapper
                      * bodies get their token from _inout.token. */
-                    std::shared_ptr<function_def> call_def = method;
+                    ski::intrusive_ptr<function_def> call_def = method;
                     if (method_call_needs_inout_token(
                             method, argc, receiver, member_cache(ins.b))) {
-                        call_def = std::make_shared<function_def>(*method);
+                        call_def = ski::make_intrusive<function_def>(*method);
                         call_def->out_token = inout_token_make(true);
                     }
                     struct func_value_t function;
@@ -360,7 +360,7 @@ Executor::OpResult Executor::run_spread_method_call(
                 freeval(arg);
             return OpResult::Abort;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             lookup_method_cached(receiver, name, nullptr);
         if (method && structtype_method_self_is_inout(method.get()) &&
             !write_back) {
@@ -387,10 +387,10 @@ Executor::OpResult Executor::run_spread_method_call(
             call_args.push_back(receiver);
             for (value_t *arg : args)
                 call_args.push_back(arg);
-            std::shared_ptr<function_def> call_def = method;
+            ski::intrusive_ptr<function_def> call_def = method;
             if (method_call_needs_inout_token(method, args.size(),
                                               receiver, nullptr)) {
-                call_def = std::make_shared<function_def>(*method);
+                call_def = ski::make_intrusive<function_def>(*method);
                 call_def->out_token = inout_token_make(true);
             }
             struct func_value_t function;

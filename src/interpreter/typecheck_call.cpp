@@ -277,7 +277,7 @@ bool Checker::check_readonly_self_call(struct ast *callee, Env &env){
                     ? static_cast<const type_def *>(lookup.structure)
                     : static_cast<const type_def *>(lookup.enumeration);
             if (def) {
-                std::shared_ptr<function_def> method =
+                ski::intrusive_ptr<function_def> method =
                     structtype_method(def, method_name);
                 is_inout = method &&
                            structtype_method_self_is_inout(method.get());
@@ -304,7 +304,7 @@ bool Checker::open_inferred_inout_receiver(const TypeNode *receiver,
     structtype_lookup_result lookup;
     if (!lookup_type_node(receiver, lookup) || !lookup.structure)
         return false;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(lookup.structure, method_name);
     if (!method || !method->code || !method->code->sl ||
         !method->code->sl->inout_receiver)
@@ -427,7 +427,7 @@ bool Checker::check_method_call(struct ast *callee,
                 ? static_cast<const type_def *>(lookup.structure)
                 : static_cast<const type_def *>(lookup.enumeration);
         if (def) {
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(def, method_name);
             if (method && method->code &&
                 !structtype_is_constructor(method.get())) {

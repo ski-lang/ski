@@ -80,7 +80,7 @@ namespace ski {
 namespace vm_exec {
 
 value_t *execute_proto(const Proto &proto,
-                       const std::shared_ptr<function_def> &def) {
+                       const ski::intrusive_ptr<function_def> &def) {
     if (ski::vm::aot_strict_vm_fallback(proto))
         return nullptr;
     if (vm_trace_enabled())
@@ -99,7 +99,7 @@ value_t *execute_proto(const Proto &proto,
 
 
 value_t *ski_vm_execute_proto(
-    const Proto &proto, const std::shared_ptr<function_def> &def) {
+    const Proto &proto, const ski::intrusive_ptr<function_def> &def) {
     return ski::vm_exec::execute_proto(proto, def);
 }
 

@@ -34,7 +34,7 @@ struct VmFrameView {
     bool *frame_scope_pushed = nullptr;
     bool *block_scopes = nullptr;
     int *skipped_scopes = nullptr;
-    std::shared_ptr<function_def> *current_def = nullptr;
+    ski::intrusive_ptr<function_def> *current_def = nullptr;
     std::vector<NameCacheSlot> *name_cache = nullptr;
     std::vector<struct symbol *> *param_symbols = nullptr;
     ski::frame_values *param_values = nullptr;

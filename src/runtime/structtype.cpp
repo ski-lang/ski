@@ -74,7 +74,7 @@ void invalidate_protocol_conformance_cache() {
  */
 thread_local std::unordered_map<
     const type_def *,
-    std::unordered_map<std::string, std::shared_ptr<function_def>>>
+    std::unordered_map<std::string, ski::intrusive_ptr<function_def>>>
     thread_methods;
 
 /* Registry mutations are rare and recursive; method lookups are hot. */
@@ -310,14 +310,14 @@ bool type_def_is_hashable_inner(const type_def *def,
     if (!active.insert(def).second)
         return false;
 
-    std::shared_ptr<function_def> hash = structtype_method(def, "dict_hash");
+    ski::intrusive_ptr<function_def> hash = structtype_method(def, "dict_hash");
     if (hash) {
         bool ok = hash->code && !hash->code->variadic &&
                   hash->code->nparams == 1 && hash->code->ret_type &&
                   hash->code->ret_type->kind == TYPE_INT &&
                   !hash->code->ret_type->nullable;
         if (ok) {
-            std::shared_ptr<function_def> eq =
+            ski::intrusive_ptr<function_def> eq =
                 structtype_method(def, "key_eq");
             if (eq) {
                 ok = eq->code && !eq->code->variadic &&
@@ -700,10 +700,10 @@ void structtype_shutdown() {
 }
 
 void structtype_visit_functions(
-    const std::function<void(const std::shared_ptr<function_def> &)> &visit) {
+    const std::function<void(const ski::intrusive_ptr<function_def> &)> &visit) {
     if (!visit)
         return;
-    std::vector<std::shared_ptr<function_def>> functions;
+    std::vector<ski::intrusive_ptr<function_def>> functions;
     {
         std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
         std::shared_lock<std::shared_mutex> method_lock(type_method_mutex);
@@ -2047,7 +2047,7 @@ bool structtype_create_enum(const char *source, const char *package,
 }
 
 bool structtype_add_method(type_def *def, const std::string &name,
-                           std::shared_ptr<function_def> code,
+                           ski::intrusive_ptr<function_def> code,
                            std::string &error) {
     std::lock_guard<std::recursive_mutex> registry_lock(type_registry_mutex);
     std::unique_lock<std::shared_mutex> method_lock(type_method_mutex);
@@ -2096,7 +2096,7 @@ bool structtype_add_method(type_def *def, const std::string &name,
 }
 
 bool structtype_set_default_method(type_def *def, const std::string &name,
-                                   std::shared_ptr<function_def> code,
+                                   ski::intrusive_ptr<function_def> code,
                                    const protocol_def *protocol,
                                    std::string &error) {
     std::lock_guard<std::recursive_mutex> registry_lock(type_registry_mutex);
@@ -2115,7 +2115,7 @@ bool structtype_set_default_method(type_def *def, const std::string &name,
     return true;
 }
 
-std::shared_ptr<function_def> structtype_method(const type_def *def,
+ski::intrusive_ptr<function_def> structtype_method(const type_def *def,
                                                 const std::string &name) {
     std::shared_lock<std::shared_mutex> lock(type_method_mutex);
     if (!def)
@@ -2140,10 +2140,10 @@ bool structtype_method_self_is_inout(const function_def *method) {
 }
 
 bool structtype_find_iter_method(const type_def *def,
-                                 std::shared_ptr<function_def> &out) {
+                                 ski::intrusive_ptr<function_def> &out) {
     if (!def)
         return false;
-    std::shared_ptr<function_def> method = structtype_method(def, "iter");
+    ski::intrusive_ptr<function_def> method = structtype_method(def, "iter");
     if (!method || !method->code)
         return false;
     const function_code *code = method->code.get();
@@ -2155,15 +2155,15 @@ bool structtype_find_iter_method(const type_def *def,
     return true;
 }
 
-std::shared_ptr<function_def> structtype_constructor(const type_def *def) {
+ski::intrusive_ptr<function_def> structtype_constructor(const type_def *def) {
     if (!def || def->kind != TYPE_OWNER_STRUCT)
         return NULL;
-    std::shared_ptr<function_def> method = structtype_method(def, "new");
+    ski::intrusive_ptr<function_def> method = structtype_method(def, "new");
     return structtype_is_constructor(method.get()) ? method : NULL;
 }
 
 struct value_t *structtype_constructor_value(const type_def *def) {
-    std::shared_ptr<function_def> method = structtype_constructor(def);
+    ski::intrusive_ptr<function_def> method = structtype_constructor(def);
     if (!method || !method->code)
         return NULL;
     std::vector<std::shared_ptr<struct upvalue_cell>> upvalues =
@@ -2172,7 +2172,7 @@ struct value_t *structtype_constructor_value(const type_def *def) {
 }
 
 void structtype_set_thread_method(const type_def *def, const std::string &name,
-                                  std::shared_ptr<function_def> method) {
+                                  ski::intrusive_ptr<function_def> method) {
     if (!def || !method)
         return;
     thread_methods[def][name] = std::move(method);
@@ -2180,7 +2180,7 @@ void structtype_set_thread_method(const type_def *def, const std::string &name,
     invalidate_protocol_conformance_cache();
 }
 
-std::shared_ptr<function_def> structtype_protocol_default(
+ski::intrusive_ptr<function_def> structtype_protocol_default(
     const protocol_def *protocol, const std::string &name) {
     std::shared_lock<std::shared_mutex> lock(type_method_mutex);
     if (!protocol)
@@ -2212,7 +2212,7 @@ std::vector<std::string> structtype_method_names(const type_def *def) {
 }
 
 bool structtype_add_protocol_default(protocol_def *protocol, const std::string &name,
-                                  std::shared_ptr<function_def> code,
+                                  ski::intrusive_ptr<function_def> code,
                                   std::string &error) {
     std::lock_guard<std::recursive_mutex> registry_lock(type_registry_mutex);
     std::unique_lock<std::shared_mutex> method_lock(type_method_mutex);
@@ -2374,7 +2374,7 @@ static bool satisfies_protocol_uncached(
     std::unordered_map<std::string, struct type_constraint> bindings;
     for (const method_sig &sig : protocol->methods) {
         bool is_default = def->default_methods.contains(sig.name);
-        std::shared_ptr<function_def> method;
+        ski::intrusive_ptr<function_def> method;
         if (!is_default) {
             method = structtype_method(def, sig.name);
             if (!method) {
@@ -2652,7 +2652,7 @@ struct value_t *newenumval(enum_def *def, int variant,
 }
 
 struct value_t *newmethodval(value_t *receiver,
-                             std::shared_ptr<function_def> method) {
+                             ski::intrusive_ptr<function_def> method) {
     struct method_value_t *value = new method_value_t;
     value->type = T_method;
     value->receiver = receiver;

@@ -414,7 +414,7 @@ struct value_t *type_methods(const type_def *definition) {
     std::sort(names.begin(), names.end());
 
     for (const std::string &name : names) {
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(definition, name);
         if (!method)
             continue;
@@ -1134,7 +1134,7 @@ struct value_t *typeinfo_method(const char *importer_source,
         definition = type.ref_target;
     if (!definition)
         return newnull();
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(definition, name);
     if (!method || !method->code)
         return newnull();
@@ -1467,7 +1467,7 @@ struct value_t *typeinfo_type_args(const char *importer_source,
             }
             return string_list_of(texts);
         }
-        const std::shared_ptr<function_def> &def =
+        const ski::intrusive_ptr<function_def> &def =
             type_arg->type == T_func
                 ? ((const struct func_value_t *)type_arg)->def
                 : ((const struct method_value_t *)type_arg)->method;

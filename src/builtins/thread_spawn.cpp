@@ -586,7 +586,7 @@ struct thread_payload_builder {
             error = "function value has no function code";
             return false;
         }
-        const std::shared_ptr<function_def> &def = function->def;
+        const ski::intrusive_ptr<function_def> &def = function->def;
         auto existing = functions.find(def.get());
         if (existing != functions.end()) {
             out.kind = thread_transfer_value::Kind::Function;
@@ -620,7 +620,7 @@ struct thread_payload_builder {
 
     bool fill_captures(
         const std::shared_ptr<thread_transfer_function> &payload,
-        const std::shared_ptr<function_def> &def) {
+        const ski::intrusive_ptr<function_def> &def) {
         const ski::bc::Proto &proto = *payload->proto;
         std::vector<bool> used(proto.upvalues.size(), false);
         collect_upvalue_use(proto, used);
@@ -725,7 +725,7 @@ struct thread_payload_builder {
         if (!ski_vm_prepare_thread_proto(entry, proto, error))
             return false;
         const func_value_t *function = (const func_value_t *)entry;
-        const std::shared_ptr<function_def> &def = function->def;
+        const ski::intrusive_ptr<function_def> &def = function->def;
         payload = std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
         payload->proto = std::move(proto);

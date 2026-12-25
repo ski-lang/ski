@@ -152,13 +152,13 @@ static void collect_ast_generic_meta(
     }
 }
 
-static std::shared_ptr<function_def> field_default_from_code(
+static ski::intrusive_ptr<function_def> field_default_from_code(
     const std::shared_ptr<function_code> &code,
     const std::shared_ptr<scope_t> &closure) {
     if (!code)
         return NULL;
-    std::shared_ptr<function_def> definition =
-        std::make_shared<function_def>();
+    ski::intrusive_ptr<function_def> definition =
+        ski::make_intrusive<function_def>();
     definition->code = code;
     definition->closure = closure;
     if (definition->closure && definition->closure->is_global)
@@ -166,7 +166,7 @@ static std::shared_ptr<function_def> field_default_from_code(
     return definition;
 }
 
-static std::shared_ptr<function_def> make_field_default(
+static ski::intrusive_ptr<function_def> make_field_default(
     struct ast *expr, const char *owner, const char *field,
     const std::shared_ptr<scope_t> &closure) {
     if (!expr)
@@ -432,7 +432,7 @@ static bool method_self_ok(struct symlist *sl, const char *owner,
 }
 
 static bool evaluate_method(struct struct_member *member, type_def *owner,
-                            std::shared_ptr<function_def> &out,
+                            ski::intrusive_ptr<function_def> &out,
                             std::string &error) {
     out.reset();
 #ifdef SKI_NO_SOURCE_FALLBACK
@@ -588,8 +588,8 @@ bool register_deferred_method(
         return false;
     code->is_method = true;
     code->name = method_name;
-    std::shared_ptr<function_def> definition =
-        std::make_shared<function_def>();
+    ski::intrusive_ptr<function_def> definition =
+        ski::make_intrusive<function_def>();
     definition->code = code;
     std::string error;
     return structtype_add_method(owner, method_name, std::move(definition),
@@ -608,7 +608,7 @@ bool eval_impl_decl(struct impl_node *impl) {
     for (struct struct_member *m = impl->methods; m; m = m->next) {
         if (m->nodetype != 'm')
             continue;
-        std::shared_ptr<function_def> code;
+        ski::intrusive_ptr<function_def> code;
         std::string error;
         if (!evaluate_method(m, owner, code, error)) {
             if (!error.empty())
@@ -635,7 +635,7 @@ bool eval_impl_decl(struct impl_node *impl) {
 
 void eval_protocol_decl(struct protocol_node *t) {
     std::vector<method_sig> methods;
-    std::vector<std::pair<std::string, std::shared_ptr<function_def>>>
+    std::vector<std::pair<std::string, ski::intrusive_ptr<function_def>>>
         defaults;
     for (struct protocol_method *m = t->methods; m; m = m->next) {
         struct symlist *params =
@@ -690,7 +690,7 @@ void eval_protocol_decl(struct protocol_node *t) {
                 yyerror("invalid proto default method %s", m->name);
                 return;
             }
-            std::shared_ptr<function_def> definition =
+            ski::intrusive_ptr<function_def> definition =
                 ((struct func_value_t *)value)->def;
             freeval(value);
             if (!definition || !definition->code) {
@@ -857,7 +857,7 @@ bool declare_protocol_meta(
     const std::function<std::shared_ptr<struct upvalue_cell>(
         const std::string &)> &capture_upvalue) {
     std::vector<method_sig> signatures;
-    std::vector<std::pair<std::string, std::shared_ptr<function_def>>>
+    std::vector<std::pair<std::string, ski::intrusive_ptr<function_def>>>
         defaults;
     for (const protocol_method_meta &method : methods) {
         if (method.params.empty() ||
@@ -904,8 +904,8 @@ bool declare_protocol_meta(
                 yyerror("%s", signature_error.c_str());
                 return false;
             }
-            std::shared_ptr<function_def> definition =
-                std::make_shared<function_def>();
+            ski::intrusive_ptr<function_def> definition =
+                ski::make_intrusive<function_def>();
             definition->code = method.code;
             definition->closure = closure;
             if (capture_upvalue) {
@@ -956,8 +956,8 @@ bool declare_impl_meta(
 
     bool ok = true;
     for (const auto &method : methods) {
-        std::shared_ptr<function_def> definition =
-            std::make_shared<function_def>();
+        ski::intrusive_ptr<function_def> definition =
+            ski::make_intrusive<function_def>();
         definition->code = method.second;
         definition->closure = closure;
         if (capture_upvalue && method.second) {

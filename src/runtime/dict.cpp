@@ -76,21 +76,21 @@ const struct type_def *value_type_def(const struct value_t *value) {
     return NULL;
 }
 
-std::shared_ptr<function_def> custom_method(const struct type_def *def,
+ski::intrusive_ptr<function_def> custom_method(const struct type_def *def,
                                            const char *name) {
     if (!def || !name)
         return NULL;
-    std::shared_ptr<function_def> method = structtype_method(def, name);
+    ski::intrusive_ptr<function_def> method = structtype_method(def, name);
     if (method)
         return method;
     return NULL;
 }
 
-std::shared_ptr<function_def> custom_hash_method(const struct type_def *def) {
+ski::intrusive_ptr<function_def> custom_hash_method(const struct type_def *def) {
     return custom_method(def, "dict_hash");
 }
 
-std::shared_ptr<function_def> custom_key_eq_method(const struct type_def *def) {
+ski::intrusive_ptr<function_def> custom_key_eq_method(const struct type_def *def) {
     return custom_method(def, "key_eq");
 }
 
@@ -136,7 +136,7 @@ struct key_stack {
 
 bool call_custom_hash(const struct value_t *value, std::uint64_t &out) {
     const struct type_def *def = value_type_def(value);
-    std::shared_ptr<function_def> method = custom_hash_method(def);
+    ski::intrusive_ptr<function_def> method = custom_hash_method(def);
     if (!method)
         return false;
     if (g_custom_hash_active) {
@@ -179,7 +179,7 @@ bool call_custom_key_eq(const struct value_t *left,
         return false;
     if (!custom_hash_method(def))
         return false;
-    std::shared_ptr<function_def> method = custom_key_eq_method(def);
+    ski::intrusive_ptr<function_def> method = custom_key_eq_method(def);
     if (!method)
         return false;
     if (g_key_eq_active) {
@@ -475,7 +475,7 @@ std::uint64_t hash_key_inner(
                 return 0;
             if (structure->payload->hash_valid)
                 return structure->payload->hash;
-            std::shared_ptr<function_def> custom =
+            ski::intrusive_ptr<function_def> custom =
                 custom_hash_method(structure->def);
             if (custom) {
                 std::uint64_t hash = 0;
@@ -506,7 +506,7 @@ std::uint64_t hash_key_inner(
                 return 0;
             if (enumeration->payload->hash_valid)
                 return enumeration->payload->hash;
-            std::shared_ptr<function_def> custom =
+            ski::intrusive_ptr<function_def> custom =
                 custom_hash_method(enumeration->def);
             if (custom) {
                 std::uint64_t hash = 0;

@@ -1003,7 +1003,7 @@ void run_native_defer_scope(native_frame *frame,
     scope_context &scopes = active_scope_context();
     const std::shared_ptr<scope_t> saved_scope = scopes.current;
     for (std::size_t i = defers.size(); i > 0; --i) {
-        std::shared_ptr<function_def> def = std::make_shared<function_def>();
+        ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
         def->upvalues = std::move(defers[i - 1].upvalues);
         if (!defers[i - 1].proto)
             continue;
@@ -1341,7 +1341,7 @@ void *make_closure(void *pointer, long long index) {
     std::shared_ptr<scope_t> closure = current_scope();
     if (closure && closure->is_global)
         closure.reset();
-    std::shared_ptr<function_def> def = std::make_shared<function_def>();
+    ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
     def->code = code;
     def->closure = closure;
     type_env_capture(def.get());
@@ -2153,7 +2153,7 @@ static bool scalar_proto_matches_signature(
     return true;
 }
 
-static std::shared_ptr<function_def> resolve_scalar_direct_def(
+static ski::intrusive_ptr<function_def> resolve_scalar_direct_def(
     long long slot, const char *name, long long length) {
     (void)length;
     if (!name || !*name || !g_current_def || !g_current_def->code)
@@ -2221,7 +2221,7 @@ static bool validate_scalar_direct_graph(
                 op == ski::bc::Op::LoadGlobal
                     ? static_cast<long long>(ins.a)
                     : -1LL;
-            std::shared_ptr<function_def> bound =
+            ski::intrusive_ptr<function_def> bound =
                 resolve_scalar_direct_def(slot, name, 0);
             if (!bound || bound->code.get() != def->code.get())
                 return false;
@@ -2266,7 +2266,7 @@ static bool validate_scalar_direct_graph(
                 ? static_cast<long long>(load_ins.a)
                 : -1LL;
         const char *name = proto.consts[load_ins.b].name.c_str();
-        std::shared_ptr<function_def> target =
+        ski::intrusive_ptr<function_def> target =
             resolve_scalar_direct_def(slot, name, 0);
         if (!target)
             return false;
@@ -2289,7 +2289,7 @@ static bool validate_scalar_direct_graph(
 
 void *scalar_direct_resolve_op(long long slot, const char *name,
                                long long length, long long signature) {
-    std::shared_ptr<function_def> target =
+    ski::intrusive_ptr<function_def> target =
         resolve_scalar_direct_def(slot, name, length);
     if (!target || !g_current_def || !g_current_def->code)
         return nullptr;
@@ -2319,7 +2319,7 @@ void *scalar_direct_resolve_op(long long slot, const char *name,
 
 long long scalar_direct_guard_op(long long slot, const char *name,
                                  long long length, long long signature) {
-    std::shared_ptr<function_def> target =
+    ski::intrusive_ptr<function_def> target =
         resolve_scalar_direct_def(slot, name, length);
     if (!target || !g_current_def || !g_current_def->code)
         return 0;
@@ -2375,7 +2375,7 @@ void *scalar_tail_args_op() {
 long long scalar_direct_call_enter_op(long long slot, const char *name,
                                        long long length, long long line,
                                        long long column) {
-    std::shared_ptr<function_def> target =
+    ski::intrusive_ptr<function_def> target =
         resolve_scalar_direct_def(slot, name, length);
     if (!target || !target->code)
         return 0;
@@ -2500,7 +2500,7 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
      * Only a call followed by StoreBack may acquire a token; otherwise the
      * published token would be consumed by an unrelated later call.
      */
-    std::shared_ptr<function_def> inout_method;
+    ski::intrusive_ptr<function_def> inout_method;
     if (write_back && method_name && *method_name) {
         const type_def *owner = nullptr;
         if (receiver_value->type == T_struct &&
@@ -2512,7 +2512,7 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
         if (owner &&
             private_member_access_allowed(method_name,
                                           owner->package.c_str())) {
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(owner, method_name);
             if (method && !structtype_is_constructor(method.get()) &&
                 structtype_method_self_is_inout(method.get()))
@@ -2525,10 +2525,10 @@ void *call_method_value_impl(void *receiver, void *name, void **args,
          * call gets a caller-owned token that the following StoreBack
          * consumes.  A wrapper body manages its own token.
          */
-        std::shared_ptr<function_def> call_def = inout_method;
+        ski::intrusive_ptr<function_def> call_def = inout_method;
         if (!is_ref_value(receiver_value) &&
             !call_def->code->suppress_inout_capture) {
-            call_def = std::make_shared<function_def>(*call_def);
+            call_def = ski::make_intrusive<function_def>(*call_def);
             call_def->out_token = inout_token_make(true);
         }
         struct func_value_t function;

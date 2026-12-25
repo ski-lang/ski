@@ -221,7 +221,7 @@ Executor::OpResult Executor::run_iter_op(Op op, const Instr &ins) {
                                   ((struct struct_value_t *)iterable)->def)
                             : static_cast<const type_def *>(
                                   ((struct enum_value_t *)iterable)->def);
-                    std::shared_ptr<function_def> method;
+                    ski::intrusive_ptr<function_def> method;
                     if (!def ||
                         !structtype_find_iter_method(def, method)) {
                         yyerror("type %s does not implement Iterable",

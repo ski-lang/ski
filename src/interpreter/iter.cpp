@@ -42,7 +42,7 @@ struct iter_source {
                           ((struct struct_value_t *)owned.get())->def)
                     : static_cast<const type_def *>(
                           ((struct enum_value_t *)owned.get())->def);
-            std::shared_ptr<function_def> method;
+            ski::intrusive_ptr<function_def> method;
             if (def && structtype_find_iter_method(def, method)) {
                 struct value_t *result =
                     call_method_value(owned.get(), method, NULL);

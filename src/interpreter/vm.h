@@ -169,7 +169,7 @@ void ski_vm_statement_record_resume();
  * contains the body result/control value (possibly NULL after an error).
  */
 bool ski_vm_try_execute_function_body(
-    const std::shared_ptr<function_def> &def, struct value_t *&out);
+    const ski::intrusive_ptr<function_def> &def, struct value_t *&out);
 
 /*
  * True when bytecode compilation rejected the function body with a source
@@ -185,7 +185,7 @@ bool ski_vm_function_had_semantic_error(const function_code *code);
  * has been reported.
  */
 bool ski_vm_prepare_generator_body(
-    const std::shared_ptr<function_def> &def);
+    const ski::intrusive_ptr<function_def> &def);
 
 /*
  * Best-effort compile of methods reachable from a value into shared bytecode
@@ -197,7 +197,7 @@ bool ski_vm_prepare_value_methods(const struct value_t *value);
 
 /* Try to evaluate one default-parameter expression in the current scope.
  * `args` holds the already-bound values of parameters before `index`. */
-bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
+bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
                                int index,
                                const std::vector<struct value_t *> &args,
                                struct value_t *&out);
@@ -210,7 +210,7 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
  * leaves any partial bindings in `bindings`; the caller owns and frees them.
  */
 ParamPatternResult ski_vm_match_parameter_pattern(
-    const std::shared_ptr<function_def> &def, int index,
+    const ski::intrusive_ptr<function_def> &def, int index,
     struct value_t *value, std::vector<pattern_binding> &bindings);
 
 /* Drop cached bytecode before a function_code is freed. */
@@ -272,7 +272,7 @@ bool ski_vm_collect_thread_types(
 
 /* Fill transferable default parameter values for a captured function. */
 bool ski_vm_prepare_function_defaults(
-    const std::shared_ptr<struct function_def> &def,
+    const ski::intrusive_ptr<struct function_def> &def,
     std::shared_ptr<struct thread_transfer_function> &payload,
     std::string &error);
 

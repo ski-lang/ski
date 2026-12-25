@@ -227,7 +227,7 @@ bool Checker::needs_constructor_static_check(const TypeNode *expected) {
     if (!lookup_named_type(expected, lookup) ||
         lookup.kind != STRUCTTYPE_LOOKUP_STRUCT || !lookup.structure)
         return false;
-    std::shared_ptr<function_def> ctor =
+    ski::intrusive_ptr<function_def> ctor =
         structtype_constructor(lookup.structure);
     if (!ctor || !ctor->code || ctor->code->variadic)
         return false;
@@ -249,7 +249,7 @@ bool Checker::can_construct_value(const TypeNode *expected,
     if (!lookup_named_type(expected, lookup) ||
         lookup.kind != STRUCTTYPE_LOOKUP_STRUCT || !lookup.structure)
         return false;
-    std::shared_ptr<function_def> ctor =
+    ski::intrusive_ptr<function_def> ctor =
         structtype_constructor(lookup.structure);
     if (!ctor || !ctor->code || ctor->code->variadic)
         return false;

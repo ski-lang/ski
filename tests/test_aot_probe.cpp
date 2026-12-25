@@ -77,7 +77,7 @@ void collect_test_protos(const ski::bc::Proto &proto,
             return;
         ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
         if (!nested) {
-            auto def = std::make_shared<function_def>();
+            auto def = ski::make_intrusive<function_def>();
             def->code = code;
             nested = ski_vm_prepare_function_body(def);
         }
@@ -261,7 +261,7 @@ bool run_native(const ski::bc::Proto &proto,
 }
 
 bool run_call_path(struct value_t *function,
-                   const std::shared_ptr<function_def> &def,
+                   const ski::intrusive_ptr<function_def> &def,
                    std::vector<struct value_t *> arguments, long long expected,
                    std::string &error) {
 #if defined(_WIN32)
@@ -340,7 +340,7 @@ bool run_hand_built() {
 bool run_call_helper();
 
 bool benchmark_paths(struct value_t *function,
-                     const std::shared_ptr<function_def> &def) {
+                     const ski::intrusive_ptr<function_def> &def) {
     constexpr int kIterations = 300;
     constexpr long long kInput = 300;
     auto call = [&]() -> long long {
@@ -428,7 +428,7 @@ bool run_from_source() {
     if (!ok)
         std::fprintf(stderr, "source probe failed to compile: %s\n",
                      error.c_str());
-    std::shared_ptr<function_def> def;
+    ski::intrusive_ptr<function_def> def;
     ski::bc::ProtoPtr proto;
     if (ok) {
         def = ((struct func_value_t *)function)->def;
@@ -478,7 +478,7 @@ bool run_from_source() {
             freeval(fn);
             return false;
         }
-        std::shared_ptr<function_def> probe_def =
+        ski::intrusive_ptr<function_def> probe_def =
             ((struct func_value_t *)fn)->def;
         ski::bc::ProtoPtr probe_proto =
             ski_vm_prepare_function_body(probe_def);
@@ -927,7 +927,7 @@ bool run_from_source() {
                          closure_error.c_str());
             ok = false;
         } else {
-            std::shared_ptr<function_def> closure_def =
+            ski::intrusive_ptr<function_def> closure_def =
                 ((struct func_value_t *)closure)->def;
             if (!run_call_path(closure, closure_def, {}, 5,
                                closure_error)) {
@@ -978,7 +978,7 @@ bool run_from_source() {
             options, float_fn, float_error);
         bool float_ok = made && float_fn && float_fn->type == T_func;
         if (float_ok) {
-            std::shared_ptr<function_def> def =
+            ski::intrusive_ptr<function_def> def =
                 ((struct func_value_t *)float_fn)->def;
             ski::bc::ProtoPtr proto = ski_vm_prepare_function_body(def);
             float_ok = proto && proto->scalar_plan.eligible;
@@ -1033,7 +1033,7 @@ bool run_from_source() {
                 std::fprintf(stderr, "%s compile failed: %s\n", label,
                              probe_error.c_str());
             } else {
-                std::shared_ptr<function_def> def =
+                ski::intrusive_ptr<function_def> def =
                     ((struct func_value_t *)fn)->def;
                 ski::bc::ProtoPtr proto =
                     ski_vm_prepare_function_body(def);
@@ -1120,7 +1120,7 @@ bool run_from_source() {
             bool good = script_eval(source, options, fn, probe_error) && fn &&
                         fn->type == T_func;
             if (good) {
-                std::shared_ptr<function_def> def =
+                ski::intrusive_ptr<function_def> def =
                     ((struct func_value_t *)fn)->def;
                 ski::bc::ProtoPtr proto =
                     ski_vm_prepare_function_body(def);
@@ -1174,7 +1174,7 @@ bool run_from_source() {
             std::fprintf(stderr, "recursive scalar compile failed: %s\n",
                          fib_error.c_str());
         } else {
-            std::shared_ptr<function_def> fib_def =
+            ski::intrusive_ptr<function_def> fib_def =
                 ((struct func_value_t *)fib_fn)->def;
             ski::bc::ProtoPtr fib_proto =
                 ski_vm_prepare_function_body(fib_def);
@@ -1242,7 +1242,7 @@ bool run_from_source() {
             std::fprintf(stderr, "tail scalar compile failed: %s\n",
                          tail_error.c_str());
         } else {
-            std::shared_ptr<function_def> tail_def =
+            ski::intrusive_ptr<function_def> tail_def =
                 ((struct func_value_t *)tail_fn)->def;
             ski::bc::ProtoPtr tail_proto =
                 ski_vm_prepare_function_body(tail_def);
@@ -1542,11 +1542,11 @@ bool run_from_source() {
             std::fprintf(stderr, "recursive scalar guard compile failed: %s\n",
                          guard_error.c_str());
         } else {
-            std::shared_ptr<function_def> guard_def =
+            ski::intrusive_ptr<function_def> guard_def =
                 ((struct func_value_t *)guard_fn)->def;
             ski::bc::ProtoPtr guard_proto =
                 ski_vm_prepare_function_body(guard_def);
-            std::shared_ptr<function_def> other_def =
+            ski::intrusive_ptr<function_def> other_def =
                 ((struct func_value_t *)other_val)->def;
             ski::bc::ProtoPtr other_proto =
                 ski_vm_prepare_function_body(other_def);
@@ -1612,7 +1612,7 @@ bool run_from_source() {
                          work_error.c_str());
             ok = false;
         } else {
-            std::shared_ptr<function_def> work_def =
+            ski::intrusive_ptr<function_def> work_def =
                 ((struct func_value_t *)work)->def;
             ski::bc::ProtoPtr work_proto =
                 ski_vm_prepare_function_body(work_def);
@@ -1635,7 +1635,7 @@ bool run_from_source() {
                          maker_error.c_str());
             ok = false;
         } else {
-            std::shared_ptr<function_def> maker_def =
+            ski::intrusive_ptr<function_def> maker_def =
                 ((struct func_value_t *)maker)->def;
             ski::bc::ProtoPtr maker_proto =
                 ski_vm_prepare_function_body(maker_def);
@@ -1693,7 +1693,7 @@ bool run_from_source() {
         if (!made || !boom || boom->type != T_func) {
             ok = false;
         } else {
-            std::shared_ptr<function_def> boom_def =
+            ski::intrusive_ptr<function_def> boom_def =
                 ((struct func_value_t *)boom)->def;
             ski::bc::ProtoPtr boom_proto =
                 ski_vm_prepare_function_body(boom_def);
@@ -1742,7 +1742,7 @@ bool run_from_source() {
             freeval(gen_fn);
             return false;
         }
-        std::shared_ptr<function_def> gen_def =
+        ski::intrusive_ptr<function_def> gen_def =
             ((struct func_value_t *)gen_fn)->def;
         ski::bc::ProtoPtr gen_proto = ski_vm_prepare_function_body(gen_def);
         compiled_provider compiled;
@@ -1817,7 +1817,7 @@ bool run_from_source() {
             freeval(fn);
             return false;
         }
-        std::shared_ptr<function_def> def =
+        ski::intrusive_ptr<function_def> def =
             ((struct func_value_t *)fn)->def;
         ski::bc::ProtoPtr proto = ski_vm_prepare_function_body(def);
         compiled_provider compiled;
@@ -1923,7 +1923,7 @@ bool run_from_source() {
             options, mutator, mut_error);
         bool good = made && mutator && mutator->type == T_func;
         if (good) {
-            std::shared_ptr<function_def> mut_def =
+            ski::intrusive_ptr<function_def> mut_def =
                 ((struct func_value_t *)mutator)->def;
             ski::bc::ProtoPtr mut_proto =
                 ski_vm_prepare_function_body(mut_def);
@@ -1978,11 +1978,11 @@ bool run_from_source() {
             options, place_mut, place_error);
         bool good = made && place_mut && place_mut->type == T_func;
         if (good) {
-            std::shared_ptr<function_def> place_def =
+            ski::intrusive_ptr<function_def> place_def =
                 ((struct func_value_t *)place_mut)->def;
             ski::bc::ProtoPtr place_proto =
                 ski_vm_prepare_function_body(place_def);
-            std::shared_ptr<function_def> bump_def;
+            ski::intrusive_ptr<function_def> bump_def;
             if (struct_def *place_type = structtype_find_struct_by_name(
                     options.package_name.c_str(), "PlaceCounter"))
                 bump_def = structtype_method(place_type, "bump");
@@ -2031,7 +2031,7 @@ bool run_from_source() {
             options, reader, read_error);
         bool good = made && reader && reader->type == T_func;
         if (good) {
-            std::shared_ptr<function_def> read_def =
+            ski::intrusive_ptr<function_def> read_def =
                 ((struct func_value_t *)reader)->def;
             ski::bc::ProtoPtr read_proto =
                 ski_vm_prepare_function_body(read_def);
@@ -2077,7 +2077,7 @@ bool run_from_source() {
             std::fprintf(stderr, "broken generator compile failed: %s\n",
                          broken_error.c_str());
         if (good) {
-            std::shared_ptr<function_def> broken_def =
+            ski::intrusive_ptr<function_def> broken_def =
                 ((struct func_value_t *)broken_fn)->def;
             ski::bc::ProtoPtr broken_proto =
                 ski_vm_prepare_function_body(broken_def);

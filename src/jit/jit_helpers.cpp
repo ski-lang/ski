@@ -1777,7 +1777,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
             jit_free_value(container);
             return result;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(sv->def, name);
         if (method && !structtype_is_constructor(method.get())) {
             if (structtype_method_self_is_inout(method.get())) {
@@ -1820,7 +1820,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_get_field(value_t *container,
             jit_free_value(container);
             return result;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(ev->def, name);
         if (method && !structtype_is_constructor(method.get())) {
             value_t *result =
@@ -3204,7 +3204,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_iter_new(
                       ((struct struct_value_t *)iterable)->def)
                 : static_cast<const type_def *>(
                       ((struct enum_value_t *)iterable)->def);
-        std::shared_ptr<function_def> method;
+        ski::intrusive_ptr<function_def> method;
         if (!def || !structtype_find_iter_method(def, method)) {
             yyerror("type %s does not implement Iterable",
                     def ? def->name.c_str() : "value");
@@ -4562,7 +4562,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
         if (receiver->type == T_struct) {
             struct struct_value_t *sv = (struct struct_value_t *)receiver;
             if (sv->def) {
-                std::shared_ptr<function_def> method =
+                ski::intrusive_ptr<function_def> method =
                     structtype_method(sv->def, name);
                 if (method && !structtype_is_constructor(method.get())) {
                     if (structtype_method_self_is_inout(method.get()) &&
@@ -4581,7 +4581,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
                         structtype_method_self_is_inout(method.get()) &&
                         !method->code->suppress_inout_capture &&
                         !is_ref_value(receiver)) {
-                        method = std::make_shared<function_def>(*method);
+                        method = ski::make_intrusive<function_def>(*method);
                         method->out_token = inout_token_make(true);
                     }
                     callee = newmethodval(receiver, method);
@@ -4590,14 +4590,14 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_invoke_method(
         } else if (receiver->type == T_enum) {
             struct enum_value_t *ev = (struct enum_value_t *)receiver;
             if (ev->def) {
-                std::shared_ptr<function_def> method =
+                ski::intrusive_ptr<function_def> method =
                     structtype_method(ev->def, name);
                 if (method && !structtype_is_constructor(method.get())) {
                     if (store_back &&
                         structtype_method_self_is_inout(method.get()) &&
                         !method->code->suppress_inout_capture &&
                         !is_ref_value(receiver)) {
-                        method = std::make_shared<function_def>(*method);
+                        method = ski::make_intrusive<function_def>(*method);
                         method->out_token = inout_token_make(true);
                     }
                     callee = newmethodval(receiver, method);
@@ -5176,7 +5176,7 @@ static value_t *global_call_slow(
         *ts->error_line_slot = cache->line;
         *ts->error_column_slot = cache->column;
     }
-    std::shared_ptr<function_def> def_hold;
+    ski::intrusive_ptr<function_def> def_hold;
     if (callee->type == T_func && ts->active_def != def)
         def_hold = ((struct func_value_t *)callee)->def;
     using raw_entry = value_t *(*)(ski::jit::thread_state *, function_def *,

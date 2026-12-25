@@ -35,7 +35,7 @@ struct field_def {
     bool has_default = false;
     bool implicit_default = false;
     bool type_omitted = false;
-    std::shared_ptr<function_def> default_value;
+    ski::intrusive_ptr<function_def> default_value;
 };
 
 struct method_sig {
@@ -72,7 +72,7 @@ struct protocol_def {
     std::vector<std::string> generic_constraints;
     std::vector<method_sig> methods;
     /* Methods with a default body, keyed by method name. */
-    std::unordered_map<std::string, std::shared_ptr<function_def>> defaults;
+    std::unordered_map<std::string, ski::intrusive_ptr<function_def>> defaults;
     /*
      * Non-zero for the built-in traits declared by std.traits.  Their
      * conformance is supplied by the runtime/typechecker instead of ordinary
@@ -100,7 +100,7 @@ struct type_def {
     std::string package;
     std::string module;
     bool exported;
-    std::unordered_map<std::string, std::shared_ptr<function_def>> methods;
+    std::unordered_map<std::string, ski::intrusive_ptr<function_def>> methods;
     /* Method names explicitly declared by `impl Type`, not injected defaults. */
     std::unordered_set<std::string> explicit_methods;
     /* Generic declaration metadata; type arguments are erased at runtime. */
@@ -278,7 +278,7 @@ struct method_value_t {
     enum val_type type;
     /* Owned receiver snapshot. */
     value_t *receiver;
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     /* Type arguments bound to a generic method value. */
     std::vector<std::shared_ptr<const struct type_constraint>> type_args;
 };
@@ -311,7 +311,7 @@ void structtype_install_builtin_enums();
  * upvalue cells reachable.
  */
 void structtype_visit_functions(
-    const std::function<void(const std::shared_ptr<function_def> &)> &visit);
+    const std::function<void(const ski::intrusive_ptr<function_def> &)> &visit);
 
 /* Snapshot type declarations owned by one source file.  Used by check-only
  * tooling (LSP hover/completion) to describe declarations without executing
@@ -422,7 +422,7 @@ bool structtype_create_enum(const char *source, const char *package,
                             std::vector<variant_def> variants,
                             enum_def *&out, std::string &error);
 bool structtype_add_protocol_default(protocol_def *protocol, const std::string &name,
-                                  std::shared_ptr<function_def> code,
+                                  ski::intrusive_ptr<function_def> code,
                                   std::string &error);
 bool structtype_prepare_enum(const char *source, const char *package,
                              const char *module, const char *name, bool exported,
@@ -432,23 +432,23 @@ bool structtype_finalize_enum(enum_def *def,
                               std::string &error);
 void structtype_rollback_enum(enum_def *def);
 bool structtype_add_method(type_def *def, const std::string &name,
-                           std::shared_ptr<function_def> code,
+                           ski::intrusive_ptr<function_def> code,
                            std::string &error);
 bool structtype_set_default_method(type_def *def, const std::string &name,
-                                   std::shared_ptr<function_def> code,
+                                   ski::intrusive_ptr<function_def> code,
                                    const protocol_def *protocol,
                                    std::string &error);
-std::shared_ptr<function_def> structtype_method(const type_def *def,
+ski::intrusive_ptr<function_def> structtype_method(const type_def *def,
                                                 const std::string &name);
 /* A `new` method without a receiver is a type-level constructor. */
 bool structtype_is_constructor(const function_def *method);
 /* True when the method declares an `&self` inout receiver. */
 bool structtype_method_self_is_inout(const function_def *method);
-std::shared_ptr<function_def> structtype_constructor(const type_def *def);
+ski::intrusive_ptr<function_def> structtype_constructor(const type_def *def);
 /* Unbound function value for `Type.new`, or null; caller owns the value. */
 struct value_t *structtype_constructor_value(const type_def *def);
 void structtype_set_thread_method(const type_def *def, const std::string &name,
-                                  std::shared_ptr<function_def> method);
+                                  ski::intrusive_ptr<function_def> method);
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
 #define SKI_STRUCT_TLS_MODEL __attribute__((tls_model("initial-exec")))
 #else
@@ -461,7 +461,7 @@ inline uint64_t structtype_method_generation() {
     return g_structtype_method_generation;
 }
 std::vector<std::string> structtype_method_names(const type_def *def);
-std::shared_ptr<function_def> structtype_protocol_default(
+ski::intrusive_ptr<function_def> structtype_protocol_default(
     const protocol_def *protocol, const std::string &name);
 
 /* Structural protocol conformance and injected default-method refresh. */
@@ -497,7 +497,7 @@ int builtin_length_method_id(const struct value_t *value);
 /* Look up the std.traits.Iterable-compatible iter method on a user type.
  * Returns false when the method is missing or does not return generator[T]. */
 bool structtype_find_iter_method(const type_def *def,
-                                 std::shared_ptr<function_def> &out);
+                                 ski::intrusive_ptr<function_def> &out);
 bool structtype_refresh_protocol_defaults(type_def *def, std::string &error);
 bool structtype_refresh_all_protocol_defaults(std::string &error);
 bool structtype_has_protocol(const type_def *def, const protocol_def *protocol);
@@ -544,7 +544,7 @@ struct enum_value_t *alloc_enum_value();
 void recycle_enum_value(struct enum_value_t *value);
 void struct_value_pools_shutdown();
 struct value_t *newmethodval(value_t *receiver,
-                             std::shared_ptr<function_def> method);
+                             ski::intrusive_ptr<function_def> method);
 
 /* Attaches an interned type instance to a struct or enum value. */
 void attach_type_instance(

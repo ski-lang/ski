@@ -132,7 +132,7 @@ struct cycle_collector {
             mark_value(cell->value);
     }
 
-    void mark_function(const std::shared_ptr<function_def> &def) {
+    void mark_function(const ski::intrusive_ptr<function_def> &def) {
         if (!def)
             return;
         if (def->closure) {
@@ -246,7 +246,7 @@ void mark_all_roots(cycle_collector &collector, scope_context &context) {
     if (thread_roots_visitor)
         thread_roots_visitor(&collector, &mark_scope_root, &mark_root_value);
     structtype_visit_functions(
-        [&collector](const std::shared_ptr<function_def> &def) {
+        [&collector](const ski::intrusive_ptr<function_def> &def) {
             collector.mark_function(def);
         });
 }

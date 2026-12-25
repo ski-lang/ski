@@ -164,7 +164,7 @@ struct function_package_guard {
 } // namespace
 
 static struct value_t *invoke_function_body(
-    const std::shared_ptr<function_def> &def,
+    const ski::intrusive_ptr<function_def> &def,
     std::vector<struct value_t *> &args,
     struct value_t **out_self = nullptr,
     const call_type_args *type_args = nullptr,
@@ -317,11 +317,11 @@ static struct value_t *invoke_function_body(
      * final receiver.  Give it a caller-owned token and harvest the published
      * value below, so the VM and AST backends share one write-back protocol.
      */
-    std::shared_ptr<function_def> vm_def = def;
+    ski::intrusive_ptr<function_def> vm_def = def;
     std::shared_ptr<struct inout_token> call_token;
     if (out_self && inout_receiver && !wrapper_capture && value_receiver) {
         call_token = inout_token_make(true);
-        vm_def = std::make_shared<function_def>(*def);
+        vm_def = ski::make_intrusive<function_def>(*def);
         vm_def->out_token = call_token;
     }
 
@@ -440,7 +440,7 @@ static struct value_t *invoke_function_body(
  * forward reference cannot silently resolve an outer variable.
  */
 static bool fill_default_arguments(
-    const std::shared_ptr<function_def> &def,
+    const ski::intrusive_ptr<function_def> &def,
     const std::string &frame_name,
     std::vector<struct value_t *> &args) {
     int nparams = def->code->nparams;
@@ -701,7 +701,7 @@ static struct value_t *invoke_value(
      * Keep the function definition alive for the whole call.  The body can
      * reassign/free the variable that holds this function value.
      */
-    std::shared_ptr<function_def> def = fv->def;
+    ski::intrusive_ptr<function_def> def = fv->def;
     const call_type_args *bound_type_args = type_args;
     if ((!bound_type_args || bound_type_args->empty()) &&
         !fv->type_args.empty())
@@ -1064,7 +1064,7 @@ struct value_t *call_builtin_method_value(struct value_t *receiver,
 }
 
 struct value_t *call_method_value(struct value_t *receiver,
-                                         std::shared_ptr<function_def> def,
+                                         ski::intrusive_ptr<function_def> def,
                                          struct ast *args_ast,
                                          struct value_t **out_self) {
     if (def && structtype_method_self_is_inout(def.get()) &&

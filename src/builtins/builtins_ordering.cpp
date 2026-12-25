@@ -15,7 +15,7 @@ const struct type_def *comparable_def(const struct value_t *value) {
 }
 
 bool comparable_method(const struct value_t *value,
-                       std::shared_ptr<function_def> &method) {
+                       ski::intrusive_ptr<function_def> &method) {
     const struct type_def *def = comparable_def(value);
     if (!def)
         return false;
@@ -26,14 +26,14 @@ bool comparable_method(const struct value_t *value,
 }  // namespace
 
 bool value_has_op_cmp(const struct value_t *value) {
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     return comparable_method(value, method);
 }
 
 bool values_have_op_cmp(const std::vector<struct value_t *> &values) {
     if (values.empty())
         return false;
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     for (struct value_t *value : values) {
         if (!comparable_method(value, method))
             return false;
@@ -44,7 +44,7 @@ bool values_have_op_cmp(const std::vector<struct value_t *> &values) {
 bool compare_with_op_cmp(const struct value_t *left,
                          const struct value_t *right, long long &order,
                          const char *name) {
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     if (!comparable_method(left, method)) {
         yyerror("%s left value is not Comparable", name);
         return false;

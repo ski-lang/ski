@@ -109,7 +109,7 @@ inline const char *name_at(const Proto &proto, uint32_t index) {
 
 value_t *execute_proto(
     const Proto &proto,
-    const std::shared_ptr<function_def> &def = nullptr);
+    const ski::intrusive_ptr<function_def> &def = nullptr);
 
 /* Verify that a match over `subject` covers every enum variant. */
 bool match_exhaustive(const Proto &proto, uint32_t arms_index,
@@ -119,7 +119,7 @@ bool match_exhaustive(const Proto &proto, uint32_t arms_index,
 class Executor {
 public:
     explicit Executor(const Proto &proto,
-                      std::shared_ptr<function_def> def = nullptr)
+                      ski::intrusive_ptr<function_def> def = nullptr)
         : proto_ptr_(&proto),
           context_(active_eval_context()),
           errors_before_(context_.runtime_error_count),
@@ -1107,7 +1107,7 @@ private:
     /* Reused for destructuring parameter and match-opcode bindings; values
      * are released on every path and capacity persists across calls. */
     std::vector<pattern_binding> pattern_bindings_scratch_;
-    std::shared_ptr<function_def> current_def_;
+    ski::intrusive_ptr<function_def> current_def_;
     bool param_pool_safe_ = false;
     bool slot_pool_safe_ = false;
     bool direct_params_ = false;
@@ -1205,7 +1205,7 @@ private:
 
     bool fast_call_target(value_t *callee,
                           value_t **args, size_t argc,
-                          std::shared_ptr<function_def> &def,
+                          ski::intrusive_ptr<function_def> &def,
                           ProtoPtr &proto, uint64_t static_args = 0) {
         if (!callee || callee->type != T_func)
             return false;
@@ -1447,7 +1447,7 @@ private:
             value_t *jit_result = NULL;
             /* The JIT runs the callee outside the VM frame machinery, so
              * scope its type-parameter environment explicitly. */
-            std::shared_ptr<function_def> jit_def;
+            ski::intrusive_ptr<function_def> jit_def;
             if (callee && callee->type == T_func)
                 jit_def = ((struct func_value_t *)callee)->def;
             const bool jit_method =
@@ -1472,7 +1472,7 @@ private:
             }
         }
 #endif
-        std::shared_ptr<function_def> def;
+        ski::intrusive_ptr<function_def> def;
         ProtoPtr proto;
         if (!fast_call_target(callee, args, argc, def, proto,
                               static_args))
@@ -1700,7 +1700,7 @@ private:
     }
 
     static bool method_call_needs_inout_token(
-        const std::shared_ptr<function_def> &method, size_t argc,
+        const ski::intrusive_ptr<function_def> &method, size_t argc,
         value_t *receiver, ski::bc::MemberCacheEntry *cache) {
         if (!method || !structtype_method_self_is_inout(method.get()) ||
             !method->code || method->code->suppress_inout_capture ||
@@ -1728,7 +1728,7 @@ private:
         return true;
     }
 
-    std::shared_ptr<function_def> lookup_method_cached(
+    ski::intrusive_ptr<function_def> lookup_method_cached(
         value_t *receiver, const char *name,
         ski::bc::MemberCacheEntry *cache) {
         if (!receiver || !name)
@@ -1760,7 +1760,7 @@ private:
                     return cache->method;
                 cache->method.reset();
             }
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(sv->def, name);
             if (!method || structtype_is_constructor(method.get()))
                 return nullptr;
@@ -1784,7 +1784,7 @@ private:
                     return cache->method;
                 cache->method.reset();
             }
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(ev->def, name);
             if (!method || structtype_is_constructor(method.get()))
                 return nullptr;

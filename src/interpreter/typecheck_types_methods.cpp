@@ -116,7 +116,7 @@ const TypeNode *Checker::method_value_type(const TypeNode *base_type, const char
                 ? static_cast<const type_def *>(lookup.structure)
                 : static_cast<const type_def *>(lookup.enumeration);
         if (def) {
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(def, name);
             if (method && method->code &&
                 !structtype_is_constructor(method.get())) {

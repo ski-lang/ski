@@ -114,7 +114,7 @@ inline std::string display_value(struct value_t *value) {
         structtype_find_protocol_by_name(NULL, "Printable");
     if (!protocol || !structtype_has_protocol(definition, protocol))
         return value_to_string(value);
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(definition, "display");
     if (!method)
         return value_to_string(value);

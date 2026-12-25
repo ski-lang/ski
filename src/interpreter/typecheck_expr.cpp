@@ -879,7 +879,7 @@ bool Checker::check_compound_op(struct ast *target, struct ast *value, const Typ
                     : (lookup.enumeration
                            ? static_cast<const type_def *>(lookup.enumeration)
                            : nullptr);
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 def ? structtype_method(def, method_name) : nullptr;
             if (method && method->code &&
                 !structtype_is_constructor(method.get())) {

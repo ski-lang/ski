@@ -4316,7 +4316,7 @@ struct Compiler {
         if (!def) {
             if (enum_def *ed = structtype_find_enum(
                     type->source.c_str(), type->name.c_str())) {
-                std::shared_ptr<function_def> method =
+                ski::intrusive_ptr<function_def> method =
                     structtype_method(ed, method_name);
                 return method &&
                        structtype_method_self_is_inout(method.get());
@@ -4326,7 +4326,7 @@ struct Compiler {
                 def = ((struct struct_value_t *)runtime)->def;
             } else if (runtime && runtime->type == T_enum) {
                 enum_def *ed = ((struct enum_value_t *)runtime)->def;
-                std::shared_ptr<function_def> method =
+                ski::intrusive_ptr<function_def> method =
                     structtype_method(ed, method_name);
                 return method &&
                        structtype_method_self_is_inout(method.get());
@@ -4334,7 +4334,7 @@ struct Compiler {
             if (!def)
                 return false;
         }
-        std::shared_ptr<function_def> method =
+        ski::intrusive_ptr<function_def> method =
             structtype_method(def, method_name);
         return method && structtype_method_self_is_inout(method.get());
     }

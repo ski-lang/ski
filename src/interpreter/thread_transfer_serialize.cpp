@@ -209,7 +209,7 @@ bool data_capture_supported(const struct value_t *value,
     return true;
 }
 
-struct value_t *find_captured_value(const std::shared_ptr<function_def> &def,
+struct value_t *find_captured_value(const ski::intrusive_ptr<function_def> &def,
                                     const std::string &name, std::size_t index) {
     struct value_t *captured = nullptr;
     if (index < def->upvalues.size() && def->upvalues[index]) {
@@ -241,7 +241,7 @@ struct function_default_diag_guard {
 };
 
 bool build_function_defaults(
-    const std::shared_ptr<function_def> &def, const char *what,
+    const ski::intrusive_ptr<function_def> &def, const char *what,
     std::vector<ski::bc::ProtoPtr> &defaults, std::string &error) {
     function_default_diag_guard diag_guard(*def->code);
     defaults.assign((std::size_t)def->code->nparams, nullptr);
@@ -291,7 +291,7 @@ bool build_function_defaults(
     return true;
 }
 
-bool build_simple_function(const std::shared_ptr<function_def> &def,
+bool build_simple_function(const ski::intrusive_ptr<function_def> &def,
                            const char *what,
                            std::shared_ptr<thread_transfer_function> &out,
                            std::string &error,
@@ -449,7 +449,7 @@ bool note_type(type_map &types, std::vector<type_record> &order,
         stored.field_defaults.emplace(field.name, std::move(function));
     }
     for (const std::string &name : structtype_method_names(def)) {
-        std::shared_ptr<function_def> method = structtype_method(def, name);
+        ski::intrusive_ptr<function_def> method = structtype_method(def, name);
         if (!method)
             continue;
         std::shared_ptr<thread_transfer_function> function;
@@ -488,7 +488,7 @@ bool note_type(type_map &types, std::vector<type_record> &order,
         }
     }
     for (const std::string &name : structtype_method_names(def)) {
-        std::shared_ptr<function_def> method = structtype_method(def, name);
+        ski::intrusive_ptr<function_def> method = structtype_method(def, name);
         if (!method)
             continue;
         std::shared_ptr<thread_transfer_function> function;
@@ -1511,7 +1511,7 @@ bool build_decl_function(const std::shared_ptr<function_code> &code,
         out.reset();
         return true;
     }
-    std::shared_ptr<function_def> def = std::make_shared<function_def>();
+    ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
     def->code = code;
     return build_simple_function(def, what, out, error, context, true);
 }
@@ -2165,7 +2165,7 @@ bool ski_vm_serialize_thread_payload(
 
 
 bool ski_vm_prepare_function_defaults(
-    const std::shared_ptr<struct function_def> &def,
+    const ski::intrusive_ptr<struct function_def> &def,
     std::shared_ptr<struct thread_transfer_function> &payload,
     std::string &error) {
     if (!def || !def->code) {

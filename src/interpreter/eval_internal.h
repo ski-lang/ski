@@ -70,7 +70,7 @@ struct value_t *callvalue(struct value_t *callee, struct ast *args_ast,
                           const call_type_args *type_args = nullptr,
                           std::uint64_t static_args = 0);
 struct value_t *call_method_value(struct value_t *receiver,
-                                  std::shared_ptr<function_def> def,
+                                  ski::intrusive_ptr<function_def> def,
                                   struct ast *args_ast,
                                   struct value_t **out_self = nullptr);
 struct value_t *call_builtin_method_value(struct value_t *receiver,

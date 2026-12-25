@@ -128,7 +128,7 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
         handler_body_depth_ != 0)
         return false;
 
-    std::shared_ptr<function_def> def;
+    ski::intrusive_ptr<function_def> def;
     ProtoPtr proto;
     if (!fast_call_target(callee, args, argc, def, proto))
         return false;
@@ -336,8 +336,8 @@ value_t *Executor::run_defer(const defer_record &record){
         yyerror("invalid defer");
         return NULL;
     }
-    std::shared_ptr<function_def> def =
-        std::make_shared<function_def>();
+    ski::intrusive_ptr<function_def> def =
+        ski::make_intrusive<function_def>();
     def->upvalues = record.upvalues;
     Executor executor(*record.proto, std::move(def));
     return executor.run();

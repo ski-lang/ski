@@ -100,7 +100,7 @@ value_t *get_field_from_object(const std::shared_ptr<ref_object> &object,
             return new_weak_from_ref(value);
         return dupval(value);
     }
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(object->def, field_name);
     if (method) {
         value_t *receiver = ref_value_from_object(object);
@@ -1120,7 +1120,7 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         !type_constraint_matches(type, value)) {
         std::string base_name;
         struct_def *def = constraint_named_struct(type, base_name);
-        std::shared_ptr<function_def> ctor =
+        ski::intrusive_ptr<function_def> ctor =
             def ? structtype_constructor(def) : nullptr;
         bool accepts = false;
         if (ctor && ctor->code) {

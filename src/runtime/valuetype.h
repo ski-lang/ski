@@ -188,7 +188,7 @@ struct type_env_capture {
     std::shared_ptr<const struct type_constraint> type;
 };
 
-struct function_def {
+struct function_def : ski::intrusive_ref_counted<function_def> {
     function_def();
     ~function_def();
     function_def(const function_def &other);
@@ -891,7 +891,7 @@ struct dict_value_t {
 
 struct func_value_t {
     enum val_type type;
-    std::shared_ptr<function_def> def;
+    ski::intrusive_ptr<function_def> def;
     /* Type arguments bound to a generic function value, e.g. `f[int]`.
      * Empty when erased. */
     std::vector<std::shared_ptr<const struct type_constraint>> type_args;

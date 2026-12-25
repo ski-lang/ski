@@ -296,7 +296,7 @@ bool Checker::has_user_operator_method(const TypeNode *type, const char *method_
                    : nullptr);
     if (!def)
         return false;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, method_name);
     return method && method->code != NULL;
 }
@@ -439,7 +439,7 @@ bool Checker::user_iterable_element(const TypeNode *iterable, const type_def *de
     *has_method = false;
     if (!def)
         return false;
-    std::shared_ptr<function_def> method =
+    ski::intrusive_ptr<function_def> method =
         structtype_method(def, "iter");
     if (!method || !method->code)
         return false;

@@ -560,7 +560,7 @@ struct MemberCacheEntry {
     const void *owner = nullptr;
     int variant = -1;
     int field = -1;
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     /* Cached result of the `&self` receiver-mutation analysis for `method`. */
     bool method_self_unchanged_known = false;
     bool method_self_unchanged = false;
@@ -642,7 +642,7 @@ struct GlobalAccessCacheEntry {
  */
 struct MethodCallCacheEntry {
     const void *owner = nullptr;
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     uint32_t argc = 0;
     uint64_t method_generation = 0;
     int8_t tail_calls = -1;

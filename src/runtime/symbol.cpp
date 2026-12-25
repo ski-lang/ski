@@ -386,7 +386,7 @@ bool report_type_name_as_value(const char *package, const char *name) {
     if (!structure)
         enumeration = structtype_find_enum_by_name(nullptr, name, nullptr);
     if (structure) {
-        std::shared_ptr<function_def> constructor =
+        ski::intrusive_ptr<function_def> constructor =
             structtype_constructor(structure);
         if (constructor) {
             bool zero_arg = false;

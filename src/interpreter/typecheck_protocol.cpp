@@ -248,7 +248,7 @@ ProtocolMatch iterable_protocol_match(
             : static_cast<const type_def *>(lookup.enumeration);
     if (!def)
         return ProtocolMatch::Unknown;
-    std::shared_ptr<function_def> method = structtype_method(def, "iter");
+    ski::intrusive_ptr<function_def> method = structtype_method(def, "iter");
     if (!method || !method->code || method->code->nparams != 1)
         return ProtocolMatch::No;
     if (!method->code->ret_type)

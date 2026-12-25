@@ -352,7 +352,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                                 lookup.enumeration->name.c_str());
                         if (lookup.structure &&
                             std::strcmp(field_name, "new") == 0) {
-                            std::shared_ptr<function_def> constructor =
+                            ski::intrusive_ptr<function_def> constructor =
                                 structtype_constructor(lookup.structure);
                             if (constructor && constructor->code)
                                 return function_type_from_code(
@@ -373,7 +373,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                     if (status == STRUCTTYPE_LOOKUP_FOUND &&
                         lookup.kind == STRUCTTYPE_LOOKUP_STRUCT &&
                         std::strcmp(field_name, "new") == 0) {
-                        std::shared_ptr<function_def> constructor =
+                        ski::intrusive_ptr<function_def> constructor =
                             structtype_constructor(lookup.structure);
                         if (constructor && constructor->code)
                             return function_type_from_code(
@@ -465,7 +465,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                         structtype_lookup_result lookup;
                         if (named && lookup_type_node(named, lookup) &&
                             lookup.kind == STRUCTTYPE_LOOKUP_STRUCT) {
-                            std::shared_ptr<function_def> constructor =
+                            ski::intrusive_ptr<function_def> constructor =
                                 structtype_constructor(lookup.structure);
                             if (constructor && constructor->code)
                                 return function_type_from_code(
@@ -487,7 +487,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                                     : static_cast<const type_def *>(
                                           lookup.enumeration);
                             if (def) {
-                                std::shared_ptr<function_def> inout_method =
+                                ski::intrusive_ptr<function_def> inout_method =
                                     structtype_method(def, field_name);
                                 if (inout_method &&
                                     structtype_method_self_is_inout(
@@ -1297,7 +1297,7 @@ const TypeNode *Checker::iterable_element(const TypeNode *iterable, bool value_p
                            : nullptr);
             if (!def)
                 return type_any();
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(def, "iter");
             if (!method || !method->code || method->code->variadic ||
                 method->code->nparams != 1 || !method->code->ret_type)

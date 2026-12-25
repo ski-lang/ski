@@ -326,7 +326,7 @@ ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
 }
 
 ski::bc::ProtoPtr prepare_function_body(
-    const std::shared_ptr<function_def> &def) {
+    const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code)
         return nullptr;
     return prepare_function_body_code(def->code.get());
@@ -508,7 +508,7 @@ bool proto_has_loop(const ski::bc::Proto &proto) {
     return false;
 }
 
-bool function_has_loop(const std::shared_ptr<function_def> &def,
+bool function_has_loop(const ski::intrusive_ptr<function_def> &def,
                        function_vm_cache *cache) {
     if (cache->jit_loops >= 0)
         return cache->jit_loops != 0;
@@ -531,7 +531,7 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
     if (!callee || !ts)
         return false;
 
-    std::shared_ptr<function_def> def;
+    ski::intrusive_ptr<function_def> def;
     function_code *code = nullptr;
     struct method_value_t *method = nullptr;
     std::array<value_t *, 8> inline_args;
@@ -1049,7 +1049,7 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
     }
     ski_vm_eval_push_closure_scope(def->closure);
 
-    std::shared_ptr<function_def> def_ref(def, [](function_def *) {});
+    ski::intrusive_ptr<function_def> def_ref(def);
     /* When the compiled body binds destructuring parameters into slots, the
      * JIT frame stores those slots directly after the parameters and the body
      * reads them from there.  Otherwise the body resolves the bound names
@@ -1214,8 +1214,8 @@ static void jit_run_defer_scope(
     for (size_t i = defers.size(); i > 0; --i) {
         value_t *result = nullptr;
         if (defers[i - 1].proto) {
-            std::shared_ptr<function_def> def =
-                std::make_shared<function_def>();
+            ski::intrusive_ptr<function_def> def =
+                ski::make_intrusive<function_def>();
             def->upvalues = defers[i - 1].upvalues;
             result = ski_vm_execute_proto(*defers[i - 1].proto, def);
         }
@@ -1661,7 +1661,7 @@ static SKI_VM_ALWAYS_INLINE void free_tiny_method_arg(value_t *value) {
 
 static SKI_VM_ALWAYS_INLINE value_t *try_tiny_method_call(
     ski::bc::MethodCallCacheEntry *cache,
-    const std::shared_ptr<function_def> &method, value_t *receiver,
+    const ski::intrusive_ptr<function_def> &method, value_t *receiver,
     value_t **args, uint32_t argc, ski::jit::thread_state *ts,
     bool &handled, bool release_receiver) {
     handled = false;
@@ -1861,7 +1861,7 @@ value_t *ski_vm_jit_invoke_method_cached(
             using raw_entry = value_t *(*)(ski::jit::thread_state *,
                                            function_def *, value_t **,
                                            uint32_t);
-            std::shared_ptr<function_def> method = cache->method;
+            ski::intrusive_ptr<function_def> method = cache->method;
             value_t *result = reinterpret_cast<raw_entry>(cache->jit_entry)(
                 ts, method.get(), method_args, argc + 1);
             if (g_interrupted ||
@@ -1884,7 +1884,7 @@ value_t *ski_vm_jit_invoke_method_cached(
         cache->valid && cache->owner == owner && cache->argc == argc &&
         cache->method_generation == generation && cache->method &&
         cache->jit_ready;
-    std::shared_ptr<function_def> method;
+    ski::intrusive_ptr<function_def> method;
     void *jit_entry = nullptr;
     bool self_is_inout = false;
     bool self_unchanged = false;
@@ -1984,9 +1984,9 @@ value_t *ski_vm_jit_invoke_method_cached(
     const bool needs_call_token =
         needs_self_writeback && (!self_unchanged || method->out_token);
     function_def *invoke_def = method.get();
-    std::shared_ptr<function_def> call_def;
+    ski::intrusive_ptr<function_def> call_def;
     if (needs_call_token && method->out_token) {
-        call_def = std::make_shared<function_def>(*method);
+        call_def = ski::make_intrusive<function_def>(*method);
         call_def->out_token = inout_token_make(true);
         invoke_def = call_def.get();
     }
@@ -2553,7 +2553,7 @@ static struct symbol *jit_scalar_resolve_symbol(function_def *ctx_def,
     return nullptr;
 }
 
-static std::shared_ptr<function_def> jit_scalar_resolve_def(
+static ski::intrusive_ptr<function_def> jit_scalar_resolve_def(
     function_def *ctx_def, long long slot, const char *name) {
     struct symbol *sym = jit_scalar_resolve_symbol(ctx_def, slot, name);
     if (!sym || sym->is_uninitialized || !sym->val ||
@@ -2655,7 +2655,7 @@ static bool jit_validate_scalar_direct_graph(
                 op == ski::bc::Op::LoadGlobal
                     ? static_cast<long long>(ins.a)
                     : -1LL;
-            std::shared_ptr<function_def> bound =
+            ski::intrusive_ptr<function_def> bound =
                 jit_scalar_resolve_def(root_def, slot, name);
             if (!bound || bound->code.get() != def->code.get())
                 return false;
@@ -2702,7 +2702,7 @@ static bool jit_validate_scalar_direct_graph(
                 ? static_cast<long long>(load_ins.a)
                 : -1LL;
         const char *name = proto.consts[load_ins.b].name.c_str();
-        std::shared_ptr<function_def> target =
+        ski::intrusive_ptr<function_def> target =
             jit_scalar_resolve_def(root_def, slot, name);
         if (!target)
             return false;
@@ -2736,7 +2736,7 @@ static void *jit_scalar_direct_resolve_callback(
         return nullptr;
     const long long resolved_slot =
         slot == UINT32_MAX ? -1LL : static_cast<long long>(slot);
-    std::shared_ptr<function_def> target =
+    ski::intrusive_ptr<function_def> target =
         jit_scalar_resolve_def(caller_def, resolved_slot, name);
     if (!target || !target->code)
         return nullptr;
@@ -2911,13 +2911,13 @@ struct value_t *ski_vm_call_value_args_raw_typed(
 }
 
 ski::bc::ProtoPtr ski_vm_prepare_function_body(
-    const std::shared_ptr<function_def> &def) {
+    const ski::intrusive_ptr<function_def> &def) {
     ensure_vm_host();
     return prepare_function_body(def);
 }
 
 ski::bc::ProtoPtr ski_vm_cached_function_body(
-    const std::shared_ptr<function_def> &def) {
+    const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code)
         return nullptr;
     function_vm_cache &cache = *cache_for(def->code.get());
@@ -2933,14 +2933,14 @@ ski::bc::ProtoPtr ski_vm_cached_code_proto(
 }
 
 bool ski_vm_prepare_generator_body(
-    const std::shared_ptr<function_def> &def) {
+    const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code || !ski_vm_enabled())
         return true;
     prepare_function_body(def);
     return !ski_vm_function_had_semantic_error(def->code.get());
 }
 
-static void populate_ast_upvalues(const std::shared_ptr<function_def> &def) {
+static void populate_ast_upvalues(const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code || !def->code->upvalues.empty() || !def->closure)
         return;
     /* The AST backend does not pre-populate function_code::upvalues.
@@ -2959,7 +2959,7 @@ static void populate_ast_upvalues(const std::shared_ptr<function_def> &def) {
 }
 
 static void recover_ast_proto_upvalues(
-    const std::shared_ptr<function_def> &def, ski::bc::Proto &copy) {
+    const ski::intrusive_ptr<function_def> &def, ski::bc::Proto &copy) {
     if (!copy.upvalues.empty() || !def->closure)
         return;
     /* A cached Proto may have been compiled before the AST backend
@@ -3037,7 +3037,7 @@ static void prepare_nested_thread_function_protos(
         const function_code *raw = constant.function.get();
         if (!visiting.insert(raw).second)
             continue;
-        std::shared_ptr<function_def> nested = std::make_shared<function_def>();
+        ski::intrusive_ptr<function_def> nested = ski::make_intrusive<function_def>();
         nested->code = constant.function;
         ski::bc::ProtoPtr compiled = prepare_function_body(nested);
         if (compiled)
@@ -3067,7 +3067,7 @@ bool ski_vm_prepare_thread_proto(
         error = "thread entry has no function code";
         return false;
     }
-    const std::shared_ptr<function_def> &def = value->def;
+    const ski::intrusive_ptr<function_def> &def = value->def;
     if (def->code->nparams != 1 ||
         def->code->required_params != 1 ||
         def->code->variadic ||
@@ -3106,7 +3106,7 @@ bool ski_vm_prepare_thread_helper(
         error = "entry function value has no function code";
         return false;
     }
-    const std::shared_ptr<function_def> &def = value->def;
+    const ski::intrusive_ptr<function_def> &def = value->def;
     if (def->code->is_method) {
         error = "cannot transfer a method value";
         return false;
@@ -3163,18 +3163,6 @@ struct thread_transfer_context {
 };
 
 namespace {
-
-void free_transferred_def(struct function_def *def) {
-    if (!def)
-        return;
-    for (const std::shared_ptr<upvalue_cell> &cell : def->upvalues) {
-        if (cell && cell->value) {
-            freeval(cell->value);
-            cell->value = nullptr;
-        }
-    }
-    delete def;
-}
 
 void install_transferred_defaults(
     const std::shared_ptr<function_code> &code,
@@ -3487,8 +3475,7 @@ bool materialize_thread_function(
 
     ensure_vm_host();
     std::shared_ptr<function_code> code = make_transfer_code(*payload);
-    std::shared_ptr<function_def> def(
-        new function_def(), free_transferred_def);
+    ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
     def->code = code;
     def->upvalues.assign(payload->proto->upvalues.size(), nullptr);
     struct func_value_t *function =
@@ -3606,7 +3593,7 @@ bool ski_vm_apply_thread_types(
             }
             const func_value_t *function =
                 (const func_value_t *)function_value;
-            std::shared_ptr<function_def> method_def = function->def;
+            ski::intrusive_ptr<function_def> method_def = function->def;
             freeval(function_value);
             if (!method_def) {
                 error = "thread payload method has no function definition";
@@ -4042,7 +4029,7 @@ std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
     return out;
 }
 
-bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
+bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
                                int index,
                                const std::vector<struct value_t *> &args,
                                struct value_t *&out) {
@@ -4124,7 +4111,7 @@ bool ski_vm_try_eval_default(const std::shared_ptr<function_def> &def,
 }
 
 ParamPatternResult ski_vm_match_parameter_pattern(
-    const std::shared_ptr<function_def> &def, int index,
+    const ski::intrusive_ptr<function_def> &def, int index,
     struct value_t *value, std::vector<pattern_binding> &bindings) {
     ensure_vm_host();
     if (!def || !def->code || index < 0 || !value)
@@ -4202,7 +4189,7 @@ static bool prepare_value_methods_inner(
         def = ((const struct enum_value_t *)value)->def;
     if (def && types.insert(def).second) {
         for (const std::string &name : structtype_method_names(def)) {
-            std::shared_ptr<function_def> method =
+            ski::intrusive_ptr<function_def> method =
                 structtype_method(def, name);
             if (!method)
                 continue;
@@ -4230,7 +4217,7 @@ bool ski_vm_prepare_value_methods(const struct value_t *value) {
 }
 
 bool ski_vm_try_execute_function_body(
-    const std::shared_ptr<function_def> &def, struct value_t *&out) {
+    const ski::intrusive_ptr<function_def> &def, struct value_t *&out) {
     ensure_vm_host();
     out = NULL;
     if (!def || !def->code)
@@ -4287,7 +4274,7 @@ static void collect_nested_upvalue_names_inner(
     std::unordered_set<const function_code *> &seen) {
     if (!code || !seen.insert(code.get()).second)
         return;
-    std::shared_ptr<function_def> def = std::make_shared<function_def>();
+    ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
     def->code = code;
     ski::bc::ProtoPtr proto = prepare_function_body(def);
     if (!proto)

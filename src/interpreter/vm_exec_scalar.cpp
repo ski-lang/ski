@@ -551,7 +551,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
 
     struct ScalarDirectTarget {
         uint32_t load_pc = 0;
-        std::shared_ptr<function_def> def;
+        ski::intrusive_ptr<function_def> def;
         ProtoPtr proto_hold;
         const Proto *proto = nullptr;
         const ScalarPlan *plan = nullptr;
@@ -722,7 +722,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     reinterpret_cast<struct func_value_t *>(sym->val);
                 if (!fn->def || !fn->def->code)
                     return false;
-                const std::shared_ptr<function_def> &target_def = fn->def;
+                const ski::intrusive_ptr<function_def> &target_def = fn->def;
                 function_code *target_code = target_def->code.get();
                 if (!target_code ||
                     target_def->closure != root_closure ||
@@ -806,7 +806,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         size_t return_stack_index = 0;
         ScalarFrameData data;
         const Proto *saved_proto = nullptr;
-        std::shared_ptr<function_def> saved_def;
+        ski::intrusive_ptr<function_def> saved_def;
         std::shared_ptr<const ScalarTargetList> saved_targets;
         bool context_saved = false;
         bool saved_can_tail_switch = false;
@@ -954,7 +954,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     return abort_now();
                 }
                 ScalarDirectTarget direct_target;
-                std::shared_ptr<function_def> child_def;
+                ski::intrusive_ptr<function_def> child_def;
                 const Proto *child_proto = nullptr;
                 std::shared_ptr<const ScalarTargetList> child_targets;
                 const function_code *code_def = nullptr;
