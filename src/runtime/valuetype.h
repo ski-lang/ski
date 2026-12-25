@@ -202,9 +202,9 @@ struct function_def : ski::intrusive_ref_counted<function_def> {
     function_def();
     ~function_def();
     function_def(const function_def &other);
-    function_def(function_def &&other) noexcept = default;
-    function_def &operator=(const function_def &other) = default;
-    function_def &operator=(function_def &&other) noexcept = default;
+    function_def(function_def &&other) noexcept = delete;
+    function_def &operator=(const function_def &other) = delete;
+    function_def &operator=(function_def &&other) noexcept = delete;
 
     std::shared_ptr<function_code> code;
     std::shared_ptr<scope_t> closure;
