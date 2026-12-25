@@ -119,6 +119,65 @@ check.test("Shared tensor snapshot backref", func() {
   check.equal(str(std.tensor.to_list(got["b"])), "[1.0, 2.0, 3.0]");
 });
 
+func snapshot_inc(x) {
+  return x + 1;
+}
+
+func make_capture_data_dag_worker(node) {
+  func worker(ctx) {
+    let cursor = node;
+    for (let i = 0; i < 28; i++) {
+      cursor = cursor["a"];
+    }
+    return cursor["v"];
+  }
+  return worker;
+}
+
+func make_capture_mixed_dag_worker(node) {
+  func worker(ctx) {
+    let cursor = node;
+    for (let i = 0; i < 24; i++) {
+      cursor = cursor["a"];
+    }
+    return {"v": cursor["v"], "f": cursor["f"](41)};
+  }
+  return worker;
+}
+
+check.test("Spawn capture shared DAG stays linear", func() {
+  let data_node = {"v": 11};
+  for (let i = 0; i < 28; i++) {
+    data_node = {"a": data_node, "b": data_node};
+  }
+  let data_worker = make_capture_data_dag_worker(data_node);
+  let t1 = std.thread.spawn_function(
+    data_worker, std.thread.Message.from({}));
+  let r1 = t1.join();
+  check.is_true(r1["ok"]);
+  check.equal(r1["value"], 11);
+
+  let mixed_leaf = {"v": 7, "f": snapshot_inc};
+  let mixed_node = mixed_leaf;
+  for (let i = 0; i < 24; i++) {
+    mixed_node = {"a": mixed_node, "b": mixed_node};
+  }
+  let mixed_worker = make_capture_mixed_dag_worker(mixed_node);
+  let t2 = std.thread.spawn_function(
+    mixed_worker, std.thread.Message.from({}));
+  let r2 = t2.join();
+  check.is_true(r2["ok"]);
+  check.equal(r2["value"]["v"], 7);
+  check.equal(r2["value"]["f"], 42);
+
+  let blob = std.entry.encode(mixed_worker);
+  let t3 = std.thread.spawn_entry(blob, std.thread.Message.from({}));
+  let r3 = t3.join();
+  check.is_true(r3["ok"]);
+  check.equal(r3["value"]["v"], 7);
+  check.equal(r3["value"]["f"], 42);
+});
+
 struct SnapshotBox { n: int; label: string; }
 
 func mutate_worker(ctx) {

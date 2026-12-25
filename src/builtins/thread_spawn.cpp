@@ -252,7 +252,8 @@ struct thread_value_deleter {
 
 bool contains_transfer_special(
     const struct value_t *value,
-    std::unordered_set<const void *> &visiting, int depth = 0) {
+    std::unordered_set<const void *> &visiting,
+    std::unordered_map<const void *, bool> &memo, int depth = 0) {
     if (!value || depth > 64)
         return false;
     switch (value->type) {
@@ -261,124 +262,111 @@ bool contains_transfer_special(
     case T_native:
     case T_userdata:
         return true;
+    default:
+        break;
+    }
+    const void *identity = value_payload(value);
+    if (identity) {
+        auto found = memo.find(identity);
+        if (found != memo.end())
+            return found->second;
+        if (!visiting.insert(identity).second)
+            return false;
+    }
+    bool result = false;
+    switch (value->type) {
     case T_dict: {
         const struct dict_value_t *dict =
             (const struct dict_value_t *)value;
-        if (dict->payload && dict->payload->is_namespace)
-            return true;
-        const void *identity = value_payload(value);
-        if (identity && !visiting.insert(identity).second)
-            return false;
+        if (dict->payload && dict->payload->is_namespace) {
+            result = true;
+            break;
+        }
         for (const auto &entry : dict->payload->items) {
-            if (contains_transfer_special(entry.first, visiting, depth + 1) ||
-                contains_transfer_special(entry.second, visiting,
+            if (contains_transfer_special(entry.first, visiting, memo,
+                                          depth + 1) ||
+                contains_transfer_special(entry.second, visiting, memo,
                                           depth + 1)) {
-                if (identity)
-                    visiting.erase(identity);
-                return true;
+                result = true;
+                break;
             }
         }
-        if (identity)
-            visiting.erase(identity);
-        return false;
+        break;
     }
     case T_list: {
         const struct list_value_t *list =
             (const struct list_value_t *)value;
-        const void *identity = value_payload(value);
-        if (identity && !visiting.insert(identity).second)
-            return false;
         for (const struct value_t *item : list->payload->items) {
-            if (contains_transfer_special(item, visiting, depth + 1)) {
-                if (identity)
-                    visiting.erase(identity);
-                return true;
+            if (contains_transfer_special(item, visiting, memo, depth + 1)) {
+                result = true;
+                break;
             }
         }
-        if (identity)
-            visiting.erase(identity);
-        return false;
+        break;
     }
     case T_deque: {
         const struct deque_value_t *deque =
             (const struct deque_value_t *)value;
-        const void *identity = value_payload(value);
-        if (identity && !visiting.insert(identity).second)
-            return false;
         std::vector<struct value_t *> items;
         deque_items_in_order(deque->payload.get(), items);
         for (struct value_t *item : items) {
-            if (contains_transfer_special(item, visiting, depth + 1)) {
-                if (identity)
-                    visiting.erase(identity);
-                return true;
+            if (contains_transfer_special(item, visiting, memo, depth + 1)) {
+                result = true;
+                break;
             }
         }
-        if (identity)
-            visiting.erase(identity);
-        return false;
+        break;
     }
     case T_set: {
         const struct set_value_t *set = (const struct set_value_t *)value;
-        const void *identity = value_payload(value);
-        if (identity && !visiting.insert(identity).second)
-            return false;
         std::vector<struct value_t *> keys;
         set_values_in_order(set->payload.get(), keys);
         for (struct value_t *key : keys) {
-            if (contains_transfer_special(key, visiting, depth + 1)) {
-                if (identity)
-                    visiting.erase(identity);
-                return true;
+            if (contains_transfer_special(key, visiting, memo, depth + 1)) {
+                result = true;
+                break;
             }
         }
-        if (identity)
-            visiting.erase(identity);
-        return false;
+        break;
     }
     case T_result: {
-        const struct result_value_t *result =
+        const struct result_value_t *result_value =
             (const struct result_value_t *)value;
-        return contains_transfer_special(
-            result->ok ? result->value : result->error, visiting, depth + 1);
+        result = contains_transfer_special(
+            result_value->ok ? result_value->value : result_value->error,
+            visiting, memo, depth + 1);
+        break;
     }
     case T_struct: {
         const struct struct_value_t *structure =
             (const struct struct_value_t *)value;
-        const void *identity = value_payload(value);
-        if (identity && !visiting.insert(identity).second)
-            return false;
         for (const struct value_t *field : structure->payload->fields) {
-            if (contains_transfer_special(field, visiting, depth + 1)) {
-                if (identity)
-                    visiting.erase(identity);
-                return true;
+            if (contains_transfer_special(field, visiting, memo, depth + 1)) {
+                result = true;
+                break;
             }
         }
-        if (identity)
-            visiting.erase(identity);
-        return false;
+        break;
     }
     case T_enum: {
         const struct enum_value_t *enumeration =
             (const struct enum_value_t *)value;
-        const void *identity = value_payload(value);
-        if (identity && !visiting.insert(identity).second)
-            return false;
         for (const struct value_t *field : enumeration->payload->fields) {
-            if (contains_transfer_special(field, visiting, depth + 1)) {
-                if (identity)
-                    visiting.erase(identity);
-                return true;
+            if (contains_transfer_special(field, visiting, memo, depth + 1)) {
+                result = true;
+                break;
             }
         }
-        if (identity)
-            visiting.erase(identity);
-        return false;
+        break;
     }
     default:
-        return false;
+        break;
     }
+    if (identity) {
+        visiting.erase(identity);
+        memo.emplace(identity, result);
+    }
+    return result;
 }
 
 struct thread_payload_builder {
@@ -391,6 +379,9 @@ struct thread_payload_builder {
     std::unordered_set<std::string> module_keys;
     std::unordered_set<const void *> namespace_visiting;
     std::unordered_set<const void *> container_visiting;
+    std::unordered_map<const void *, bool> special_memo;
+    std::unordered_map<const void *, std::shared_ptr<thread_transfer_container>>
+        container_cache;
     std::string error;
 
     bool transfer_value(struct value_t *value, const char *what,
@@ -424,7 +415,8 @@ struct thread_payload_builder {
         }
         {
             std::unordered_set<const void *> special_visiting;
-            if (contains_transfer_special(value, special_visiting)) {
+            if (contains_transfer_special(value, special_visiting,
+                                          special_memo)) {
                 if (value->type == T_list || value->type == T_dict ||
                     value->type == T_set || value->type == T_deque)
                     return transfer_container(value, out);
@@ -452,9 +444,19 @@ struct thread_payload_builder {
     bool transfer_container(struct value_t *value,
                             thread_transfer_value &out) {
         const void *identity = value_payload(value);
-        if (identity && !container_visiting.insert(identity).second) {
+        if (identity && container_visiting.count(identity)) {
             error = "cyclic container";
             return false;
+        }
+        if (identity) {
+            auto cached = container_cache.find(identity);
+            if (cached != container_cache.end()) {
+                out = thread_transfer_value();
+                out.kind = thread_transfer_value::Kind::Container;
+                out.container = cached->second;
+                return true;
+            }
+            container_visiting.insert(identity);
         }
         std::shared_ptr<thread_transfer_container> container =
             std::make_shared<thread_transfer_container>();
@@ -536,6 +538,8 @@ struct thread_payload_builder {
             container_visiting.erase(identity);
         if (!ok)
             return false;
+        if (identity)
+            container_cache.emplace(identity, container);
         out = thread_transfer_value();
         out.kind = thread_transfer_value::Kind::Container;
         out.container = std::move(container);

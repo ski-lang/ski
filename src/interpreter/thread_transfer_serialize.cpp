@@ -42,7 +42,7 @@ using namespace ski::transfer_codec;
 namespace {
 
 constexpr uint32_t kStthPayloadMagic = 0x48545453u; /* "STTH" */
-constexpr uint32_t kStthPayloadVersion = 24u;
+constexpr uint32_t kStthPayloadVersion = 25u;
 constexpr uint32_t kStthEndianMarker = 0x01020304u;
 constexpr int kMaxDepth = 64;
 /* Cumulative budget for one serialized type table (entry or payload). */
@@ -674,11 +674,11 @@ bool collect_value_types(const struct value_t *value, type_map &types,
                                     context, visited);
 }
 
-bool collect_transfer_types(const thread_transfer_value &value,
-                            type_map &types,
-                            std::vector<type_record> &order, int depth,
-                            std::string &error,
-                            type_collect_context *context = nullptr) {
+bool collect_transfer_types_impl(
+    const thread_transfer_value &value, type_map &types,
+    std::vector<type_record> &order, int depth, std::string &error,
+    type_collect_context *context,
+    std::unordered_set<const thread_transfer_container *> &containers) {
     if (depth > kMaxDepth)
         return true;
     if (value.kind == thread_transfer_value::Kind::Data) {
@@ -688,39 +688,57 @@ bool collect_transfer_types(const thread_transfer_value &value,
     if (value.kind == thread_transfer_value::Kind::Namespace) {
         for (const auto &field : value.fields) {
             if (!field.value ||
-                !collect_transfer_types(*field.value, types, order, depth + 1,
-                                        error, context))
+                !collect_transfer_types_impl(*field.value, types, order,
+                                             depth + 1, error, context,
+                                             containers))
                 return false;
         }
     } else if (value.kind == thread_transfer_value::Kind::Heap) {
         if (value.heap) {
-            if (!collect_transfer_types(value.heap->less, types, order,
-                                        depth + 1, error, context))
+            if (!collect_transfer_types_impl(value.heap->less, types, order,
+                                             depth + 1, error, context,
+                                             containers))
                 return false;
             for (const thread_transfer_heap_node &node : value.heap->nodes) {
-                if (!collect_transfer_types(node.value, types, order,
-                                            depth + 1, error, context))
+                if (!collect_transfer_types_impl(node.value, types, order,
+                                                 depth + 1, error, context,
+                                                 containers))
                     return false;
             }
         }
     } else if (value.kind == thread_transfer_value::Kind::Container) {
         if (value.container) {
+            if (!containers.insert(value.container.get()).second)
+                return true;
             for (const thread_transfer_value &item :
                  value.container->items) {
-                if (!collect_transfer_types(item, types, order, depth + 1,
-                                            error, context))
+                if (!collect_transfer_types_impl(item, types, order,
+                                                 depth + 1, error, context,
+                                                 containers))
                     return false;
             }
             for (const auto &entry : value.container->entries) {
-                if (!collect_transfer_types(entry.first, types, order,
-                                            depth + 1, error, context) ||
-                    !collect_transfer_types(entry.second, types, order,
-                                            depth + 1, error, context))
+                if (!collect_transfer_types_impl(entry.first, types, order,
+                                                 depth + 1, error, context,
+                                                 containers) ||
+                    !collect_transfer_types_impl(entry.second, types, order,
+                                                 depth + 1, error, context,
+                                                 containers))
                     return false;
             }
         }
     }
     return true;
+}
+
+bool collect_transfer_types(const thread_transfer_value &value,
+                            type_map &types,
+                            std::vector<type_record> &order, int depth,
+                            std::string &error,
+                            type_collect_context *context = nullptr) {
+    std::unordered_set<const thread_transfer_container *> containers;
+    return collect_transfer_types_impl(value, types, order, depth, error,
+                                       context, containers);
 }
 
 static struct_def *lookup_proto_struct(const ski::bc::Proto &proto,
@@ -1302,10 +1320,21 @@ bool register_thread_types(const std::vector<thread_transfer_type> &types,
 
 
 #ifndef SKI_NATIVE_AOT_RUNTIME
+struct transfer_write_memo {
+    std::unordered_map<const thread_transfer_container *, uint32_t> containers;
+    std::unordered_set<const thread_transfer_container *> active;
+    uint32_t next_container = 0;
+};
+
+struct transfer_read_memo {
+    std::vector<std::shared_ptr<thread_transfer_container>> containers;
+    std::vector<bool> ready;
+};
+
 bool write_transfer(
     writer &out, const thread_transfer_value &value,
     const std::unordered_map<const thread_transfer_function *, uint32_t> &ids,
-    int depth, std::string &error) {
+    transfer_write_memo &memo, int depth, std::string &error) {
     if (depth > kMaxDepth) {
         error = "thread payload function nesting is too deep";
         return false;
@@ -1326,7 +1355,8 @@ bool write_transfer(
                     return false;
                 }
                 out.str(field.name);
-                if (!write_transfer(out, *field.value, ids, depth + 1, error))
+                if (!write_transfer(out, *field.value, ids, memo, depth + 1,
+                                    error))
                     return false;
             }
             return true;
@@ -1346,14 +1376,16 @@ bool write_transfer(
                 return false;
             }
             out.u8(4);
-            if (!write_transfer(out, value.heap->less, ids, depth + 1, error))
+            if (!write_transfer(out, value.heap->less, ids, memo, depth + 1,
+                                error))
                 return false;
             out.u32(value.heap->root);
             out.u64(value.heap->size);
             out.u32((uint32_t)value.heap->nodes.size());
             for (const thread_transfer_heap_node &node :
                  value.heap->nodes) {
-                if (!write_transfer(out, node.value, ids, depth + 1, error))
+                if (!write_transfer(out, node.value, ids, memo, depth + 1,
+                                    error))
                     return false;
                 out.u32(node.rank);
                 out.u32(node.left);
@@ -1366,28 +1398,53 @@ bool write_transfer(
                 error = "invalid thread payload container";
                 return false;
             }
+            const thread_transfer_container *raw = value.container.get();
+            if (memo.active.count(raw)) {
+                error = "cyclic thread payload container";
+                return false;
+            }
+            auto found = memo.containers.find(raw);
+            if (found != memo.containers.end()) {
+                out.u8(6);
+                out.u32(found->second);
+                return true;
+            }
+            if (memo.next_container == UINT32_MAX) {
+                error = "thread payload has too many containers";
+                return false;
+            }
+            const uint32_t index = memo.next_container++;
+            memo.containers.emplace(raw, index);
+            memo.active.insert(raw);
             out.u8(5);
             out.u8((uint8_t)value.container->kind);
+            bool ok = true;
             if (value.container->kind ==
                 thread_transfer_container::Kind::Dict) {
                 out.u64(value.container->capacity);
                 out.u32((uint32_t)value.container->entries.size());
                 for (const auto &entry : value.container->entries) {
-                    if (!write_transfer(out, entry.first, ids, depth + 1,
-                                        error) ||
-                        !write_transfer(out, entry.second, ids, depth + 1,
-                                        error))
-                        return false;
+                    if (!write_transfer(out, entry.first, ids, memo,
+                                        depth + 1, error) ||
+                        !write_transfer(out, entry.second, ids, memo,
+                                        depth + 1, error)) {
+                        ok = false;
+                        break;
+                    }
                 }
             } else {
                 out.u32((uint32_t)value.container->items.size());
                 for (const thread_transfer_value &item :
                      value.container->items) {
-                    if (!write_transfer(out, item, ids, depth + 1, error))
-                        return false;
+                    if (!write_transfer(out, item, ids, memo, depth + 1,
+                                        error)) {
+                        ok = false;
+                        break;
+                    }
                 }
             }
-            return true;
+            memo.active.erase(raw);
+            return ok;
         }
     }
     error = "invalid thread payload transfer kind";
@@ -1397,7 +1454,8 @@ bool write_transfer(
 bool read_transfer(
     reader &in,
     const std::vector<std::shared_ptr<thread_transfer_function>> &functions,
-    thread_transfer_value &value, int depth, std::string &error) {
+    transfer_read_memo &memo, thread_transfer_value &value, int depth,
+    std::string &error) {
     if (depth > kMaxDepth) {
         error = "thread payload function nesting is too deep";
         return false;
@@ -1436,7 +1494,8 @@ bool read_transfer(
                     return false;
                 }
                 thread_transfer_value field;
-                if (!read_transfer(in, functions, field, depth + 1, error))
+                if (!read_transfer(in, functions, memo, field, depth + 1,
+                                   error))
                     return false;
                 thread_transfer_field item;
                 item.name = std::move(name);
@@ -1464,7 +1523,8 @@ bool read_transfer(
         case 4: {
             std::shared_ptr<thread_transfer_heap> heap =
                 std::make_shared<thread_transfer_heap>();
-            if (!read_transfer(in, functions, heap->less, depth + 1, error))
+            if (!read_transfer(in, functions, memo, heap->less, depth + 1,
+                               error))
                 return false;
             uint32_t node_count = 0;
             if (!in.u32(heap->root) || !in.u64(heap->size) ||
@@ -1475,8 +1535,8 @@ bool read_transfer(
             heap->nodes.resize(node_count);
             for (uint32_t i = 0; i < node_count; ++i) {
                 thread_transfer_heap_node &node = heap->nodes[i];
-                if (!read_transfer(in, functions, node.value, depth + 1,
-                                   error) ||
+                if (!read_transfer(in, functions, memo, node.value,
+                                   depth + 1, error) ||
                     !in.u32(node.rank) || !in.u32(node.left) ||
                     !in.u32(node.right)) {
                     if (error.empty())
@@ -1544,6 +1604,9 @@ bool read_transfer(
             std::shared_ptr<thread_transfer_container> container =
                 std::make_shared<thread_transfer_container>();
             container->kind = (thread_transfer_container::Kind)raw_kind;
+            const std::size_t slot = memo.containers.size();
+            memo.containers.push_back(container);
+            memo.ready.push_back(false);
             value = thread_transfer_value();
             value.kind = thread_transfer_value::Kind::Container;
             value.container = container;
@@ -1559,8 +1622,10 @@ bool read_transfer(
                 for (uint32_t i = 0; i < count; ++i) {
                     thread_transfer_value key;
                     thread_transfer_value item;
-                    if (!read_transfer(in, functions, key, depth + 1, error) ||
-                        !read_transfer(in, functions, item, depth + 1, error))
+                    if (!read_transfer(in, functions, memo, key, depth + 1,
+                                       error) ||
+                        !read_transfer(in, functions, memo, item, depth + 1,
+                                       error))
                         return false;
                     container->entries.emplace_back(std::move(key),
                                                     std::move(item));
@@ -1574,11 +1639,29 @@ bool read_transfer(
                 container->items.reserve(count);
                 for (uint32_t i = 0; i < count; ++i) {
                     thread_transfer_value item;
-                    if (!read_transfer(in, functions, item, depth + 1, error))
+                    if (!read_transfer(in, functions, memo, item, depth + 1,
+                                       error))
                         return false;
                     container->items.push_back(std::move(item));
                 }
             }
+            memo.ready[slot] = true;
+            return true;
+        }
+        case 6: {
+            uint32_t index = 0;
+            if (!in.u32(index)) {
+                error = in.error;
+                return false;
+            }
+            if (index >= memo.containers.size() ||
+                !memo.containers[index] || !memo.ready[index]) {
+                error = "invalid thread payload container backreference";
+                return false;
+            }
+            value = thread_transfer_value();
+            value.kind = thread_transfer_value::Kind::Container;
+            value.container = memo.containers[index];
             return true;
         }
         default:
@@ -1731,9 +1814,11 @@ bool write_inline_function(writer &out,
     if (!write_proto(out, *function->proto, error))
         return false;
     std::unordered_map<const thread_transfer_function *, uint32_t> no_functions;
+    transfer_write_memo transfer_memo;
     out.u32((uint32_t)function->captures.size());
     for (const thread_transfer_value &capture : function->captures) {
-        if (!write_transfer(out, capture, no_functions, 0, error))
+        if (!write_transfer(out, capture, no_functions, transfer_memo, 0,
+                            error))
             return false;
     }
     out.u32((uint32_t)code->upvalue_slots.size());
@@ -1769,6 +1854,7 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
         return false;
     function->proto = proto;
     std::vector<std::shared_ptr<thread_transfer_function>> no_functions;
+    transfer_read_memo transfer_memo;
     uint32_t capture_count = 0;
     if (!in.count(capture_count)) {
         error = in.error;
@@ -1777,7 +1863,8 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
     function->captures.reserve(capture_count);
     for (uint32_t i = 0; i < capture_count; ++i) {
         thread_transfer_value capture;
-        if (!read_transfer(in, no_functions, capture, 0, error))
+        if (!read_transfer(in, no_functions, transfer_memo, capture, 0,
+                           error))
             return false;
         function->captures.push_back(std::move(capture));
     }
@@ -1913,10 +2000,11 @@ bool read_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
 
 #endif
 
-void collect_transfer(
+void collect_transfer_impl(
     const thread_transfer_value &value,
     std::unordered_map<const thread_transfer_function *, uint32_t> &ids,
     std::vector<std::shared_ptr<thread_transfer_function>> &order,
+    std::unordered_set<const thread_transfer_container *> &containers,
     int depth, bool &ok, std::string &error) {
     if (!ok)
         return;
@@ -1937,7 +2025,8 @@ void collect_transfer(
         order.push_back(value.function);
         for (const thread_transfer_value &capture :
              value.function->captures) {
-            collect_transfer(capture, ids, order, depth + 1, ok, error);
+            collect_transfer_impl(capture, ids, order, containers,
+                                  depth + 1, ok, error);
             if (!ok)
                 return;
         }
@@ -1945,7 +2034,8 @@ void collect_transfer(
         for (const auto &field : value.fields) {
             if (!field.value || !ok)
                 return;
-            collect_transfer(*field.value, ids, order, depth + 1, ok, error);
+            collect_transfer_impl(*field.value, ids, order, containers,
+                                  depth + 1, ok, error);
             if (!ok)
                 return;
         }
@@ -1955,11 +2045,13 @@ void collect_transfer(
             ok = false;
             return;
         }
-        collect_transfer(value.heap->less, ids, order, depth + 1, ok, error);
+        collect_transfer_impl(value.heap->less, ids, order, containers,
+                              depth + 1, ok, error);
         if (!ok)
             return;
         for (const thread_transfer_heap_node &node : value.heap->nodes) {
-            collect_transfer(node.value, ids, order, depth + 1, ok, error);
+            collect_transfer_impl(node.value, ids, order, containers,
+                                  depth + 1, ok, error);
             if (!ok)
                 return;
         }
@@ -1969,20 +2061,34 @@ void collect_transfer(
             ok = false;
             return;
         }
+        if (!containers.insert(value.container.get()).second)
+            return;
         for (const thread_transfer_value &item : value.container->items) {
-            collect_transfer(item, ids, order, depth + 1, ok, error);
+            collect_transfer_impl(item, ids, order, containers, depth + 1,
+                                  ok, error);
             if (!ok)
                 return;
         }
         for (const auto &entry : value.container->entries) {
-            collect_transfer(entry.first, ids, order, depth + 1, ok, error);
+            collect_transfer_impl(entry.first, ids, order, containers,
+                                  depth + 1, ok, error);
             if (!ok)
                 return;
-            collect_transfer(entry.second, ids, order, depth + 1, ok, error);
+            collect_transfer_impl(entry.second, ids, order, containers,
+                                  depth + 1, ok, error);
             if (!ok)
                 return;
         }
     }
+}
+
+void collect_transfer(
+    const thread_transfer_value &value,
+    std::unordered_map<const thread_transfer_function *, uint32_t> &ids,
+    std::vector<std::shared_ptr<thread_transfer_function>> &order,
+    int depth, bool &ok, std::string &error) {
+    std::unordered_set<const thread_transfer_container *> containers;
+    collect_transfer_impl(value, ids, order, containers, depth, ok, error);
 }
 
 bool build_thread_payload_types(
@@ -2208,6 +2314,7 @@ bool ski_vm_serialize_thread_payload(
         return false;
 
     writer out;
+    transfer_write_memo transfer_memo;
     out.u32(kStthPayloadMagic);
     out.u32(kStthPayloadVersion);
     out.u32(kStthEndianMarker);
@@ -2224,7 +2331,7 @@ bool ski_vm_serialize_thread_payload(
     for (const auto &function : order) {
         out.u32((uint32_t)function->captures.size());
         for (const thread_transfer_value &capture : function->captures) {
-            if (!write_transfer(out, capture, ids, 0, error))
+            if (!write_transfer(out, capture, ids, transfer_memo, 0, error))
                 return false;
         }
         if (!write_default_protos(out, function->defaults, error))
@@ -2248,7 +2355,7 @@ bool ski_vm_serialize_thread_payload(
     out.u32((uint32_t)all_globals.size());
     for (const auto &item : all_globals) {
         out.str(item.first);
-        if (!write_transfer(out, item.second, ids, 0, error))
+        if (!write_transfer(out, item.second, ids, transfer_memo, 0, error))
             return false;
     }
     out.u32((uint32_t)modules.size());
@@ -2256,7 +2363,7 @@ bool ski_vm_serialize_thread_payload(
         out.str(item.key);
         out.str(item.path);
         out.str(item.base);
-        if (!write_transfer(out, item.value, ids, 0, error))
+        if (!write_transfer(out, item.value, ids, transfer_memo, 0, error))
             return false;
     }
     bytes = std::move(out.data);
@@ -2376,6 +2483,7 @@ bool ski_vm_deserialize_thread_payload(
         return false;
     }
     reader in(bytes);
+    transfer_read_memo transfer_memo;
     uint32_t magic = 0;
     uint32_t version = 0;
     uint32_t endian = 0;
@@ -2428,7 +2536,7 @@ bool ski_vm_deserialize_thread_payload(
         functions[i]->captures.reserve(capture_count);
         for (uint32_t j = 0; j < capture_count; ++j) {
             thread_transfer_value capture;
-            if (!read_transfer(in, functions, capture, 0, error))
+            if (!read_transfer(in, functions, transfer_memo, capture, 0, error))
                 return false;
             functions[i]->captures.push_back(std::move(capture));
         }
@@ -2517,7 +2625,7 @@ bool ski_vm_deserialize_thread_payload(
     for (uint32_t i = 0; i < global_count; ++i) {
         std::string name;
         thread_transfer_value value;
-        if (!in.str(name) || !read_transfer(in, functions, value, 0, error)) {
+        if (!in.str(name) || !read_transfer(in, functions, transfer_memo, value, 0, error)) {
             if (error.empty())
                 error = in.error;
             return false;
@@ -2536,7 +2644,7 @@ bool ski_vm_deserialize_thread_payload(
         thread_transfer_module source;
         if (!in.str(source.key) || !in.str(source.path) ||
             !in.str(source.base) ||
-            !read_transfer(in, functions, source.value, 0, error)) {
+            !read_transfer(in, functions, transfer_memo, source.value, 0, error)) {
             if (error.empty())
                 error = in.error;
             return false;

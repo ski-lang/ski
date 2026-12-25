@@ -3161,6 +3161,8 @@ bool ski_vm_prepare_thread_helper(
 struct thread_transfer_context {
     std::unordered_map<const thread_transfer_function *, struct value_t *>
         functions;
+    std::unordered_map<const thread_transfer_container *, struct value_t *>
+        containers;
 
     ~thread_transfer_context() {
         /* Break capture cycles before dropping the materialized functions. */
@@ -3176,6 +3178,9 @@ struct thread_transfer_context {
                 }
             }
         }
+        for (auto &entry : containers)
+            freeval(entry.second);
+        containers.clear();
         for (auto &entry : functions)
             freeval(entry.second);
     }
@@ -3389,6 +3394,11 @@ bool materialize_thread_value(
                 return false;
             }
             const thread_transfer_container &source = *value.container;
+            auto cached = context->containers.find(&source);
+            if (cached != context->containers.end()) {
+                out = dupval(cached->second);
+                return true;
+            }
             switch (source.kind) {
             case thread_transfer_container::Kind::List: {
                 struct list_value_t *list = newlistval();
@@ -3401,7 +3411,8 @@ bool materialize_thread_value(
                     }
                     list->payload->items.push_back(child);
                 }
-                out = (struct value_t *)list;
+                context->containers.emplace(&source, (struct value_t *)list);
+                out = dupval((struct value_t *)list);
                 return true;
             }
             case thread_transfer_container::Kind::Dict: {
@@ -3422,7 +3433,8 @@ bool materialize_thread_value(
                     }
                     dict_append_item(dict, key, item);
                 }
-                out = (struct value_t *)dict;
+                context->containers.emplace(&source, (struct value_t *)dict);
+                out = dupval((struct value_t *)dict);
                 return true;
             }
             case thread_transfer_container::Kind::Set: {
@@ -3445,7 +3457,8 @@ bool materialize_thread_value(
                     }
                     freeval(key);
                 }
-                out = (struct value_t *)set;
+                context->containers.emplace(&source, (struct value_t *)set);
+                out = dupval((struct value_t *)set);
                 return true;
             }
             case thread_transfer_container::Kind::Deque: {
@@ -3461,7 +3474,8 @@ bool materialize_thread_value(
                         deque->payload, child);
                     freeval(child);
                 }
-                out = (struct value_t *)deque;
+                context->containers.emplace(&source, (struct value_t *)deque);
+                out = dupval((struct value_t *)deque);
                 return true;
             }
             }
