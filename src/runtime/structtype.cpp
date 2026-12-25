@@ -529,7 +529,12 @@ struct SharedBlockPool {
     static constexpr size_t kAlign = 16;
     static constexpr size_t kMaxBytes = 512;
     static constexpr size_t kClasses = kMaxBytes / kAlign;
+    /* Bound each size class independently so a long-lived thread cannot
+     * retain an unbounded number of control blocks.  Excess blocks fall back
+     * to the general allocator immediately. */
+    static constexpr size_t kMaxPerClass = 512;
     void *heads[kClasses] = {};
+    size_t counts[kClasses] = {};
 
     static bool supports(size_t bytes, size_t align) {
         return bytes > 0 && bytes <= kMaxBytes && align <= kAlign;
@@ -544,6 +549,7 @@ struct SharedBlockPool {
             return ::operator new(bytes);
         void *raw = head;
         std::memcpy(&head, raw, sizeof(head));
+        --counts[cls - 1];
         return raw;
     }
 
@@ -551,20 +557,25 @@ struct SharedBlockPool {
         if (!supports(bytes, align))
             return false;
         const size_t cls = (bytes + kAlign - 1) / kAlign;
+        if (counts[cls - 1] >= kMaxPerClass)
+            return false;
         void *&head = heads[cls - 1];
         std::memcpy(ptr, &head, sizeof(head));
         head = ptr;
+        ++counts[cls - 1];
         return true;
     }
 
     void clear() {
-        for (void *&head : heads) {
+        for (size_t i = 0; i < kClasses; ++i) {
+            void *&head = heads[i];
             while (head) {
                 void *next = nullptr;
                 std::memcpy(&next, head, sizeof(next));
                 ::operator delete(head);
                 head = next;
             }
+            counts[i] = 0;
         }
     }
 };

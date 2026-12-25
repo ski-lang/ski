@@ -1125,6 +1125,23 @@ if(SKI_COPY_RUNTIME_DLLS)
     VERBATIM)
 endif()
 
+function(ski_use_mimalloc_target target_name)
+  if(NOT SKI_USE_MIMALLOC)
+    return()
+  endif()
+  target_sources(${target_name} PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mimalloc_override.cpp)
+  target_include_directories(${target_name} PRIVATE
+    ${MIMALLOC_INCLUDE_DIR})
+  target_link_libraries(${target_name} PRIVATE ${MIMALLOC_LIBRARY})
+  if(WIN32 AND MINGW)
+    # A shared libstdc++ has its own operator new/delete and would split the
+    # allocation heap from mimalloc.
+    set_property(TARGET ${target_name} APPEND_STRING PROPERTY
+      LINK_FLAGS " -static-libstdc++ -static-libgcc")
+  endif()
+endfunction()
+
 if(SKI_USE_MIMALLOC)
   find_path(MIMALLOC_INCLUDE_DIR mimalloc-new-delete.h)
   # Prefer the static archive; on Windows a shared libstdc++ has its own
@@ -1145,15 +1162,29 @@ if(SKI_USE_MIMALLOC)
     message(FATAL_ERROR
       "SKI_USE_MIMALLOC requires mimalloc headers and library")
   endif()
-  if(WIN32 AND MINGW)
-    set_property(TARGET ${PROJECT_NAME} APPEND_STRING PROPERTY
-      LINK_FLAGS " -static-libstdc++ -static-libgcc")
+  ski_use_mimalloc_target(${PROJECT_NAME})
+  if(SKI_BUILD_SHARED_ENGINE)
+    # A shared engine cannot privately override operator new/delete: libstdc++
+    # or other DSOs in the same process allocate through the process allocator
+    # while hidden inline definitions would free through a private mimalloc.
+    # Keep the shared engine on the host/process allocator; hosts that want
+    # mimalloc must link the override into the process themselves.
+    message(STATUS
+      "Using mimalloc for CLI/runtimes; shared ski_engine uses host allocator")
+  else()
+    # A static engine is linked into the final host executable, so propagate
+    # the override source to that executable instead of compiling it here.
+    target_sources(ski_engine INTERFACE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mimalloc_override.cpp)
+    target_include_directories(ski_engine INTERFACE
+      ${MIMALLOC_INCLUDE_DIR})
+    target_link_libraries(ski_engine INTERFACE ${MIMALLOC_LIBRARY})
+    if(WIN32 AND MINGW)
+      target_link_options(ski_engine INTERFACE
+        -static-libstdc++ -static-libgcc)
+    endif()
+    message(STATUS "Using mimalloc: ${MIMALLOC_LIBRARY}")
   endif()
-  target_sources(${PROJECT_NAME} PRIVATE src/platform/mimalloc_override.cpp)
-  target_include_directories(${PROJECT_NAME} PRIVATE
-    ${MIMALLOC_INCLUDE_DIR})
-  target_link_libraries(${PROJECT_NAME} PRIVATE ${MIMALLOC_LIBRARY})
-  message(STATUS "Using mimalloc: ${MIMALLOC_LIBRARY}")
 endif()
 
 # Standalone runtimes compile the exec-host sources without the source
@@ -1285,13 +1316,7 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
       set_property(TARGET ${runtime_target} APPEND_STRING PROPERTY
         LINK_FLAGS " -Wl,--stack,16777216")
     endif()
-    if(SKI_USE_MIMALLOC)
-      target_sources(${runtime_target} PRIVATE
-        src/platform/mimalloc_override.cpp)
-      target_include_directories(${runtime_target} PRIVATE
-        ${MIMALLOC_INCLUDE_DIR})
-      target_link_libraries(${runtime_target} PRIVATE ${MIMALLOC_LIBRARY})
-    endif()
+    ski_use_mimalloc_target(${runtime_target})
   endforeach()
   add_dependencies(${PROJECT_NAME} ski_bytecode_runtime ski_native_runtime)
 

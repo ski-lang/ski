@@ -212,15 +212,31 @@ python3 tools/startup_profile.py --bin ./build/ski --verbose
 - 想缩短短脚本启动时间，应优先看进程/动态库初始化和解析器，而不是把
   `std.*` 改成懒加载。
 
-Windows 上可选用 mimalloc 降低小对象分配开销：
+Linux / Windows 上可选用 mimalloc 降低 C++ 小对象分配开销：
 
 ```bash
 cmake -S . -B build -G Ninja -DSKI_ENABLE_JIT=ON -DSKI_USE_MIMALLOC=ON
 cmake --build build
 ```
 
-MinGW 下该选项会自动使用静态 libstdc++/libgcc，避免动态 libstdc++ 与
-mimalloc 的 `operator new/delete` 分配器不一致。
+Linux 安装 `libmimalloc-dev`（或通过 `CMAKE_PREFIX_PATH` 指向自定义 prefix）；
+Windows MinGW 安装 `mingw-w64-ucrt-x86_64-mimalloc`。MinGW 下该选项会自动给
+主程序、standalone runtime 和 shared engine 使用静态 libstdc++/libgcc，避免
+动态 libstdc++ 与 mimalloc 的 `operator new/delete` 分配器不一致。
+
+allocator 所有权约定：
+
+- 普通 CLI、`ski_bytecode_runtime`、`ski_native_runtime` 各自拥有一个全局
+  `operator new/delete` override；静态 `ski_engine` 通过 CMake interface
+  把 override 传播给最终宿主可执行文件；
+- `SKI_BUILD_SHARED_ENGINE=ON` 时 shared `ski_engine` 不私有替换全局
+  `operator new/delete`：动态库内隐藏的 override 会与宿主 / libstdc++ 的
+  分配器分裂，因此 shared engine 使用宿主进程 allocator；需要 mimalloc 的
+  宿主必须自行在进程内链接 override；
+- 插件 / FFI 动态库默认不链接 mimalloc，跨 ABI 只通过 destroy/release 回调
+  释放对象；不要跨 DLL 边界直接释放裸指针；
+- `mimalloc-new-delete.h` 只替换 C++ `new/delete`，C 三方库的 `malloc/free`
+  仍走 libc/CRT；这是预期行为。
 
 Windows（MSYS2 / MinGW）下，构建 `ski` 后会自动把运行时依赖 DLL
 （`libstdc++-6.dll`、`libgcc_s_seh-1.dll`、`libwinpthread-1.dll`、OpenSSL、libuv、
@@ -448,6 +464,12 @@ MIMALLOC_PREFIX=/path/to/mimalloc tools/check_linux_jit_mimalloc.sh
 ```
 
 未设置 `MIMALLOC_PREFIX` 时要求系统 include/library 路径中已有 mimalloc。
+基准测试可加 `--rss` 同时采集各后端峰值 RSS，例如：
+
+```bash
+python3 tools/bench_backends.py --backends vm,jit,aot,c --c-reference \
+  --repeats 3 --rss --check
+```
 
 统一的本地/CI 检查脚本覆盖 Debug、Release、ASan+UBSan、LSan、VM-only、
 runtime-only 链接以及 docs / boundary / diff 检查：

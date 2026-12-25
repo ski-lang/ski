@@ -18,6 +18,8 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,36 +50,119 @@ def parse_output(stdout):
     return elapsed, "\n".join(result_lines)
 
 
-def run_process(cmd, env=None, timeout=180):
-    proc = subprocess.run(
-        [str(part) for part in cmd],
-        env=env,
-        text=True,
-        capture_output=True,
-        timeout=timeout,
-    )
+def read_rss(pid):
+    """Return process RSS in bytes, or None when unavailable."""
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+                _fields_ = [
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            psapi = ctypes.WinDLL("psapi", use_last_error=True)
+            handle = kernel32.OpenProcess(0x1000 | 0x0400, False, pid)
+            if not handle:
+                return None
+            try:
+                counters = PROCESS_MEMORY_COUNTERS()
+                counters.cb = ctypes.sizeof(counters)
+                if not psapi.GetProcessMemoryInfo(
+                        handle, ctypes.byref(counters), counters.cb):
+                    return None
+                return int(counters.WorkingSetSize)
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            return None
+    try:
+        with open(f"/proc/{pid}/status", "r", encoding="utf-8") as handle:
+            for line in handle:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) * 1024
+    except OSError:
+        pass
+    if sys.platform == "darwin":
+        try:
+            output = subprocess.check_output(
+                ["ps", "-o", "rss=", "-p", str(pid)], text=True).strip()
+            return int(output.split()[0]) * 1024 if output else None
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+    return None
+
+
+def run_process(cmd, env=None, timeout=180, measure_rss=False):
+    command = [str(part) for part in cmd]
+    if not measure_rss:
+        proc = subprocess.run(
+            command, env=env, text=True, capture_output=True, timeout=timeout)
+        proc.peak_rss = None
+    else:
+        proc = subprocess.Popen(
+            command, env=env, text=True, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE)
+        peak = [0]
+        stop = threading.Event()
+
+        def sample_rss():
+            while not stop.is_set():
+                rss = read_rss(proc.pid)
+                if rss and rss > peak[0]:
+                    peak[0] = rss
+                stop.wait(0.01)
+
+        sampler = threading.Thread(target=sample_rss, daemon=True)
+        sampler.start()
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            stdout, stderr = proc.communicate()
+            raise
+        finally:
+            stop.set()
+            sampler.join(timeout=0.1)
+        proc = subprocess.CompletedProcess(
+            command, proc.returncode, stdout, stderr)
+        proc.peak_rss = peak[0] or None
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
         raise RuntimeError(f"{cmd[0]} failed ({proc.returncode}): {detail}")
     return proc
 
 
-def run_source(binary, script, jit, repeats):
+def run_source(binary, script, jit, repeats, measure_rss=False):
     env = dict(os.environ)
     env["SKI_VM"] = "1"
     env["SKI_JIT"] = "1" if jit else "0"
     env["SKI_JIT_THRESHOLD"] = "1"
     times = []
+    peak_rss = 0
     result = None
     for i in range(repeats + 1):
-        proc = run_process([binary, script], env=env)
+        proc = run_process([binary, script], env=env, measure_rss=measure_rss)
         elapsed, result_line = parse_output(proc.stdout)
         if result is not None and result_line != result:
             raise RuntimeError(f"{script.name} result changed between runs")
         result = result_line
         if i > 0:
             times.append(elapsed)
-    return statistics.median(times), result
+            if proc.peak_rss:
+                peak_rss = max(peak_rss, proc.peak_rss)
+    return statistics.median(times), result, peak_rss or None
 
 
 def build_native_image(binary, script, directory):
@@ -90,22 +175,25 @@ def build_native_image(binary, script, directory):
     return images[0]
 
 
-def run_native(binary, image, repeats):
+def run_native(binary, image, repeats, measure_rss=False):
     times = []
+    peak_rss = 0
     result = None
     for i in range(repeats + 1):
         proc = run_process([binary, "image", "run", image],
-                           env=dict(os.environ))
+                           env=dict(os.environ), measure_rss=measure_rss)
         elapsed, result_line = parse_output(proc.stdout)
         if result is not None and result_line != result:
             raise RuntimeError(f"{image.name} result changed between runs")
         result = result_line
         if i > 0:
             times.append(elapsed)
-    return statistics.median(times), result
+            if proc.peak_rss:
+                peak_rss = max(peak_rss, proc.peak_rss)
+    return statistics.median(times), result, peak_rss or None
 
 
-def run_c_reference(n=2000000, rounds=8):
+def run_c_reference(n=2000000, rounds=8, measure_rss=False):
     compiler = shutil.which(os.environ.get("CC", "cc"))
     if not compiler:
         return None
@@ -113,7 +201,7 @@ def run_c_reference(n=2000000, rounds=8):
     with tempfile.TemporaryDirectory(prefix="ski-scalar-ref-") as raw:
         binary = Path(raw) / "scalar_ref"
         run_process([compiler, "-O3", "-std=c11", source, "-o", binary])
-        proc = run_process([binary, n, rounds])
+        proc = run_process([binary, n, rounds], measure_rss=measure_rss)
         results = {}
         for line in proc.stdout.splitlines():
             parts = line.split()
@@ -124,6 +212,8 @@ def run_c_reference(n=2000000, rounds=8):
             results[name] = {
                 "result": values.get("result"),
                 "ms": int(values.get("ns", "0")) / 1_000_000.0,
+                "rss_mb": (proc.peak_rss / (1024.0 * 1024.0)
+                           if getattr(proc, "peak_rss", None) else None),
             }
         return results
 
@@ -137,6 +227,8 @@ def main():
     parser.add_argument("--backends", default="vm,jit,aot",
                         help="comma-separated subset of vm,jit,aot")
     parser.add_argument("--c-reference", action="store_true")
+    parser.add_argument("--rss", action="store_true",
+                        help="sample and report peak RSS per backend")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
@@ -156,7 +248,8 @@ def main():
     if "c" in backends:
         args.c_reference = True
 
-    c_results = run_c_reference() if args.c_reference else None
+    c_results = (run_c_reference(measure_rss=args.rss)
+                 if args.c_reference else None)
     rows = []
     failures = []
     for name in args.benchmarks:
@@ -168,28 +261,39 @@ def main():
             row = {"benchmark": name}
             results = {}
             if "vm" in backends:
-                vm_ms, vm_result = run_source(binary, script, False,
-                                              args.repeats)
+                vm_ms, vm_result, vm_rss = run_source(
+                    binary, script, False, args.repeats, args.rss)
                 row["vm_ms"] = vm_ms
+                if args.rss:
+                    row["vm_rss_mb"] = (vm_rss / (1024.0 * 1024.0)
+                                        if vm_rss else None)
                 results["vm"] = vm_result
             if "jit" in backends:
-                jit_ms, jit_result = run_source(binary, script, True,
-                                                args.repeats)
+                jit_ms, jit_result, jit_rss = run_source(
+                    binary, script, True, args.repeats, args.rss)
                 row["jit_ms"] = jit_ms
+                if args.rss:
+                    row["jit_rss_mb"] = (jit_rss / (1024.0 * 1024.0)
+                                         if jit_rss else None)
                 results["jit"] = jit_result
             if "aot" in backends:
                 with tempfile.TemporaryDirectory(
                         prefix=f"ski-bench-{name}-") as tmp:
                     image = build_native_image(binary, script, Path(tmp))
-                    aot_ms, aot_result = run_native(binary, image,
-                                                    args.repeats)
+                    aot_ms, aot_result, aot_rss = run_native(
+                        binary, image, args.repeats, args.rss)
                 row["aot_ms"] = aot_ms
+                if args.rss:
+                    row["aot_rss_mb"] = (aot_rss / (1024.0 * 1024.0)
+                                         if aot_rss else None)
                 results["aot"] = aot_result
             if len(set(results.values())) > 1:
                 failures.append(f"{name}: result mismatch {results!r}")
             row["result"] = next(iter(results.values()), "")
             if c_results and name in c_results:
                 row["c_ms"] = c_results[name]["ms"]
+                if args.rss:
+                    row["c_rss_mb"] = c_results[name]["rss_mb"]
                 if (results and
                         str(c_results[name]["result"]) != row["result"].strip()):
                     failures.append(
@@ -225,6 +329,32 @@ def main():
             if "c_ms" in row:
                 line += f"{row['c_ms']:10.3f}"
             print(line)
+        if args.rss and rows:
+            rss_header = f"{'benchmark':<22}"
+            if "vm" in backends:
+                rss_header += f"{'VM RSS(MiB)':>13}"
+            if "jit" in backends:
+                rss_header += f"{'JIT RSS(MiB)':>14}"
+            if "aot" in backends:
+                rss_header += f"{'AOT RSS(MiB)':>14}"
+            if c_results:
+                rss_header += f"{'C RSS(MiB)':>13}"
+            print()
+            print(rss_header)
+            for row in rows:
+                rss_line = f"{row['benchmark']:<22}"
+                def fmt_rss(key):
+                    value = row.get(key)
+                    return f"{value:13.2f}" if value is not None else f"{'-':>13}"
+                if "vm" in backends:
+                    rss_line += fmt_rss("vm_rss_mb")
+                if "jit" in backends:
+                    rss_line += fmt_rss("jit_rss_mb")
+                if "aot" in backends:
+                    rss_line += fmt_rss("aot_rss_mb")
+                if c_results:
+                    rss_line += fmt_rss("c_rss_mb")
+                print(rss_line)
 
     if failures:
         for failure in failures:

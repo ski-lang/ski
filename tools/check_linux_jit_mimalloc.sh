@@ -25,4 +25,5 @@ fi
 
 cmake "${cmake_args[@]}"
 cmake --build "$build" -j "${JOBS:-8}"
-ctest --test-dir "$build" --output-on-failure -j "${CTEST_JOBS:-2}"
+ctest --test-dir "$build" --output-on-failure -j "${CTEST_JOBS:-2}" -LE bench
+ctest --test-dir "$build" --output-on-failure -L bench
