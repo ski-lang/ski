@@ -25,21 +25,37 @@ public:
     intrusive_ref_counted &operator=(const intrusive_ref_counted &) = delete;
 
     void ref_retain() const noexcept {
+#if defined(_MSC_VER) && !defined(__clang__)
         ref_count_.fetch_add(1, std::memory_order_relaxed);
+#else
+        __atomic_fetch_add(&ref_count_, 1u, __ATOMIC_RELAXED);
+#endif
     }
 
     void ref_release() const noexcept {
+#if defined(_MSC_VER) && !defined(__clang__)
         if (ref_count_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+#else
+        if (__atomic_fetch_sub(&ref_count_, 1u, __ATOMIC_ACQ_REL) == 1) {
+#endif
             delete const_cast<Derived *>(static_cast<const Derived *>(this));
         }
     }
 
     std::uint32_t ref_count() const noexcept {
+#if defined(_MSC_VER) && !defined(__clang__)
         return ref_count_.load(std::memory_order_relaxed);
+#else
+        return __atomic_load_n(&ref_count_, __ATOMIC_RELAXED);
+#endif
     }
 
 private:
+#if defined(_MSC_VER) && !defined(__clang__)
     mutable std::atomic<std::uint32_t> ref_count_{1};
+#else
+    mutable std::uint32_t ref_count_{1};
+#endif
 };
 
 /* Owning handle for intrusive_ref_counted payloads. */

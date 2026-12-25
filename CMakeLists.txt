@@ -590,6 +590,12 @@ if(SKI_ENABLE_JIT)
     set(ASMJIT_NO_NATVIS ON)
     add_subdirectory(third_party/asmjit EXCLUDE_FROM_ALL)
     set(SKI_ASMJIT_SOURCE "vendored asmjit")
+    if(TARGET asmjit AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+      # Keep vendored asmjit unmodified and suppress only its GCC fortified
+      # bounds false positives (ArenaVector::prepend_unchecked).
+      target_compile_options(asmjit PRIVATE
+        -Wno-array-bounds -Wno-stringop-overflow)
+    endif()
   else()
     find_package(asmjit CONFIG REQUIRED)
     set(SKI_ASMJIT_SOURCE "system asmjit")

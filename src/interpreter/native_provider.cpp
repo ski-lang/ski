@@ -46,10 +46,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -3600,9 +3602,14 @@ bool native_provider::load_from_bytes(const std::string &bytes,
     }
 #endif
     static std::atomic<std::uint64_t> counter{0};
+    std::random_device random;
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() /
-        ("ski-native-" + std::to_string(counter.fetch_add(1)));
+        ("ski-native-" + std::to_string(counter.fetch_add(1)) + "-" +
+         std::to_string(std::chrono::steady_clock::now()
+                            .time_since_epoch()
+                            .count()) +
+         "-" + std::to_string(random()));
     std::error_code ec;
     std::filesystem::remove_all(directory, ec);
     std::filesystem::create_directories(directory, ec);

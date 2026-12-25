@@ -957,8 +957,7 @@ bool collect_native_provider(
 
     const fs::path directory =
         fs::temp_directory_path() /
-        ("ski-native-build-" + std::to_string(std::rand()) + "-" +
-         std::to_string(std::rand()));
+        ("ski-native-build-" + unique_suffix());
     std::error_code ec;
     fs::remove_all(directory, ec);
     fs::create_directories(directory, ec);

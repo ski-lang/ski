@@ -537,87 +537,19 @@ bool lower_function_generic(const ski::bc::Proto &proto,
 
     int emitted_loc_line = -1;
     int emitted_loc_column = -1;
-    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &instruction = proto.code[pc];
-        const bool is_target = targets.count((std::uint32_t)pc) != 0;
-        if (is_target) {
-            emitted_loc_line = -1;
-            emitted_loc_column = -1;
-            /* A label starts a new block, so the previous one must be
-             * terminated even when control simply falls through. */
-            if (reachable) {
-                if (!record_state((std::uint32_t)pc, stack))
-                    return fail(error,
-                                "inconsistent stack at a branch merge");
-                body += "  br label %L" + std::to_string(pc) + "\n";
-            }
-            body += "L" + std::to_string(pc) + ":\n";
-            current_block = "L" + std::to_string(pc);
-            auto found = incoming.find((std::uint32_t)pc);
-            if (found == incoming.end()) {
-                stack.clear();
-            } else {
-                std::vector<stack_item> merged;
-                merged.reserve(found->second.size());
-                for (const std::vector<incoming_item> &entries :
-                     found->second) {
-                    if (entries.empty()) {
-                        merged.push_back({"null", false});
-                        continue;
-                    }
-                    bool same = true;
-                    bool all_owned = true;
-                    for (const incoming_item &entry : entries) {
-                        if (entry.item.reg != entries.front().item.reg)
-                            same = false;
-                        if (!entry.item.owned)
-                            all_owned = false;
-                    }
-                    if (same) {
-                        merged.push_back(
-                            {entries.front().item.reg, all_owned});
-                        continue;
-                    }
-                    const std::string phi = "%phi" + std::to_string(next++);
-                    body += "  " + phi + " = phi ptr ";
-                    for (std::size_t k = 0; k < entries.size(); ++k) {
-                        if (k)
-                            body += ", ";
-                        body += "[ " + entries[k].item.reg + ", %" +
-                                entries[k].block + " ]";
-                    }
-                    body += "\n";
-                    merged.push_back({phi, all_owned});
-                }
-                stack = std::move(merged);
-            }
-            auto handlers = handler_merges.find((std::uint32_t)pc);
-            handler_states =
-                handlers == handler_merges.end()
-                    ? std::vector<native_handler_state>()
-                    : handlers->second;
-            reachable = true;
-        } else if (!reachable) {
-            continue;
-        }
-        const ski::bc::Op op = (ski::bc::Op)instruction.op;
-        const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc]
-                                   : ski::bc::SourceLoc{};
-        if (loc.line > 0 && (loc.line != emitted_loc_line ||
-                             loc.column != emitted_loc_column)) {
-            body += "  call void %set_location(i64 " +
-                    std::to_string(loc.line) + ", i64 " +
-                    std::to_string(loc.column) + ")\n";
-            emitted_loc_line = loc.line;
-            emitted_loc_column = loc.column;
-        }
+    /* Opcode lowering is split into separate lambdas so debug
+     * variable tracking stays bounded without compiler flags. */
+    auto emit_aot_0 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
         switch (op) {
             case ski::bc::Op::Nop:
                 break;
             case ski::bc::Op::LoadParam: {
                 if (instruction.b >= nparams)
-                    return fail(error, "parameter index out of range");
+                    { fail(error, "parameter index out of range"); return -1; }
                 const std::string raw = "%v" + std::to_string(next++);
                 body += "  " + raw +
                         " = call ptr %frame_param(ptr %frame, i64 " +
@@ -630,9 +562,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::StoreParam: {
                 if (instruction.b >= nparams)
-                    return fail(error, "parameter index out of range");
+                    { fail(error, "parameter index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "store-param on an empty stack");
+                    { fail(error, "store-param on an empty stack"); return -1; }
                 const stack_item value = stack.back();
                 stack.pop_back();
                 std::string stored = value.reg;
@@ -650,22 +582,22 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                              : "0") +
                         ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::LoadConst: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "constant index out of range");
+                    { fail(error, "constant index out of range"); return -1; }
                 std::string reg;
                 const ski::bc::Constant &constant =
                     proto.consts[instruction.b];
                 if (constant.kind == ski::bc::ConstantKind::Value &&
                     constant.value) {
                     if (!materialize_constant(instruction.b, reg))
-                        return fail(error,
-                                    "cannot materialize constant value");
+                        { fail(error,
+                                    "cannot materialize constant value"); return -1; }
                 } else {
                     /* The VM treats non-value or null constants as null. */
                     reg = "%v" + std::to_string(next++);
@@ -683,7 +615,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::Dup: {
                 if (stack.empty())
-                    return fail(error, "dup on an empty stack");
+                    { fail(error, "dup on an empty stack"); return -1; }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %dup_value(ptr " +
                         stack.back().reg + ")\n";
@@ -692,7 +624,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::Swap: {
                 if (stack.size() < 2)
-                    return fail(error, "swap on a short stack");
+                    { fail(error, "swap on a short stack"); return -1; }
                 std::swap(stack[stack.size() - 1], stack[stack.size() - 2]);
                 break;
             }
@@ -708,8 +640,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::Neg: {
                 if (stack.empty())
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item operand = stack.back();
                 stack.pop_back();
                 const std::string reg = "%v" + std::to_string(next++);
@@ -719,14 +651,14 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     body += "  call void %release_value(ptr " +
                             operand.reg + ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::BitNot: {
                 if (stack.empty())
-                    return fail(error, "stack underflow");
+                    { fail(error, "stack underflow"); return -1; }
                 const stack_item operand = stack.back();
                 stack.pop_back();
                 const std::string reg = "%v" + std::to_string(next++);
@@ -736,8 +668,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     body += "  call void %release_value(ptr " +
                             operand.reg + ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
@@ -755,8 +687,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::ListConcatSelf:
             case ski::bc::Op::StringAppendSelf: {
                 if (stack.size() < 2)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
@@ -773,15 +705,15 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     body += "  call void %release_value(ptr " + lhs.reg +
                             ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::CmpJump: {
                 if (stack.size() < 2)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
@@ -799,8 +731,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                             ")\n";
                 if (!record_state(instruction.b, stack) ||
                     !record_state((std::uint32_t)pc + 1, stack))
-                    return fail(error,
-                                "inconsistent stack at a branch merge");
+                    { fail(error,
+                                "inconsistent stack at a branch merge"); return -1; }
                 if (instruction.b <= pc && stack.empty() &&
                     handler_states.empty())
                     body += "  call void %gc_safepoint()\n";
@@ -815,11 +747,22 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 reachable = false;
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_1 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::JumpIfFalse:
             case ski::bc::Op::JumpIfTrue: {
                 if (stack.empty())
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item condition = stack.back();
                 stack.pop_back();
                 const std::string truth = "%truth" + std::to_string(next++);
@@ -830,8 +773,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                             condition.reg + ")\n";
                 if (!record_state(instruction.b, stack) ||
                     !record_state((std::uint32_t)pc + 1, stack))
-                    return fail(error,
-                                "inconsistent stack at a branch merge");
+                    { fail(error,
+                                "inconsistent stack at a branch merge"); return -1; }
                 if (instruction.b <= pc && stack.empty() &&
                     handler_states.empty())
                     body += "  call void %gc_safepoint()\n";
@@ -848,7 +791,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::Jump: {
                 if (!record_state(instruction.b, stack))
-                    return fail(error, "inconsistent state at a branch merge");
+                    { fail(error, "inconsistent state at a branch merge"); return -1; }
                 if (instruction.b <= pc && stack.empty() &&
                     handler_states.empty())
                     body += "  call void %gc_safepoint()\n";
@@ -872,7 +815,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 break;
             case ski::bc::Op::Return: {
                 if (stack.empty())
-                    return fail(error, "return without a value");
+                    { fail(error, "return without a value"); return -1; }
                 const stack_item top = stack.back();
                 if (top.owned) {
                     body += "  store ptr " + top.reg +
@@ -889,7 +832,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::LoadSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
-                    return fail(error, "slot index out of range");
+                    { fail(error, "slot index out of range"); return -1; }
                 const std::string raw = "%v" + std::to_string(next++);
                 body += "  " + raw +
                         " = call ptr %frame_slot(ptr %frame, i64 " +
@@ -903,9 +846,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::StoreSlot:
             case ski::bc::Op::DefineSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
-                    return fail(error, "slot index out of range");
+                    { fail(error, "slot index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "store-slot on an empty stack");
+                    { fail(error, "store-slot on an empty stack"); return -1; }
                 const stack_item value = stack.back();
                 stack.pop_back();
                 std::string stored = value.reg;
@@ -925,22 +868,22 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                              : "0") +
                         ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::ClearSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
-                    return fail(error, "slot index out of range");
+                    { fail(error, "slot index out of range"); return -1; }
                 body += "  call void %frame_clear_slot(ptr %frame, i64 " +
                         std::to_string(instruction.b) + ")\n";
                 break;
             }
             case ski::bc::Op::Not: {
                 if (stack.empty())
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item operand = stack.back();
                 stack.pop_back();
                 const std::string truth = "%truth" + std::to_string(next++);
@@ -966,8 +909,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::CmpGt:
             case ski::bc::Op::CmpGe: {
                 if (stack.size() < 2)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item rhs = stack.back();
                 stack.pop_back();
                 const stack_item lhs = stack.back();
@@ -1015,8 +958,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::TailCall: {
                 const std::size_t argc = instruction.b;
                 if (stack.size() < argc + 1)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 std::vector<stack_item> call_args(argc);
                 for (std::size_t i = argc; i > 0; --i) {
                     call_args[i - 1] = stack.back();
@@ -1118,9 +1061,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 if (has_handler) {
                     if (!branch_to_handler_value(0, {err, true}))
-                        return fail(error,
+                        { fail(error,
                                     "inconsistent state at a handler "
-                                    "merge");
+                                    "merge"); return -1; }
                 } else {
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
@@ -1144,11 +1087,22 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_2 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::NewList: {
                 const std::size_t count = instruction.b;
                 if (stack.size() < count)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 std::vector<stack_item> items(count);
                 for (std::size_t i = count; i > 0; --i) {
                     items[i - 1] = stack.back();
@@ -1190,8 +1144,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::size_t count = instruction.b;
                 const std::size_t entry_count = count * 2;
                 if (stack.size() < entry_count)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 std::vector<stack_item> items(entry_count);
                 for (std::size_t i = entry_count; i > 0; --i) {
                     items[i - 1] = stack.back();
@@ -1231,7 +1185,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::LoadName:
             case ski::bc::Op::LoadGlobal: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "global name index out of range");
+                    { fail(error, "global name index out of range"); return -1; }
                 const std::string &name = proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const std::string name_reg = "%v" + std::to_string(next++);
@@ -1248,9 +1202,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::StoreName:
             case ski::bc::Op::StoreGlobal: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "global name index out of range");
+                    { fail(error, "global name index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "store-global on an empty stack");
+                    { fail(error, "store-global on an empty stack"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -1271,17 +1225,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 body += "  call void %release_value(ptr " + name_reg +
                         ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::CompoundGlobal: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "global name index out of range");
+                    { fail(error, "global name index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "compound-global on an empty stack");
+                    { fail(error, "compound-global on an empty stack"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -1319,7 +1273,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::IncDecName:
             case ski::bc::Op::IncDecGlobal: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "global name index out of range");
+                    { fail(error, "global name index out of range"); return -1; }
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
@@ -1358,14 +1312,25 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_3 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::DefineName: {
                 if (instruction.b >= proto.decls.size())
-                    return fail(error, "declaration index out of range");
+                    { fail(error, "declaration index out of range"); return -1; }
                 std::string value = "null";
                 bool has_value = false;
                 if (instruction.flags & 1) {
                     if (stack.empty())
-                        return fail(error, "stack underflow at DEFINE_NAME");
+                        { fail(error, "stack underflow at DEFINE_NAME"); return -1; }
                     stack_item item = stack.back();
                     stack.pop_back();
                     value = item.reg;
@@ -1390,7 +1355,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::CheckRedefine: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "redefine name index out of range");
+                    { fail(error, "redefine name index out of range"); return -1; }
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
@@ -1415,15 +1380,15 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::AssignIndex: {
                 if (instruction.b >= proto.index_ops.size())
-                    return fail(error, "index descriptor out of range");
+                    { fail(error, "index descriptor out of range"); return -1; }
                 const ski::bc::IndexDesc &desc =
                     proto.index_ops[instruction.b];
                 if (desc.const_key == UINT32_MAX ||
                     desc.fields.size() != 1) {
                     const std::size_t count = desc.fields.size();
                     if (count == 0 || stack.size() < count + 1)
-                        return fail(error,
-                                    "stack underflow at ASSIGN_INDEX");
+                        { fail(error,
+                                    "stack underflow at ASSIGN_INDEX"); return -1; }
                     std::vector<stack_item> indices(count);
                     for (std::size_t i = count; i > 0; --i) {
                         indices[i - 1] = stack.back();
@@ -1469,14 +1434,14 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                                     item.reg + ")\n";
                     }
                     if (!emit_value_failure_check(reg))
-                        return fail(error,
+                        { fail(error,
                                     "inconsistent state at a handler "
-                                    "merge");
+                                    "merge"); return -1; }
                     stack.push_back({reg, true});
                     break;
                 }
                 if (stack.empty())
-                    return fail(error, "stack underflow at ASSIGN_INDEX");
+                    { fail(error, "stack underflow at ASSIGN_INDEX"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -1494,23 +1459,23 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         std::to_string(instruction.b) + ", ptr " + address +
                         ", ptr " + value.reg + ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::CompoundIndex:
             case ski::bc::Op::IncDecIndex: {
                 if (instruction.b >= proto.index_ops.size())
-                    return fail(error, "index descriptor out of range");
+                    { fail(error, "index descriptor out of range"); return -1; }
                 const ski::bc::IndexDesc &desc =
                     proto.index_ops[instruction.b];
                 if (desc.const_key == UINT32_MAX ||
                     desc.fields.size() != 1) {
                     const std::size_t count = desc.fields.size();
                     if (count == 0 || stack.size() < count)
-                        return fail(error,
-                                    "stack underflow at an index update");
+                        { fail(error,
+                                    "stack underflow at an index update"); return -1; }
                     std::vector<stack_item> indices(count);
                     for (std::size_t i = count; i > 0; --i) {
                         indices[i - 1] = stack.back();
@@ -1519,8 +1484,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     std::string value_reg = "null";
                     if (op == ski::bc::Op::CompoundIndex) {
                         if (stack.empty())
-                            return fail(error,
-                                        "stack underflow at COMPOUND_INDEX");
+                            { fail(error,
+                                        "stack underflow at COMPOUND_INDEX"); return -1; }
                         stack_item value = stack.back();
                         stack.pop_back();
                         if (!value.owned) {
@@ -1572,9 +1537,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                                     item.reg + ")\n";
                     }
                     if (!emit_value_failure_check(reg))
-                        return fail(error,
+                        { fail(error,
                                     "inconsistent state at a handler "
-                                    "merge");
+                                    "merge"); return -1; }
                     stack.push_back({reg, true});
                     break;
                 }
@@ -1584,7 +1549,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string reg = "%v" + std::to_string(next++);
                 if (op == ski::bc::Op::CompoundIndex) {
                     if (stack.empty())
-                        return fail(error, "stack underflow at COMPOUND_INDEX");
+                        { fail(error, "stack underflow at COMPOUND_INDEX"); return -1; }
                     stack_item value = stack.back();
                     stack.pop_back();
                     if (!value.owned) {
@@ -1611,17 +1576,28 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                             ((instruction.flags & 1) ? "1" : "0") + ")\n";
                 }
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_4 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::StoreBack:
             case ski::bc::Op::StoreResultBack: {
                 std::string self_reg;
                 if (op == ski::bc::Op::StoreResultBack) {
                     if (stack.empty())
-                        return fail(error, "stack underflow at STORE_RESULT_BACK");
+                        { fail(error, "stack underflow at STORE_RESULT_BACK"); return -1; }
                     self_reg = "%v" + std::to_string(next++);
                     body += self_reg + " = call ptr %dup_value(ptr " +
                             stack.back().reg + ")\n";
@@ -1680,12 +1656,12 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::NewStruct:
             case ski::bc::Op::NewEnum: {
                 if (instruction.b >= proto.constructs.size())
-                    return fail(error, "constructor descriptor out of range");
+                    { fail(error, "constructor descriptor out of range"); return -1; }
                 const ski::bc::ConstructDesc &desc =
                     proto.constructs[instruction.b];
                 const std::size_t count = desc.fields.size();
                 if (stack.size() < count)
-                    return fail(error, "stack underflow at a constructor");
+                    { fail(error, "stack underflow at a constructor"); return -1; }
                 std::vector<stack_item> items(count);
                 for (std::size_t i = count; i > 0; --i) {
                     items[i - 1] = stack.back();
@@ -1734,9 +1710,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::CallMethod: {
                 const std::size_t argc = instruction.a;
                 if (stack.size() < argc + 1)
-                    return fail(error, "stack underflow at CALL_METHOD");
+                    { fail(error, "stack underflow at CALL_METHOD"); return -1; }
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "method name index out of range");
+                    { fail(error, "method name index out of range"); return -1; }
                 std::vector<stack_item> call_args(argc);
                 for (std::size_t i = argc; i > 0; --i) {
                     call_args[i - 1] = stack.back();
@@ -1817,9 +1793,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 if (has_handler) {
                     if (!branch_to_handler_value(0, {err, true}))
-                        return fail(error,
+                        { fail(error,
                                     "inconsistent state at a handler "
-                                    "merge");
+                                    "merge"); return -1; }
                 } else {
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
@@ -1833,32 +1809,43 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 stack.push_back({reg, true});
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_5 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::GetFieldOrEnum: {
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
                         " = call ptr %get_field_or_enum(i64 " +
                         std::to_string(instruction.b) + ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::StoreBackPlace:
             case ski::bc::Op::StoreResultBackPlace: {
                 if (instruction.b >= proto.store_back_descs.size())
-                    return fail(error, "store-back descriptor out of range");
+                    { fail(error, "store-back descriptor out of range"); return -1; }
                 const ski::bc::StoreBackDesc &store =
                     proto.store_back_descs[instruction.b];
                 if (store.index_desc >= proto.index_ops.size())
-                    return fail(error, "store-back index out of range");
+                    { fail(error, "store-back index out of range"); return -1; }
                 const ski::bc::IndexDesc &index =
                     proto.index_ops[store.index_desc];
                 std::string self_reg;
                 if (op == ski::bc::Op::StoreResultBackPlace) {
                     if (stack.empty())
-                        return fail(error, "stack underflow at "
-                                           "STORE_RESULT_BACK_PLACE");
+                        { fail(error, "stack underflow at "
+                                           "STORE_RESULT_BACK_PLACE"); return -1; }
                     self_reg = "%v" + std::to_string(next++);
                     body += self_reg + " = call ptr %dup_value(ptr " +
                             stack.back().reg + ")\n";
@@ -1884,8 +1871,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 } else {
                     const std::size_t count = store.index_slots.size();
                     if (count == 0)
-                        return fail(error,
-                                    "store-back-place missing index values");
+                        { fail(error,
+                                    "store-back-place missing index values"); return -1; }
                     const std::string id = std::to_string(next++);
                     const std::string have = "%store_have" + id;
                     const std::string skip = "Lstore_skip" + id;
@@ -1932,7 +1919,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::IterNew: {
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
-                    return fail(error, "iterator descriptor out of range");
+                    { fail(error, "iterator descriptor out of range"); return -1; }
                 const ski::bc::IterDesc &desc = proto.iters[desc_index];
                 if (desc.two_vars && desc.key_name == desc.value_name) {
                     const std::string message =
@@ -1949,7 +1936,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     break;
                 }
                 if (stack.empty())
-                    return fail(error, "stack underflow at ITER_NEW");
+                    { fail(error, "stack underflow at ITER_NEW"); return -1; }
                 stack_item iterable = stack.back();
                 stack.pop_back();
                 if (!iterable.owned) {
@@ -1985,7 +1972,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::IterNext: {
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
-                    return fail(error, "iterator descriptor out of range");
+                    { fail(error, "iterator descriptor out of range"); return -1; }
                 const ski::bc::IterDesc &desc = proto.iters[desc_index];
                 const std::string index = std::to_string(desc_index);
                 const std::string handle = "%v" + std::to_string(next++);
@@ -2033,15 +2020,15 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 body += "  br label %L" + std::to_string(pc + 1) + "\n";
                 if (!record_state((std::uint32_t)pc + 1, stack))
-                    return fail(error,
-                                "inconsistent stack at an iterator merge");
+                    { fail(error,
+                                "inconsistent stack at an iterator merge"); return -1; }
                 reachable = false;
                 break;
             }
             case ski::bc::Op::IterEnd: {
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
-                    return fail(error, "iterator descriptor out of range");
+                    { fail(error, "iterator descriptor out of range"); return -1; }
                 const std::string index = std::to_string(desc_index);
                 const std::string handle = "%v" + std::to_string(next++);
                 body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
@@ -2059,14 +2046,25 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         "\n";
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_6 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::CallSpread: {
                 if (instruction.b >= proto.call_descs.size())
-                    return fail(error, "call descriptor out of range");
+                    { fail(error, "call descriptor out of range"); return -1; }
                 const ski::bc::CallDesc &desc =
                     proto.call_descs[instruction.b];
                 const std::size_t count = desc.spread.size();
                 if (stack.size() < count + 1)
-                    return fail(error, "stack underflow at CALL_SPREAD");
+                    { fail(error, "stack underflow at CALL_SPREAD"); return -1; }
                 std::vector<stack_item> items(count);
                 for (std::size_t i = count; i > 0; --i) {
                     items[i - 1] = stack.back();
@@ -2172,9 +2170,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 if (has_handler) {
                     if (!branch_to_handler_value(0, {err, true}))
-                        return fail(error,
+                        { fail(error,
                                     "inconsistent state at a handler "
-                                    "merge");
+                                    "merge"); return -1; }
                 } else {
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, "
@@ -2193,7 +2191,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 break;
             case ski::bc::Op::MatchTest: {
                 if (stack.empty())
-                    return fail(error, "stack underflow at MATCH_TEST");
+                    { fail(error, "stack underflow at MATCH_TEST"); return -1; }
                 const stack_item subject = stack.back();
                 stack.pop_back();
                 const std::string matched = "%v" + std::to_string(next++);
@@ -2212,7 +2210,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::MatchBind: {
                 if (stack.empty())
-                    return fail(error, "stack underflow at MATCH_BIND");
+                    { fail(error, "stack underflow at MATCH_BIND"); return -1; }
                 const stack_item value = stack.back();
                 stack.pop_back();
                 const std::string matched = "%v" + std::to_string(next++);
@@ -2255,11 +2253,11 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 break;
             case ski::bc::Op::CaseMatch: {
                 if (stack.empty())
-                    return fail(error, "stack underflow");
+                    { fail(error, "stack underflow"); return -1; }
                 stack_item values = stack.back();
                 stack.pop_back();
                 if (stack.empty())
-                    return fail(error, "stack underflow");
+                    { fail(error, "stack underflow"); return -1; }
                 const std::string subject = stack.back().reg;
                 const std::string matched = "%v" + std::to_string(next++);
                 body += "  " + matched +
@@ -2274,26 +2272,37 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 stack.push_back({reg, true});
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_7 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::IsType:
             case ski::bc::Op::CheckType: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "type constant index out of range");
+                    { fail(error, "type constant index out of range"); return -1; }
                 const ski::bc::Constant &constant =
                     proto.consts[instruction.b];
                 if (constant.kind != ski::bc::ConstantKind::Type ||
                     !constant.type)
-                    return fail(error, "invalid bytecode type constant");
+                    { fail(error, "invalid bytecode type constant"); return -1; }
                 std::string value;
                 bool value_owned = false;
                 if (op == ski::bc::Op::IsType) {
                     if (stack.empty())
-                        return fail(error, "stack underflow");
+                        { fail(error, "stack underflow"); return -1; }
                     value = stack.back().reg;
                     value_owned = stack.back().owned;
                     stack.pop_back();
                 } else {
                     if (stack.empty())
-                        return fail(error, "stack underflow");
+                        { fail(error, "stack underflow"); return -1; }
                     value = stack.back().reg;
                 }
                 const std::string matched = "%v" + std::to_string(next++);
@@ -2336,17 +2345,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::GetIndexBaseCached: {
                 if (instruction.b >= proto.index_ops.size())
-                    return fail(error, "index descriptor out of range");
+                    { fail(error, "index descriptor out of range"); return -1; }
                 const ski::bc::IndexDesc &desc =
                     proto.index_ops[instruction.b];
                 if (desc.fields.size() != 1)
-                    return fail(error, "index descriptor shape");
+                    { fail(error, "index descriptor shape"); return -1; }
                 std::string base;
                 bool base_owned = false;
                 switch (desc.base_kind) {
                     case ski::bc::IndexBaseKind::Param:
                         if (desc.base_index >= nparams)
-                            return fail(error, "index base out of range");
+                            { fail(error, "index base out of range"); return -1; }
                         base = "%v" + std::to_string(next++);
                         body += "  " + base +
                                 " = call ptr %frame_param(ptr %frame, i64 " +
@@ -2354,7 +2363,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         break;
                     case ski::bc::IndexBaseKind::Slot:
                         if (slot_count == 0 || desc.base_index >= slot_count)
-                            return fail(error, "index base out of range");
+                            { fail(error, "index base out of range"); return -1; }
                         base = "%v" + std::to_string(next++);
                         body += "  " + base +
                                 " = call ptr %frame_slot(ptr %frame, i64 " +
@@ -2391,18 +2400,18 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         break;
                     }
                     default:
-                        return fail(error, "invalid index base");
+                        { fail(error, "invalid index base"); return -1; }
                 }
                 std::string key;
                 bool key_owned = false;
                 if (desc.const_key != UINT32_MAX) {
                     if (!materialize_constant(desc.const_key, key))
-                        return fail(error, "invalid bytecode constant");
+                        { fail(error, "invalid bytecode constant"); return -1; }
                     key_owned = true;
                 } else {
                     if (stack.empty())
-                        return fail(error, "stack underflow at "
-                                           "GET_INDEX_BASE_CACHED");
+                        { fail(error, "stack underflow at "
+                                           "GET_INDEX_BASE_CACHED"); return -1; }
                     key = stack.back().reg;
                     key_owned = stack.back().owned;
                     stack.pop_back();
@@ -2417,16 +2426,16 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     body += "  call void %release_value(ptr " + base +
                             ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::CompoundParam: {
                 if (instruction.b >= nparams)
-                    return fail(error, "parameter index out of range");
+                    { fail(error, "parameter index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "compound-param on an empty stack");
+                    { fail(error, "compound-param on an empty stack"); return -1; }
                 const stack_item value = stack.back();
                 stack.pop_back();
                 const std::string index = std::to_string(instruction.b);
@@ -2454,8 +2463,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         " = call ptr %param_store(ptr %frame, i64 " + index +
                         ", ptr " + computed + ", i64 0)\n";
                 if (!emit_value_failure_check(assigned))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({assigned, true});
                 break;
             }
@@ -2465,7 +2474,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 if ((parameter && instruction.b >= nparams) ||
                     (!parameter && (slot_count == 0 ||
                                     instruction.b >= slot_count)))
-                    return fail(error, "index out of range");
+                    { fail(error, "index out of range"); return -1; }
                 const std::string index = std::to_string(instruction.b);
                 const bool prefix = (instruction.flags & 1) != 0;
                 const std::string old = "%v" + std::to_string(next++);
@@ -2486,8 +2495,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         "(ptr %frame, i64 " + index + ", ptr " + updated +
                         (parameter ? ", i64 0)\n" : ", i64 0, i64 0)\n");
                 if (!emit_value_failure_check(assigned))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 if (prefix) {
                     stack.push_back({assigned, true});
                 } else {
@@ -2497,6 +2506,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_8 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::BinarySlots: {
                 const std::uint16_t left_index = instruction.a;
                 const std::uint16_t right_index =
@@ -2505,10 +2525,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     (std::uint16_t)(instruction.b >> 16);
                 if (slot_count == 0 || left_index >= slot_count ||
                     right_index >= slot_count || dest_index >= slot_count)
-                    return fail(error, "slot index out of range");
+                    { fail(error, "slot index out of range"); return -1; }
                 const char *source = slot_binary_char(instruction.flags);
                 if (!source)
-                    return fail(error, "invalid binary slot operator");
+                    { fail(error, "invalid binary slot operator"); return -1; }
                 const std::string left = "%v" + std::to_string(next++);
                 body += "  " + left +
                         " = call ptr %frame_slot(ptr %frame, i64 " +
@@ -2527,17 +2547,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         std::to_string(dest_index) + ", ptr " + reg +
                         ", i64 0, i64 0)\n";
                 if (!emit_value_failure_check(assigned))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({assigned, true});
                 break;
             }
             case ski::bc::Op::BinarySlotConst: {
                 if (slot_count == 0 || instruction.a >= slot_count)
-                    return fail(error, "slot index out of range");
+                    { fail(error, "slot index out of range"); return -1; }
                 const char *source = slot_binary_char(instruction.flags);
                 if (!source)
-                    return fail(error, "invalid binary slot operator");
+                    { fail(error, "invalid binary slot operator"); return -1; }
                 const std::string index = std::to_string(instruction.a);
                 const std::string left = "%v" + std::to_string(next++);
                 body += "  " + left +
@@ -2545,7 +2565,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         ")\n";
                 std::string right;
                 if (!materialize_constant(instruction.b, right))
-                    return fail(error, "invalid bytecode constant");
+                    { fail(error, "invalid bytecode constant"); return -1; }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %binary_op(i64 " +
                         std::to_string((int)*source) + ", ptr " + left +
@@ -2556,15 +2576,15 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         " = call ptr %slot_store(ptr %frame, i64 " + index +
                         ", ptr " + reg + ", i64 0, i64 0)\n";
                 if (!emit_value_failure_check(assigned))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({assigned, true});
                 break;
             }
             case ski::bc::Op::StoreUpvalue:
             case ski::bc::Op::CompoundUpvalue: {
                 if (stack.empty())
-                    return fail(error, "upvalue store on an empty stack");
+                    { fail(error, "upvalue store on an empty stack"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -2603,10 +2623,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::GetFieldName: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "field name index out of range");
+                    { fail(error, "field name index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item container = stack.back();
                 stack.pop_back();
                 const std::string &name = proto.consts[instruction.b].name;
@@ -2635,9 +2655,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::CompoundSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
-                    return fail(error, "slot index out of range");
+                    { fail(error, "slot index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "compound-slot on an empty stack");
+                    { fail(error, "compound-slot on an empty stack"); return -1; }
                 const stack_item value = stack.back();
                 stack.pop_back();
                 const std::string index = std::to_string(instruction.b);
@@ -2665,8 +2685,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         " = call ptr %slot_store(ptr %frame, i64 " + index +
                         ", ptr " + computed + ", i64 0, i64 0)\n";
                 if (!emit_value_failure_check(assigned))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({assigned, true});
                 break;
             }
@@ -2674,8 +2694,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::GetField:
             case ski::bc::Op::GetIndexCached: {
                 if (stack.size() < 2)
-                    return fail(error, (std::string("stack underflow at ") +
-                                 ski::bc::op_name(op)).c_str());
+                    { fail(error, (std::string("stack underflow at ") +
+                                 ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item key = stack.back();
                 stack.pop_back();
                 const stack_item container = stack.back();
@@ -2691,8 +2711,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     body += "  call void %release_value(ptr " +
                             container.reg + ")\n";
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
@@ -2708,6 +2728,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         ", i64 " + std::to_string(instruction.flags) + ")\n";
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_9 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::PopHandler:
                 if (!handler_states.empty())
                     handler_states.pop_back();
@@ -2722,7 +2753,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 break;
             case ski::bc::Op::CheckResult: {
                 if (stack.empty())
-                    return fail(error, "stack underflow at CHECK_RESULT");
+                    { fail(error, "stack underflow at CHECK_RESULT"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -2761,8 +2792,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 if (has_handler) {
                     if (!branch_to_handler_value(0, {err, true}))
-                        return fail(error,
-                                    "inconsistent state at a handler merge");
+                        { fail(error,
+                                    "inconsistent state at a handler merge"); return -1; }
                 } else {
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
@@ -2779,25 +2810,25 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::Fail:
                 if (!branch_to_handler(0))
-                    return fail(error, "fail without a native handler");
+                    { fail(error, "fail without a native handler"); return -1; }
                 break;
             case ski::bc::Op::Pass:
                 if (!branch_to_handler(0))
-                    return fail(error, "pass without an outer fail handler");
+                    { fail(error, "pass without an outer fail handler"); return -1; }
                 break;
             case ski::bc::Op::Recover:
                 if (!branch_to_handler(1))
-                    return fail(error,
-                                "recover without a native recover handler");
+                    { fail(error,
+                                "recover without a native recover handler"); return -1; }
                 break;
             case ski::bc::Op::Closure: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "closure constant out of range");
+                    { fail(error, "closure constant out of range"); return -1; }
                 const ski::bc::Constant &constant =
                     proto.consts[instruction.b];
                 if (constant.kind != ski::bc::ConstantKind::Function ||
                     !constant.function)
-                    return fail(error, "invalid closure constant");
+                    { fail(error, "invalid closure constant"); return -1; }
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg +
                         " = call ptr %make_closure(ptr %frame, i64 " +
@@ -2807,9 +2838,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::BindFunc: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "bound function name out of range");
+                    { fail(error, "bound function name out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "stack underflow at BIND_FUNC");
+                    { fail(error, "stack underflow at BIND_FUNC"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -2837,7 +2868,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::BindTypeArgs: {
                 if (stack.empty())
-                    return fail(error, "stack underflow at BIND_TYPE_ARGS");
+                    { fail(error, "stack underflow at BIND_TYPE_ARGS"); return -1; }
                 const stack_item value = stack.back();
                 stack.pop_back();
                 const std::string reg = "%v" + std::to_string(next++);
@@ -2850,7 +2881,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             case ski::bc::Op::ListAppendSelf: {
                 const std::size_t argc = instruction.a;
                 if (stack.size() < argc + 2)
-                    return fail(error, "stack underflow at LIST_APPEND_SELF");
+                    { fail(error, "stack underflow at LIST_APPEND_SELF"); return -1; }
                 std::vector<stack_item> call_args(argc);
                 for (std::size_t i = argc; i > 0; --i) {
                     call_args[i - 1] = stack.back();
@@ -2907,16 +2938,16 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         std::to_string(argc) + ")\n";
                 emit_root_pop(rooted);
                 if (!emit_value_failure_check(reg))
-                    return fail(error,
-                                "inconsistent state at a handler merge");
+                    { fail(error,
+                                "inconsistent state at a handler merge"); return -1; }
                 stack.push_back({reg, true});
                 break;
             }
             case ski::bc::Op::BindName: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "binding name index out of range");
+                    { fail(error, "binding name index out of range"); return -1; }
                 if (stack.empty())
-                    return fail(error, "stack underflow at BIND_NAME");
+                    { fail(error, "stack underflow at BIND_NAME"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -2949,6 +2980,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         ")\n";
                 break;
             }
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    auto emit_aot_10 = [&](std::size_t pc,
+                          const ski::bc::Instr &instruction,
+                          ski::bc::Op op,
+                          const ski::bc::SourceLoc &loc) -> int {
+        (void)pc; (void)instruction; (void)op; (void)loc;
+        switch (op) {
             case ski::bc::Op::ControlBreak:
             case ski::bc::Op::ControlContinue: {
                 std::string label_reg;
@@ -2979,7 +3021,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::Yield: {
                 if (stack.empty())
-                    return fail(error, "stack underflow at YIELD");
+                    { fail(error, "stack underflow at YIELD"); return -1; }
                 stack_item value = stack.back();
                 stack.pop_back();
                 if (!value.owned) {
@@ -3020,7 +3062,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::ExportName: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "export name index out of range");
+                    { fail(error, "export name index out of range"); return -1; }
                 const std::string &name =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
@@ -3038,7 +3080,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             }
             case ski::bc::Op::RuntimeError: {
                 if (instruction.b >= proto.consts.size())
-                    return fail(error, "runtime error message out of range");
+                    { fail(error, "runtime error message out of range"); return -1; }
                 const std::string &message =
                     proto.consts[instruction.b].name;
                 const std::string global = intern_string(message);
@@ -3051,13 +3093,420 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 reachable = false;
                 break;
             }
-            default: {
+            default:
+                return 0;
+        }
+        return 1;
+    };
+    /* Map each bytecode opcode to its bounded lowering chunk. */
+    auto aot_emit_group = [](ski::bc::Op op) -> int {
+        switch (op) {
+            case ski::bc::Op::Nop:
+                return 0;
+            case ski::bc::Op::LoadParam:
+                return 0;
+            case ski::bc::Op::StoreParam:
+                return 0;
+            case ski::bc::Op::LoadConst:
+                return 0;
+            case ski::bc::Op::LoadNull:
+                return 0;
+            case ski::bc::Op::Dup:
+                return 0;
+            case ski::bc::Op::Swap:
+                return 0;
+            case ski::bc::Op::Pop:
+                return 0;
+            case ski::bc::Op::Neg:
+                return 0;
+            case ski::bc::Op::BitNot:
+                return 0;
+            case ski::bc::Op::Add:
+                return 0;
+            case ski::bc::Op::Sub:
+                return 0;
+            case ski::bc::Op::Mul:
+                return 0;
+            case ski::bc::Op::Div:
+                return 0;
+            case ski::bc::Op::Mod:
+                return 0;
+            case ski::bc::Op::BitAnd:
+                return 0;
+            case ski::bc::Op::BitOr:
+                return 0;
+            case ski::bc::Op::BitXor:
+                return 0;
+            case ski::bc::Op::Shl:
+                return 0;
+            case ski::bc::Op::Shr:
+                return 0;
+            case ski::bc::Op::Ushr:
+                return 0;
+            case ski::bc::Op::ListConcatSelf:
+                return 0;
+            case ski::bc::Op::StringAppendSelf:
+                return 0;
+            case ski::bc::Op::CmpJump:
+                return 0;
+            case ski::bc::Op::JumpIfFalse:
+                return 1;
+            case ski::bc::Op::JumpIfTrue:
+                return 1;
+            case ski::bc::Op::Jump:
+                return 1;
+            case ski::bc::Op::PushScope:
+                return 1;
+            case ski::bc::Op::PopScope:
+                return 1;
+            case ski::bc::Op::DeferPush:
+                return 1;
+            case ski::bc::Op::Return:
+                return 1;
+            case ski::bc::Op::LoadSlot:
+                return 1;
+            case ski::bc::Op::StoreSlot:
+                return 1;
+            case ski::bc::Op::DefineSlot:
+                return 1;
+            case ski::bc::Op::ClearSlot:
+                return 1;
+            case ski::bc::Op::Not:
+                return 1;
+            case ski::bc::Op::CmpEq:
+                return 1;
+            case ski::bc::Op::CmpNe:
+                return 1;
+            case ski::bc::Op::CmpLt:
+                return 1;
+            case ski::bc::Op::CmpLe:
+                return 1;
+            case ski::bc::Op::CmpGt:
+                return 1;
+            case ski::bc::Op::CmpGe:
+                return 1;
+            case ski::bc::Op::Call:
+                return 1;
+            case ski::bc::Op::TailCall:
+                return 1;
+            case ski::bc::Op::NewList:
+                return 2;
+            case ski::bc::Op::NewDict:
+                return 2;
+            case ski::bc::Op::LoadName:
+                return 2;
+            case ski::bc::Op::LoadGlobal:
+                return 2;
+            case ski::bc::Op::StoreName:
+                return 2;
+            case ski::bc::Op::StoreGlobal:
+                return 2;
+            case ski::bc::Op::CompoundName:
+                return 2;
+            case ski::bc::Op::CompoundGlobal:
+                return 2;
+            case ski::bc::Op::IncDecName:
+                return 2;
+            case ski::bc::Op::IncDecGlobal:
+                return 2;
+            case ski::bc::Op::DefineName:
+                return 3;
+            case ski::bc::Op::CheckRedefine:
+                return 3;
+            case ski::bc::Op::AssignIndex:
+                return 3;
+            case ski::bc::Op::CompoundIndex:
+                return 3;
+            case ski::bc::Op::IncDecIndex:
+                return 3;
+            case ski::bc::Op::StoreBack:
+                return 4;
+            case ski::bc::Op::StoreResultBack:
+                return 4;
+            case ski::bc::Op::Import:
+                return 4;
+            case ski::bc::Op::DeclarePackage:
+                return 4;
+            case ski::bc::Op::DeclareEnum:
+                return 4;
+            case ski::bc::Op::DeclareProtocol:
+                return 4;
+            case ski::bc::Op::DeclareImpl:
+                return 4;
+            case ski::bc::Op::DeclareStruct:
+                return 4;
+            case ski::bc::Op::NewStruct:
+                return 4;
+            case ski::bc::Op::NewEnum:
+                return 4;
+            case ski::bc::Op::CallMethod:
+                return 4;
+            case ski::bc::Op::GetFieldOrEnum:
+                return 5;
+            case ski::bc::Op::StoreBackPlace:
+                return 5;
+            case ski::bc::Op::StoreResultBackPlace:
+                return 5;
+            case ski::bc::Op::IterNew:
+                return 5;
+            case ski::bc::Op::IterNext:
+                return 5;
+            case ski::bc::Op::IterEnd:
+                return 5;
+            case ski::bc::Op::CallSpread:
+                return 6;
+            case ski::bc::Op::MatchBegin:
+                return 6;
+            case ski::bc::Op::MatchTest:
+                return 6;
+            case ski::bc::Op::MatchBind:
+                return 6;
+            case ski::bc::Op::SwitchCheck:
+                return 6;
+            case ski::bc::Op::CaseMatch:
+                return 6;
+            case ski::bc::Op::IsType:
+                return 7;
+            case ski::bc::Op::CheckType:
+                return 7;
+            case ski::bc::Op::GetIndexBaseCached:
+                return 7;
+            case ski::bc::Op::CompoundParam:
+                return 7;
+            case ski::bc::Op::IncDecSlot:
+                return 7;
+            case ski::bc::Op::IncDecParam:
+                return 7;
+            case ski::bc::Op::BinarySlots:
+                return 8;
+            case ski::bc::Op::BinarySlotConst:
+                return 8;
+            case ski::bc::Op::StoreUpvalue:
+                return 8;
+            case ski::bc::Op::CompoundUpvalue:
+                return 8;
+            case ski::bc::Op::IncDecUpvalue:
+                return 8;
+            case ski::bc::Op::GetFieldName:
+                return 8;
+            case ski::bc::Op::LoadUpvalue:
+                return 8;
+            case ski::bc::Op::CompoundSlot:
+                return 8;
+            case ski::bc::Op::GetIndex:
+                return 8;
+            case ski::bc::Op::GetField:
+                return 8;
+            case ski::bc::Op::GetIndexCached:
+                return 8;
+            case ski::bc::Op::PushFailHandler:
+                return 8;
+            case ski::bc::Op::PushRecoverHandler:
+                return 8;
+            case ski::bc::Op::PopHandler:
+                return 9;
+            case ski::bc::Op::PopHandlers:
+                return 9;
+            case ski::bc::Op::EnterHandlerBody:
+                return 9;
+            case ski::bc::Op::LeaveHandlerBody:
+                return 9;
+            case ski::bc::Op::CheckResult:
+                return 9;
+            case ski::bc::Op::Fail:
+                return 9;
+            case ski::bc::Op::Pass:
+                return 9;
+            case ski::bc::Op::Recover:
+                return 9;
+            case ski::bc::Op::Closure:
+                return 9;
+            case ski::bc::Op::BindFunc:
+                return 9;
+            case ski::bc::Op::BindTypeArgs:
+                return 9;
+            case ski::bc::Op::ListAppendSelf:
+                return 9;
+            case ski::bc::Op::BindName:
+                return 9;
+            case ski::bc::Op::ControlBreak:
+                return 10;
+            case ski::bc::Op::ControlContinue:
+                return 10;
+            case ski::bc::Op::Yield:
+                return 10;
+            case ski::bc::Op::ExportName:
+                return 10;
+            case ski::bc::Op::RuntimeError:
+                return 10;
+
+            default:
+                return -1;
+        }
+    };
+
+    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+        const ski::bc::Instr &instruction = proto.code[pc];
+        const bool is_target = targets.count((std::uint32_t)pc) != 0;
+        if (is_target) {
+            emitted_loc_line = -1;
+            emitted_loc_column = -1;
+            /* A label starts a new block, so the previous one must be
+             * terminated even when control simply falls through. */
+            if (reachable) {
+                if (!record_state((std::uint32_t)pc, stack))
+                    return fail(error,
+                                "inconsistent stack at a branch merge");
+                body += "  br label %L" + std::to_string(pc) + "\n";
+            }
+            body += "L" + std::to_string(pc) + ":\n";
+            current_block = "L" + std::to_string(pc);
+            auto found = incoming.find((std::uint32_t)pc);
+            if (found == incoming.end()) {
+                stack.clear();
+            } else {
+                std::vector<stack_item> merged;
+                merged.reserve(found->second.size());
+                for (const std::vector<incoming_item> &entries :
+                     found->second) {
+                    if (entries.empty()) {
+                        merged.push_back({"null", false});
+                        continue;
+                    }
+                    bool same = true;
+                    bool all_owned = true;
+                    for (const incoming_item &entry : entries) {
+                        if (entry.item.reg != entries.front().item.reg)
+                            same = false;
+                        if (!entry.item.owned)
+                            all_owned = false;
+                    }
+                    if (same) {
+                        merged.push_back(
+                            {entries.front().item.reg, all_owned});
+                        continue;
+                    }
+                    const std::string phi = "%phi" + std::to_string(next++);
+                    body += "  " + phi + " = phi ptr ";
+                    for (std::size_t k = 0; k < entries.size(); ++k) {
+                        if (k)
+                            body += ", ";
+                        body += "[ " + entries[k].item.reg + ", %" +
+                                entries[k].block + " ]";
+                    }
+                    body += "\n";
+                    merged.push_back({phi, all_owned});
+                }
+                stack = std::move(merged);
+            }
+            auto handlers = handler_merges.find((std::uint32_t)pc);
+            handler_states =
+                handlers == handler_merges.end()
+                    ? std::vector<native_handler_state>()
+                    : handlers->second;
+            reachable = true;
+        } else if (!reachable) {
+            continue;
+        }
+        const ski::bc::Op op = (ski::bc::Op)instruction.op;
+        const ski::bc::SourceLoc loc =
+            pc < proto.locs.size() ? proto.locs[pc]
+                                   : ski::bc::SourceLoc{};
+        if (loc.line > 0 && (loc.line != emitted_loc_line ||
+                             loc.column != emitted_loc_column)) {
+            body += "  call void %set_location(i64 " +
+                    std::to_string(loc.line) + ", i64 " +
+                    std::to_string(loc.column) + ")\n";
+            emitted_loc_line = loc.line;
+            emitted_loc_column = loc.column;
+        }
+        switch (aot_emit_group(op)) {
+            case 0: {
+                const int emit_result =
+                    emit_aot_0(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 1: {
+                const int emit_result =
+                    emit_aot_1(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 2: {
+                const int emit_result =
+                    emit_aot_2(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 3: {
+                const int emit_result =
+                    emit_aot_3(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 4: {
+                const int emit_result =
+                    emit_aot_4(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 5: {
+                const int emit_result =
+                    emit_aot_5(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 6: {
+                const int emit_result =
+                    emit_aot_6(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 7: {
+                const int emit_result =
+                    emit_aot_7(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 8: {
+                const int emit_result =
+                    emit_aot_8(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 9: {
+                const int emit_result =
+                    emit_aot_9(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            case 10: {
+                const int emit_result =
+                    emit_aot_10(pc, instruction, op, loc);
+                if (emit_result < 0)
+                    return false;
+                break;
+            }
+            default:
+ {
                 const std::string message =
                     std::string("unknown opcode in the AOT lowering: ") +
                     ski::bc::op_name(op);
                 return fail(error, message.c_str());
             }
-        }
+                }
+
     }
     const std::uint32_t end_pc = (std::uint32_t)proto.code.size();
     const bool end_is_target = targets.count(end_pc) != 0;
