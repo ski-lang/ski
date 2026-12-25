@@ -47,7 +47,10 @@ struct shared_state : std::enable_shared_from_this<shared_state> {
 struct locked_state : std::enable_shared_from_this<locked_state> {
     std::mutex mutex;
     std::condition_variable_any cv;
-    value_t *value = nullptr; /* owned; data-only */
+    /* Immutable data-only snapshot.  Every get()/lock()/wait() decodes a
+     * private graph, so no mutable COW payload escapes one thread to another
+     * through an escaped copy. */
+    message_payload_snapshot snapshot;
     bool held = false;
     /* Execution context that owns the lock: a fiber task or an OS thread. */
     task_ptr owner_task;
@@ -59,11 +62,6 @@ struct locked_state : std::enable_shared_from_this<locked_state> {
     /* Parked fibers to wake on release. */
     std::vector<void *> fiber_wakes;
     uint64_t wait_generation = 0;
-
-    ~locked_state() {
-        if (value)
-            freeval(value);
-    }
 };
 
 struct locked_guard_state
@@ -234,17 +232,24 @@ void release_lock(const std::shared_ptr<locked_state> &state) {
     state->cv.notify_all();
 }
 
-bool validate_locked_value(struct value_t *value, const char *what,
-                           std::string *detail = nullptr) {
-    std::unordered_set<const void *> visiting;
-    std::string error;
-    if (validate_data_value(value, visiting, error))
+bool encode_locked_snapshot(struct value_t *value,
+                            message_payload_snapshot &snapshot,
+                            std::string &error, const char *what = nullptr) {
+    if (encode_message_payload_snapshot(value, snapshot, error))
         return true;
-    if (detail)
-        *detail = error;
     if (what)
         yyerror("%s value must be data-only: %s", what, error.c_str());
     return false;
+}
+
+bool decode_locked_snapshot(const message_payload_snapshot &snapshot,
+                            struct value_t *&out, std::string &error) {
+    out = nullptr;
+    if (!snapshot) {
+        error = "invalid Locked value snapshot";
+        return false;
+    }
+    return decode_message_payload_snapshot(*snapshot, out, error);
 }
 
 /*
@@ -263,7 +268,12 @@ value_t *locked_wait(const std::shared_ptr<locked_state> &state,
     }
     const auto started = std::chrono::steady_clock::now();
     for (;;) {
-        value_t *current = dupval(state->value);
+        value_t *current = nullptr;
+        std::string decode_error;
+        if (!decode_locked_snapshot(state->snapshot, current, decode_error)) {
+            yyerror("thread.locked.wait: %s", decode_error.c_str());
+            return nullptr;
+        }
         const uint64_t generation = state->wait_generation;
         // Condvar semantics: fully release while the predicate runs.
         clear_owner(*state);
@@ -369,8 +379,18 @@ value_t *guard_get_field(void *data, const char *name) {
     }
     std::shared_ptr<locked_guard_state> guard = raw->shared_from_this();
     if (std::strcmp(name, "value") == 0) {
-        std::lock_guard<std::mutex> lock(guard->cell->mutex);
-        return dupval(guard->cell->value);
+        message_payload_snapshot snapshot;
+        {
+            std::lock_guard<std::mutex> lock(guard->cell->mutex);
+            snapshot = guard->cell->snapshot;
+        }
+        struct value_t *value = nullptr;
+        std::string error;
+        if (!decode_locked_snapshot(snapshot, value, error)) {
+            yyerror("thread.locked.value: %s", error.c_str());
+            return nullptr;
+        }
+        return value;
     }
     if (std::strcmp(name, "set") == 0) {
         return newnativeval(
@@ -383,12 +403,15 @@ value_t *guard_get_field(void *data, const char *name) {
                     yyerror("LockedGuard.set after release");
                     return (value_t *)nullptr;
                 }
-                if (!validate_locked_value(args[0], "std.thread.Locked"))
+                message_payload_snapshot snapshot;
+                std::string error;
+                if (!encode_locked_snapshot(args[0], snapshot, error,
+                                            "std.thread.Locked"))
                     return (value_t *)nullptr;
-                std::lock_guard<std::mutex> lock(guard->cell->mutex);
-                if (guard->cell->value)
-                    freeval(guard->cell->value);
-                guard->cell->value = dupval(args[0]);
+                {
+                    std::lock_guard<std::mutex> lock(guard->cell->mutex);
+                    guard->cell->snapshot = std::move(snapshot);
+                }
                 return dupval(args[0]);
             },
             guard);
@@ -416,10 +439,17 @@ value_t *locked_lock(const std::shared_ptr<locked_state> &state,
                      value_t *fn, long long timeout_ms = 0) {
     if (!take_lock(state, timeout_ms))
         return nullptr;
-    value_t *current = nullptr;
+    message_payload_snapshot current_snapshot;
     {
         std::lock_guard<std::mutex> lock(state->mutex);
-        current = dupval(state->value);
+        current_snapshot = state->snapshot;
+    }
+    value_t *current = nullptr;
+    std::string decode_error;
+    if (!decode_locked_snapshot(current_snapshot, current, decode_error)) {
+        yyerror("thread.locked.lock: %s", decode_error.c_str());
+        release_lock(state);
+        return nullptr;
     }
 
     const int errors_before = active_eval_context().runtime_error_count;
@@ -431,33 +461,48 @@ value_t *locked_lock(const std::shared_ptr<locked_state> &state,
     if (failed) {
         freeval(result);
         result = nullptr;
-    } else if (!validate_locked_value(result, "std.thread.Locked")) {
-        freeval(result);
-        result = nullptr;
     } else {
-        std::lock_guard<std::mutex> lock(state->mutex);
-        if (state->value)
-            freeval(state->value);
-        state->value = result;
-        result = dupval(state->value);
+        message_payload_snapshot next_snapshot;
+        std::string encode_error;
+        if (!encode_locked_snapshot(result, next_snapshot, encode_error,
+                                    "std.thread.Locked")) {
+            freeval(result);
+            result = nullptr;
+        } else {
+            std::lock_guard<std::mutex> lock(state->mutex);
+            state->snapshot = std::move(next_snapshot);
+        }
     }
     release_lock(state);
     return result;
 }
 
 value_t *locked_get(const std::shared_ptr<locked_state> &state) {
-    std::lock_guard<std::mutex> lock(state->mutex);
-    return dupval(state->value);
+    message_payload_snapshot snapshot;
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        snapshot = state->snapshot;
+    }
+    struct value_t *value = nullptr;
+    std::string error;
+    if (!decode_locked_snapshot(snapshot, value, error)) {
+        yyerror("thread.locked.get: %s", error.c_str());
+        return nullptr;
+    }
+    return value;
 }
 
 value_t *locked_set(const std::shared_ptr<locked_state> &state,
                     value_t *value) {
-    if (!validate_locked_value(value, "std.thread.Locked"))
+    message_payload_snapshot snapshot;
+    std::string error;
+    if (!encode_locked_snapshot(value, snapshot, error,
+                                "std.thread.Locked"))
         return nullptr;
-    std::lock_guard<std::mutex> lock(state->mutex);
-    if (state->value)
-        freeval(state->value);
-    state->value = dupval(value);
+    {
+        std::lock_guard<std::mutex> lock(state->mutex);
+        state->snapshot = std::move(snapshot);
+    }
     return dupval(value);
 }
 
@@ -683,11 +728,13 @@ struct value_t *thread_locked(
         yyerror("std.thread.Locked expects 1 argument");
         return nullptr;
     }
+    message_payload_snapshot snapshot;
     std::string error;
-    if (!validate_locked_value(args[0], "std.thread.Locked", &error))
+    if (!encode_locked_snapshot(args[0], snapshot, error,
+                                "std.thread.Locked"))
         return nullptr;
     std::shared_ptr<locked_state> state = std::make_shared<locked_state>();
-    state->value = dupval(args[0]);
+    state->snapshot = std::move(snapshot);
     return newuserdataval(&kLockedType, state);
 }
 

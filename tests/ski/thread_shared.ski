@@ -54,6 +54,20 @@ check.test("Locked strong handle and data-only writes", func() {
   check.equal(l.get(), 7);
 });
 
+check.test("Locked returns isolated value copies", func() {
+  let l = std.thread.Locked({"items": [1, 2]});
+  let got = l.get();
+  got["items"][0] = 9;
+  check.equal(l.get()["items"][0], 1);
+  let g = l.acquire();
+  g.set({"items": [3, 4]});
+  let view = g.value;
+  view["items"][0] = 8;
+  check.equal(g.value["items"][0], 3);
+  g.release();
+  check.equal(l.get()["items"][0], 3);
+});
+
 func shared_worker(ctx) {
   let s = ctx.handles["s"];
   let l = ctx.handles["l"];
