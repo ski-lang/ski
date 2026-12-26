@@ -1370,6 +1370,10 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   )
   target_include_directories(ski_embed_engine_bytecode_objects PRIVATE
     ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
+  target_link_libraries(ski_embed_engine_bytecode_objects PRIVATE
+    ski_builtins
+    ${SKI_LIBUV_TARGET}
+    Boost::context)
   target_compile_definitions(ski_embed_engine_bytecode_objects PRIVATE
     SKI_ENGINE_BUILD=1
     SKI_ENGINE_EMBEDDED=1
@@ -1382,12 +1386,40 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   )
   target_include_directories(ski_embed_engine_native_objects PRIVATE
     ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
+  target_link_libraries(ski_embed_engine_native_objects PRIVATE
+    ski_builtins
+    ${SKI_LIBUV_TARGET}
+    Boost::context)
   target_compile_definitions(ski_embed_engine_native_objects PRIVATE
     SKI_ENGINE_BUILD=1
     SKI_ENGINE_EMBEDDED=1
     SKI_NO_SOURCE_FALLBACK=1
     SKI_NATIVE_AOT_RUNTIME=1)
   set_target_properties(ski_embed_engine_native_objects PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+
+  # The embedded native runtime statically attaches its provider and must not
+  # link the dynamic provider loader.  Standalone `ski_native_runtime` keeps
+  # the loader for `.skim` native images; both share the same sources.
+  add_library(ski_embed_native_exec_objects OBJECT
+    ${SKI_EXEC_HOST_SOURCES}
+    ${SKI_STANDALONE_TYPECHECK_SOURCES}
+  )
+  target_include_directories(ski_embed_native_exec_objects PRIVATE
+    ${SKI_INTERPRETER_INCLUDE_DIRS})
+  target_link_libraries(ski_embed_native_exec_objects PRIVATE
+    ski_vm_support
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context
+  )
+  target_compile_definitions(ski_embed_native_exec_objects PRIVATE
+    SKI_NO_SOURCE_FALLBACK=1
+    SKI_NATIVE_AOT_RUNTIME=1
+    SKI_ENGINE_EMBEDDED=1)
+  set_target_properties(ski_embed_native_exec_objects PROPERTIES
     POSITION_INDEPENDENT_CODE ON)
 
   # Internal private runtime archives linked by `ski embed pack` after the
@@ -1411,7 +1443,7 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
 
   add_library(ski_embed_runtime_native STATIC
     $<TARGET_OBJECTS:ski_embed_engine_native_objects>
-    $<TARGET_OBJECTS:ski_native_runtime_objects>)
+    $<TARGET_OBJECTS:ski_embed_native_exec_objects>)
   target_link_libraries(ski_embed_runtime_native PUBLIC
     ski_builtins
     ski_vm_support
@@ -1422,7 +1454,7 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     Boost::context)
   add_dependencies(ski_embed_runtime_native
     ski_embed_engine_native_objects
-    ski_native_runtime_objects)
+    ski_embed_native_exec_objects)
 
   if(ZLIB_FOUND)
     target_link_libraries(ski_embed_runtime_bytecode PUBLIC ZLIB::ZLIB)
@@ -1899,6 +1931,22 @@ if(TARGET ski_bytecode_runtime_objects OR TARGET ski_native_runtime_objects)
       ski_included_embedded_sources
       ski_std_fingerprint)
   endif()
+  if(TARGET ski_embed_native_exec_objects)
+    if(_ski_eh_definitions)
+      set(_ski_embed_native_exec_definitions ${_ski_eh_definitions})
+      list(REMOVE_ITEM _ski_embed_native_exec_definitions
+        "SKI_ENABLE_JIT=1")
+      target_compile_definitions(ski_embed_native_exec_objects PRIVATE
+        ${_ski_embed_native_exec_definitions})
+    endif()
+    add_dependencies(ski_embed_native_exec_objects
+      ski_generated_parser
+      ski_embedded_sources
+      ski_private_embedded_sources
+      ski_included_embedded_sources
+      ski_std_fingerprint
+    )
+  endif()
   if(TARGET ski_native_runtime_objects)
     if(_ski_eh_definitions)
       set(_ski_native_runtime_definitions ${_ski_eh_definitions})
@@ -2286,7 +2334,12 @@ if(BUILD_TESTING)
   # Minimal native-provider experiment: Proto -> LLVM IR -> relocatable
   # object, loaded by native_provider's in-process object loader.
   # Only runs where a clang driver is available; LLVM itself is not linked.
+  # Minimal native-provider experiment: Proto -> LLVM IR -> relocatable
+  # object, loaded by native_provider's in-process object loader.
+  # Only runs where a clang driver is available; LLVM itself is not linked.
   find_program(SKI_CLANG_EXECUTABLE NAMES clang)
+  find_program(SKI_OPT_EXECUTABLE NAMES opt)
+  find_program(SKI_LLC_EXECUTABLE NAMES llc)
   if(SKI_CLANG_EXECUTABLE AND NOT WIN32)
     add_executable(aot_probe_test
       tests/test_aot_probe.cpp
@@ -2302,8 +2355,6 @@ if(BUILD_TESTING)
       ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
     )
-    find_program(SKI_OPT_EXECUTABLE NAMES opt)
-    find_program(SKI_LLC_EXECUTABLE NAMES llc)
     target_compile_definitions(aot_probe_test PRIVATE
       SKI_CLANG_PATH="${SKI_CLANG_EXECUTABLE}")
     if(SKI_OPT_EXECUTABLE)
@@ -2423,7 +2474,8 @@ if(BUILD_TESTING)
       LABELS "core"
       ENVIRONMENT "SKI_VM=1")
 
-    if(TARGET ski_embed_engine_native_objects)
+    if(TARGET ski_embed_engine_native_objects AND TARGET ski_embed_native_exec_objects
+       AND SKI_OPT_EXECUTABLE AND SKI_LLC_EXECUTABLE)
       add_executable(embed_native_provider_builder
         tests/embed_native_provider_builder.cpp)
       target_link_libraries(embed_native_provider_builder PRIVATE
@@ -2463,7 +2515,7 @@ if(BUILD_TESTING)
         ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
       target_sources(embed_native_engine_test PRIVATE
         $<TARGET_OBJECTS:ski_embed_engine_native_objects>
-        $<TARGET_OBJECTS:ski_native_runtime_objects>)
+        $<TARGET_OBJECTS:ski_embed_native_exec_objects>)
       target_link_libraries(embed_native_engine_test PRIVATE
         ${SKI_EMBED_NATIVE_PROVIDER_OBJECT}
         ski_builtins

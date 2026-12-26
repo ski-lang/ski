@@ -40,7 +40,7 @@
 #include "vm_eval.h"
 
 
-#if !defined(SKI_NATIVE_AOT_RUNTIME)
+#if !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -60,7 +60,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#if defined(__linux__) && !defined(SKI_NATIVE_AOT_RUNTIME)
+#if defined(__linux__) && \
+    !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
 #include <elf.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -3920,7 +3921,8 @@ void initialize_helpers(ski_aot_helpers &helpers) {
 }
 
 
-#if defined(__linux__) && !defined(SKI_NATIVE_AOT_RUNTIME)
+#if defined(__linux__) && \
+    !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
 struct elf_loaded_object {
     void *mapping = nullptr;
     std::size_t mapping_size = 0;
@@ -4249,7 +4251,7 @@ native_provider::~native_provider() {
     unload();
 }
 
-#ifndef SKI_NATIVE_AOT_RUNTIME
+#if !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
 bool native_provider::load(const std::string &path, std::string &error) {
     unload();
     error.clear();
@@ -5137,7 +5139,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
 }
 
 void native_provider::unload() {
-#ifndef SKI_NATIVE_AOT_RUNTIME
+#if !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
     if (handle_) {
 #ifdef _WIN32
         FreeLibrary((HMODULE)handle_);
@@ -5161,7 +5163,7 @@ void native_provider::unload() {
     provider_id_ = ski::ipc::ProviderId{};
     manifest_.clear();
     clear_manifest_metadata();
-#ifndef SKI_NATIVE_AOT_RUNTIME
+#if !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
     if (!temporary_root_.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(temporary_root_, ec);
@@ -5302,7 +5304,7 @@ const ski_aot_entry *native_provider::find_code(
 }
 
 void *native_provider::lookup(const std::string &name) const {
-#ifdef SKI_NATIVE_AOT_RUNTIME
+#if defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED)
     (void)name;
     return nullptr;
 #else
