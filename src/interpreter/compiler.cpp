@@ -5109,13 +5109,24 @@ struct Compiler {
                 }
             }
         }
+        bool maybe_boxed_direct_call = false;
+        if (!tail && !maybe_scalar_self_call && !maybe_scalar_direct_call &&
+            simple_scalar_callee && call->scalar_direct_code) {
+            const function_code *target = call->scalar_direct_code;
+            if (!target->variadic && !target->is_generator &&
+                !target->is_method && target->generic_params.empty() &&
+                target->nparams == target->required_params &&
+                static_cast<uint32_t>(target->nparams) == args.size()) {
+                maybe_boxed_direct_call = true;
+            }
+        }
         if (maybe_scalar_self_call) {
             direct_param_kinds.clear();
         }
         scalar_callee_flag =
             maybe_scalar_self_call
                 ? ski::bc::kInstrFlagScalarSelfCall
-                : (maybe_scalar_direct_call
+                : ((maybe_scalar_direct_call || maybe_boxed_direct_call)
                        ? ski::bc::kInstrFlagScalarDirectCall
                        : 0);
         scalar_callee_emitted = false;
@@ -5124,6 +5135,8 @@ struct Compiler {
             maybe_scalar_self_call && scalar_callee_emitted;
         const bool scalar_direct_call_ok =
             maybe_scalar_direct_call && scalar_callee_emitted;
+        const bool boxed_direct_call_ok =
+            maybe_boxed_direct_call && scalar_callee_emitted;
         scalar_callee_flag = 0;
         scalar_callee_emitted = false;
         if (!ok) return;
@@ -5152,7 +5165,9 @@ struct Compiler {
             const bool has_call_desc =
                 call_type_args != nullptr ||
                 (exact_args != 0 && !tail);
-            const bool need_call_desc = has_call_desc || scalar_direct_call_ok;
+            const bool need_call_desc =
+                has_call_desc || scalar_direct_call_ok ||
+                boxed_direct_call_ok;
             if (need_call_desc) {
                 /* Keep the descriptor reachable: no tail call when the callee
                  * frame needs the type arguments or the exact-argument mask.
@@ -5171,7 +5186,17 @@ struct Compiler {
                     {}, false,
                     (flags & 16) ? exact_args : 0);
                 call_desc = static_cast<uint16_t>(desc_index);
-                if (scalar_direct_call_ok) {
+                if (boxed_direct_call_ok) {
+                    ski::bc::CallDesc &desc = proto.call_descs[desc_index];
+                    /* Marker for a statically resolved boxed direct call:
+                     * scalar_return_kind == 0 keeps scalar backends out of
+                     * the unboxed ABI while generic AOT uses the guarded
+                     * named-call wrapper. */
+                    desc.scalar_direct = true;
+                    desc.scalar_return_kind = 0;
+                    desc.scalar_param_kinds.clear();
+                    flags |= ski::bc::kInstrFlagScalarDirectCall;
+                } else if (scalar_direct_call_ok) {
                     ski::bc::CallDesc &desc = proto.call_descs[desc_index];
                     desc.scalar_direct = true;
                     desc.scalar_return_kind = direct_return_kind;

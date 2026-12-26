@@ -1161,6 +1161,35 @@ void value_thaw_for_store(struct value_t *v);
 void value_propagate_readonly(const struct value_t *parent,
                               struct value_t *result);
 
+SKI_VALUE_ALWAYS_INLINE bool value_may_be_readonly(const struct value_t *v) {
+    if (!v)
+        return false;
+    switch (v->type) {
+        case T_list:
+        case T_dict:
+        case T_struct:
+        case T_bytes:
+        case T_tensor:
+        case T_userdata:
+            return true;
+        default:
+            return false;
+    }
+}
+
+SKI_VALUE_ALWAYS_INLINE void value_thaw_for_store_fast(struct value_t *v) {
+    if (!value_may_be_readonly(v))
+        return;
+    value_thaw_for_store(v);
+}
+
+SKI_VALUE_ALWAYS_INLINE void value_propagate_readonly_fast(
+    const struct value_t *parent, struct value_t *result) {
+    if (!value_may_be_readonly(result))
+        return;
+    value_propagate_readonly(parent, result);
+}
+
 /* Release thread-local value free lists before a worker runtime exits. */
 void value_runtime_thread_shutdown();
 struct list_value_t *newlistval();

@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P1 / P2 目标已达成（2026-12-25）；P3 第一阶段已落地（2026-12-26），继续推进 |
+| 状态 | P1 / P2 目标已达成（2026-12-25）；P3 第一阶段 / 第二阶段已落地（2026-12-26），Windows 实机与长期固定机器门禁待补齐 |
 | 定位 | [`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 标量优化之后的第二阶段：面向编译器前端 / 混合运行时负载的 AOT 优化，为前端 / 中端自举准备性能条件 |
 | 关联 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`roadmap.md`](roadmap.md)、[`ipc-native-protocol.md`](ipc-native-protocol.md) |
 
@@ -271,6 +271,34 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - **微基准**（`--suite micro --repeats 3 --rss`，基线已更新到 `benchmarks/bench_micro_baseline.json`）：AOT 分别为 `micro_global_bench` 121、`micro_struct_bench` 40、`micro_method_bench` 76、`micro_closure_bench` 63、`micro_builtin_bench` 92、`micro_bytes_bench` 51、`micro_string_bench` 24、`micro_list_bench` 56、`micro_dict_bench` 52、`micro_slot_bench` 57 ms；Native IPC 基线 `entry_bytes=298`、`image_bytes=69357`、`worker_start_ms≈5.5`、`repeat_p50_ms≈0.78`、`worker_rss_mb≈24.3`。
 - **验证**：`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test`、`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过。
 - **后续**：继续完成 P3 剩下的非标量直接调用 ABI 扩展、方法 / 闭包绑定与更大范围无装箱调用收敛，并补齐 Windows 实机 / 固定机器长期门禁；本阶段新增的 lowering 融合 / 缓存路径均保持旧镜像拒绝策略，helper 版本升至 73。
+
+#### P3 实施记录（第二阶段，2026-12-26）
+
+- **非标量直接调用 boxed direct wrapper**：
+  - 复用现有 `CallDesc` 字段标记静态解析的非标量 non-tail 直接调用：`scalar_direct = true`、`scalar_return_kind = 0`、`scalar_param_kinds` 为空，并在 callee load 与 `Call` 上设置 `kInstrFlagScalarDirectCall`；不修改 Proto codec 布局，既有 scalar verifier 将该标记视为非标量计划候选并按原策略拒绝；
+  - helper 表 append-only 增加 `boxed_direct_prepare` / `boxed_direct_call_handle` / `boxed_direct_prepare_frame`（索引 143–145，`kSkiAotHelpersVersion = 75`）；
+  - AOT lowering 预扫描配对 flagged `LoadGlobal` / `LoadName` 与 non-tail `Call`，并保守配对 `LoadSlot` / `LoadParam` 作为 callee 的闭包 / 函数变量调用；使用 `stack_depth` 与跳转目标校验保证 callee 在参数求值前入栈位置和栈形状不变，跳过 callee load 并生成 frame 级 handle，调用点优先经 `try_native_call_def` 进入 native entry，跨模块 / 签名不符 / 非 native 目标回退 `call_value_checked`；
+  - handle 在 load 点捕获 callee 绑定（`dupval` 保留值并兼容重绑定 / 参数求值期间槽位改写），调用期间保持在 frame 的 `direct_call_handles` 中由 GC visitor 标记 closure / upvalue，调用结束由 RAII 弹出并释放；参数求值异常被同帧 handler 捕获时残留 handle 在 frame teardown 清理，不泄漏 / 不串位。
+- **方法 / 闭包调用快路径与无装箱收敛**：
+  - `call_method_value_impl_named` 增加线程局部直接方法缓存（按 owner / variant / 方法名指针与内容 / registry + method generation 校验），只缓存公开、无同名字段、非 constructor、非 `&self` inout 的 struct / enum 方法；命中后跳过 `resolve_direct_struct_method` 与多次属性检查，保留 native entry / generic 回退与写回协议；
+  - `try_native_call_def` 的 borrowed 参数快路径扩展 `simple_param_matches` 到 `TYPE_NAMED`（直接比对 struct / enum def source/name，alias 走回退）、`TYPE_NUMBER`、`TYPE_CALLABLE`、`TYPE_USERDATA`，使带 struct receiver 的方法调用不再每次 `dupval` / coerce / free 参数；非简单签名继续走原有完整校验与 coercion；
+  - `value_needs_gc_root` 拆出内联标量快路径与 struct / enum 容器慢路径；仅包含标量 / string / bytes / tensor / null 字段的 struct / enum 不再注册 frame root visitor，带引用 / 闭包 / 容器的结构仍按原规则标记。
+- **二元运算与引用计数 / 只读传播快路径**：
+  - AOT `binary_op` / `binary_slots` / `binary_slot_const` / `compound_slot` / `binary_frame_values` 接入 int/int 内联快路径（含溢出检查、除零 / 取模 / 移位边界错误与原始 `yyerror` 语义），其余类型回退 `apply_binary_value`；
+  - 新增 `value_may_be_readonly` / `value_thaw_for_store_fast` / `value_propagate_readonly_fast`（`valuetype.h`），`slot_store_internal` / `get_field_named` / `read_member_value` 对无法持有 readonly 位的结果跳过完整 thaw / propagate；`get_field_named` 与 `read_member_value` 的 struct / enum / list / dict 字段读取接入 `dup_value_fast`。
+- **结果**（Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
+
+  | 负载 | P3 一阶段 AOT(ms) | P3 二阶段 AOT(ms) | P3 VM(ms) | P3 JIT(ms) | AOT/JIT | 相对一阶段 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `frontend_lex_bench` | 55 | 56 | 206 | 58 | 0.97× | +1.8% |
+  | `frontend_parse_bench` | 52 | 49 | 151 | 29 | 1.69× | -5.8% |
+  | `frontend_typecheck_bench` | 89 | 84 | 227 | 115 | 0.73× | -5.6% |
+  | `runtime_mixed_bench` | 91 | 84 | 271 | 51 | 1.65× | -7.7% |
+
+  P3 exit 性能目标已达成：`frontend_parse_bench` / `runtime_mixed_bench` AOT 约 1.69× / 1.65× JIT（≤2× JIT），`frontend_lex_bench` / `frontend_typecheck_bench` 快于本机 JIT 基线；`frontend_lex_bench` 的 +1ms 属测量噪声，AOT image bytes / build / RSS 在门禁范围内。
+- **微基准**（`--suite micro --repeats 3 --rss`，基线已更新）：AOT 分别为 `micro_global_bench` 121、`micro_struct_bench` 39、`micro_method_bench` 72、`micro_closure_bench` 63、`micro_builtin_bench` 89、`micro_bytes_bench` 49、`micro_string_bench` 22、`micro_list_bench` 53、`micro_dict_bench` 52、`micro_slot_bench` 55 ms；Native IPC 基线 `entry_bytes=298`、`image_bytes=69357`、`worker_start_ms≈6.2`、`repeat_p50_ms≈0.83`、`worker_rss_mb≈24.8`。
+- **验证**：`aot_probe_test` 增加 boxed direct 回归（非标量返回重绑定、闭包调用、递归、异常 recover、参数求值失败残留 handle）；`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过；compiler / micro / native IPC 基线 `--check` 通过。
+- **后续**：P3 非标量直接调用、方法 / 闭包快路径与引用计数 / 无装箱收敛已落地；剩余为 Windows 实机验证、长期固定机器相对门禁，以及进入 P4 真实前端原型 / Native IPC 收口。helper 版本升至 75，旧镜像继续按现有 manifest / helper 版本策略拒绝。
 
 ### P4：真实前端原型与 Native IPC 收口
 

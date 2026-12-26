@@ -35,6 +35,7 @@ bool fail(std::string &error, const char *message) {
 struct stack_item {
     std::string reg;
     bool owned = false;
+    int direct_callee_site = -1;
 };
 
 const char *binary_char(ski::bc::Op op) {
@@ -580,6 +581,249 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             desc.op_char = (int)(unsigned char)*op_char;
             desc.binary_pc = (std::uint32_t)(pc + 2);
             fused_binaries.emplace((std::uint32_t)pc, desc);
+        }
+    }
+
+    struct boxed_direct_site {
+        std::uint32_t load_pc = 0;
+        std::uint32_t call_pc = 0;
+        long long slot = 0;
+        std::uint32_t name_index = 0;
+        std::uint32_t argc = 0;
+        bool frame_load = false;
+        int frame_kind = 0;
+        std::uint32_t frame_index = 0;
+    };
+    std::vector<boxed_direct_site> boxed_direct_sites;
+    std::unordered_map<std::uint32_t, std::uint32_t> boxed_direct_by_load;
+    std::unordered_map<std::uint32_t, std::uint32_t> boxed_direct_by_call;
+    const bool has_stack_depth =
+        proto.stack_depth.size() == proto.code.size();
+    auto boxed_direct_stack_ok =
+        [&](std::uint32_t load_pc, std::uint32_t call_pc,
+            std::uint32_t argc) -> bool {
+        if (!has_stack_depth || load_pc >= proto.code.size() ||
+            call_pc >= proto.code.size())
+            return false;
+        const int base = proto.stack_depth[load_pc];
+        if (base < 0 ||
+            proto.stack_depth[call_pc] !=
+                base + 1 + (int)argc)
+            return false;
+        for (std::uint32_t j = load_pc + 1; j < call_pc; ++j) {
+            const ski::bc::Op jop =
+                (ski::bc::Op)proto.code[j].op;
+            if (jop == ski::bc::Op::Pop || jop == ski::bc::Op::Dup ||
+                jop == ski::bc::Op::Swap)
+                return false;
+            if (proto.stack_depth[j] < base + 1 ||
+                proto.stack_depth[j + 1] < base + 2)
+                return false;
+        }
+        return true;
+    };
+    if (has_stack_depth) {
+        std::vector<std::uint32_t> pending_loads;
+        for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+            const ski::bc::Instr &ins = proto.code[pc];
+            const ski::bc::Op op = (ski::bc::Op)ins.op;
+            if ((op == ski::bc::Op::LoadGlobal ||
+                 op == ski::bc::Op::LoadName) &&
+                (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0) {
+                if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 &&
+                    ins.b < proto.consts.size())
+                    pending_loads.push_back((std::uint32_t)pc);
+                continue;
+            }
+            if (op != ski::bc::Op::Call &&
+                op != ski::bc::Op::TailCall)
+                continue;
+            if ((ins.flags & ski::bc::kInstrFlagScalarDirectCall) == 0)
+                continue;
+            if (pending_loads.empty())
+                continue;
+            const std::uint32_t load_pc = pending_loads.back();
+            pending_loads.pop_back();
+            if (op != ski::bc::Op::Call)
+                continue;
+            if (ins.a >= proto.call_descs.size() ||
+                !proto.call_descs[ins.a].scalar_direct)
+                continue;
+            if ((ins.flags & (1u | 4u | 8u)) != 0)
+                continue;
+            if (targets.count((std::uint32_t)pc))
+                continue;
+            const ski::bc::Instr &load_ins = proto.code[load_pc];
+            const ski::bc::Op load_op =
+                (ski::bc::Op)load_ins.op;
+            if ((load_op != ski::bc::Op::LoadGlobal &&
+                 load_op != ski::bc::Op::LoadName) ||
+                load_ins.b >= proto.consts.size() ||
+                proto.consts[load_ins.b].kind !=
+                    ski::bc::ConstantKind::Name)
+                continue;
+            bool safe = true;
+            for (std::size_t j = load_pc + 1; j < pc; ++j) {
+                if (targets.count((std::uint32_t)j)) {
+                    safe = false;
+                    break;
+                }
+                switch ((ski::bc::Op)proto.code[j].op) {
+                    case ski::bc::Op::Jump:
+                    case ski::bc::Op::CmpJump:
+                    case ski::bc::Op::JumpIfFalse:
+                    case ski::bc::Op::JumpIfTrue:
+                    case ski::bc::Op::Return:
+                    case ski::bc::Op::TailCall:
+                    case ski::bc::Op::Yield:
+                    case ski::bc::Op::Fail:
+                    case ski::bc::Op::Pass:
+                    case ski::bc::Op::Recover:
+                    case ski::bc::Op::PushFailHandler:
+                    case ski::bc::Op::PushRecoverHandler:
+                    case ski::bc::Op::PopHandler:
+                    case ski::bc::Op::PopHandlers:
+                    case ski::bc::Op::EnterHandlerBody:
+                    case ski::bc::Op::LeaveHandlerBody:
+                    case ski::bc::Op::ControlBreak:
+                    case ski::bc::Op::ControlContinue:
+                    case ski::bc::Op::RuntimeError:
+                    case ski::bc::Op::PushScope:
+                    case ski::bc::Op::PopScope:
+                    case ski::bc::Op::DeferPush:
+                    case ski::bc::Op::IterNew:
+                    case ski::bc::Op::IterNext:
+                    case ski::bc::Op::IterEnd:
+                    case ski::bc::Op::SwitchCheck:
+                    case ski::bc::Op::CaseMatch:
+                    case ski::bc::Op::MatchBegin:
+                    case ski::bc::Op::MatchTest:
+                    case ski::bc::Op::MatchBind:
+                    case ski::bc::Op::Pop:
+                    case ski::bc::Op::Dup:
+                    case ski::bc::Op::Swap:
+                        safe = false;
+                        break;
+                    default:
+                        break;
+                }
+                if (!safe)
+                    break;
+            }
+            if (!safe ||
+                !boxed_direct_stack_ok(load_pc, (std::uint32_t)pc,
+                                       ins.b))
+                continue;
+            boxed_direct_site site;
+            site.load_pc = load_pc;
+            site.call_pc = (std::uint32_t)pc;
+            site.slot = load_op == ski::bc::Op::LoadGlobal
+                            ? (long long)load_ins.a
+                            : -1LL;
+            site.name_index = load_ins.b;
+            site.argc = ins.b;
+            const std::uint32_t site_index =
+                (std::uint32_t)boxed_direct_sites.size();
+            boxed_direct_sites.push_back(site);
+            boxed_direct_by_load.emplace(load_pc, site_index);
+            boxed_direct_by_call.emplace((std::uint32_t)pc, site_index);
+        }
+    }
+
+    if (has_stack_depth) {
+        for (std::size_t load_pc = 0; load_pc < proto.code.size();
+             ++load_pc) {
+            if (boxed_direct_by_load.count((std::uint32_t)load_pc))
+                continue;
+            const ski::bc::Instr &load_ins = proto.code[load_pc];
+            const ski::bc::Op load_op =
+                (ski::bc::Op)load_ins.op;
+            if (load_op != ski::bc::Op::LoadSlot &&
+                load_op != ski::bc::Op::LoadParam)
+                continue;
+            const int base_depth = proto.stack_depth[load_pc];
+            if (base_depth < 0)
+                continue;
+            for (std::size_t pc = load_pc + 1;
+                 pc < proto.code.size(); ++pc) {
+                const int height = proto.stack_depth[pc];
+                if (height < 0)
+                    break;
+                if (targets.count((std::uint32_t)pc))
+                    break;
+                const ski::bc::Instr &ins = proto.code[pc];
+                const ski::bc::Op op = (ski::bc::Op)ins.op;
+                switch (op) {
+                    case ski::bc::Op::Jump:
+                    case ski::bc::Op::CmpJump:
+                    case ski::bc::Op::JumpIfFalse:
+                    case ski::bc::Op::JumpIfTrue:
+                    case ski::bc::Op::Return:
+                    case ski::bc::Op::TailCall:
+                    case ski::bc::Op::Yield:
+                    case ski::bc::Op::Fail:
+                    case ski::bc::Op::Pass:
+                    case ski::bc::Op::Recover:
+                    case ski::bc::Op::PushFailHandler:
+                    case ski::bc::Op::PushRecoverHandler:
+                    case ski::bc::Op::PopHandler:
+                    case ski::bc::Op::PopHandlers:
+                    case ski::bc::Op::EnterHandlerBody:
+                    case ski::bc::Op::LeaveHandlerBody:
+                    case ski::bc::Op::ControlBreak:
+                    case ski::bc::Op::ControlContinue:
+                    case ski::bc::Op::RuntimeError:
+                    case ski::bc::Op::PushScope:
+                    case ski::bc::Op::PopScope:
+                    case ski::bc::Op::DeferPush:
+                    case ski::bc::Op::IterNew:
+                    case ski::bc::Op::IterNext:
+                    case ski::bc::Op::IterEnd:
+                    case ski::bc::Op::SwitchCheck:
+                    case ski::bc::Op::CaseMatch:
+                    case ski::bc::Op::MatchBegin:
+                    case ski::bc::Op::MatchTest:
+                    case ski::bc::Op::MatchBind:
+                    case ski::bc::Op::Pop:
+                    case ski::bc::Op::Dup:
+                    case ski::bc::Op::Swap:
+                        goto frame_site_next_load;
+                    default:
+                        break;
+                }
+                if (height < base_depth + 1)
+                    break;
+                if (op == ski::bc::Op::Call) {
+                    const std::uint32_t argc = ins.b;
+                    if ((ins.flags & (1u | 2u | 4u | 8u)) == 0 &&
+                        boxed_direct_stack_ok(
+                            (std::uint32_t)load_pc,
+                            (std::uint32_t)pc, argc) &&
+                        !boxed_direct_by_call.count(
+                            (std::uint32_t)pc)) {
+                        boxed_direct_site site;
+                        site.load_pc = (std::uint32_t)load_pc;
+                        site.call_pc = (std::uint32_t)pc;
+                        site.argc = argc;
+                        site.frame_load = true;
+                        site.frame_kind =
+                            load_op == ski::bc::Op::LoadSlot ? 0 : 1;
+                        site.frame_index = load_ins.b;
+                        const std::uint32_t site_index =
+                            (std::uint32_t)boxed_direct_sites.size();
+                        boxed_direct_sites.push_back(site);
+                        boxed_direct_by_load.emplace(
+                            (std::uint32_t)load_pc, site_index);
+                        boxed_direct_by_call.emplace(
+                            (std::uint32_t)pc, site_index);
+                        break;
+                    }
+                }
+                if (pc + 1 >= proto.code.size() ||
+                    proto.stack_depth[pc + 1] < base_depth + 2)
+                    break;
+            }
+        frame_site_next_load:;
         }
     }
 
@@ -1362,9 +1606,22 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                                 ", ptr " + slot + "\n";
                     }
                 }
+                const auto direct_call_it =
+                    boxed_direct_by_call.find((std::uint32_t)pc);
+                const bool boxed_direct_call =
+                    direct_call_it != boxed_direct_by_call.end() &&
+                    callee.direct_callee_site ==
+                        (int)direct_call_it->second;
+                if (direct_call_it != boxed_direct_by_call.end() &&
+                    !boxed_direct_call) {
+                    fail(error,
+                         "boxed direct callee stack state mismatch");
+                    return -1;
+                }
                 std::vector<std::string> call_roots;
                 call_roots.reserve(argc + 1);
-                call_roots.push_back(callee.reg);
+                if (!boxed_direct_call)
+                    call_roots.push_back(callee.reg);
                 for (const stack_item &item : call_args)
                     call_roots.push_back(item.reg);
                 if ((instruction.flags & (1 | 4)) != 0) {
@@ -1389,12 +1646,19 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 const std::string reg = "%v" + std::to_string(next++);
                 const bool rooted = emit_root_push(call_roots);
-                body += "  " + reg +
-                        " = call ptr %call_value_checked(ptr " + callee.reg +
-                        ", ptr " + array + ", i64 " + std::to_string(argc) +
-                        ", ptr %error_slot)\n";
+                if (boxed_direct_call) {
+                    body += "  " + reg +
+                            " = call ptr %boxed_direct_call_handle(ptr %frame, ptr " +
+                            array + ", i64 " + std::to_string(argc) +
+                            ", ptr %error_slot)\n";
+                } else {
+                    body += "  " + reg +
+                            " = call ptr %call_value_checked(ptr " + callee.reg +
+                            ", ptr " + array + ", i64 " + std::to_string(argc) +
+                            ", ptr %error_slot)\n";
+                }
                 emit_root_pop(rooted);
-                if (callee.owned)
+                if (!boxed_direct_call && callee.owned)
                     body += "  call void %release_value(ptr " + callee.reg +
                             ")\n";
                 for (const stack_item &item : call_args) {
@@ -3972,6 +4236,30 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             emitted_loc_line = loc.line;
             emitted_loc_column = loc.column;
         }
+        auto direct_load_it =
+            boxed_direct_by_load.find((std::uint32_t)pc);
+        if (direct_load_it != boxed_direct_by_load.end()) {
+            const boxed_direct_site &site =
+                boxed_direct_sites[direct_load_it->second];
+            if (site.frame_load) {
+                body += "  call void %boxed_direct_prepare_frame(ptr %frame, i64 " +
+                        std::to_string(site.frame_kind) + ", i64 " +
+                        std::to_string(site.frame_index) + ", i64 " +
+                        std::to_string(site.argc) + ")\n";
+            } else {
+                const std::string &name =
+                    proto.consts[site.name_index].name;
+                const std::string global = intern_string(name);
+                body += "  call void %boxed_direct_prepare(ptr %frame, i64 " +
+                        std::to_string(site.slot) + ", ptr " + global +
+                        ", i64 " + std::to_string(name.size()) + ", i64 " +
+                        std::to_string(site.argc) + ")\n";
+            }
+            stack.push_back({"null", false});
+            stack.back().direct_callee_site =
+                (int)direct_load_it->second;
+            continue;
+        }
         switch (aot_emit_group(op)) {
             case 0: {
                 const int emit_result =
@@ -4256,6 +4544,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         {"compare_frame_values", 140},
         {"get_index_frame_values", 141},
         {"binary_frame_values", 142},
+        {"boxed_direct_prepare", 143},
+        {"boxed_direct_call_handle", 144},
+        {"boxed_direct_prepare_frame", 145},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

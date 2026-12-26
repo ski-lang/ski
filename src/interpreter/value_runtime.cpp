@@ -852,7 +852,7 @@ static bool prepare_write_container(struct value_t *container, bool root) {
 
 static void make_read_result(const struct value_t *container,
                              struct value_t *result) {
-    value_propagate_readonly(container, result);
+    value_propagate_readonly_fast(container, result);
 }
 
 static void ensure_unique_list(struct list_value_t *list) {
@@ -3950,7 +3950,7 @@ struct value_t *read_member_value(struct value_t *container,
             yyerror("list index %lld out of range", original);
             return NULL;
         }
-        value_t *result = dupval(lv->payload->items[(size_t)i]);
+        value_t *result = dup_value_fast(lv->payload->items[(size_t)i]);
         make_read_result(container, result);
         return result;
     }
@@ -4025,7 +4025,8 @@ struct value_t *read_member_value(struct value_t *container,
         }
         int found = dict_find_index(dv, index);
         if (found >= 0) {
-            value_t *result = dupval(dv->payload->items[(size_t)found].second);
+            value_t *result =
+                dup_value_fast(dv->payload->items[(size_t)found].second);
             make_read_result(container, result);
             return result;
         }
@@ -4073,7 +4074,7 @@ struct value_t *read_member_value(struct value_t *container,
         int field = structtype_field_index(sv->def, name_view);
         if (field >= 0 && sv->payload &&
             (size_t)field < sv->payload->fields.size()) {
-            value_t *result = dupval(sv->payload->fields[(size_t)field]);
+            value_t *result = dup_value_fast(sv->payload->fields[(size_t)field]);
             make_read_result(container, result);
             return result;
         }
@@ -4129,7 +4130,7 @@ struct value_t *read_member_value(struct value_t *container,
         int field = structtype_variant_field_index(&variant, name_view);
         if (field >= 0 && ev->payload &&
             (size_t)field < ev->payload->fields.size()) {
-            value_t *result = dupval(ev->payload->fields[(size_t)field]);
+            value_t *result = dup_value_fast(ev->payload->fields[(size_t)field]);
             make_read_result(container, result);
             return result;
         }

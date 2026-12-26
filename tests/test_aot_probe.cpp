@@ -2202,6 +2202,192 @@ bool run_from_source() {
             ok = false;
         }
     }
+    if (ok) {
+        struct value_t *driver = nullptr;
+        std::string probe_error;
+        const bool made = script_eval(
+            "import std;\n"
+            "func leaf(x: int, y: int): list[int] {\n"
+            "  return [x * 2, y + 1];\n"
+            "}\n"
+            "func other(x: int, y: int): list[int] {\n"
+            "  return [x + 100, y - 1];\n"
+            "}\n"
+            "func use_leaf(x: int): int {\n"
+            "  let p = leaf(x, 3);\n"
+            "  return p[0] + p[1];\n"
+            "}\n"
+            "let original_leaf = leaf;\n"
+            "func rebind_case(): int {\n"
+            "  leaf = original_leaf;\n"
+            "  let first = use_leaf(4);\n"
+            "  leaf = other;\n"
+            "  let second = use_leaf(4);\n"
+            "  leaf = original_leaf;\n"
+            "  return first * 1000 + second;\n"
+            "}\n"
+            "func build(n: int): list[int] {\n"
+            "  if n <= 0 { return [0, 0]; }\n"
+            "  let p = build(n - 1);\n"
+            "  return [p[0] + 1, p[1] + n];\n"
+            "}\n"
+            "func recurse_case(): int {\n"
+            "  let r = build(80);\n"
+            "  return r[0] * 100000 + r[1];\n"
+            "}\n"
+            "func make_adder(base: int) {\n"
+            "  return func(x: int): int { return x + base; };\n"
+            "}\n"
+            "func call_closure(fn, x: int): int { return fn(x); }\n"
+            "func closure_case(): int {\n"
+            "  let f = make_adder(10);\n"
+            "  let r1 = call_closure(f, 5);\n"
+            "  f = make_adder(20);\n"
+            "  let r2 = call_closure(f, 5);\n"
+            "  return r1 * 100 + r2;\n"
+            "}\n"
+            "func fail_leaf(n: int): list[int] {\n"
+            "  if n < 0 { fail!(\"negative\"); }\n"
+            "  return [n, n];\n"
+            "}\n"
+            "func catch_case(n: int): int {\n"
+            "  let p = fail_leaf(n) on error(e) { recover!([99, 0]); };\n"
+            "  return p[0];\n"
+            "}\n"
+            "func bad_arg(): int { fail!(\"arg-error\"); }\n"
+            "func pair_of(x: int): list[int] { return [x, x + 1]; }\n"
+            "func stale_case(): int {\n"
+            "  let p = pair_of(bad_arg()) on error(e) { recover!([1, 2]); };\n"
+            "  let q = pair_of(9);\n"
+            "  return p[0] + q[0] + q[1];\n"
+            "}\n"
+            "func boxed_cases_probe(): int {\n"
+            "  return rebind_case() + recurse_case() * 10 +\n"
+            "         closure_case() * 100 + catch_case(5) +\n"
+            "         catch_case(-1) * 10 + stale_case() * 1000;\n"
+            "}\n"
+            "boxed_cases_probe\n",
+            options, driver, probe_error);
+        bool good = made && driver && driver->type == T_func;
+        if (!good) {
+            std::fprintf(stderr, "boxed direct probe compile failed: %s\n",
+                         probe_error.c_str());
+        }
+        ski::intrusive_ptr<function_def> driver_def;
+        ski::bc::ProtoPtr driver_proto;
+        if (good) {
+            driver_def = ((struct func_value_t *)driver)->def;
+            driver_proto = ski_vm_prepare_function_body(driver_def);
+            good = driver_proto != nullptr;
+        }
+        compiled_provider compiled;
+        if (good) {
+            std::vector<ski::bc::ProtoPtr> owners;
+            std::vector<const ski::bc::Proto *> roots;
+            roots.push_back(driver_proto.get());
+            const char *helpers[] = {
+                "leaf", "other", "use_leaf", "rebind_case", "build",
+                "recurse_case", "make_adder", "call_closure",
+                "closure_case", "fail_leaf", "catch_case", "bad_arg",
+                "pair_of", "stale_case",
+            };
+            auto find_helper_symbol =
+                [&](const char *name) -> struct symbol * {
+                for (struct scope_t *scope =
+                         driver_def ? driver_def->closure.get() : nullptr;
+                     scope; scope = scope->parent.get()) {
+                    if (struct symbol *sym = scope->syms.find(name))
+                        return sym;
+                }
+                return lookupsym(name);
+            };
+            for (const char *name : helpers) {
+                struct symbol *sym = find_helper_symbol(name);
+                if (!sym || !sym->val || sym->val->type != T_func) {
+                    std::fprintf(stderr,
+                                 "boxed direct probe missing helper %s\n",
+                                 name);
+                    good = false;
+                    break;
+                }
+                ski::intrusive_ptr<function_def> def =
+                    ((struct func_value_t *)sym->val)->def;
+                ski::bc::ProtoPtr proto =
+                    ski_vm_prepare_function_body(def);
+                if (!proto) {
+                    good = false;
+                    break;
+                }
+                owners.push_back(proto);
+                roots.push_back(proto.get());
+            }
+            std::vector<const ski::bc::Proto *> expanded;
+            if (good) {
+                std::vector<ski::bc::ProtoPtr> nested_owners;
+                std::unordered_set<const ski::bc::Proto *> seen;
+                std::unordered_map<const ski::bc::Proto *,
+                                   const function_code *>
+                    code_owners;
+                for (const ski::bc::Proto *proto : roots)
+                    collect_test_protos(*proto, nested_owners, expanded,
+                                        seen, code_owners);
+            }
+            bool has_boxed_marker = false;
+            for (const ski::bc::Proto *proto : expanded) {
+                for (const ski::bc::CallDesc &desc : proto->call_descs) {
+                    if (desc.scalar_direct &&
+                        desc.scalar_return_kind == 0)
+                        has_boxed_marker = true;
+                }
+            }
+            if (good && !has_boxed_marker) {
+                std::fprintf(stderr,
+                             "boxed direct probe missing direct marker\n");
+                good = false;
+            }
+            good = good && compile_provider(roots, compiled, probe_error);
+            if (!good)
+                std::fprintf(stderr,
+                             "boxed direct probe lowering failed: %s\n",
+                             probe_error.c_str());
+        }
+        if (good) {
+            const long long expected = 80218001;
+            struct value_t *vm_result = call_value_args(driver, {});
+            const bool vm_ok =
+                vm_result && vm_result->type == T_int &&
+                ((struct int_value_t *)vm_result)->value == expected;
+            freeval(vm_result);
+            ski::aot::set_active_native_provider(compiled.provider.get());
+            for (int round = 0; round < 2 && good; ++round) {
+                struct value_t *native_result =
+                    call_value_args(driver, {});
+                const bool match =
+                    native_result && native_result->type == T_int &&
+                    ((struct int_value_t *)native_result)->value == expected;
+                freeval(native_result);
+                if (!match) {
+                    std::fprintf(stderr,
+                                 "boxed direct probe mismatch round %d\n",
+                                 round);
+                    good = false;
+                }
+            }
+            ski::aot::set_active_native_provider(nullptr);
+            if (!vm_ok) {
+                std::fprintf(stderr,
+                             "boxed direct probe VM mismatch\n");
+                good = false;
+            }
+            std::error_code ec;
+            std::filesystem::remove_all(compiled.directory, ec);
+        }
+        freeval(driver);
+        if (!good) {
+            std::fprintf(stderr, "boxed direct probe failed\n");
+            ok = false;
+        }
+    }
     eval_run_root_defers();
     donescope();
     set_active_eval_context(nullptr);

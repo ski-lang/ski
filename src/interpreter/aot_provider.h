@@ -208,9 +208,17 @@ struct ski_aot_helpers {
     /* Apply a binary operator to borrowed frame operands. */
     void *(*binary_frame_values)(void *, long long, long long, void *,
                                  long long, long long, void *, long long);
+    /* Guarded boxed direct-call wrapper: capture the callee binding at the
+     * load site, then invoke the native entry (or generic fallback) at the
+     * call site without materialising a temporary function value. */
+    void (*boxed_direct_prepare)(void *, long long, const char *, long long,
+                                 long long);
+    void *(*boxed_direct_call_handle)(void *, void **, long long, void **);
+    void (*boxed_direct_prepare_frame)(void *, long long, long long,
+                                       long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 73;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 75;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)
