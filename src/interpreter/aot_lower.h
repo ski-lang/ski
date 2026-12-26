@@ -22,14 +22,14 @@ namespace aot {
  */
 class native_module_builder {
   public:
-    /* Lower one Proto and register it by fingerprint.  Returns the
-     * fingerprint even when an identical Proto was already added. */
-    bool add(const ski::bc::Proto &proto, std::uint64_t &hash,
+    /* Lower one BytecodeIr and register it by fingerprint.  Returns the
+     * fingerprint even when an identical BytecodeIr was already added. */
+    bool add(const ski::bc::BytecodeIr &proto, std::uint64_t &hash,
              std::string &error);
-    /* Lower a function_code-owned Proto with its closure/default/pattern
+    /* Lower a function_code-owned BytecodeIr with its closure/default/pattern
      * layout included in the normalized semantic code identity. */
     bool add_function(const function_code &code,
-                      const ski::bc::Proto &proto, std::uint64_t &hash,
+                      const ski::bc::BytecodeIr &proto, std::uint64_t &hash,
                       std::string &error);
     std::string text();
     std::size_t size() const { return entries_.size(); }
@@ -58,18 +58,18 @@ class native_module_builder {
         bool has_code_id = false;
         std::uint64_t generation = 0;
     };
-    bool add_impl(const ski::bc::Proto &proto,
+    bool add_impl(const ski::bc::BytecodeIr &proto,
                   const ski::ipc::ProtoLayout *layout,
                   const ski::ipc::CodeId *identity_override,
                   std::uint64_t &hash, std::string &error);
     const function_identity &ensure_function_identity(
-        const function_code &code, const ski::bc::Proto *body);
-    void collect_metadata(const ski::bc::Proto &proto,
+        const function_code &code, const ski::bc::BytecodeIr *body);
+    void collect_metadata(const ski::bc::BytecodeIr &proto,
                           const ski::ipc::CodeId *identity = nullptr);
     void note_function_code(const std::shared_ptr<function_code> &code);
     std::vector<entry> entries_;
     std::string functions_;
-    std::map<std::string, std::shared_ptr<ski::bc::Proto>> metadata_protos_;
+    std::map<std::string, std::shared_ptr<ski::bc::BytecodeIr>> metadata_protos_;
     std::map<std::string, function_meta> function_meta_;
     std::unordered_set<std::string> scanned_metadata_;
     std::unordered_map<const function_code *, function_identity>
@@ -77,12 +77,12 @@ class native_module_builder {
 };
 
 /*
- * Lower a single Proto to textual LLVM IR with the entry symbol
+ * Lower a single BytecodeIr to textual LLVM IR with the entry symbol
  * `native_entry`.  Supported opcodes: LoadParam, integer LoadConst,
  * Add/Sub/Mul/Div/Mod, Neg, CmpJump, Jump, LoadNull, Pop, PushScope,
  * PopScope and Return.
  */
-bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
+bool lower_proto_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
                          std::string &error);
 
 } // namespace aot

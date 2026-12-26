@@ -383,7 +383,7 @@ bool parse_package_source(const std::string &source_text,
     const bool embedded =
         source_name.size() > 2 && source_name.front() == '<';
     /* Embedded std sources are normally left alone.  Image builds opt in so
-     * the modules an application actually uses can travel as Proto. */
+     * the modules an application actually uses can travel as BytecodeIr. */
     bool cache_std = false;
     if (embedded) {
         const char *value = std::getenv("SKI_BC_CACHE_STD");
@@ -450,7 +450,7 @@ bool parse_package_source(const std::string &source_text,
         }
 #else
         (void)module;
-        std::shared_ptr<ski::bc::Proto> cached_proto;
+        std::shared_ptr<ski::bc::BytecodeIr> cached_proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(payload, cached_proto,
                                         decode_error))
@@ -547,7 +547,7 @@ bool parse_package_source(const std::string &source_text,
             if (status == 0 && result && !slot->pending.empty()) {
                 if (store::artifact_sink *sink =
                         store::active_artifact_sink()) {
-                    /* Image builds collect the Proto in memory instead of
+                    /* Image builds collect the BytecodeIr in memory instead of
                      * writing and rescanning .skibc files. */
                     (*sink)(package_name, embedded ? "std" : "dev",
                             diag_current_source_name(), slot->header,
@@ -863,7 +863,7 @@ bool load_package_file(const resolved_package &resolved,
         }
         if (!module->payload.empty()) {
 #ifdef SKI_NATIVE_AOT_RUNTIME
-            std::shared_ptr<const ski::bc::Proto> proto;
+            std::shared_ptr<const ski::bc::BytecodeIr> proto;
             ski::aot::native_provider *provider =
                 ski::aot::active_native_provider();
             ski::aot::native_metadata_function metadata;
@@ -881,7 +881,7 @@ bool load_package_file(const resolved_package &resolved,
             }
             proto = metadata.proto;
 #else
-            std::shared_ptr<ski::bc::Proto> proto;
+            std::shared_ptr<ski::bc::BytecodeIr> proto;
             if (!ski_vm_decode_proto_payload(module->payload, proto, error))
                 return false;
 #endif
@@ -900,7 +900,7 @@ bool load_package_file(const resolved_package &resolved,
                 import_base = image_directory;
             diag_set_package_name(resolved.package.c_str());
             diag_set_module_name(resolved.module.c_str());
-            /* Named types inside the Proto were compiled under the module's
+            /* Named types inside the BytecodeIr were compiled under the module's
              * own source identity; restore it so import aliases and struct
              * declarations register against the same module. */
             if (!module->source_name.empty())
@@ -976,7 +976,7 @@ value_t *import_embedded_package(const std::string &dotted,
         return dupval(cached);
 
     /* An application image may carry the embedded std modules it uses as
-     * Proto; prefer those and keep the source as the fallback. */
+     * BytecodeIr; prefer those and keep the source as the fallback. */
     if (ski::bc::store::image_active() &&
         ski::bc::store::find_image_module(dotted)) {
         resolved_package resolved;

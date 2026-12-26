@@ -116,13 +116,13 @@ bool ski_vm_validate_function_params(
 
 namespace ski {
 namespace bc {
-struct Proto;
+struct BytecodeIr;
 }
 } // namespace ski
 
-bool ski_vm_match_exhaustive(const ski::bc::Proto &proto,
+bool ski_vm_match_exhaustive(const ski::bc::BytecodeIr &proto,
                              uint32_t arms_index, struct value_t *subject);
-bool ski_vm_match_pattern(const ski::bc::Proto &proto,
+bool ski_vm_match_pattern(const ski::bc::BytecodeIr &proto,
                           uint32_t pattern_index, struct value_t *subject,
                           std::vector<struct pattern_binding> &bindings);
 

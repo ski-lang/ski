@@ -101,7 +101,7 @@ using ski::jit::internal::unpack_loc;
 using ski::jit::internal::unpack_write_loc;
 
 static symbol *resolve_global_symbol_cached_entry(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache) {
     if (!proto || name_index >= proto->consts.size())
         return nullptr;
@@ -616,7 +616,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind,
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_scalar_self_guard(
-    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
     uint32_t name_index) {
     if (!def || !def->code || !proto || name_index >= proto->consts.size())
         return 0;
@@ -635,7 +635,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_scalar_self_guard(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
-    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
     uint32_t name_index, uint64_t signature) {
     ski::jit::scalar_direct_resolve_fn resolver =
         ski::jit::scalar_direct_resolve();
@@ -645,7 +645,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
 }
 
 extern "C" SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
-    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
     uint32_t name_index, uint64_t signature,
     function_def **target_def_out) {
     ski::jit::scalar_direct_resolve_fn resolver =
@@ -972,7 +972,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject,
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_match_begin(
-    const ski::bc::Proto *proto, uint32_t index, value_t *subject) {
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
         yyerror("match support is not available");
@@ -983,7 +983,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_match_begin(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
-    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
     value_t **values, int flags) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
@@ -1001,7 +1001,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
-    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
     value_t **values, int flags) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
@@ -1016,7 +1016,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
     return result < 0 ? -1 : 0;
 }
 
-static value_t *store_param_impl(const ski::bc::Proto *proto,
+static value_t *store_param_impl(const ski::bc::BytecodeIr *proto,
                                  uint32_t index, value_t **dest,
                                  value_t *value, int is_const,
                                  uint64_t packed_loc, bool duplicate) {
@@ -1066,14 +1066,14 @@ static value_t *store_param_impl(const ski::bc::Proto *proto,
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
     return store_param_impl(proto, index, dest, value, is_const, packed_loc,
                             true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_consumed(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
     return store_param_impl(proto, index, dest, value, is_const, packed_loc,
                             false);
@@ -1454,7 +1454,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(
 }
 
 static value_t *load_global_impl(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
@@ -1476,13 +1476,13 @@ static value_t *load_global_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     int line, int column) {
     return load_global_impl(proto, slot, name_index, nullptr, line, column);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
     return load_global_impl(proto, slot, name_index, cache, line, column);
 }
@@ -1493,7 +1493,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
  * keeps the callee alive while the argument loads run.
  */
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_borrowed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
@@ -1515,7 +1515,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_borrowed(
 }
 
 static value_t *store_global_impl(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column, bool exact, bool duplicate,
     ski::bc::GlobalAccessCacheEntry *cache) {
     jit_set_location(line, column);
@@ -1540,21 +1540,21 @@ static value_t *store_global_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
                              false, true, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
                              false, false, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
@@ -1565,7 +1565,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_cached(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
@@ -1576,7 +1576,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_cached(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
@@ -1587,7 +1587,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed_cached(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
@@ -1916,7 +1916,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int co
 }
 
 static value_t *compound_global_impl(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int op,
     ski::bc::GlobalAccessCacheEntry *cache, uint64_t packed_loc,
     bool duplicate) {
@@ -1942,21 +1942,21 @@ static value_t *compound_global_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t packed_loc) {
     return compound_global_impl(proto, slot, name_index, value, op, nullptr,
                                 packed_loc, true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t packed_loc) {
     return compound_global_impl(proto, slot, name_index, value, op, nullptr,
                                 packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_cached(
-    const ski::bc::Proto *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     const uint32_t slot = slot_op & 0xffffu;
@@ -1967,7 +1967,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_cached(
 
 extern "C" SKI_JIT_SYSV value_t *
 ski_jit_compound_global_consumed_cached(
-    const ski::bc::Proto *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     const uint32_t slot = slot_op & 0xffffu;
@@ -1977,7 +1977,7 @@ ski_jit_compound_global_consumed_cached(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     int delta, int prefix, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -1997,7 +1997,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     int delta, int prefix, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2155,7 +2155,7 @@ extern "C" SKI_JIT_SYSV void ski_jit_runtime_error(
     yyerror("%s", message ? message : "runtime error");
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::Proto *proto,
+extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *proto,
                                         uint32_t name_index, int line,
                                         int column) {
     jit_set_location(line, column);
@@ -2179,7 +2179,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::Proto *proto,
 }
 
 static value_t *store_name_impl(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column, bool exact, bool duplicate) {
     jit_set_location(line, column);
     if (!proto || name_index >= proto->consts.size()) {
@@ -2196,21 +2196,21 @@ static value_t *store_name_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column) {
     return store_name_impl(proto, name_index, value, line, column, false,
                            true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column) {
     return store_name_impl(proto, name_index, value, line, column, false,
                            false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int op, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2234,7 +2234,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int op, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2258,7 +2258,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name(
-    const ski::bc::Proto *proto, uint32_t name_index, int delta, int prefix,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, int delta, int prefix,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2280,7 +2280,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, int delta, int prefix,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, int delta, int prefix,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2302,7 +2302,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name_consumed(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_check_redefine(
-    const ski::bc::Proto *proto, uint32_t name_index, uint64_t packed_loc) {
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
@@ -2320,7 +2320,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_check_redefine(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
-    const ski::bc::Proto *proto, uint32_t decl_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t decl_index, value_t *value,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2483,7 +2483,7 @@ const struct type_constraint *jit_param_type(function_def *def, uint32_t index) 
 
 ski::intrusive_ptr<upvalue_cell> jit_capture_slot(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::Proto *proto, value_t **frame_values,
+    const ski::bc::BytecodeIr *proto, value_t **frame_values,
     uint32_t slot, const std::string &name) {
     (void)def;
     if (!proto || slot >= proto->slots.size())
@@ -2495,7 +2495,7 @@ ski::intrusive_ptr<upvalue_cell> jit_capture_slot(
 
 ski::intrusive_ptr<upvalue_cell> jit_capture_upvalue(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::Proto *proto, value_t **frame_values,
+    const ski::bc::BytecodeIr *proto, value_t **frame_values,
     const std::string &name) {
     for (uint32_t i = 0; i < proto->param_names.size(); ++i) {
         if (proto->param_names[i] != name)
@@ -2543,7 +2543,7 @@ ski::intrusive_ptr<upvalue_cell> jit_capture_upvalue(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_closure(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::Proto *proto, uint32_t const_index,
+    const ski::bc::BytecodeIr *proto, uint32_t const_index,
     value_t **frame_values, uint64_t loc) {
     int line = 0;
     int column = 0;
@@ -2793,7 +2793,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_bind_name(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_bind_func(
     ski::jit::thread_state *ts, value_t *value,
-    const ski::bc::Proto *proto, uint32_t name_index, int exported,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, int exported,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -2831,7 +2831,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bind_type_args(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
-    const ski::bc::Proto *proto, uint32_t index, value_t **slots,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **slots,
     uint32_t slot_index, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -3103,7 +3103,7 @@ extern "C" SKI_JIT_SYSV int ski_jit_run_frame_defers(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_defer_push(
-    ski::jit::thread_state *ts, const ski::bc::Proto *proto,
+    ski::jit::thread_state *ts, const ski::bc::BytecodeIr *proto,
     uint32_t index, value_t **frame_values, function_def *def,
     uint64_t packed_loc) {
     int line = 0;
@@ -3669,7 +3669,7 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_is_type(
-    const ski::bc::Proto *proto, uint32_t index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *value,
     int line, int column) {
     jit_set_location(line, column);
     if (!proto || index >= proto->consts.size() ||
@@ -6272,7 +6272,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot_exact_consumed(
 }
 
 static value_t *store_param_exact_impl(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc, bool duplicate) {
     (void)proto;
     (void)index;
@@ -6300,21 +6300,21 @@ static value_t *store_param_exact_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
     return store_param_exact_impl(proto, index, dest, value, is_const,
                                   packed_loc, true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_exact_consumed(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
     return store_param_exact_impl(proto, index, dest, value, is_const,
                                   packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
-    const ski::bc::Proto *proto, uint32_t decl_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t decl_index, value_t *value,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
@@ -6348,28 +6348,28 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_exact(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column) {
     return store_name_impl(proto, name_index, value, line, column, true,
                            true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_exact_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column) {
     return store_name_impl(proto, name_index, value, line, column, true,
                            false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
                              true, true, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
     return store_global_impl(proto, slot, name_index, value, line, column,
                              true, false, nullptr);
@@ -6408,7 +6408,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_slot(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_param(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     uint64_t packed_loc, int exact) {
     value_t *value = inout_take_for_store_back();
     if (!value)
@@ -6420,7 +6420,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_param(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_global(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     int line, int column, int exact) {
     value_t *value = inout_take_for_store_back();
     if (!value)
@@ -6430,7 +6430,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_global(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_name(
-    const ski::bc::Proto *proto, uint32_t name_index, int line, int column,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, int line, int column,
     int exact) {
     value_t *value = inout_take_for_store_back();
     if (!value)

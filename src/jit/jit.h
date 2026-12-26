@@ -21,7 +21,7 @@ namespace ski {
 namespace jit {
 
 /*
- * Opaque compiled representation of one Proto.  Owned by the VM bridge's
+ * Opaque compiled representation of one BytecodeIr.  Owned by the VM bridge's
  * per-function cache; release() unmaps the executable code.
  */
 struct JitCode;
@@ -161,7 +161,7 @@ struct thread_state {
      * one vector each.
      */
     struct defer_record {
-        ski::bc::ProtoPtr proto;
+        ski::bc::BytecodeIrPtr proto;
         std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues;
     };
     std::vector<std::vector<defer_record>> defer_scopes;
@@ -245,7 +245,7 @@ bind_frame_fn bind_frame();
  * bindings can be installed into their slots.  Returns 1 on success, 0 for a
  * non-matching MatchTest, and -1 after reporting an error.
  */
-using match_op_fn = int (*)(const ski::bc::Proto *proto, int op,
+using match_op_fn = int (*)(const ski::bc::BytecodeIr *proto, int op,
                             uint32_t index, value_t *subject,
                             value_t **values, int flags);
 void set_match_op(match_op_fn fn);
@@ -305,7 +305,7 @@ direct_fn direct();
  * scalar bindings.  `target_def_out` may be null for pure guard checks.
  */
 using scalar_direct_resolve_fn = void *(*)(
-    function_def *caller_def, const ski::bc::Proto *caller_proto,
+    function_def *caller_def, const ski::bc::BytecodeIr *caller_proto,
     uint32_t slot, uint32_t name_index, uint64_t signature,
     function_def **target_def_out);
 void set_scalar_direct_resolve(scalar_direct_resolve_fn fn);
@@ -334,22 +334,22 @@ value_t *method_fallback_marker();
 /* True when the runtime switch (SKI_JIT=1) enables the JIT. */
 bool available();
 
-/* Compile-time and Proto-level eligibility check. */
-bool can_compile(const ski::bc::Proto &proto, bool top_level = false,
+/* Compile-time and BytecodeIr-level eligibility check. */
+bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level = false,
                  bool pattern_frame = false);
 
 /* True when proto is eligible for the unboxed scalar JIT entry. */
-bool can_compile_scalar_proto(const ski::bc::Proto &proto);
+bool can_compile_scalar_proto(const ski::bc::BytecodeIr &proto);
 
 /*
- * Compile one Proto.  `top_level` selects statement semantics for the
+ * Compile one BytecodeIr.  `top_level` selects statement semantics for the
  * implicit end-of-code result (the VM returns the top operand for statements,
  * while a function fallthrough returns null).
  */
-JitCode *compile(const ski::bc::Proto &proto, bool top_level = false,
+JitCode *compile(const ski::bc::BytecodeIr &proto, bool top_level = false,
                  bool pattern_frame = false);
 
-/* Execute a compiled Proto.  Takes ownership of the argument pointers. */
+/* Execute a compiled BytecodeIr.  Takes ownership of the argument pointers. */
 value_t *enter(JitCode *code, thread_state *ts, function_def *def,
                value_t **args, uint32_t argc);
 

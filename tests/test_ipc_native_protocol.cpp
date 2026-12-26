@@ -709,13 +709,13 @@ void test_type_identity() {
 }
 
 void test_code_identity() {
-    auto first = std::make_shared<ski::bc::Proto>();
+    auto first = std::make_shared<ski::bc::BytecodeIr>();
     first->name = "worker";
     first->package = "app";
     ski::bc::Instr ret;
     ret.op = static_cast<std::uint8_t>(ski::bc::Op::Return);
     first->code.push_back(ret);
-    auto second = std::make_shared<ski::bc::Proto>(*first);
+    auto second = std::make_shared<ski::bc::BytecodeIr>(*first);
     second->name = "worker2";
 
     const CodeId first_id = code_id_from_proto(*first);
@@ -724,13 +724,13 @@ void test_code_identity() {
     CHECK(first_id == first_again, "code id is deterministic");
     CHECK(first_id != second_id, "code id changes with body");
     CHECK(first->identity_cache.has_identity,
-          "finalized Proto identity cache is populated");
-    auto copied_after_cache = std::make_shared<ski::bc::Proto>(*first);
+          "finalized BytecodeIr identity cache is populated");
+    auto copied_after_cache = std::make_shared<ski::bc::BytecodeIr>(*first);
     CHECK(!copied_after_cache->identity_cache.has_identity,
-          "Proto copy starts with an empty identity cache");
+          "BytecodeIr copy starts with an empty identity cache");
     CHECK(code_id_hex(first_id).size() == 32, "code id hex length");
 
-    auto with_debug = std::make_shared<ski::bc::Proto>(*first);
+    auto with_debug = std::make_shared<ski::bc::BytecodeIr>(*first);
     with_debug->locs.push_back({90, 12});
     with_debug->stack_depth.push_back(3);
     with_debug->name_ic.emplace_back();
@@ -765,32 +765,32 @@ void test_code_identity() {
     CHECK(with_pattern != code_id_from_proto(*first, layout_b),
           "code id covers parameter pattern roots");
 
-    auto call_proto = std::make_shared<ski::bc::Proto>(*first);
+    auto call_proto = std::make_shared<ski::bc::BytecodeIr>(*first);
     ski::bc::CallDesc call;
     call.method_name = "sum";
     call.static_args = 0x1u;
     call_proto->call_descs.push_back(call);
     const CodeId call_id = code_id_from_proto(*call_proto);
-    auto call_changed = std::make_shared<ski::bc::Proto>(*call_proto);
+    auto call_changed = std::make_shared<ski::bc::BytecodeIr>(*call_proto);
     call_changed->call_descs[0].method_name = "bump";
     CHECK(call_id != code_id_from_proto(*call_changed),
           "code id covers call method descriptor");
-    call_changed = std::make_shared<ski::bc::Proto>(*call_proto);
+    call_changed = std::make_shared<ski::bc::BytecodeIr>(*call_proto);
     call_changed->call_descs[0].static_args = 0x2u;
     CHECK(call_id != code_id_from_proto(*call_changed),
           "code id covers static call layout");
-    call_changed = std::make_shared<ski::bc::Proto>(*call_proto);
+    call_changed = std::make_shared<ski::bc::BytecodeIr>(*call_proto);
     call_changed->call_descs[0].spread = {true};
     CHECK(call_id != code_id_from_proto(*call_changed),
           "code id covers spread call layout");
-    call_changed = std::make_shared<ski::bc::Proto>(*call_proto);
+    call_changed = std::make_shared<ski::bc::BytecodeIr>(*call_proto);
     call_changed->call_descs[0].scalar_direct = true;
     call_changed->call_descs[0].scalar_return_kind = 1;
     CHECK(call_id != code_id_from_proto(*call_changed),
           "code id covers scalar call signature");
 
     auto make_nested_expr = [](const char *name) {
-        auto proto = std::make_shared<ski::bc::Proto>();
+        auto proto = std::make_shared<ski::bc::BytecodeIr>();
         proto->name = name;
         ski::bc::Constant constant;
         constant.kind = ski::bc::ConstantKind::Name;
@@ -816,54 +816,54 @@ void test_code_identity() {
     };
     auto nested_code_a = make_nested_function("nested", {3, 4});
     auto nested_code_b = make_nested_function("nested", {3, 5});
-    auto closure_a = std::make_shared<ski::bc::Proto>(*first);
+    auto closure_a = std::make_shared<ski::bc::BytecodeIr>(*first);
     ski::bc::Constant constant;
     constant.kind = ski::bc::ConstantKind::Function;
     constant.function = nested_code_a;
     closure_a->consts.push_back(constant);
-    auto closure_b = std::make_shared<ski::bc::Proto>(*closure_a);
+    auto closure_b = std::make_shared<ski::bc::BytecodeIr>(*closure_a);
     closure_b->consts[0].function = nested_code_b;
     CHECK(code_id_from_proto(*closure_a) != code_id_from_proto(*closure_b),
           "code id covers nested closure layout");
 
-    auto pattern_a = std::make_shared<ski::bc::Proto>(*first);
+    auto pattern_a = std::make_shared<ski::bc::BytecodeIr>(*first);
     ski::bc::PatternDesc pattern;
     pattern.kind = ski::bc::PatternDesc::Kind::Literal;
     pattern.literal_expr = make_nested_expr("pa");
     pattern_a->patterns.push_back(pattern);
-    auto pattern_b = std::make_shared<ski::bc::Proto>(*pattern_a);
+    auto pattern_b = std::make_shared<ski::bc::BytecodeIr>(*pattern_a);
     pattern_b->patterns[0].literal_expr = make_nested_expr("pb");
     CHECK(code_id_from_proto(*pattern_a) != code_id_from_proto(*pattern_b),
           "code id covers pattern expression semantics");
 
-    auto defer_a = std::make_shared<ski::bc::Proto>(*first);
+    auto defer_a = std::make_shared<ski::bc::BytecodeIr>(*first);
     defer_a->defer_protos.push_back(make_nested_expr("da"));
-    auto defer_b = std::make_shared<ski::bc::Proto>(*defer_a);
+    auto defer_b = std::make_shared<ski::bc::BytecodeIr>(*defer_a);
     defer_b->defer_protos[0] = make_nested_expr("db");
     CHECK(code_id_from_proto(*defer_a) != code_id_from_proto(*defer_b),
           "code id covers deferred expression semantics");
 
-    auto package_a = std::make_shared<ski::bc::Proto>(*first);
+    auto package_a = std::make_shared<ski::bc::BytecodeIr>(*first);
     ski::bc::PackageDesc package;
     package.name = "pkg";
     package.body = make_nested_expr("ma");
     package_a->packages.push_back(package);
-    auto package_b = std::make_shared<ski::bc::Proto>(*package_a);
+    auto package_b = std::make_shared<ski::bc::BytecodeIr>(*package_a);
     package_b->packages[0].body = make_nested_expr("mb");
     CHECK(code_id_from_proto(*package_a) != code_id_from_proto(*package_b),
           "code id covers nested package semantics");
 
-    auto upvalue_a = std::make_shared<ski::bc::Proto>(*first);
+    auto upvalue_a = std::make_shared<ski::bc::BytecodeIr>(*first);
     upvalue_a->upvalues = {"captured"};
     ski::bc::Instr load_upvalue;
     load_upvalue.op = static_cast<std::uint8_t>(ski::bc::Op::LoadUpvalue);
     load_upvalue.b = 0;
     upvalue_a->code.insert(upvalue_a->code.begin(), load_upvalue);
-    auto upvalue_b = std::make_shared<ski::bc::Proto>(*upvalue_a);
+    auto upvalue_b = std::make_shared<ski::bc::BytecodeIr>(*upvalue_a);
     upvalue_b->upvalues[0] = "renamed";
     CHECK(code_id_from_proto(*upvalue_a) != code_id_from_proto(*upvalue_b),
           "code id covers used upvalue binding");
-    auto unused_upvalue = std::make_shared<ski::bc::Proto>(*first);
+    auto unused_upvalue = std::make_shared<ski::bc::BytecodeIr>(*first);
     unused_upvalue->upvalues = {"soft_name"};
     CHECK(code_id_from_proto(*unused_upvalue) == first_id,
           "unused soft upvalue names do not destabilize code id");

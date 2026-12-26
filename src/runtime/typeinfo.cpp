@@ -660,7 +660,7 @@ struct value_t *make_type_info(const resolved_type &type) {
         }
         case RESOLVED_PROTOCOL: {
             const protocol_def *def = type.protocol;
-            return new_type_dict("Proto", def->name.c_str(), def->package,
+            return new_type_dict("BytecodeIr", def->name.c_str(), def->package,
                                  def->module, def->source, def->exported,
                                  new_string_list(), new_string_list(),
                                  protocol_methods(def), new_string_list(),
@@ -1261,7 +1261,7 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
             source = type.enumeration->source;
             exported = type.enumeration->exported;
         } else if (type.kind == RESOLVED_PROTOCOL && type.protocol) {
-            kind = "Proto";
+            kind = "BytecodeIr";
             name = type.protocol->name;
             package = type.protocol->package;
             module = type.protocol->module;
@@ -1377,7 +1377,7 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
         source = type.enumeration->source;
         exported = type.enumeration->exported;
     } else if (type.kind == RESOLVED_PROTOCOL) {
-        kind = "Proto";
+        kind = "BytecodeIr";
         package = type.protocol->package;
         module = type.protocol->module;
         source = type.protocol->source;

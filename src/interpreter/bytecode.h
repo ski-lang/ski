@@ -26,7 +26,7 @@ namespace bc {
  * The layout deliberately leaves room for wide instructions and side tables
  * (inline caches, handlers, defer tables) in later phases.
  */
-struct Proto;
+struct BytecodeIr;
 
 /* Store/define instruction flag: the stored value is a direct reference to
  * a variable whose explicit closed exact type matches the target type, so
@@ -354,7 +354,7 @@ struct PatternDesc {
     long long range_start = 0;
     long long range_end = 0;
     std::shared_ptr<value_t> literal_value;
-    std::shared_ptr<const Proto> literal_expr;
+    std::shared_ptr<const BytecodeIr> literal_expr;
     std::vector<uint32_t> items;
     uint32_t child = UINT32_MAX;
     std::vector<PatternFieldDesc> fields;
@@ -427,7 +427,7 @@ struct ScalarOpInfo {
 
 /*
  * Versioned, conservative scalar fast-path plan shared by VM / JIT / AOT.
- * It is derived from compiler type facts and Proto bytecode.  `slots` is
+ * It is derived from compiler type facts and BytecodeIr bytecode.  `slots` is
  * also used as the compiler-side scalar hints before the final plan is
  * built; serialization only carries the completed plan.
  */
@@ -526,7 +526,7 @@ struct ImplDeclMeta {
 
 struct PackageDesc {
     std::string name;
-    std::shared_ptr<const Proto> body;
+    std::shared_ptr<const BytecodeIr> body;
 };
 
 enum class ConstantKind {
@@ -547,7 +547,7 @@ struct Constant {
 
 /*
  * Per-name inline cache for globals.  It is shared by every Executor that
- * runs this Proto and is only valid while the owning global scope and its
+ * runs this BytecodeIr and is only valid while the owning global scope and its
  * generation are unchanged.
  */
 struct NameCacheEntry {
@@ -719,22 +719,22 @@ struct DirectCallCacheEntry {
     uint8_t arg_kinds[8] = {};
 };
 
-/* Cached normalized identity for a finalized Proto.  Copies start empty so a
+/* Cached normalized identity for a finalized BytecodeIr.  Copies start empty so a
  * modified copy can never inherit a stale identity. */
-struct ProtoIdentityCache {
+struct BytecodeIrIdentityCache {
     mutable std::mutex mutex;
     mutable bool has_identity = false;
     mutable std::uint64_t fingerprint = 0;
     mutable std::array<std::uint8_t, 16> code_id{};
 
-    ProtoIdentityCache() = default;
-    ProtoIdentityCache(const ProtoIdentityCache &) noexcept {}
-    ProtoIdentityCache(ProtoIdentityCache &&) noexcept {}
-    ProtoIdentityCache &operator=(const ProtoIdentityCache &) noexcept {
+    BytecodeIrIdentityCache() = default;
+    BytecodeIrIdentityCache(const BytecodeIrIdentityCache &) noexcept {}
+    BytecodeIrIdentityCache(BytecodeIrIdentityCache &&) noexcept {}
+    BytecodeIrIdentityCache &operator=(const BytecodeIrIdentityCache &) noexcept {
         clear();
         return *this;
     }
-    ProtoIdentityCache &operator=(ProtoIdentityCache &&) noexcept {
+    BytecodeIrIdentityCache &operator=(BytecodeIrIdentityCache &&) noexcept {
         clear();
         return *this;
     }
@@ -753,7 +753,7 @@ struct ProtoIdentityCache {
  * enough to preserve the current diagnostics file:line:column output without
  * storing line information in every instruction.
  */
-struct Proto {
+struct BytecodeIr {
     std::string name;
     std::string package;
     int def_line = 0;
@@ -783,7 +783,7 @@ struct Proto {
     std::vector<PatternDesc> patterns;
     std::vector<std::vector<MatchArmDesc>> match_arms;
     std::vector<CallDesc> call_descs;
-    std::vector<std::shared_ptr<const Proto>> defer_protos;
+    std::vector<std::shared_ptr<const BytecodeIr>> defer_protos;
     /* Parallel to defer_protos: locals captured by each deferred expression. */
     std::vector<std::vector<DeferCapture>> defer_captures;
 
@@ -884,25 +884,25 @@ struct Proto {
     bool native_metadata_present = false;
     std::vector<std::uint8_t> native_upvalue_used;
     std::vector<std::string> native_global_names;
-    mutable ProtoIdentityCache identity_cache;
+    mutable BytecodeIrIdentityCache identity_cache;
 };
 
-using ProtoPtr = std::shared_ptr<const Proto>;
+using BytecodeIrPtr = std::shared_ptr<const BytecodeIr>;
 
 const char *op_name(Op op);
 
 /* Human-readable disassembly, used by SKI_VM_TRACE and debugging. */
-std::string disassemble(const Proto &proto);
+std::string disassemble(const BytecodeIr &proto);
 
-/* True when every return in the verified Proto is proven to carry the
+/* True when every return in the verified BytecodeIr is proven to carry the
  * function's closed exact return type. */
-bool proto_returns_exact(const Proto &proto);
+bool bytecode_ir_returns_exact(const BytecodeIr &proto);
 
 /* Rebuild `proto.scalar_plan` from current compiler hints, type constraints,
  * bytecode and slot initialization facts.  Always conservative: any
  * unsupported opcode, control-flow merge conflict or unknown kind leaves the
  * plan ineligible. */
-void build_scalar_plan(Proto &proto);
+void build_scalar_plan(BytecodeIr &proto);
 
 /*
  * True when executing this proto contains an explicit suspension opcode
@@ -912,7 +912,7 @@ void build_scalar_plan(Proto &proto);
  * their JIT slots are memory-backed GC roots, so those frames can be
  * suspended and resumed by the fiber runtime.
  */
-bool proto_may_suspend(const Proto &proto);
+bool bytecode_ir_may_suspend(const BytecodeIr &proto);
 
 } // namespace bc
 } // namespace ski

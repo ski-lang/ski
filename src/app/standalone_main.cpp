@@ -338,7 +338,7 @@ int main(int argc, char **argv) {
     }
 #else
     for (std::string_view payload : image.entry.protos) {
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
             std::fprintf(stderr, "%s: %s\n", kRuntimeName,

@@ -63,58 +63,58 @@ void ski_vm_stats_merge_thread();
 
 /* Executor entry points used by the AST/compiler bridge. */
 struct value_t *ski_vm_execute_proto(
-    const ski::bc::Proto &proto,
+    const ski::bc::BytecodeIr &proto,
     const ski::intrusive_ptr<function_def> &def = nullptr);
 bool ski_vm_match_pattern_proto(
-    const ski::bc::Proto &proto, uint32_t index, struct value_t *value,
+    const ski::bc::BytecodeIr &proto, uint32_t index, struct value_t *value,
     std::vector<pattern_binding> &bindings);
 /* Rebuild a function_code from an inline declaration function payload. */
 std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
     const struct thread_transfer_function &payload, std::string &error);
 /* Already compiled body for a function, or null.  Unlike prepare, this never
  * triggers compilation and is safe on the hot call path. */
-ski::bc::ProtoPtr ski_vm_cached_function_body(
+ski::bc::BytecodeIrPtr ski_vm_cached_function_body(
     const ski::intrusive_ptr<function_def> &def);
-/* Borrowed cached Proto for a function_code; never compiles and stays valid
+/* Borrowed cached BytecodeIr for a function_code; never compiles and stays valid
  * while the owning function_code lives. */
-const ski::bc::Proto *ski_vm_cached_code_proto_raw(
+const ski::bc::BytecodeIr *ski_vm_cached_code_proto_raw(
     const function_code *code);
-/* Already compiled Proto for a function_code, or null. */
-ski::bc::ProtoPtr ski_vm_cached_code_proto(
+/* Already compiled BytecodeIr for a function_code, or null. */
+ski::bc::BytecodeIrPtr ski_vm_cached_code_proto(
     const std::shared_ptr<function_code> &code);
 /* Compiled default-argument Protos for a function_code (may be empty). */
-std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
+std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_protos(
     const function_code *code);
 /* Compiled parameter-pattern metadata for a function_code, if present. */
 bool ski_vm_cached_param_pattern_proto(
-    const function_code *code, ski::bc::ProtoPtr &proto,
+    const function_code *code, ski::bc::BytecodeIrPtr &proto,
     std::vector<std::uint32_t> &roots);
 int ski_vm_max_depth();
 void ski_vm_ensure_stats_flags();
 
 /* Compile/cache a function body.  Implemented by vm_bridge.cpp. */
-ski::bc::ProtoPtr ski_vm_prepare_function_body(
+ski::bc::BytecodeIrPtr ski_vm_prepare_function_body(
     const ski::intrusive_ptr<function_def> &def);
 
 /* Install the VM host services (idempotent).  Required before executing a
- * Proto outside the normal statement bridge. */
+ * BytecodeIr outside the normal statement bridge. */
 void ski_vm_ensure_host();
 
-/* Encode/decode a standalone Proto graph, including inline function
+/* Encode/decode a standalone BytecodeIr graph, including inline function
  * payloads, for the bytecode cache.  Implemented by
  * thread_transfer_serialize.cpp. */
-bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
+bool ski_vm_encode_proto_payload(const ski::bc::BytecodeIr &proto,
                                  std::string &bytes, std::string &error);
 bool ski_vm_decode_proto_payload(std::string_view bytes,
-                                 std::shared_ptr<ski::bc::Proto> &proto,
+                                 std::shared_ptr<ski::bc::BytecodeIr> &proto,
                                  std::string &error);
 /* Thread-transfer codec helper; also linked in native-AOT runtimes so heap
  * comparators can be snapshotted. */
-bool ski_vm_encode_thread_proto_payload(const ski::bc::Proto &proto,
+bool ski_vm_encode_thread_proto_payload(const ski::bc::BytecodeIr &proto,
                                         std::string &bytes,
                                         std::string &error);
 bool ski_vm_decode_thread_proto_payload(std::string_view bytes,
-                                        std::shared_ptr<ski::bc::Proto> &proto,
+                                        std::shared_ptr<ski::bc::BytecodeIr> &proto,
                                         std::string &error);
 
 #endif

@@ -49,8 +49,8 @@ using ski::bc::Constant;
 using ski::bc::ConstantKind;
 using ski::bc::Instr;
 using ski::bc::Op;
-using ski::bc::Proto;
-using ski::bc::ProtoPtr;
+using ski::bc::BytecodeIr;
+using ski::bc::BytecodeIrPtr;
 using ski::bc::SourceLoc;
 using ski::typecheck::TypeNode;
 using ski::typecheck::type_element;
@@ -97,7 +97,7 @@ bool type_constraint_mentions_var(const struct type_constraint *type) {
 /* A JIT frame only needs a TypeEnv entry when its own types can mention a
  * type parameter; methods always do (the receiver supplies them). */
 bool proto_may_need_type_env(const function_code *code,
-                             const Proto &proto) {
+                             const BytecodeIr &proto) {
     if (!code)
         return true;
     if (code->is_method || !code->generic_params.empty())
@@ -161,7 +161,7 @@ struct StmtListContext {
 };
 
 struct Compiler {
-    Proto proto;
+    BytecodeIr proto;
     std::string error;
     std::vector<LoopContext> loops;
     std::vector<StmtListContext> stmt_lists;
@@ -848,7 +848,7 @@ struct Compiler {
         ski::bc::PackageDesc desc;
         desc.name = node->name ? node->name : "";
         desc.body =
-            std::make_shared<const Proto>(std::move(child.proto));
+            std::make_shared<const BytecodeIr>(std::move(child.proto));
         proto.packages.push_back(std::move(desc));
         return static_cast<uint32_t>(proto.packages.size() - 1);
     }
@@ -1169,7 +1169,7 @@ struct Compiler {
             return 0;
         }
         proto.defer_protos.push_back(
-            std::make_shared<const Proto>(std::move(child.proto)));
+            std::make_shared<const BytecodeIr>(std::move(child.proto)));
         proto.defer_captures.push_back(
             captures ? *captures
                      : std::vector<ski::bc::DeferCapture>());
@@ -5111,7 +5111,7 @@ struct Compiler {
                 emit(Op::Pop, 0, 0, 0, loc_of(node));
                 patch(skip, proto.code.size());
                 /* Keep the merge target a real instruction even when the
-                 * call ends the Proto. */
+                 * call ends the BytecodeIr. */
                 emit(Op::Dup, 0, 0, 0, loc_of(node));
                 emit(Op::Pop, 0, 0, 0, loc_of(node));
             } else if (write_back && !(inout_call && ref_receiver)) {
@@ -5315,7 +5315,7 @@ struct Compiler {
 
 } // namespace
 
-ProtoPtr ski_compile_statement(struct ast *statement,
+BytecodeIrPtr ski_compile_statement(struct ast *statement,
                                  const std::string &package,
                                  std::string &error) {
     Compiler compiler(package);
@@ -5329,10 +5329,10 @@ ProtoPtr ski_compile_statement(struct ast *statement,
     }
     if (!finalize_proto(compiler.proto, error))
         return nullptr;
-    return std::make_shared<const Proto>(std::move(compiler.proto));
+    return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
 }
 
-ProtoPtr ski_compile_default_expression(
+BytecodeIrPtr ski_compile_default_expression(
     struct function_code *code, struct ast *expression, int index,
     const std::string &package, std::string &error) {
     if (!code || !expression) {
@@ -5351,7 +5351,7 @@ ProtoPtr ski_compile_default_expression(
     compiler.param_fast_path =
         !ski::compiler_analysis::has_local_declarations(expression);
     compiler.proto.param_names = compiler.param_names;
-    /* Only parameters before this default are visible; the default Proto is
+    /* Only parameters before this default are visible; the default BytecodeIr is
      * evaluated with the earlier argument values as its parameter frame. */
     compiler.proto.nparams = static_cast<std::uint32_t>(index);
     compiler.compile(expression);
@@ -5362,11 +5362,11 @@ ProtoPtr ski_compile_default_expression(
     }
     if (!finalize_proto(compiler.proto, error))
         return nullptr;
-    return std::make_shared<const Proto>(std::move(compiler.proto));
+    return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
 }
 
 static bool check_proto_default_references(
-    const ski::bc::Proto &proto,
+    const ski::bc::BytecodeIr &proto,
     const std::vector<std::string> &forbidden,
     std::unordered_set<const struct function_code *> &visited,
     std::string &error) {
@@ -5396,7 +5396,7 @@ static bool check_proto_default_references(
         if (!visited.insert(code).second)
             continue;
         std::string compile_error;
-        ski::bc::ProtoPtr nested = ski_compile_function_body(
+        ski::bc::BytecodeIrPtr nested = ski_compile_function_body(
             const_cast<struct function_code *>(code), code->package,
             compile_error);
         if (!nested)
@@ -5475,7 +5475,7 @@ ski_compile_parameter_patterns(struct function_code *code,
     if (!finalize_proto(compiler.proto, error))
         return nullptr;
     compiled->proto =
-        std::make_shared<const Proto>(std::move(compiler.proto));
+        std::make_shared<const BytecodeIr>(std::move(compiler.proto));
     return compiled;
 }
 
@@ -5491,7 +5491,7 @@ namespace {
  * parameter patterns cannot be represented, so the caller can retry without
  * them.
  */
-ProtoPtr compile_function_body_impl(struct function_code *code,
+BytecodeIrPtr compile_function_body_impl(struct function_code *code,
                                     const std::string &package,
                                     bool bind_param_patterns,
                                     bool &pattern_abort,
@@ -5629,17 +5629,17 @@ ProtoPtr compile_function_body_impl(struct function_code *code,
     }
     if (!finalize_proto(compiler.proto, error))
         return nullptr;
-    return std::make_shared<const Proto>(std::move(compiler.proto));
+    return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
 }
 
 } // namespace
 
-ProtoPtr ski_compile_function_body(struct function_code *code,
+BytecodeIrPtr ski_compile_function_body(struct function_code *code,
                                      const std::string &package,
                                      std::string &error) {
     bool pattern_abort = false;
     std::string pattern_error;
-    ProtoPtr proto = compile_function_body_impl(
+    BytecodeIrPtr proto = compile_function_body_impl(
         code, package, true, pattern_abort, pattern_error);
     if (proto)
         return proto;

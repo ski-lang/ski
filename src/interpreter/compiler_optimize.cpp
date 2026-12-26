@@ -17,7 +17,7 @@ using ski::bc::Constant;
 using ski::bc::ConstantKind;
 using ski::bc::Instr;
 using ski::bc::Op;
-using ski::bc::Proto;
+using ski::bc::BytecodeIr;
 using ski::bc::SourceLoc;
 
 bool bytecode_optimization_enabled() {
@@ -79,7 +79,7 @@ bool op_is_terminal(Op op) {
     }
 }
 
-void thread_jumps(Proto &proto) {
+void thread_jumps(BytecodeIr &proto) {
     const size_t count = proto.code.size();
     for (size_t pc = 0; pc < count; ++pc) {
         Instr &ins = proto.code[pc];
@@ -99,7 +99,7 @@ void thread_jumps(Proto &proto) {
     }
 }
 
-void eliminate_unreachable(Proto &proto) {
+void eliminate_unreachable(BytecodeIr &proto) {
     const size_t count = proto.code.size();
     if (count == 0)
         return;
@@ -188,7 +188,7 @@ bool op_is_binary_arith(Op op) {
     }
 }
 
-void fuse_slot_operations(Proto &proto) {
+void fuse_slot_operations(BytecodeIr &proto) {
     const size_t count = proto.code.size();
     if (count < 4)
         return;
@@ -269,7 +269,7 @@ bool op_binary_char(Op op, uint8_t &out) {
     }
 }
 
-bool op_rhs_stack_effect(const Proto &proto, const Instr &ins,
+bool op_rhs_stack_effect(const BytecodeIr &proto, const Instr &ins,
                          int &pop, int &push, bool allow_global,
                          bool allow_index) {
     const Op op = static_cast<Op>(ins.op);
@@ -427,7 +427,7 @@ bool op_rhs_stack_effect(const Proto &proto, const Instr &ins,
     }
 }
 
-void fuse_compound_assignments(Proto &proto) {
+void fuse_compound_assignments(BytecodeIr &proto) {
     const size_t count = proto.code.size();
     if (count < 4)
         return;
@@ -549,7 +549,7 @@ void fuse_compound_assignments(Proto &proto) {
         }
     }
 }
-void fold_constant_jumps(Proto &proto) {
+void fold_constant_jumps(BytecodeIr &proto) {
     const size_t count = proto.code.size();
     if (count < 2)
         return;
@@ -596,7 +596,7 @@ void fold_constant_jumps(Proto &proto) {
     }
 }
 
-void remove_nops(Proto &proto) {
+void remove_nops(BytecodeIr &proto) {
     const size_t count = proto.code.size();
     std::vector<uint32_t> new_pc(count + 1, 0);
     uint32_t kept = 0;
@@ -630,7 +630,7 @@ void remove_nops(Proto &proto) {
     proto.locs = std::move(locs);
 }
 
-void optimize_proto(Proto &proto) {
+void optimize_proto(BytecodeIr &proto) {
     if (!bytecode_optimization_enabled())
         return;
     thread_jumps(proto);
@@ -641,7 +641,7 @@ void optimize_proto(Proto &proto) {
     remove_nops(proto);
 }
 
-bool constant_is_self(const Proto &proto, uint32_t index) {
+bool constant_is_self(const BytecodeIr &proto, uint32_t index) {
     return index < proto.consts.size() &&
            proto.consts[index].kind == ConstantKind::Name &&
            proto.consts[index].name == "self";
@@ -663,7 +663,7 @@ bool index_writes_self(const ski::bc::IndexDesc &desc) {
  * parameter stores, field/index writes rooted at `self`, and nested `&self`
  * write-backs all target either parameter 0 or the `self` name.
  */
-bool proto_inout_self_unchanged(const Proto &proto) {
+bool proto_inout_self_unchanged(const BytecodeIr &proto) {
     if (!proto.inout_receiver || proto.suppress_inout_capture)
         return false;
     if (!proto.params_direct || proto.has_closures || proto.uses_defers ||
@@ -720,7 +720,7 @@ bool proto_inout_self_unchanged(const Proto &proto) {
 
 } // namespace
 
-bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
+bool finalize_proto(ski::bc::BytecodeIr &proto, std::string &error) {
 
     optimize_proto(proto);
     proto.call_method_ic.assign(proto.code.size(),
@@ -729,7 +729,7 @@ bool finalize_proto(ski::bc::Proto &proto, std::string &error) {
     if (!ski::bc::verify(proto, error, &max_stack))
         return false;
     proto.max_stack = max_stack;
-    proto.returns_exact = proto_returns_exact(proto);
+    proto.returns_exact = bytecode_ir_returns_exact(proto);
     proto.inout_self_unchanged = proto_inout_self_unchanged(proto);
     ski::bc::build_scalar_plan(proto);
 

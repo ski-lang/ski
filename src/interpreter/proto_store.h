@@ -85,7 +85,7 @@ bool fingerprint_matches(const artifact_header &header,
                          const artifact_header &expected);
 
 /* Portable comparison used for application images: only the format, portable
- * Proto ABI version and std content fingerprint must agree, so a .skim built
+ * BytecodeIr ABI version and std content fingerprint must agree, so a .skim built
  * on one platform runs on any other. */
 bool image_fingerprint_matches(const artifact_header &header,
                                const artifact_header &expected);
@@ -146,7 +146,7 @@ bool load_module_artifact(
     std::string &error);
 
 /* Per-package slot used while a package is being parsed: the write path
- * records the compiled Proto here and publishes it only after a successful
+ * records the compiled BytecodeIr here and publishes it only after a successful
  * parse. */
 struct cache_slot {
     bool write = false;
@@ -160,7 +160,7 @@ void pop_cache_slot();
 cache_slot *active_cache_slot();
 
 /* Optional in-memory sink for compiled artifacts.  When installed, a
- * successful parse hands its Proto payload to the sink instead of writing a
+ * successful parse hands its BytecodeIr payload to the sink instead of writing a
  * .skibc file (used by image builds to skip the disk round trip). */
 using artifact_sink = std::function<void(
     const std::string &module_path, const std::string &version,

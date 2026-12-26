@@ -52,9 +52,9 @@ thread_local std::unordered_map<
     std::shared_ptr<thread_transfer_function>>
     g_inline_function_payloads;
 
-bool write_thread_proto(writer &out, const ski::bc::Proto &proto,
+bool write_thread_proto(writer &out, const ski::bc::BytecodeIr &proto,
                  std::string &error);
-bool read_thread_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
+bool read_thread_proto(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &proto,
                 std::string &error);
 
 struct type_record {
@@ -81,7 +81,7 @@ struct type_collect_context {
     std::unordered_set<std::string> *global_names = nullptr;
 };
 
-void collect_used_upvalues(const ski::bc::Proto &proto,
+void collect_used_upvalues(const ski::bc::BytecodeIr &proto,
                            std::vector<bool> &used) {
     if (proto.native_metadata_present &&
         proto.native_upvalue_used.size() == used.size()) {
@@ -148,7 +148,7 @@ void collect_used_upvalues(const ski::bc::Proto &proto,
     }
 }
 
-void collect_used_globals(const ski::bc::Proto &proto,
+void collect_used_globals(const ski::bc::BytecodeIr &proto,
                           std::vector<std::string> &names) {
     std::unordered_set<std::string> seen;
     auto note = [&](const std::string &name) {
@@ -272,10 +272,10 @@ struct function_default_diag_guard {
 
 bool build_function_defaults(
     const ski::intrusive_ptr<function_def> &def, const char *what,
-    std::vector<ski::bc::ProtoPtr> &defaults, std::string &error) {
+    std::vector<ski::bc::BytecodeIrPtr> &defaults, std::string &error) {
     function_default_diag_guard diag_guard(*def->code);
     defaults.assign((std::size_t)def->code->nparams, nullptr);
-    const std::vector<ski::bc::ProtoPtr> cached_defaults =
+    const std::vector<ski::bc::BytecodeIrPtr> cached_defaults =
         ski_vm_default_protos(def->code.get());
     int param_index = 0;
     for (struct symlist *param = def->code->sl;
@@ -313,7 +313,7 @@ bool build_function_defaults(
                     " cannot compile defaults in this runtime";
             return false;
         }
-        ski::bc::ProtoPtr proto = source_hooks.compile_default_expression(
+        ski::bc::BytecodeIrPtr proto = source_hooks.compile_default_expression(
             def->code.get(), default_ast, param_index, def->code->package,
             compile_error);
         if (!proto) {
@@ -339,10 +339,10 @@ bool build_simple_function(const ski::intrusive_ptr<function_def> &def,
         error = std::string(what) + " has no function code";
         return false;
     }
-    std::vector<ski::bc::ProtoPtr> defaults;
+    std::vector<ski::bc::BytecodeIrPtr> defaults;
     if (!build_function_defaults(def, what, defaults, error))
         return false;
-    ski::bc::ProtoPtr prepared = ski_vm_prepare_function_body(def);
+    ski::bc::BytecodeIrPtr prepared = ski_vm_prepare_function_body(def);
     if (!prepared) {
         error = std::string("cannot compile ") + what;
         return false;
@@ -351,8 +351,8 @@ bool build_simple_function(const ski::intrusive_ptr<function_def> &def,
         error = std::string(what) + " contains nested packages";
         return false;
     }
-    std::shared_ptr<ski::bc::Proto> copy =
-        std::make_shared<ski::bc::Proto>(*prepared);
+    std::shared_ptr<ski::bc::BytecodeIr> copy =
+        std::make_shared<ski::bc::BytecodeIr>(*prepared);
     copy->name_ic.clear();
     copy->member_ic.clear();
     copy->index_read_ic.clear();
@@ -403,7 +403,7 @@ bool build_simple_function(const ski::intrusive_ptr<function_def> &def,
         }
     }
     if (has_param_patterns) {
-        ski::bc::ProtoPtr cached_pattern;
+        ski::bc::BytecodeIrPtr cached_pattern;
         std::vector<std::uint32_t> cached_roots;
         if (ski_vm_cached_param_pattern_proto(def->code.get(),
                                               cached_pattern, cached_roots)) {
@@ -738,7 +738,7 @@ bool collect_transfer_types(const thread_transfer_value &value,
                                        context, containers);
 }
 
-static struct_def *lookup_proto_struct(const ski::bc::Proto &proto,
+static struct_def *lookup_proto_struct(const ski::bc::BytecodeIr &proto,
                                        const std::string &source,
                                        const std::string &name) {
     struct_def *def =
@@ -755,7 +755,7 @@ static struct_def *lookup_proto_struct(const ski::bc::Proto &proto,
     return nullptr;
 }
 
-static enum_def *lookup_proto_enum(const ski::bc::Proto &proto,
+static enum_def *lookup_proto_enum(const ski::bc::BytecodeIr &proto,
                                    const std::string &source,
                                    const std::string &name) {
     enum_def *def = structtype_find_enum(source.c_str(), name.c_str());
@@ -771,7 +771,7 @@ static enum_def *lookup_proto_enum(const ski::bc::Proto &proto,
     return nullptr;
 }
 
-bool collect_proto_types(const ski::bc::Proto &proto, type_map &types,
+bool collect_proto_types(const ski::bc::BytecodeIr &proto, type_map &types,
                          std::vector<type_record> &order, int depth,
                          std::string &error,
                          type_collect_context *context = nullptr) {
@@ -1681,15 +1681,15 @@ bool build_decl_function(const std::shared_ptr<function_code> &code,
     return build_simple_function(def, what, out, error, context, true);
 }
 
-bool prepare_inline_functions(const ski::bc::Proto &proto,
+bool prepare_inline_functions(const ski::bc::BytecodeIr &proto,
                               type_collect_context *context,
                               std::string &error) {
-    static thread_local std::unordered_set<const ski::bc::Proto *> visiting;
+    static thread_local std::unordered_set<const ski::bc::BytecodeIr *> visiting;
     if (!visiting.insert(&proto).second)
         return true;
     struct visiting_guard {
-        std::unordered_set<const ski::bc::Proto *> &set;
-        const ski::bc::Proto *proto;
+        std::unordered_set<const ski::bc::BytecodeIr *> &set;
+        const ski::bc::BytecodeIr *proto;
         ~visiting_guard() { set.erase(proto); }
     } guard{visiting, &proto};
 
@@ -1703,7 +1703,7 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
         g_inline_function_payloads.emplace(code.get(), function);
         if (!prepare_inline_functions(*function->proto, context, error))
             return false;
-        for (const ski::bc::ProtoPtr &default_proto : function->defaults) {
+        for (const ski::bc::BytecodeIrPtr &default_proto : function->defaults) {
             if (default_proto &&
                 !prepare_inline_functions(*default_proto, context, error))
                 return false;
@@ -1744,7 +1744,7 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
         if (!prepare(constant.function, "nested function"))
             return false;
     }
-    for (const std::shared_ptr<const ski::bc::Proto> &defer :
+    for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
          proto.defer_protos) {
         if (defer && !prepare_inline_functions(*defer, context, error))
             return false;
@@ -1753,10 +1753,10 @@ bool prepare_inline_functions(const ski::bc::Proto &proto,
 }
 
 bool write_default_protos(writer &out,
-                          const std::vector<ski::bc::ProtoPtr> &defaults,
+                          const std::vector<ski::bc::BytecodeIrPtr> &defaults,
                           std::string &error) {
     out.u32((uint32_t)defaults.size());
-    for (const ski::bc::ProtoPtr &proto : defaults) {
+    for (const ski::bc::BytecodeIrPtr &proto : defaults) {
         out.u8(proto ? 1 : 0);
         if (proto && !write_thread_proto(out, *proto, error))
             return false;
@@ -1765,7 +1765,7 @@ bool write_default_protos(writer &out,
 }
 
 bool read_default_protos(reader &in,
-                         std::vector<ski::bc::ProtoPtr> &defaults,
+                         std::vector<ski::bc::BytecodeIrPtr> &defaults,
                          std::string &error) {
     uint32_t count = 0;
     if (!in.count(count)) {
@@ -1783,7 +1783,7 @@ bool read_default_protos(reader &in,
             defaults.push_back(nullptr);
             continue;
         }
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         if (!read_thread_proto(in, proto, error))
             return false;
         defaults.push_back(std::move(proto));
@@ -1843,7 +1843,7 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
     }
     std::shared_ptr<thread_transfer_function> function =
         std::make_shared<thread_transfer_function>();
-    std::shared_ptr<ski::bc::Proto> proto;
+    std::shared_ptr<ski::bc::BytecodeIr> proto;
     if (!read_thread_proto(in, proto, error))
         return false;
     function->proto = proto;
@@ -1884,7 +1884,7 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
         return false;
     }
     if (has_patterns) {
-        std::shared_ptr<ski::bc::Proto> pattern_proto;
+        std::shared_ptr<ski::bc::BytecodeIr> pattern_proto;
         if (!read_thread_proto(in, pattern_proto, error))
             return false;
         function->pattern_proto = std::move(pattern_proto);
@@ -1907,7 +1907,7 @@ bool read_inline_function(reader &in, std::shared_ptr<function_code> &code,
     return code != nullptr;
 }
 
-bool is_declaration_function(const ski::bc::Proto &proto,
+bool is_declaration_function(const ski::bc::BytecodeIr &proto,
                              const function_code *code) {
     if (!code)
         return false;
@@ -1974,19 +1974,19 @@ ski::bc::codec::proto_codec_hooks make_proto_hooks() {
             return read_inline_function(in, code, error);
         };
     hooks.is_declaration_function =
-        [](const ski::bc::Proto &proto, const function_code *code) {
+        [](const ski::bc::BytecodeIr &proto, const function_code *code) {
             return is_declaration_function(proto, code);
         };
     return hooks;
 }
 
-bool write_thread_proto(writer &out, const ski::bc::Proto &proto,
+bool write_thread_proto(writer &out, const ski::bc::BytecodeIr &proto,
                  std::string &error) {
     return ski::bc::codec::write_proto(out, proto, make_proto_hooks(),
                                        error);
 }
 
-bool read_thread_proto(reader &in, std::shared_ptr<ski::bc::Proto> &proto,
+bool read_thread_proto(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &proto,
                 std::string &error) {
     return ski::bc::codec::read_proto(in, proto, make_proto_hooks(),
                                       error);
@@ -2121,7 +2121,7 @@ bool build_thread_payload_types(
     auto collect_defaults =
         [&](const std::shared_ptr<thread_transfer_function> &function)
         -> bool {
-        for (const ski::bc::ProtoPtr &default_proto : function->defaults) {
+        for (const ski::bc::BytecodeIrPtr &default_proto : function->defaults) {
             if (default_proto &&
                 !collect_proto_types(*default_proto, types, type_order, 0,
                                      error, &context))
@@ -2247,7 +2247,7 @@ bool build_thread_payload_types(
 
 } // namespace
 
-bool ski_vm_encode_thread_proto_payload(const ski::bc::Proto &proto,
+bool ski_vm_encode_thread_proto_payload(const ski::bc::BytecodeIr &proto,
                                         std::string &bytes,
                                         std::string &error) {
     g_inline_function_payloads.clear();
@@ -2264,26 +2264,26 @@ bool ski_vm_encode_thread_proto_payload(const ski::bc::Proto &proto,
 }
 
 bool ski_vm_decode_thread_proto_payload(std::string_view bytes,
-                                        std::shared_ptr<ski::bc::Proto> &proto,
+                                        std::shared_ptr<ski::bc::BytecodeIr> &proto,
                                         std::string &error) {
     reader in(bytes);
     if (!read_thread_proto(in, proto, error))
         return false;
     if (in.pos != in.data.size()) {
-        error = "trailing bytes in Proto payload";
+        error = "trailing bytes in BytecodeIr payload";
         return false;
     }
     return true;
 }
 
 #ifndef SKI_NATIVE_AOT_RUNTIME
-bool ski_vm_encode_proto_payload(const ski::bc::Proto &proto,
+bool ski_vm_encode_proto_payload(const ski::bc::BytecodeIr &proto,
                                  std::string &bytes, std::string &error) {
     return ski_vm_encode_thread_proto_payload(proto, bytes, error);
 }
 
 bool ski_vm_decode_proto_payload(std::string_view bytes,
-                                 std::shared_ptr<ski::bc::Proto> &proto,
+                                 std::shared_ptr<ski::bc::BytecodeIr> &proto,
                                  std::string &error) {
     return ski_vm_decode_thread_proto_payload(bytes, proto, error);
 }
@@ -2522,7 +2522,7 @@ bool ski_vm_deserialize_thread_payload(
     for (uint32_t i = 0; i < function_count; ++i) {
         std::shared_ptr<thread_transfer_function> function =
             std::make_shared<thread_transfer_function>();
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         if (!in.str(function->name) || !read_thread_proto(in, proto, error)) {
             if (error.empty())
                 error = in.error;
@@ -2552,7 +2552,7 @@ bool ski_vm_deserialize_thread_payload(
             return false;
         }
         if (has_patterns) {
-            std::shared_ptr<ski::bc::Proto> pattern_proto;
+            std::shared_ptr<ski::bc::BytecodeIr> pattern_proto;
             if (!read_thread_proto(in, pattern_proto, error))
                 return false;
             functions[i]->pattern_proto = std::move(pattern_proto);
@@ -3612,10 +3612,10 @@ bool resolve_native_function(
                 meta.name;
         return false;
     }
-    ski::bc::ProtoPtr effective_proto = meta.proto;
+    ski::bc::BytecodeIrPtr effective_proto = meta.proto;
     if (!effective_proto ||
         effective_proto->upvalues != ref.upvalue_names) {
-        auto copy = std::make_shared<ski::bc::Proto>(*meta.proto);
+        auto copy = std::make_shared<ski::bc::BytecodeIr>(*meta.proto);
         copy->upvalues = ref.upvalue_names;
         effective_proto = std::move(copy);
     }

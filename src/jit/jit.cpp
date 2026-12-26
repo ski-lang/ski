@@ -77,13 +77,13 @@ SKI_JIT_SYSV int ski_jit_scalar_negate_bits(uint64_t bits,
                                             int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
 SKI_JIT_SYSV int ski_jit_scalar_self_guard(
-    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
     uint32_t name_index);
 SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
-    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
     uint32_t name_index, uint64_t signature);
 SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
-    function_def *def, const ski::bc::Proto *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
     uint32_t name_index, uint64_t signature,
     function_def **target_def_out);
 SKI_JIT_SYSV void ski_jit_scalar_tail_request(
@@ -94,61 +94,61 @@ SKI_JIT_SYSV ski::jit::scalar_tail_request *ski_jit_scalar_tail_take(
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
                       int line, int column);
 SKI_JIT_SYSV int ski_jit_truthy(value_t *value);
-SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::Proto *proto, uint32_t slot,
+SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::BytecodeIr *proto, uint32_t slot,
                                uint32_t name_index, int line, int column);
-SKI_JIT_SYSV value_t *ski_jit_store_global(const ski::bc::Proto *proto, uint32_t slot,
+SKI_JIT_SYSV value_t *ski_jit_store_global(const ski::bc::BytecodeIr *proto, uint32_t slot,
                                 uint32_t name_index, value_t *value,
                                 int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_load_global_borrowed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_global_consumed_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed_cached(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
-SKI_JIT_SYSV value_t *ski_jit_compound_global(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_compound_global(const ski::bc::BytecodeIr *proto,
                                    uint32_t slot, uint32_t name_index,
                                    value_t *value, int op, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_global_cached(
-    const ski::bc::Proto *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed_cached(
-    const ski::bc::Proto *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_incdec_global(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_incdec_global(const ski::bc::BytecodeIr *proto,
                                  uint32_t slot, uint32_t name_index,
                                  int delta, int prefix, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_incdec_global_consumed(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     int delta, int prefix, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_neg(value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_not(value_t *value, int line, int column);
@@ -156,44 +156,44 @@ SKI_JIT_SYSV value_t *ski_jit_compare_value(int op, value_t *left,
                                                 value_t *right, int line,
                                                 int column);
 SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int column);
-SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *proto,
                              uint32_t name_index, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_get_field_or_enum(
     const ski::bc::FieldOrEnumDesc *desc, int line, int column);
 SKI_JIT_SYSV void ski_jit_fail(value_t *value, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_runtime_error(const char *message,
                                             uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_store_name(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_store_name(const ski::bc::BytecodeIr *proto,
                               uint32_t name_index, value_t *value, int line,
                               int column);
-SKI_JIT_SYSV value_t *ski_jit_store_name_exact(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_store_name_exact(const ski::bc::BytecodeIr *proto,
                               uint32_t name_index, value_t *value, int line,
                               int column);
 SKI_JIT_SYSV value_t *ski_jit_store_name_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_name_exact_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int line, int column);
-SKI_JIT_SYSV value_t *ski_jit_compound_name(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_compound_name(const ski::bc::BytecodeIr *proto,
                                 uint32_t name_index, value_t *value, int op,
                                 uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
     int op, uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_incdec_name(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_incdec_name(const ski::bc::BytecodeIr *proto,
                               uint32_t name_index, int delta, int prefix,
                               uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_incdec_name_consumed(
-    const ski::bc::Proto *proto, uint32_t name_index, int delta, int prefix,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, int delta, int prefix,
     uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_define_name(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_define_name(const ski::bc::BytecodeIr *proto,
                               uint32_t decl_index, value_t *value,
                               uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
-    const ski::bc::Proto *proto, uint32_t decl_index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t decl_index, value_t *value,
     uint64_t loc);
-SKI_JIT_SYSV int ski_jit_check_redefine(const ski::bc::Proto *proto,
+SKI_JIT_SYSV int ski_jit_check_redefine(const ski::bc::BytecodeIr *proto,
                             uint32_t name_index, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_iter_new(value_t **slot, uint64_t *state,
                            const ski::bc::IterDesc *desc,
@@ -243,13 +243,13 @@ SKI_JIT_SYSV int ski_jit_bind_name(
     const char *name, int is_const, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_bind_func(ski::jit::thread_state *ts,
                                             value_t *value,
-                                            const ski::bc::Proto *proto,
+                                            const ski::bc::BytecodeIr *proto,
                                             uint32_t name_index, int exported,
                                             uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_bind_type_args(
     value_t *value,
     const std::vector<std::shared_ptr<const struct type_constraint>> *args);
-SKI_JIT_SYSV value_t *ski_jit_import(const ski::bc::Proto *proto,
+SKI_JIT_SYSV value_t *ski_jit_import(const ski::bc::BytecodeIr *proto,
                                          uint32_t index, value_t **slots,
                                          uint32_t slot_index, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_recover(ski::jit::thread_state *ts,
@@ -265,7 +265,7 @@ SKI_JIT_SYSV void ski_jit_drop_slots(value_t **slots, uint32_t count);
 SKI_JIT_SYSV void ski_jit_clear_slot(ski::jit::thread_state *ts,
                                          value_t **slot);
 SKI_JIT_SYSV int ski_jit_defer_push(ski::jit::thread_state *ts,
-                                        const ski::bc::Proto *proto,
+                                        const ski::bc::BytecodeIr *proto,
                                         uint32_t index, value_t **frame_values,
                                         function_def *def, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_push_defer_scope(
@@ -278,7 +278,7 @@ SKI_JIT_SYSV int ski_jit_run_frame_defers(
     ski::jit::thread_state *ts);
 SKI_JIT_SYSV value_t *ski_jit_closure(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::Proto *proto, uint32_t const_index,
+    const ski::bc::BytecodeIr *proto, uint32_t const_index,
     value_t **frame_values, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_push_scope();
 SKI_JIT_SYSV void ski_jit_pop_scope(ski::jit::thread_state *ts);
@@ -363,39 +363,39 @@ SKI_JIT_SYSV value_t *ski_jit_call_spread(
 SKI_JIT_SYSV int ski_jit_switch_check(value_t *subject);
 SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject, value_t *values);
 SKI_JIT_SYSV int ski_jit_match_begin(
-    const ski::bc::Proto *proto, uint32_t index, value_t *subject);
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject);
 SKI_JIT_SYSV value_t *ski_jit_match_test(
-    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
     value_t **values, int flags);
 SKI_JIT_SYSV int ski_jit_match_bind(
-    const ski::bc::Proto *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
     value_t **values, int flags);
 SKI_JIT_SYSV value_t *ski_jit_is_type(
-    const ski::bc::Proto *proto, uint32_t index, value_t *value,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *value,
     int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_back_slot(
     const ski::bc::SlotDesc *desc, value_t **dest, uint64_t packed_loc,
     int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_back_param(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     uint64_t packed_loc, int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_back_global(
-    const ski::bc::Proto *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
     int line, int column, int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_back_name(
-    const ski::bc::Proto *proto, uint32_t name_index, int line, int column,
+    const ski::bc::BytecodeIr *proto, uint32_t name_index, int line, int column,
     int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_param(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_consumed(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_exact_consumed(
-    const ski::bc::Proto *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
                               value_t *value, value_t **dest, int line,
@@ -606,7 +606,7 @@ uint64_t pack_loc(const ski::bc::SourceLoc &loc) {
            static_cast<uint32_t>(loc.column);
 }
 
-uint64_t pack_write_loc(const ski::bc::Proto &proto,
+uint64_t pack_write_loc(const ski::bc::BytecodeIr &proto,
                         const ski::bc::IndexDesc &desc,
                         const ski::bc::SourceLoc &loc) {
     uint64_t packed = pack_loc(loc);
@@ -630,7 +630,7 @@ namespace ski {
 namespace jit {
 
 struct JitCode {
-    const ski::bc::Proto *proto = nullptr;
+    const ski::bc::BytecodeIr *proto = nullptr;
     asmjit::JitRuntime *runtime = nullptr;
     void (*entry)() = nullptr;
     /* Generic compiled entry used by the scalar JIT entry guard fallback. */
@@ -726,7 +726,7 @@ bool available() {
     return state != 0;
 }
 
-bool can_compile(const ski::bc::Proto &proto, bool top_level,
+bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                  bool pattern_frame) {
     auto reject = [&](const char *why) {
         if (read_bool_env("SKI_JIT_DEBUG", false))
@@ -757,7 +757,7 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
      * statements on the VM path. */
     if (top_level && proto.uses_handlers)
         return reject("top-level handler");
-    if (proto_may_suspend(proto))
+    if (bytecode_ir_may_suspend(proto))
         return reject("suspend");
     if (proto.variadic)
         return reject("variadic");
@@ -1279,7 +1279,7 @@ struct JitFusedCmp {
     JitCmpOperand right;
 };
 
-std::vector<uint8_t> jit_collect_branch_targets(const ski::bc::Proto &proto) {
+std::vector<uint8_t> jit_collect_branch_targets(const ski::bc::BytecodeIr &proto) {
     std::vector<uint8_t> targets(proto.code.size(), 0);
     for (const ski::bc::Instr &ins : proto.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
@@ -1301,7 +1301,7 @@ std::vector<uint8_t> jit_collect_branch_targets(const ski::bc::Proto &proto) {
     return targets;
 }
 
-bool jit_decode_cmp_operand(const ski::bc::Proto &proto,
+bool jit_decode_cmp_operand(const ski::bc::BytecodeIr &proto,
                             const ski::bc::Instr &ins,
                             JitCmpOperand &out) {
     switch (static_cast<ski::bc::Op>(ins.op)) {
@@ -1334,7 +1334,7 @@ bool jit_decode_cmp_operand(const ski::bc::Proto &proto,
     }
 }
 
-JitFusedCmp jit_detect_fused_cmp(const ski::bc::Proto &proto, size_t pc,
+JitFusedCmp jit_detect_fused_cmp(const ski::bc::BytecodeIr &proto, size_t pc,
                                  const std::vector<uint8_t> &targets) {
     JitFusedCmp result;
     if (pc + 2 >= proto.code.size() ||
@@ -1373,7 +1373,7 @@ struct JitFusedTruthy {
 };
 
 JitFusedTruthy jit_detect_fused_truthy(
-    const ski::bc::Proto &proto, size_t pc,
+    const ski::bc::BytecodeIr &proto, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedTruthy result;
     if (pc + 1 >= proto.code.size() ||
@@ -1425,7 +1425,7 @@ struct JitFusedLiteralCall {
 };
 
 JitFusedLiteralCall jit_detect_fused_literal_call(
-    const ski::bc::Proto &proto, size_t pc,
+    const ski::bc::BytecodeIr &proto, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedLiteralCall result;
     if (pc + 1 >= proto.code.size() ||
@@ -1489,7 +1489,7 @@ struct JitFusedGlobalCall {
 };
 
 JitFusedGlobalCall jit_detect_fused_global_call(
-    const ski::bc::Proto &proto, size_t pc,
+    const ski::bc::BytecodeIr &proto, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedGlobalCall result;
     if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
@@ -1568,7 +1568,7 @@ struct JitFusedMethodCall {
 };
 
 JitFusedMethodCall jit_detect_fused_method_call(
-    const ski::bc::Proto &proto, size_t pc,
+    const ski::bc::BytecodeIr &proto, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedMethodCall result;
     if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
@@ -1643,7 +1643,7 @@ struct JitFusedGlobalLiteralCall {
 };
 
 JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
-    const ski::bc::Proto &proto, size_t pc,
+    const ski::bc::BytecodeIr &proto, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedGlobalLiteralCall result;
     if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
@@ -1740,7 +1740,7 @@ JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
  * without emitting the Pop helper call.
  */
 std::vector<uint8_t> jit_collect_discard_results(
-    const ski::bc::Proto &proto, const std::vector<uint8_t> &targets) {
+    const ski::bc::BytecodeIr &proto, const std::vector<uint8_t> &targets) {
     std::vector<uint8_t> discard(proto.code.size(), 0);
     const bool scope_ops_noop =
         !proto.uses_names && !proto.uses_handlers && !proto.uses_defers;
@@ -1847,7 +1847,7 @@ struct JitSlotCopyElision {
  * other values and diagnostics.
  */
 std::vector<JitSlotCopyElision> jit_detect_slot_copy_elisions(
-    const ski::bc::Proto &proto, const std::vector<uint8_t> &targets) {
+    const ski::bc::BytecodeIr &proto, const std::vector<uint8_t> &targets) {
     std::vector<JitSlotCopyElision> result(proto.code.size());
     if (proto.has_closures || proto.uses_defers || proto.uses_handlers ||
         !proto.iters.empty() || !proto.store_back_descs.empty() ||
@@ -2016,7 +2016,7 @@ bool jit_scalar_direct_kind_valid(uint8_t raw) {
 }
 
 bool analyze_jit_scalar_direct_sites(
-    const ski::bc::Proto &proto,
+    const ski::bc::BytecodeIr &proto,
     std::vector<jit_scalar_direct_site> &out) {
     out.clear();
     std::vector<uint32_t> loads;
@@ -2093,7 +2093,7 @@ bool analyze_jit_scalar_direct_sites(
 
 } // namespace
 
-bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
+bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
                         bool pattern_frame) {
     if (top_level || pattern_frame || !proto.scalar_plan.eligible)
         return false;
@@ -2243,7 +2243,7 @@ bool can_compile_scalar(const ski::bc::Proto &proto, bool top_level,
     return true;
 }
 
-bool can_compile_scalar_proto(const ski::bc::Proto &proto) {
+bool can_compile_scalar_proto(const ski::bc::BytecodeIr &proto) {
     return jit_scalar_fastpath_enabled() &&
            can_compile_scalar(proto, false, false);
 }
@@ -2252,7 +2252,7 @@ constexpr int kScalarScratchSlots = 1;
 
 #if defined(__x86_64__) || defined(_M_X64)
 
-JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
+JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                          bool pattern_frame) {
     if (!available() || !can_compile(proto, top_level, pattern_frame))
         return nullptr;
@@ -10050,7 +10050,7 @@ JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
  * The generic JIT entry is still compiled and used as the entry-guard
  * fallback whenever an argument does not have the statically expected scalar
  * kind. */
-JitCode *compile_scalar(const ski::bc::Proto &proto,
+JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
                         void (*fallback_entry)()) {
     using namespace asmjit::x86;
     using SK = ski::bc::ScalarKind;
@@ -11663,7 +11663,7 @@ namespace {
 /* The A64 backend starts with the helper-call lowering of the common
  * instruction set; calls keep the generic invoke path and the remaining
  * opcodes fall back to the VM until they are ported. */
-bool can_compile_a64(const ski::bc::Proto &proto) {
+bool can_compile_a64(const ski::bc::BytecodeIr &proto) {
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &ins = proto.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
@@ -11788,7 +11788,7 @@ bool can_compile_a64(const ski::bc::Proto &proto) {
 
 } // namespace
 
-JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
+JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                          bool pattern_frame) {
     if (!available() || !can_compile(proto, top_level, pattern_frame))
         return nullptr;
@@ -17476,7 +17476,7 @@ JitCode *compile_generic(const ski::bc::Proto &proto, bool top_level,
 }
 
 /* AArch64 counterpart of the dedicated unboxed scalar JIT entry. */
-JitCode *compile_scalar(const ski::bc::Proto &proto,
+JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
                         void (*fallback_entry)()) {
     using namespace asmjit::a64;
     using SK = ski::bc::ScalarKind;
@@ -19006,7 +19006,7 @@ JitCode *compile_scalar(const ski::bc::Proto &proto,
 
 #endif // __aarch64__
 
-JitCode *compile(const ski::bc::Proto &proto, bool top_level,
+JitCode *compile(const ski::bc::BytecodeIr &proto, bool top_level,
                  bool pattern_frame) {
     if (jit_scalar_fastpath_enabled() &&
         can_compile_scalar(proto, top_level, pattern_frame) &&

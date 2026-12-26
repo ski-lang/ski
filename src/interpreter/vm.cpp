@@ -53,7 +53,7 @@
 
 #include "vm_executor.h"
 
-using ski::bc::Proto;
+using ski::bc::BytecodeIr;
 
 namespace {
 
@@ -79,7 +79,7 @@ struct vm_module_guard {
 namespace ski {
 namespace vm_exec {
 
-value_t *execute_proto(const Proto &proto,
+value_t *execute_proto(const BytecodeIr &proto,
                        const ski::intrusive_ptr<function_def> &def) {
     if (ski::vm::aot_strict_vm_fallback(proto))
         return nullptr;
@@ -99,12 +99,12 @@ value_t *execute_proto(const Proto &proto,
 
 
 value_t *ski_vm_execute_proto(
-    const Proto &proto, const ski::intrusive_ptr<function_def> &def) {
+    const BytecodeIr &proto, const ski::intrusive_ptr<function_def> &def) {
     return ski::vm_exec::execute_proto(proto, def);
 }
 
 bool ski_vm_match_pattern_proto(
-    const Proto &proto, uint32_t index, value_t *value,
+    const BytecodeIr &proto, uint32_t index, value_t *value,
     std::vector<pattern_binding> &bindings) {
     return ski::vm_exec::Executor::match_pattern_proto(proto, index, value, bindings);
 }

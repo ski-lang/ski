@@ -188,7 +188,7 @@ bool fingerprint_matches(const artifact_header &header,
 
 bool image_fingerprint_matches(const artifact_header &header,
                                const artifact_header &expected) {
-    /* .skim images are platform independent: the Proto payload is portable,
+    /* .skim images are platform independent: the BytecodeIr payload is portable,
      * so only the portable ABI and the std content fingerprint decide
      * compatibility.  Pointer width, endianness, compiler, platform,
      * typecheck mode and build id must not reject an image. */

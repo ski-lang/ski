@@ -42,7 +42,7 @@ void run_deferred_checks();
 /*
  * Optional hook invoked after a deferred top-level statement has been fully
  * checked and rewritten in place.  Statement recording uses it to recompile
- * the statement, so the recorded Proto reflects type-directed rewrites
+ * the statement, so the recorded BytecodeIr reflects type-directed rewrites
  * (for example a builtin method call rewritten from a member call).
  */
 using statement_recheck_hook = void (*)(struct ast *);

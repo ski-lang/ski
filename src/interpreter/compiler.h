@@ -19,7 +19,7 @@ struct function_code;
  * the function is first called.
  */
 struct compiled_pattern_set {
-    ski::bc::ProtoPtr proto;
+    ski::bc::BytecodeIrPtr proto;
     std::vector<uint32_t> roots;
     bool failed = false;
 };
@@ -31,7 +31,7 @@ struct compiled_pattern_set {
  * returning nullptr; the caller then runs the whole statement/function with
  * the AST interpreter.
  */
-ski::bc::ProtoPtr ski_compile_statement(struct ast *statement,
+ski::bc::BytecodeIrPtr ski_compile_statement(struct ast *statement,
                                             const std::string &module,
                                             std::string &error);
 
@@ -54,12 +54,12 @@ bool ski_validate_defer_references(struct ast *statement,
 void ski_check_function_labels(struct function_code *code,
                                  struct ast *body);
 
-ski::bc::ProtoPtr ski_compile_function_body(struct function_code *code,
+ski::bc::BytecodeIrPtr ski_compile_function_body(struct function_code *code,
                                                  const std::string &module,
                                                  std::string &error);
 
 /* Compile one default-parameter expression in the function's parameter scope. */
-ski::bc::ProtoPtr ski_compile_default_expression(
+ski::bc::BytecodeIrPtr ski_compile_default_expression(
     struct function_code *code, struct ast *expression, int index,
     const std::string &module, std::string &error);
 

@@ -19,9 +19,9 @@
 namespace {
 
 bool match_pattern_proto_runtime(
-    const ski::bc::Proto &proto, uint32_t index, value_t *value,
+    const ski::bc::BytecodeIr &proto, uint32_t index, value_t *value,
     std::vector<pattern_binding> &bindings,
-    value_t *(*eval_literal_expr)(const ski::bc::Proto &proto)) {
+    value_t *(*eval_literal_expr)(const ski::bc::BytecodeIr &proto)) {
         if (index >= proto.patterns.size() || !value)
             return false;
         const ski::bc::PatternDesc &pattern = proto.patterns[index];
@@ -428,7 +428,7 @@ bool match_pattern_proto_runtime(
         return false;
     }
 
-value_t *eval_native_pattern_literal(const ski::bc::Proto &proto) {
+value_t *eval_native_pattern_literal(const ski::bc::BytecodeIr &proto) {
     bool handled = false;
     value_t *value = ski::aot::execute_native_proto(
         proto, nullptr, 0, true, handled);
@@ -442,7 +442,7 @@ value_t *eval_native_pattern_literal(const ski::bc::Proto &proto) {
 
 } // namespace
 
-bool match_pattern_proto_native(const ski::bc::Proto &proto, uint32_t index,
+bool match_pattern_proto_native(const ski::bc::BytecodeIr &proto, uint32_t index,
                                 struct value_t *value,
                                 std::vector<pattern_binding> &bindings) {
     return match_pattern_proto_runtime(proto, index, value, bindings,

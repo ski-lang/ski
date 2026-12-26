@@ -9,7 +9,7 @@ using ski::bc::Constant;
 using ski::bc::ConstantKind;
 using ski::bc::Instr;
 using ski::bc::Op;
-using ski::bc::Proto;
+using ski::bc::BytecodeIr;
 
 static Instr make(Op op, uint8_t flags = 0, uint16_t a = 0,
                   uint32_t b = 0) {
@@ -32,7 +32,7 @@ static void expect(bool condition, const char *name) {
 
 int main() {
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.consts.push_back(Constant{});
         proto.code.push_back(make(Op::LoadConst, 0, 0, 0));
         proto.code.push_back(make(Op::Return));
@@ -43,19 +43,19 @@ int main() {
         expect(max_stack == 1, "valid proto computes max stack");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::Jump, 0, 0, 99));
         std::string error;
         expect(!ski::bc::verify(proto, error), "jump target rejected");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::Add));
         std::string error;
         expect(!ski::bc::verify(proto, error), "stack underflow rejected");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::LoadNull));
         proto.code.push_back(make(Op::JumpIfFalse, 0, 0, 4));
         proto.code.push_back(make(Op::LoadNull));
@@ -67,13 +67,13 @@ int main() {
                "inconsistent stack depth rejected");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::PopHandler));
         std::string error;
         expect(!ski::bc::verify(proto, error), "handler underflow rejected");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::PushFailHandler, 0, 0, 4));
         proto.code.push_back(make(Op::PopHandler));
         proto.code.push_back(make(Op::LoadNull));
@@ -83,14 +83,14 @@ int main() {
         expect(ski::bc::verify(proto, error), "balanced handler accepted");
     }
     {
-        Proto child;
+        BytecodeIr child;
         child.code.push_back(make(Op::LoadNull));
         child.code.push_back(make(Op::Return));
         std::string error;
         expect(ski::bc::verify(child, error), "child proto verifies");
 
-        auto body = std::make_shared<const Proto>(std::move(child));
-        Proto parent;
+        auto body = std::make_shared<const BytecodeIr>(std::move(child));
+        BytecodeIr parent;
         ski::bc::PackageDesc package;
         package.name = "p";
         package.body = body;
@@ -101,7 +101,7 @@ int main() {
                "proto tree verifies");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::LoadConst, 0, 0, 0));
         proto.code.push_back(make(Op::Return));
         std::string error;
@@ -109,7 +109,7 @@ int main() {
                "missing constant rejected");
     }
     {
-        Proto proto;
+        BytecodeIr proto;
         proto.code.push_back(make(Op::DefineName, 0, 0, 0));
         proto.code.push_back(make(Op::Return));
         std::string error;

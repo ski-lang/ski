@@ -145,7 +145,7 @@ int main() {
                               expected, decoded, error, false));
     CHECK(error.kind == embed_error_kind::Truncated);
 
-    /* A structurally valid container whose Proto payload is malformed must
+    /* A structurally valid container whose BytecodeIr payload is malformed must
      * fail verified decoding with embed.payload, never reach execution. */
     embed_image bad_proto = make_image();
     bad_proto.modules[0].payload = "not-a-proto";

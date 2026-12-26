@@ -164,7 +164,7 @@ std::string constant_brief(const Constant &c) {
 
 } // namespace
 
-bool proto_may_suspend(const Proto &proto) {
+bool bytecode_ir_may_suspend(const BytecodeIr &proto) {
     if (proto.is_generator)
         return true;
     for (const Instr &ins : proto.code) {
@@ -174,7 +174,7 @@ bool proto_may_suspend(const Proto &proto) {
     return false;
 }
 
-std::string disassemble(const Proto &proto) {
+std::string disassemble(const BytecodeIr &proto) {
     std::ostringstream out;
     out << "proto " << (proto.name.empty() ? "<anonymous>" : proto.name)
         << " params=" << proto.nparams
@@ -408,7 +408,7 @@ struct plan_state {
     std::vector<uint8_t> initialized;
 };
 
-bool compute_scalar_plan(const Proto &proto,
+bool compute_scalar_plan(const BytecodeIr &proto,
                          const std::vector<ScalarSlotInfo> &hints,
                          ScalarPlan &out) {
     out = ScalarPlan{};
@@ -984,7 +984,7 @@ bool compute_scalar_plan(const Proto &proto,
 
 } // namespace
 
-void build_scalar_plan(Proto &proto) {
+void build_scalar_plan(BytecodeIr &proto) {
     const std::vector<ScalarSlotInfo> hints = proto.scalar_plan.slots;
     ScalarPlan plan;
     if (!compute_scalar_plan(proto, hints, plan)) {
@@ -999,7 +999,7 @@ void build_scalar_plan(Proto &proto) {
     proto.scalar_plan = std::move(plan);
 }
 
-bool proto_returns_exact(const Proto &proto) {
+bool bytecode_ir_returns_exact(const BytecodeIr &proto) {
     if (!proto.checks_return_type)
         return false;
     bool saw_return = false;

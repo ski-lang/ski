@@ -133,7 +133,7 @@ struct value_t *thread_error_envelope(struct value_t *error) {
     return envelope;
 }
 
-static void collect_upvalue_use(const ski::bc::Proto &proto,
+static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
                                 std::vector<bool> &used) {
     if (proto.native_metadata_present &&
         proto.native_upvalue_used.size() == used.size()) {
@@ -200,7 +200,7 @@ static void collect_upvalue_use(const ski::bc::Proto &proto,
     }
 }
 
-static void collect_global_names(const ski::bc::Proto &proto,
+static void collect_global_names(const ski::bc::BytecodeIr &proto,
                                  std::vector<std::string> &names) {
     std::unordered_set<std::string> seen;
     auto note = [&](const std::string &name) {
@@ -675,7 +675,7 @@ struct thread_payload_builder {
                 }
             }
         }
-        ski::bc::ProtoPtr proto;
+        ski::bc::BytecodeIrPtr proto;
         std::string prepare_error;
         if (!ski_vm_prepare_thread_helper(value, proto, prepare_error)) {
             error = prepare_error;
@@ -705,7 +705,7 @@ struct thread_payload_builder {
     bool fill_captures(
         const std::shared_ptr<thread_transfer_function> &payload,
         const ski::intrusive_ptr<function_def> &def) {
-        const ski::bc::Proto &proto = *payload->proto;
+        const ski::bc::BytecodeIr &proto = *payload->proto;
         std::vector<bool> used(proto.upvalues.size(), false);
         collect_upvalue_use(proto, used);
         payload->captures.assign(proto.upvalues.size(),
@@ -816,7 +816,7 @@ struct thread_payload_builder {
         const function_code *code) {
         if (!payload || !code)
             return;
-        ski::bc::ProtoPtr pattern_proto;
+        ski::bc::BytecodeIrPtr pattern_proto;
         std::vector<std::uint32_t> pattern_roots;
         if (ski_vm_cached_param_pattern_proto(code, pattern_proto,
                                               pattern_roots)) {
@@ -830,7 +830,7 @@ struct thread_payload_builder {
         std::shared_ptr<thread_transfer_function> &payload,
         std::vector<std::pair<std::string, thread_transfer_value>> &out,
         std::vector<thread_transfer_module> &out_modules) {
-        ski::bc::ProtoPtr proto;
+        ski::bc::BytecodeIrPtr proto;
         if (!ski_vm_prepare_thread_proto(entry, proto, error))
             return false;
         const func_value_t *function = (const func_value_t *)entry;

@@ -59,7 +59,7 @@
 namespace {
 
 struct default_cache_entry {
-    std::vector<ski::bc::ProtoPtr> protos;
+    std::vector<ski::bc::BytecodeIrPtr> protos;
 };
 
 /*
@@ -79,7 +79,7 @@ struct function_vm_cache {
      * last external reference cannot leave a dangling cache entry.
      */
     std::shared_ptr<function_code> keepalive;
-    ski::bc::ProtoPtr proto;
+    ski::bc::BytecodeIrPtr proto;
     std::shared_ptr<const compiled_pattern_set> param_patterns;
     struct ParamPatternPlan {
         enum class Kind { None, List, Dict };
@@ -165,7 +165,7 @@ function_vm_cache *cache_for(function_code *code) {
             ? static_cast<function_vm_cache *>(code->vm_cache)
             : nullptr;
         if (source && source->proto) {
-            entry->proto = std::make_shared<ski::bc::Proto>(*source->proto);
+            entry->proto = std::make_shared<ski::bc::BytecodeIr>(*source->proto);
             entry->proto->name_ic.clear();
             entry->proto->member_ic.clear();
             entry->proto->index_read_ic.clear();
@@ -177,7 +177,7 @@ function_vm_cache *cache_for(function_code *code) {
             entry->failure = source->failure;
         } else if (code->retained_proto) {
             entry->proto =
-                std::make_shared<ski::bc::Proto>(*code->retained_proto);
+                std::make_shared<ski::bc::BytecodeIr>(*code->retained_proto);
             entry->proto->name_ic.clear();
             entry->proto->member_ic.clear();
             entry->proto->index_read_ic.clear();
@@ -290,7 +290,7 @@ int read_int_env(const char *name, int fallback) {
     return true;
 }
 
-ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
+ski::bc::BytecodeIrPtr prepare_function_body_code(function_code *code) {
     if (!code)
         return nullptr;
     function_vm_cache &cache = *cache_for(code);
@@ -299,8 +299,8 @@ ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
     if (cache.proto)
         return cache.proto;
     if (code->retained_proto) {
-        ski::bc::ProtoPtr proto =
-            std::make_shared<ski::bc::Proto>(*code->retained_proto);
+        ski::bc::BytecodeIrPtr proto =
+            std::make_shared<ski::bc::BytecodeIr>(*code->retained_proto);
         proto->name_ic.clear();
         proto->member_ic.clear();
         proto->index_read_ic.clear();
@@ -320,7 +320,7 @@ ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
         ski::source_compile::current();
     if (!source_hooks.compile_function_body)
         return nullptr;
-    ski::bc::ProtoPtr proto =
+    ski::bc::BytecodeIrPtr proto =
         source_hooks.compile_function_body(code, code->package, error);
     if (vm_stats_enabled)
         vm_stats.compile_ns += elapsed_ns(compile_start);
@@ -354,7 +354,7 @@ ski::bc::ProtoPtr prepare_function_body_code(function_code *code) {
     return proto;
 }
 
-ski::bc::ProtoPtr prepare_function_body(
+ski::bc::BytecodeIrPtr prepare_function_body(
     const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code)
         return nullptr;
@@ -370,7 +370,7 @@ struct bridge_depth_guard {
 };
 
 #ifdef SKI_ENABLE_JIT
-void jit_debug_proto(const char *what, const ski::bc::Proto &proto) {
+void jit_debug_proto(const char *what, const ski::bc::BytecodeIr &proto) {
     if (!read_bool_env("SKI_JIT_DEBUG", false))
         return;
     std::fprintf(stderr,
@@ -403,14 +403,14 @@ void jit_debug_suspendable(function_code *code) {
 }
 
 /* Short reason string for stats: why can_compile declined this proto. */
-const char *jit_decline_reason(const ski::bc::Proto &proto) {
+const char *jit_decline_reason(const ski::bc::BytecodeIr &proto) {
     if (proto.uses_handlers)
         return "handlers";
     if (proto.uses_defers)
         return "defers";
     if (proto.has_closures)
         return "closures";
-    if (ski::bc::proto_may_suspend(proto))
+    if (ski::bc::bytecode_ir_may_suspend(proto))
         return "suspend";
     if (proto.variadic)
         return "variadic";
@@ -519,7 +519,7 @@ bool jit_loop_entry_enabled() {
  * call is included because recursive tail calls must enter the JIT: a
  * standalone VM frame cannot reuse itself for a tail call.
  */
-bool proto_has_loop(const ski::bc::Proto &proto) {
+bool proto_has_loop(const ski::bc::BytecodeIr &proto) {
     for (size_t pc = 0; pc < proto.code.size(); ++pc) {
         const ski::bc::Instr &ins = proto.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
@@ -543,7 +543,7 @@ bool function_has_loop(const ski::intrusive_ptr<function_def> &def,
                        function_vm_cache *cache) {
     if (cache->jit_loops >= 0)
         return cache->jit_loops != 0;
-    ski::bc::ProtoPtr proto = prepare_function_body(def);
+    ski::bc::BytecodeIrPtr proto = prepare_function_body(def);
     cache->jit_loops = proto && proto_has_loop(*proto) ? 1 : 0;
     return cache->jit_loops != 0;
 }
@@ -646,10 +646,10 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
         if (!jit_args_match(code, call_args, call_argc, pattern_frame,
                             static_args))
             return false;
-        ski::bc::ProtoPtr proto = prepare_function_body(def);
+        ski::bc::BytecodeIrPtr proto = prepare_function_body(def);
         if (proto)
             jit_debug_proto("try", *proto);
-        if (proto && ski::bc::proto_may_suspend(*proto)) {
+        if (proto && ski::bc::bytecode_ir_may_suspend(*proto)) {
             if (read_bool_env("SKI_JIT_DEBUG", false))
                 std::fprintf(stderr, "[jit] suspendable %s\n",
                              code->name.empty() ? "<anonymous>"
@@ -828,7 +828,7 @@ static bool find_param_binding_slot(
 }
 
 static bool build_param_pattern_plan(
-    const ski::bc::Proto &proto, uint32_t root,
+    const ski::bc::BytecodeIr &proto, uint32_t root,
     function_vm_cache::ParamPatternPlan &plan) {
     plan.checked = true;
     plan.valid = false;
@@ -1002,7 +1002,7 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
     function_vm_cache *fast_cache = cache_for(code);
     if (fast_cache && fast_cache->proto &&
         fast_cache->proto->param_patterns_bound) {
-        const ski::bc::Proto &proto = *fast_cache->proto;
+        const ski::bc::BytecodeIr &proto = *fast_cache->proto;
         if (proto.params_direct && !proto.uses_names &&
             !proto.has_closures && !proto.uses_handlers &&
             !proto.uses_defers) {
@@ -1086,7 +1086,7 @@ int ski_vm_bind_pattern_frame(function_def *def, value_t **values,
      * JIT frame stores those slots directly after the parameters and the body
      * reads them from there.  Otherwise the body resolves the bound names
      * through scope symbols. */
-    ski::bc::ProtoPtr proto = prepare_function_body(def_ref);
+    ski::bc::BytecodeIrPtr proto = prepare_function_body(def_ref);
     const bool slot_mode = proto && proto->param_patterns_bound;
     const size_t slot_base = proto ? (size_t)proto->nparams : 0;
     function_vm_cache *cache =
@@ -1389,9 +1389,9 @@ bool ski_vm_try_jit_call_args(
 #ifdef SKI_ENABLE_JIT
 /*
  * Cached method dispatch used by generated CALL_METHOD sites.  The cache is
- * per Proto call site and is cleared whenever a Proto crosses threads.
+ * per BytecodeIr call site and is cleared whenever a BytecodeIr crosses threads.
  */
-static int vm_match_op(const ski::bc::Proto *proto, int op,
+static int vm_match_op(const ski::bc::BytecodeIr *proto, int op,
                        uint32_t index, value_t *subject, value_t **values,
                        int flags) {
     using ski::bc::Op;
@@ -1466,7 +1466,7 @@ static int vm_match_op(const ski::bc::Proto *proto, int op,
     return 1;
 }
 
-static const char *tiny_field_name_from_desc(const ski::bc::Proto &proto,
+static const char *tiny_field_name_from_desc(const ski::bc::BytecodeIr &proto,
                                              const ski::bc::IndexDesc &desc) {
     if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
         desc.base_index != 0 || desc.fields.size() != 1 ||
@@ -1487,7 +1487,7 @@ static const char *tiny_field_name_from_desc(const ski::bc::Proto &proto,
 static uint8_t classify_tiny_return_mode(const function_code *fn_code,
                                          uint8_t &val_type);
 
-static void analyze_tiny_method_call(const ski::bc::Proto &proto,
+static void analyze_tiny_method_call(const ski::bc::BytecodeIr &proto,
                                      const function_code *fn_code,
                                      const struct_def *def,
                                      ski::bc::MethodCallCacheEntry &cache) {
@@ -2269,7 +2269,7 @@ static uint8_t classify_tiny_return_mode(const function_code *fn_code,
 }
 
 static void analyze_tiny_pattern_direct_call(
-    const ski::bc::Proto &proto, const function_code *fn_code,
+    const ski::bc::BytecodeIr &proto, const function_code *fn_code,
     ski::bc::DirectCallCacheEntry &entry) {
     entry.tiny_kind = 0;
     entry.tiny_pattern_kind = 0;
@@ -2397,7 +2397,7 @@ static void analyze_tiny_pattern_direct_call(
     }
 }
 
-static void analyze_tiny_direct_call(const ski::bc::Proto &proto,
+static void analyze_tiny_direct_call(const ski::bc::BytecodeIr &proto,
                                      const function_code *fn_code,
                                      ski::bc::DirectCallCacheEntry &entry) {
     entry.tiny_kind = 0;
@@ -2532,7 +2532,7 @@ static bool jit_scalar_direct_kind_valid(uint8_t raw) {
 }
 
 static bool jit_scalar_proto_matches_signature(
-    const ski::bc::Proto &proto, uint64_t packed) {
+    const ski::bc::BytecodeIr &proto, uint64_t packed) {
     uint8_t return_kind = 0;
     std::vector<uint8_t> param_kinds;
     if (!ski::scalar::unpack_scalar_direct_signature(
@@ -2611,8 +2611,8 @@ static void *jit_ensure_scalar_internal(function_def *def) {
     if (cache->jit_failed || !jit_function_eligible(code) ||
         jit_code_may_suspend(code))
         return nullptr;
-    ski::bc::ProtoPtr proto = prepare_function_body_code(code);
-    if (!proto || ski::bc::proto_may_suspend(*proto) ||
+    ski::bc::BytecodeIrPtr proto = prepare_function_body_code(code);
+    if (!proto || ski::bc::bytecode_ir_may_suspend(*proto) ||
         !ski::jit::can_compile_scalar_proto(*proto) ||
         !ski::jit::can_compile(*proto, false, false))
         return nullptr;
@@ -2641,8 +2641,8 @@ static void *jit_ensure_scalar_internal(function_def *def) {
 
 static bool jit_validate_scalar_direct_graph(
     function_def *root_def, function_def *def,
-    const ski::bc::Proto &proto, uint64_t signature,
-    std::unordered_set<const ski::bc::Proto *> &visited,
+    const ski::bc::BytecodeIr &proto, uint64_t signature,
+    std::unordered_set<const ski::bc::BytecodeIr *> &visited,
     bool &cross_module) {
     if (!root_def || !root_def->code || !def || !def->code)
         return false;
@@ -2753,7 +2753,7 @@ static bool jit_validate_scalar_direct_graph(
                 desc->scalar_return_kind, desc->scalar_param_kinds);
         if (target_sig == 0)
             return false;
-        ski::bc::ProtoPtr target_proto = prepare_function_body(target);
+        ski::bc::BytecodeIrPtr target_proto = prepare_function_body(target);
         if (!target_proto)
             return false;
         if (!jit_validate_scalar_direct_graph(
@@ -2765,7 +2765,7 @@ static bool jit_validate_scalar_direct_graph(
 }
 
 static void *jit_scalar_direct_resolve_callback(
-    function_def *caller_def, const ski::bc::Proto *caller_proto,
+    function_def *caller_def, const ski::bc::BytecodeIr *caller_proto,
     uint32_t slot, uint32_t name_index, uint64_t signature,
     function_def **target_def_out) {
     using Channel = ski::scalar::ScalarGuardChannel;
@@ -2789,10 +2789,10 @@ static void *jit_scalar_direct_resolve_callback(
         jit_scalar_resolve_def(caller_def, resolved_slot, name);
     if (!target || !target->code)
         return fail();
-    ski::bc::ProtoPtr target_proto = prepare_function_body(target);
+    ski::bc::BytecodeIrPtr target_proto = prepare_function_body(target);
     if (!target_proto)
         return fail();
-    std::unordered_set<const ski::bc::Proto *> visited;
+    std::unordered_set<const ski::bc::BytecodeIr *> visited;
     bool cross_module = false;
     if (!jit_validate_scalar_direct_graph(
             caller_def, target.get(), *target_proto, signature, visited,
@@ -2962,13 +2962,13 @@ struct value_t *ski_vm_call_value_args_raw_typed(
                                      std::move(type_args));
 }
 
-ski::bc::ProtoPtr ski_vm_prepare_function_body(
+ski::bc::BytecodeIrPtr ski_vm_prepare_function_body(
     const ski::intrusive_ptr<function_def> &def) {
     ensure_vm_host();
     return prepare_function_body(def);
 }
 
-ski::bc::ProtoPtr ski_vm_cached_function_body(
+ski::bc::BytecodeIrPtr ski_vm_cached_function_body(
     const ski::intrusive_ptr<function_def> &def) {
     if (!def || !def->code)
         return nullptr;
@@ -2976,7 +2976,7 @@ ski::bc::ProtoPtr ski_vm_cached_function_body(
     return cache.proto;
 }
 
-ski::bc::ProtoPtr ski_vm_cached_code_proto(
+ski::bc::BytecodeIrPtr ski_vm_cached_code_proto(
     const std::shared_ptr<function_code> &code) {
     if (!code)
         return nullptr;
@@ -2984,7 +2984,7 @@ ski::bc::ProtoPtr ski_vm_cached_code_proto(
     return cache.proto;
 }
 
-const ski::bc::Proto *ski_vm_cached_code_proto_raw(
+const ski::bc::BytecodeIr *ski_vm_cached_code_proto_raw(
     const function_code *code) {
     if (!code)
         return nullptr;
@@ -3020,10 +3020,10 @@ static void populate_ast_upvalues(const ski::intrusive_ptr<function_def> &def) {
 }
 
 static void recover_ast_proto_upvalues(
-    const ski::intrusive_ptr<function_def> &def, ski::bc::Proto &copy) {
+    const ski::intrusive_ptr<function_def> &def, ski::bc::BytecodeIr &copy) {
     if (!copy.upvalues.empty() || !def->closure)
         return;
-    /* A cached Proto may have been compiled before the AST backend
+    /* A cached BytecodeIr may have been compiled before the AST backend
      * populated function_code::upvalues.  Recover the free names referenced
      * by the body so the child can rebuild a closure scope for them. */
     auto find_closure_symbol = [&](const std::string &name) {
@@ -3067,10 +3067,10 @@ static void recover_ast_proto_upvalues(
     }
 }
 
-static std::shared_ptr<ski::bc::Proto> clone_thread_proto(
-    const ski::bc::ProtoPtr &source) {
-    std::shared_ptr<ski::bc::Proto> copy =
-        std::make_shared<ski::bc::Proto>(*source);
+static std::shared_ptr<ski::bc::BytecodeIr> clone_thread_proto(
+    const ski::bc::BytecodeIrPtr &source) {
+    std::shared_ptr<ski::bc::BytecodeIr> copy =
+        std::make_shared<ski::bc::BytecodeIr>(*source);
     copy->name_ic.clear();
     copy->member_ic.clear();
     copy->index_read_ic.clear();
@@ -3089,7 +3089,7 @@ static std::shared_ptr<ski::bc::Proto> clone_thread_proto(
  * worker thread.
  */
 static void prepare_nested_thread_function_protos(
-    const ski::bc::Proto &proto,
+    const ski::bc::BytecodeIr &proto,
     std::unordered_set<const function_code *> &visiting) {
     for (const ski::bc::Constant &constant : proto.consts) {
         if (constant.kind != ski::bc::ConstantKind::Function ||
@@ -3100,7 +3100,7 @@ static void prepare_nested_thread_function_protos(
             continue;
         ski::intrusive_ptr<function_def> nested = ski::make_intrusive<function_def>();
         nested->code = constant.function;
-        ski::bc::ProtoPtr compiled = prepare_function_body(nested);
+        ski::bc::BytecodeIrPtr compiled = prepare_function_body(nested);
         if (compiled)
             prepare_nested_thread_function_protos(*compiled, visiting);
         visiting.erase(raw);
@@ -3108,7 +3108,7 @@ static void prepare_nested_thread_function_protos(
 }
 
 static bool validate_transferable_body(
-    const ski::bc::ProtoPtr &source, const char *what,
+    const ski::bc::BytecodeIrPtr &source, const char *what,
     std::string &error) {
     (void)source;
     (void)what;
@@ -3117,7 +3117,7 @@ static bool validate_transferable_body(
 }
 
 bool ski_vm_prepare_thread_proto(
-    const struct value_t *function, ski::bc::ProtoPtr &proto,
+    const struct value_t *function, ski::bc::BytecodeIrPtr &proto,
     std::string &error) {
     if (!function || function->type != T_func) {
         error = "entry must be a function";
@@ -3138,7 +3138,7 @@ bool ski_vm_prepare_thread_proto(
         return false;
     }
     populate_ast_upvalues(def);
-    ski::bc::ProtoPtr source = ski_vm_prepare_function_body(def);
+    ski::bc::BytecodeIrPtr source = ski_vm_prepare_function_body(def);
     if (!source) {
         error = "cannot compile thread entry";
         return false;
@@ -3149,14 +3149,14 @@ bool ski_vm_prepare_thread_proto(
         std::unordered_set<const function_code *> visiting;
         prepare_nested_thread_function_protos(*source, visiting);
     }
-    std::shared_ptr<ski::bc::Proto> copy = clone_thread_proto(source);
+    std::shared_ptr<ski::bc::BytecodeIr> copy = clone_thread_proto(source);
     recover_ast_proto_upvalues(def, *copy);
     proto = std::move(copy);
     return true;
 }
 
 bool ski_vm_prepare_thread_helper(
-    const struct value_t *function, ski::bc::ProtoPtr &proto,
+    const struct value_t *function, ski::bc::BytecodeIrPtr &proto,
     std::string &error) {
     if (!function || function->type != T_func) {
         error = "entry function value is not callable";
@@ -3177,7 +3177,7 @@ bool ski_vm_prepare_thread_helper(
         return false;
     }
     populate_ast_upvalues(def);
-    ski::bc::ProtoPtr source = ski_vm_prepare_function_body(def);
+    ski::bc::BytecodeIrPtr source = ski_vm_prepare_function_body(def);
     if (!source) {
         error = "cannot compile entry function value";
         return false;
@@ -3188,7 +3188,7 @@ bool ski_vm_prepare_thread_helper(
         std::unordered_set<const function_code *> visiting;
         prepare_nested_thread_function_protos(*source, visiting);
     }
-    std::shared_ptr<ski::bc::Proto> copy = clone_thread_proto(source);
+    std::shared_ptr<ski::bc::BytecodeIr> copy = clone_thread_proto(source);
     recover_ast_proto_upvalues(def, *copy);
     proto = std::move(copy);
     return true;
@@ -3226,11 +3226,11 @@ namespace {
 
 void install_transferred_defaults(
     const std::shared_ptr<function_code> &code,
-    const std::vector<ski::bc::ProtoPtr> &defaults);
+    const std::vector<ski::bc::BytecodeIrPtr> &defaults);
 
 std::shared_ptr<function_code> make_transfer_code(
     const thread_transfer_function &payload) {
-    const ski::bc::Proto &proto = *payload.proto;
+    const ski::bc::BytecodeIr &proto = *payload.proto;
     std::shared_ptr<function_code> code(
         new function_code(), free_function_code);
     code->nparams = (int)proto.nparams;
@@ -3263,7 +3263,7 @@ std::shared_ptr<function_code> make_transfer_code(
             *param_type = copy_type_constraint(&proto.param_types[i]);
         }
         struct symlist *node = newsymlist(sym, param_type, nullptr);
-        /* The receiver's &self marker is function-level in the Proto, not a
+        /* The receiver's &self marker is function-level in the BytecodeIr, not a
          * per-parameter record: restore it so decoded image methods keep the
          * inout call protocol. */
         if (inout_receiver)
@@ -3306,7 +3306,7 @@ bool materialize_thread_function(
  * the callee's context the first time a default is needed. */
 void install_transferred_defaults(
     const std::shared_ptr<function_code> &code,
-    const std::vector<ski::bc::ProtoPtr> &defaults) {
+    const std::vector<ski::bc::BytecodeIrPtr> &defaults) {
     if (!code || defaults.empty())
         return;
     {
@@ -3796,7 +3796,7 @@ thread_local int g_statement_record_suspend = 0;
 thread_local std::unordered_map<const struct ast *, std::size_t>
     g_statement_positions;
 
-bool encode_statement_proto(const ski::bc::Proto &proto,
+bool encode_statement_proto(const ski::bc::BytecodeIr &proto,
                             std::string &encoded) {
     if (g_package_loading != 0)
         return false;
@@ -3804,7 +3804,7 @@ bool encode_statement_proto(const ski::bc::Proto &proto,
     return ski_vm_encode_proto_payload(proto, encoded, error);
 }
 
-bool record_statement_proto(const ski::bc::Proto &proto) {
+bool record_statement_proto(const ski::bc::BytecodeIr &proto) {
     if (!g_statement_record || g_statement_record_suspend > 0)
         return false;
     std::string encoded;
@@ -3817,8 +3817,8 @@ bool record_statement_proto(const ski::bc::Proto &proto) {
 /* The deferred type checker rewrites statements after they were recorded;
  * recompile the checked AST so the image keeps the rewritten call shape. */
 void forget_proto_functions_recursive(
-    const ski::bc::Proto &proto,
-    std::unordered_set<const ski::bc::Proto *> &visited,
+    const ski::bc::BytecodeIr &proto,
+    std::unordered_set<const ski::bc::BytecodeIr *> &visited,
     std::unordered_set<function_code *> &seen_codes) {
     if (!visited.insert(&proto).second)
         return;
@@ -3827,7 +3827,7 @@ void forget_proto_functions_recursive(
             return;
         function_vm_cache &cache = *cache_for(code);
         if (cache.proto) {
-            ski::bc::ProtoPtr cached = cache.proto;
+            ski::bc::BytecodeIrPtr cached = cache.proto;
             forget_proto_functions_recursive(*cached, visited, seen_codes);
         }
         ski_vm_forget_function_code(code);
@@ -3868,7 +3868,7 @@ void rerecord_statement(struct ast *statement) {
     if (!source_hooks.compile_statement)
         return;
     std::string error;
-    ski::bc::ProtoPtr proto = source_hooks.compile_statement(
+    ski::bc::BytecodeIrPtr proto = source_hooks.compile_statement(
         statement, diag_current_package_name(), error);
     if (!proto)
         return;
@@ -3877,7 +3877,7 @@ void rerecord_statement(struct ast *statement) {
      * so the re-encoded image compiles nested functions from the checked AST
      * instead of reusing the pre-check snapshot. */
     {
-        std::unordered_set<const ski::bc::Proto *> visited;
+        std::unordered_set<const ski::bc::BytecodeIr *> visited;
         std::unordered_set<function_code *> seen_codes;
         forget_proto_functions_recursive(*proto, visited, seen_codes);
     }
@@ -3931,7 +3931,7 @@ bool ski_vm_record_statement(struct ast *statement) {
         ski::source_compile::current();
     if (!source_hooks.compile_statement)
         return false;
-    ski::bc::ProtoPtr proto = source_hooks.compile_statement(
+    ski::bc::BytecodeIrPtr proto = source_hooks.compile_statement(
         statement, diag_current_package_name(), error);
     if (!proto)
         return false;
@@ -4010,7 +4010,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
         yyerror("source statement evaluation is not available in this runtime");
         return NULL;
     }
-    ski::bc::ProtoPtr proto = source_hooks.compile_statement(
+    ski::bc::BytecodeIrPtr proto = source_hooks.compile_statement(
         statement, diag_current_package_name(), error);
     if (vm_stats_enabled)
         vm_stats.compile_ns += elapsed_ns(compile_start);
@@ -4105,9 +4105,9 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
 #endif
 }
 
-std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
+std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_protos(
     const function_code *code) {
-    std::vector<ski::bc::ProtoPtr> out;
+    std::vector<ski::bc::BytecodeIrPtr> out;
     if (!code)
         return out;
     std::lock_guard<std::mutex> lock(default_cache_mutex);
@@ -4118,7 +4118,7 @@ std::vector<ski::bc::ProtoPtr> ski_vm_default_protos(
 }
 
 bool ski_vm_cached_param_pattern_proto(
-    const function_code *code, ski::bc::ProtoPtr &proto,
+    const function_code *code, ski::bc::BytecodeIrPtr &proto,
     std::vector<std::uint32_t> &roots) {
     proto.reset();
     roots.clear();
@@ -4144,7 +4144,7 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
         return false;
 
     function_code *code = def->code.get();
-    ski::bc::ProtoPtr compiled;
+    ski::bc::BytecodeIrPtr compiled;
     {
         std::lock_guard<std::mutex> lock(default_cache_mutex);
         auto it = default_cache.find(code);
@@ -4169,7 +4169,7 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
                 ski::source_compile::current();
             if (!source_hooks.compile_default_expression)
                 break;
-            ski::bc::ProtoPtr proto = source_hooks.compile_default_expression(
+            ski::bc::BytecodeIrPtr proto = source_hooks.compile_default_expression(
                 code, default_ast, i, code->package, error);
             if (!proto) {
                 if (read_bool_env("SKI_VM_DEBUG", false) &&
@@ -4347,7 +4347,7 @@ bool ski_vm_try_execute_function_body(
     if (!ski_vm_enabled() && !cached->proto)
         return false;
 
-    ski::bc::ProtoPtr proto = prepare_function_body(def);
+    ski::bc::BytecodeIrPtr proto = prepare_function_body(def);
     if (!proto)
         return false;
 
@@ -4384,7 +4384,7 @@ static void collect_nested_upvalue_names_inner(
         return;
     ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
     def->code = code;
-    ski::bc::ProtoPtr proto = prepare_function_body(def);
+    ski::bc::BytecodeIrPtr proto = prepare_function_body(def);
     if (!proto)
         return;
     for (const ski::bc::Instr &ins : proto->code) {

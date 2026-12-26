@@ -32,7 +32,7 @@ bool scalar_kind_valid(std::uint8_t raw) {
 }
 
 bool analyze_scalar_direct_sites(
-    const ski::bc::Proto &proto,
+    const ski::bc::BytecodeIr &proto,
     std::vector<scalar_direct_site> &out) {
     out.clear();
     std::vector<uint32_t> loads;
@@ -223,7 +223,7 @@ std::string scalar_llvm_string(const std::string &text) {
 
 class scalar_lowerer {
   public:
-    scalar_lowerer(const ski::bc::Proto &proto, const ski::bc::ScalarPlan &plan,
+    scalar_lowerer(const ski::bc::BytecodeIr &proto, const ski::bc::ScalarPlan &plan,
                    const std::string &symbol,
                    const std::string &generic_symbol, bool internal = false,
                    const std::vector<scalar_direct_site> *direct_sites = nullptr)
@@ -258,7 +258,7 @@ class scalar_lowerer {
     }
 
   private:
-    const ski::bc::Proto &proto_;
+    const ski::bc::BytecodeIr &proto_;
     const ski::bc::ScalarPlan &plan_;
     const std::string &symbol_;
     const std::string &generic_symbol_;
@@ -2088,7 +2088,7 @@ class scalar_lowerer {
 
 } // namespace
 
-bool lower_scalar_function(const ski::bc::Proto &proto,
+bool lower_scalar_function(const ski::bc::BytecodeIr &proto,
                            const std::string &symbol,
                            const std::string &generic_symbol,
                            std::string &out) {

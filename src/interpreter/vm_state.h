@@ -33,7 +33,7 @@ struct handler_state {
 };
 
 struct defer_record {
-    std::shared_ptr<const ski::bc::Proto> proto;
+    std::shared_ptr<const ski::bc::BytecodeIr> proto;
     std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues;
 };
 
@@ -62,7 +62,7 @@ struct NameCacheSlot {
  * or suspension points, so the saved vectors are usually empty.
  */
 struct SavedVmState {
-    const ski::bc::Proto *proto = nullptr;
+    const ski::bc::BytecodeIr *proto = nullptr;
     size_t pc = 0;
     size_t scope_mark = 0;
     size_t frame_stack_base = 0;

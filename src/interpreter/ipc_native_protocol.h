@@ -13,7 +13,7 @@
 
 namespace ski {
 namespace bc {
-struct Proto;
+struct BytecodeIr;
 }
 namespace ipc {
 
@@ -161,7 +161,7 @@ struct ProviderId {
 std::string code_id_hex(const CodeId &id);
 std::string provider_id_hex(const ProviderId &id);
 
-/* Function layout carried outside the Proto body: closure slots, parameter
+/* Function layout carried outside the BytecodeIr body: closure slots, parameter
  * default thunks and parameter-pattern metadata.  It participates in the
  * normalized semantic code identity so two bodies differing only in these
  * layouts cannot share a code_id. */
@@ -175,9 +175,9 @@ struct ProtoLayout {
 };
 
 /* Domain-separated 128-bit code identity derived from the normalized semantic
- * Proto descriptor.  The wire field is fixed at 16 bytes. */
-CodeId code_id_from_proto(const ski::bc::Proto &proto);
-CodeId code_id_from_proto(const ski::bc::Proto &proto,
+ * BytecodeIr descriptor.  The wire field is fixed at 16 bytes. */
+CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto);
+CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto,
                           const ProtoLayout &layout);
 ProviderId provider_id_from_bytes(std::string_view bytes);
 

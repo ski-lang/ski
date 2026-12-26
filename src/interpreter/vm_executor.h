@@ -80,8 +80,8 @@ using ski::bc::ConstantKind;
 using ski::bc::Instr;
 using ski::bc::NameCacheEntry;
 using ski::bc::Op;
-using ski::bc::Proto;
-using ski::bc::ProtoPtr;
+using ski::bc::BytecodeIr;
+using ski::bc::BytecodeIrPtr;
 using ski::bc::SourceLoc;
 
 struct vm_depth_guard {
@@ -92,13 +92,13 @@ struct vm_depth_guard {
     ~vm_depth_guard() { --context.vm_call_depth; }
 };
 
-inline const Constant *constant_at(const Proto &proto, uint32_t index) {
+inline const Constant *constant_at(const BytecodeIr &proto, uint32_t index) {
     if (index >= proto.consts.size())
         return NULL;
     return &proto.consts[index];
 }
 
-inline const char *name_at(const Proto &proto, uint32_t index) {
+inline const char *name_at(const BytecodeIr &proto, uint32_t index) {
     const Constant *c = constant_at(proto, index);
     return c ? c->name.c_str() : "";
 }
@@ -108,17 +108,17 @@ inline const char *name_at(const Proto &proto, uint32_t index) {
 }
 
 value_t *execute_proto(
-    const Proto &proto,
+    const BytecodeIr &proto,
     const ski::intrusive_ptr<function_def> &def = nullptr);
 
 /* Verify that a match over `subject` covers every enum variant. */
-bool match_exhaustive(const Proto &proto, uint32_t arms_index,
+bool match_exhaustive(const BytecodeIr &proto, uint32_t arms_index,
                       value_t *subject);
 
 
 class Executor {
 public:
-    explicit Executor(const Proto &proto,
+    explicit Executor(const BytecodeIr &proto,
                       ski::intrusive_ptr<function_def> def = nullptr)
         : proto_ptr_(&proto),
           context_(active_eval_context()),
@@ -1088,7 +1088,7 @@ public:
     value_t *run();
 
 private:
-    const Proto *proto_ptr_;
+    const BytecodeIr *proto_ptr_;
     eval_context &context_;
     int errors_before_;
     size_t scope_mark_;
@@ -1149,7 +1149,7 @@ private:
     std::vector<std::vector<struct symbol *>> slot_symbols_pool_;
     std::vector<ski::frame_values> slot_values_pool_;
 
-    const Proto &proto() const { return *proto_ptr_; }
+    const BytecodeIr &proto() const { return *proto_ptr_; }
 
     enum class ScalarRunResult {
         ReturnedToCaller,
@@ -1160,7 +1160,7 @@ private:
     ScalarRunResult run_scalar_frame(value_t *&outcome);
 
     void refresh_scalar_frame() {
-        const Proto &p = proto();
+        const BytecodeIr &p = proto();
         scalar_frame_ =
             vm_scalar_fastpath_enabled() && !vm_trace_enabled() &&
             !vm_stats_enabled && vm_param_pool_enabled() &&
@@ -1202,7 +1202,7 @@ private:
 
     void unwind_fast_frames();
 
-    bool proto_can_frame(const Proto &proto);
+    bool proto_can_frame(const BytecodeIr &proto);
 
     enum class FastCallResult {
         Pushed,
@@ -1215,7 +1215,7 @@ private:
     bool fast_call_target(value_t *callee,
                           value_t **args, size_t argc,
                           ski::intrusive_ptr<function_def> &def,
-                          ProtoPtr &proto, uint64_t static_args = 0) {
+                          BytecodeIrPtr &proto, uint64_t static_args = 0) {
         if (!callee || callee->type != T_func)
             return false;
         struct func_value_t *fv = (struct func_value_t *)callee;
@@ -1354,7 +1354,7 @@ private:
     /* A fast frame only needs a scope when something inside can observe the
      * scope: names, closures, handlers or defers.  Plain slot/param frames
      * skip the per-call scope allocation entirely. */
-    bool frame_needs_scope(const Proto &proto);
+    bool frame_needs_scope(const BytecodeIr &proto);
 
     void setup_frame_scopes();
 
@@ -1482,7 +1482,7 @@ private:
         }
 #endif
         ski::intrusive_ptr<function_def> def;
-        ProtoPtr proto;
+        BytecodeIrPtr proto;
         if (!fast_call_target(callee, args, argc, def, proto,
                               static_args))
             return FastCallResult::Fallback;
@@ -1724,7 +1724,7 @@ private:
                 cache->method_self_unchanged_known) {
                 unchanged = cache->method_self_unchanged;
             } else {
-                ProtoPtr proto = ski_vm_prepare_function_body(method);
+                BytecodeIrPtr proto = ski_vm_prepare_function_body(method);
                 unchanged = proto && proto->inout_self_unchanged;
                 if (cache && cache->method.get() == method.get()) {
                     cache->method_self_unchanged = unchanged;
@@ -2062,7 +2062,7 @@ public:
      */
     bool bind_entry_param_patterns();
 
-    static bool match_pattern_proto(const Proto &proto, uint32_t index,
+    static bool match_pattern_proto(const BytecodeIr &proto, uint32_t index,
                                     value_t *value,
                                     std::vector<pattern_binding> &bindings) {
         if (index >= proto.patterns.size() || !value)
@@ -2472,7 +2472,7 @@ public:
     }
 
 public:
-    static bool pattern_covers_all_desc(const Proto &proto, enum_def *def,
+    static bool pattern_covers_all_desc(const BytecodeIr &proto, enum_def *def,
                                         value_t *subject, uint32_t index) {
         if (index >= proto.patterns.size())
             return false;
@@ -2494,7 +2494,7 @@ public:
         return false;
     }
 
-    static void collect_enum_variants_desc(const Proto &proto,
+    static void collect_enum_variants_desc(const BytecodeIr &proto,
                                            enum_def *def, uint32_t index,
                                            SmallBoolSet &covered) {
         if (index >= proto.patterns.size())

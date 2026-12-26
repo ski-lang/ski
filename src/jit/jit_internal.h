@@ -89,7 +89,7 @@ inline symbol *resolve_global_symbol(uint32_t slot, const char *name) {
     return nullptr;
 }
 
-inline symbol *resolve_global_symbol(const ski::bc::Proto *proto,
+inline symbol *resolve_global_symbol(const ski::bc::BytecodeIr *proto,
                                      uint32_t slot, uint32_t name_index) {
     if (!proto || name_index >= proto->consts.size())
         return nullptr;

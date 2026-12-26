@@ -21,14 +21,14 @@ std::string at_pc(const char *what, size_t pc) {
     return std::string(what) + " at pc " + std::to_string(pc);
 }
 
-bool check_jump(const Proto &proto, uint32_t target, size_t pc,
+bool check_jump(const BytecodeIr &proto, uint32_t target, size_t pc,
                 std::string &error) {
     if (target > proto.code.size())
         return fail(error, at_pc("jump target out of range", pc));
     return true;
 }
 
-bool check_slot(const Proto &proto, uint32_t index, size_t pc,
+bool check_slot(const BytecodeIr &proto, uint32_t index, size_t pc,
                 std::string &error) {
     if (index >= proto.slots.size())
         return fail(error, at_pc("slot index out of range", pc));
@@ -54,35 +54,35 @@ bool is_binary_arith(Op op) {
     }
 }
 
-bool check_param(const Proto &proto, uint32_t index, size_t pc,
+bool check_param(const BytecodeIr &proto, uint32_t index, size_t pc,
                  std::string &error) {
     if (index >= proto.param_names.size())
         return fail(error, at_pc("parameter index out of range", pc));
     return true;
 }
 
-bool check_decl(const Proto &proto, uint32_t index, size_t pc,
+bool check_decl(const BytecodeIr &proto, uint32_t index, size_t pc,
                 std::string &error) {
     if (index >= proto.decls.size())
         return fail(error, at_pc("declaration index out of range", pc));
     return true;
 }
 
-bool check_iter(const Proto &proto, uint32_t index, size_t pc,
+bool check_iter(const BytecodeIr &proto, uint32_t index, size_t pc,
                 std::string &error) {
     if (index >= proto.iters.size())
         return fail(error, at_pc("iterator index out of range", pc));
     return true;
 }
 
-bool check_pattern(const Proto &proto, uint32_t index, size_t pc,
+bool check_pattern(const BytecodeIr &proto, uint32_t index, size_t pc,
                    std::string &error) {
     if (index >= proto.patterns.size())
         return fail(error, at_pc("pattern index out of range", pc));
     return true;
 }
 
-bool check_constant(const Proto &proto, uint32_t index, size_t pc,
+bool check_constant(const BytecodeIr &proto, uint32_t index, size_t pc,
                     std::string &error, bool require_kind = false,
                     ConstantKind kind = ConstantKind::Value) {
     if (index >= proto.consts.size())
@@ -108,7 +108,7 @@ struct Effect {
     uint32_t target = UINT32_MAX;
 };
 
-bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
+bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
                 Effect &effect, std::string &error) {
     const Op op = static_cast<Op>(ins.op);
     if (ins.op >= static_cast<uint8_t>(Op::Count))
@@ -553,7 +553,7 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
             if (ins.b < proto.defer_captures.size()) {
                 const std::vector<DeferCapture> &captures =
                     proto.defer_captures[ins.b];
-                const ProtoPtr &child = proto.defer_protos[ins.b];
+                const BytecodeIrPtr &child = proto.defer_protos[ins.b];
                 if (!child || child->upvalues.size() != captures.size())
                     return fail(error,
                                 at_pc("defer capture count mismatch", pc));
@@ -721,7 +721,7 @@ bool effect_for(const Proto &proto, const Instr &ins, size_t pc,
     return true;
 }
 
-bool verify_single(const Proto &proto, std::string &error,
+bool verify_single(const BytecodeIr &proto, std::string &error,
                    uint32_t *max_stack) {
     if (error.empty())
         error.clear();
@@ -833,9 +833,9 @@ bool verify_single(const Proto &proto, std::string &error,
     return true;
 }
 
-bool verify_tree_impl(const Proto &proto, std::string &error,
-                      std::unordered_set<const Proto *> &visiting,
-                      std::unordered_set<const Proto *> &done) {
+bool verify_tree_impl(const BytecodeIr &proto, std::string &error,
+                      std::unordered_set<const BytecodeIr *> &visiting,
+                      std::unordered_set<const BytecodeIr *> &done) {
     if (done.count(&proto))
         return true;
     if (visiting.count(&proto))
@@ -845,7 +845,7 @@ bool verify_tree_impl(const Proto &proto, std::string &error,
     if (!verify_single(proto, error, nullptr))
         return false;
 
-    for (const ProtoPtr &child : proto.defer_protos) {
+    for (const BytecodeIrPtr &child : proto.defer_protos) {
         if (child && !verify_tree_impl(*child, error, visiting, done))
             return false;
     }
@@ -867,13 +867,13 @@ bool verify_tree_impl(const Proto &proto, std::string &error,
 
 } // namespace
 
-bool verify(const Proto &proto, std::string &error, uint32_t *max_stack) {
+bool verify(const BytecodeIr &proto, std::string &error, uint32_t *max_stack) {
     return verify_single(proto, error, max_stack);
 }
 
-bool verify_tree(const Proto &proto, std::string &error) {
-    std::unordered_set<const Proto *> visiting;
-    std::unordered_set<const Proto *> done;
+bool verify_tree(const BytecodeIr &proto, std::string &error) {
+    std::unordered_set<const BytecodeIr *> visiting;
+    std::unordered_set<const BytecodeIr *> done;
     return verify_tree_impl(proto, error, visiting, done);
 }
 

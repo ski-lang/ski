@@ -124,7 +124,7 @@ bool op_requires_location(ski::bc::Op op) {
 
 namespace {
 
-bool lower_function_generic(const ski::bc::Proto &proto,
+bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                             const std::string &symbol,
                             std::string &function_out, std::string &error) {
     function_out.clear();
@@ -148,7 +148,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
     }
 
     /* The VM exposes a variadic function's rest parameter as one more
-     * parameter than the fixed list recorded in the Proto. */
+     * parameter than the fixed list recorded in the BytecodeIr. */
     const std::size_t nparams =
         (std::size_t)proto.nparams + (proto.variadic ? 1 : 0);
     const std::size_t slot_count =
@@ -6994,7 +6994,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         body += "  store ptr " + implicit + ", ptr %ret_slot\n";
         body += "  br label %cleanup\n";
     }
-    /* A branch may target the end of the Proto.  Merge those edges like any
+    /* A branch may target the end of the BytecodeIr.  Merge those edges like any
      * other label and return the top of the merged stack. */
     if (end_is_target) {
         if (reachable) {
@@ -7239,7 +7239,7 @@ bool aot_scalar_fastpath_enabled() {
            scalar_fastpath_env_enabled("SKI_AOT_SCALAR_FASTPATH");
 }
 
-bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
+bool lower_function(const ski::bc::BytecodeIr &proto, const std::string &symbol,
                     std::string &function_out, std::string &error,
                     std::string *scalar_abi_symbol = nullptr) {
     if (scalar_abi_symbol)
@@ -7266,7 +7266,7 @@ bool lower_function(const ski::bc::Proto &proto, const std::string &symbol,
 
 } // namespace
 
-bool lower_proto_to_llvm(const ski::bc::Proto &proto, std::string &ir,
+bool lower_proto_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
                          std::string &error) {
     std::string function;
     if (!lower_function(proto, "native_entry", function, error))
@@ -7288,7 +7288,7 @@ std::string metadata_key(const ski::ipc::CodeId &id) {
     return metadata_key(id.bytes);
 }
 
-std::vector<std::uint8_t> proto_upvalue_use(const ski::bc::Proto &proto) {
+std::vector<std::uint8_t> proto_upvalue_use(const ski::bc::BytecodeIr &proto) {
     std::vector<std::uint8_t> used(proto.upvalues.size(), 0);
     std::unordered_map<std::string, std::size_t> by_name;
     for (std::size_t i = 0; i < proto.upvalues.size(); ++i)
@@ -7340,7 +7340,7 @@ std::vector<std::uint8_t> proto_upvalue_use(const ski::bc::Proto &proto) {
     return used;
 }
 
-std::vector<std::string> proto_global_use(const ski::bc::Proto &proto) {
+std::vector<std::string> proto_global_use(const ski::bc::BytecodeIr &proto) {
     std::vector<std::string> names;
     std::unordered_set<std::string> seen;
     auto is_upvalue = [&](const std::string &name) {
@@ -7386,7 +7386,7 @@ std::vector<std::string> proto_global_use(const ski::bc::Proto &proto) {
 
 const native_module_builder::function_identity &
 native_module_builder::ensure_function_identity(const function_code &code,
-                                                const ski::bc::Proto *body) {
+                                                const ski::bc::BytecodeIr *body) {
     const std::uint64_t generation = code.identity_cache.generation.load(
         std::memory_order_acquire);
     auto found = function_identities_.find(&code);
@@ -7416,7 +7416,7 @@ void native_module_builder::note_function_code(
     const std::shared_ptr<function_code> &code) {
     if (!code)
         return;
-    const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+    const ski::bc::BytecodeIrPtr body = ski_vm_cached_code_proto(code);
     if (!body)
         return;
     const function_identity &identity =
@@ -7428,7 +7428,7 @@ void native_module_builder::note_function_code(
     meta.upvalue_slots = layout.upvalue_slots;
     meta.upvalue_used = proto_upvalue_use(*body);
     meta.global_names = proto_global_use(*body);
-    const std::vector<ski::bc::ProtoPtr> defaults =
+    const std::vector<ski::bc::BytecodeIrPtr> defaults =
         ski_vm_default_protos(code.get());
     meta.default_present = layout.default_present;
     meta.default_ids.assign(layout.default_ids.size(), {});
@@ -7439,7 +7439,7 @@ void native_module_builder::note_function_code(
         if (i < layout.default_ids.size())
             meta.default_ids[i] = layout.default_ids[i].bytes;
     }
-    ski::bc::ProtoPtr pattern;
+    ski::bc::BytecodeIrPtr pattern;
     std::vector<std::uint32_t> roots;
     if (ski_vm_cached_param_pattern_proto(code.get(), pattern, roots)) {
         if (pattern) {
@@ -7453,12 +7453,12 @@ void native_module_builder::note_function_code(
 }
 
 void native_module_builder::collect_metadata(
-    const ski::bc::Proto &proto, const ski::ipc::CodeId *identity) {
+    const ski::bc::BytecodeIr &proto, const ski::ipc::CodeId *identity) {
     const ski::ipc::CodeId id =
         identity ? *identity : ski::ipc::code_id_from_proto(proto);
     const std::string key = metadata_key(id);
     if (!metadata_protos_.count(key)) {
-        metadata_protos_[key] = std::make_shared<ski::bc::Proto>(proto);
+        metadata_protos_[key] = std::make_shared<ski::bc::BytecodeIr>(proto);
     }
     if (!scanned_metadata_.insert(key).second)
         return;
@@ -7466,7 +7466,7 @@ void native_module_builder::collect_metadata(
         if (pattern.literal_expr)
             collect_metadata(*pattern.literal_expr);
     }
-    for (const std::shared_ptr<const ski::bc::Proto> &defer :
+    for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
          proto.defer_protos) {
         if (defer)
             collect_metadata(*defer);
@@ -7499,13 +7499,13 @@ void native_module_builder::collect_metadata(
     }
 }
 
-bool native_module_builder::add(const ski::bc::Proto &proto,
+bool native_module_builder::add(const ski::bc::BytecodeIr &proto,
                                 std::uint64_t &hash, std::string &error) {
     return add_impl(proto, nullptr, nullptr, hash, error);
 }
 
 bool native_module_builder::add_function(const function_code &code,
-                                         const ski::bc::Proto &proto,
+                                         const ski::bc::BytecodeIr &proto,
                                          std::uint64_t &hash,
                                          std::string &error) {
     const function_identity &identity =
@@ -7515,7 +7515,7 @@ bool native_module_builder::add_function(const function_code &code,
 }
 
 bool native_module_builder::add_impl(
-    const ski::bc::Proto &proto, const ski::ipc::ProtoLayout *layout,
+    const ski::bc::BytecodeIr &proto, const ski::ipc::ProtoLayout *layout,
     const ski::ipc::CodeId *identity_override, std::uint64_t &hash,
     std::string &error) {
     hash = proto_fingerprint(proto);
@@ -7566,7 +7566,7 @@ std::string native_module_builder::text() {
                 out.u8(0);
                 return true;
             }
-            const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+            const ski::bc::BytecodeIrPtr body = ski_vm_cached_code_proto(code);
             if (!body) {
                 out.u8(0);
                 return true;
@@ -7582,9 +7582,9 @@ std::string native_module_builder::text() {
             return true;
         };
     hooks.is_declaration_function =
-        [](const ski::bc::Proto &, const function_code *) { return false; };
+        [](const ski::bc::BytecodeIr &, const function_code *) { return false; };
     hooks.write_proto_ref =
-        [](ski::transfer_codec::writer &out, const ski::bc::Proto &proto,
+        [](ski::transfer_codec::writer &out, const ski::bc::BytecodeIr &proto,
            std::string &) {
             const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(proto);
             out.data.append(
@@ -7610,7 +7610,7 @@ std::string native_module_builder::text() {
                                    ski::ipc::CodeId &id) {
         if (!code)
             return false;
-        const ski::bc::ProtoPtr body = ski_vm_cached_code_proto(code);
+        const ski::bc::BytecodeIrPtr body = ski_vm_cached_code_proto(code);
         if (!body)
             return false;
         id = ensure_function_identity(*code, body.get()).code_id;
@@ -7637,7 +7637,7 @@ std::string native_module_builder::text() {
             return wire;
         };
     for (const auto &item : metadata_protos_) {
-        const ski::bc::Proto &proto = *item.second;
+        const ski::bc::BytecodeIr &proto = *item.second;
         for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
             const std::string key =
                 manifest_type_key(decl.source, decl.name);
@@ -7686,7 +7686,7 @@ std::string native_module_builder::text() {
         }
     }
     for (const auto &item : metadata_protos_) {
-        const ski::bc::Proto &proto = *item.second;
+        const ski::bc::BytecodeIr &proto = *item.second;
         for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
             ski::ipc::TypeDesc *target = nullptr;
             auto exact = manifest_types.find(

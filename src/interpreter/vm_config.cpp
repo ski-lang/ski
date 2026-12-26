@@ -112,7 +112,7 @@ bool vm_strict_enabled() {
     return strict_state != 0;
 }
 
-bool aot_strict_vm_fallback(const ski::bc::Proto &proto) {
+bool aot_strict_vm_fallback(const ski::bc::BytecodeIr &proto) {
     if (!aot_provider_active)
         return false;
     if (aot_strict_state < 0) {
@@ -136,7 +136,7 @@ bool aot_strict_vm_fallback(const ski::bc::Proto &proto) {
                      name.c_str(), proto.def_line);
         return false;
     }
-    yyerror("AOT strict mode: Proto %s executed by the VM", name.c_str());
+    yyerror("AOT strict mode: BytecodeIr %s executed by the VM", name.c_str());
     return true;
 }
 

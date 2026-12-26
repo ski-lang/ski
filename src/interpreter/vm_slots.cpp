@@ -21,7 +21,7 @@ struct symlist *param_meta(const function_def *def, uint32_t index) {
     return NULL;
 }
 
-const char *param_name(const ski::bc::Proto &proto,
+const char *param_name(const ski::bc::BytecodeIr &proto,
                        const function_def *def, uint32_t index) {
     if (index < proto.param_names.size())
         return proto.param_names[index].c_str();
@@ -116,7 +116,7 @@ int slot_binary_char(uint8_t opcode) {
     }
 }
 
-const ski::bc::Constant *constant_at(const ski::bc::Proto &proto,
+const ski::bc::Constant *constant_at(const ski::bc::BytecodeIr &proto,
                                        uint32_t index) {
     if (index >= proto.consts.size())
         return NULL;

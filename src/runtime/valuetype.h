@@ -44,7 +44,7 @@ struct scope_context;
 
 namespace ski {
 namespace bc {
-struct Proto;
+struct BytecodeIr;
 }
 }
 
@@ -136,7 +136,7 @@ struct function_code : std::enable_shared_from_this<function_code> {
     /* Provider-manifest metadata retained for transferred native functions
      * so a function code created on a short-lived worker thread can still be
      * serialized or invoked after that thread's VM cache is torn down. */
-    std::shared_ptr<const ski::bc::Proto> retained_proto;
+    std::shared_ptr<const ski::bc::BytecodeIr> retained_proto;
     /* Cached layout/code_id for this finalized function code. */
     mutable identity_cache_slot identity_cache;
     /* Unique static-check identity used to name implicit generic variables.

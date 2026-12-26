@@ -15,7 +15,7 @@ namespace bc {
 namespace store {
 
 /* One module packed into an application image.  `payload` is the encoded
- * Proto graph (the Protos section of an A0 artifact); source-only modules
+ * BytecodeIr graph (the Protos section of an A0 artifact); source-only modules
  * carry their source instead. */
 struct image_module {
     std::string path;
@@ -27,14 +27,14 @@ struct image_module {
      * application_image::payload_storage; `source` owns its bytes. */
     std::string_view payload;
     std::string source;
-    /* 1 = Proto payload, 2 = source text; 0 for builder-created modules. */
+    /* 1 = BytecodeIr payload, 2 = source text; 0 for builder-created modules. */
     std::uint8_t stored_kind = 0;
     std::uint32_t stored_size = 0;
     /* Source identity the module was compiled under (for example
-     * "<std.nn>" or a script path).  Reinstalled while its Proto runs so
+     * "<std.nn>" or a script path).  Reinstalled while its BytecodeIr runs so
      * named types register against the same module. */
     std::string source_name{};
-    /* Provider code id of the module's top-level Proto, when built with a
+    /* Provider code id of the module's top-level BytecodeIr, when built with a
      * native provider. */
     std::array<std::uint8_t, 16> native_code_id{};
     bool has_native_code_id = false;

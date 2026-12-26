@@ -42,9 +42,9 @@ int main() {
     using ski::bc::Constant;
     using ski::bc::Instr;
     using ski::bc::Op;
-    using ski::bc::Proto;
+    using ski::bc::BytecodeIr;
 
-    Proto proto;
+    BytecodeIr proto;
     proto.max_stack = 1;
     Constant constant;
     constant.value = own_value(newintval(42));

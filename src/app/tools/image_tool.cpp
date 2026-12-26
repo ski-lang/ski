@@ -1328,7 +1328,7 @@ int verify_image(const std::vector<std::string> &args,
     }
     std::size_t entry_protos = 0;
     for (std::string_view payload : image.entry.protos) {
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         if (!ski_vm_decode_proto_payload(payload, proto, error)) {
             std::fprintf(stderr, "%s: entry: %s\n", program.c_str(),
                          error.c_str());
@@ -1340,7 +1340,7 @@ int verify_image(const std::vector<std::string> &args,
     for (const ski::bc::store::image_module &module : image.modules) {
         if (module.payload.empty())
             continue;
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         if (!ski_vm_decode_proto_payload(module.payload, proto, error)) {
             std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
                          module.path.c_str(), error.c_str());
@@ -1348,7 +1348,7 @@ int verify_image(const std::vector<std::string> &args,
         }
         ++module_protos;
     }
-    std::printf("verified %zu entry Proto(s), %zu module Proto(s)\n",
+    std::printf("verified %zu entry BytecodeIr(s), %zu module BytecodeIr(s)\n",
                 entry_protos, module_protos);
     return 0;
 }

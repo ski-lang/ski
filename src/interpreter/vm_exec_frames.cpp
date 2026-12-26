@@ -82,12 +82,12 @@ void Executor::unwind_fast_frames(){
         unwind_one_fast_frame();
 }
 
-bool Executor::proto_can_frame(const Proto &proto){
+bool Executor::proto_can_frame(const BytecodeIr &proto){
     /* The compiler folds the opcode scan into a single flag. */
     return !proto.fast_frame_blocked;
 }
 
-bool Executor::frame_needs_scope(const Proto &proto){
+bool Executor::frame_needs_scope(const BytecodeIr &proto){
     if (proto.is_generator || proto.uses_names || proto.has_closures ||
         proto.uses_handlers || proto.uses_defers || proto.uses_slots)
         return true;
@@ -99,7 +99,7 @@ bool Executor::frame_needs_scope(const Proto &proto){
 }
 
 void Executor::setup_frame_scopes(){
-    const Proto &p = proto();
+    const BytecodeIr &p = proto();
     /* Symbol-backed params/slots (pools disabled) also need the scope. */
     frame_scope_pushed_ =
         frame_needs_scope(p) || !direct_params_ ||
@@ -130,7 +130,7 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
         return false;
 
     ski::intrusive_ptr<function_def> def;
-    ProtoPtr proto;
+    BytecodeIrPtr proto;
     if (!fast_call_target(callee, args, argc, def, proto))
         return false;
     if (stack_.size() != frame_stack_base_)
@@ -262,7 +262,7 @@ value_t *Executor::fast_frame_return(value_t *value, bool &completed){
     return NULL;
 }
 
-bool match_exhaustive(const Proto &proto, uint32_t arms_index,
+bool match_exhaustive(const BytecodeIr &proto, uint32_t arms_index,
                       value_t *subject) {
     if (!subject || subject->type != T_enum)
         return true;
@@ -620,12 +620,12 @@ Executor::~Executor() {
 } // namespace vm_exec
 } // namespace ski
 
-bool ski_vm_match_exhaustive(const ski::bc::Proto &proto,
+bool ski_vm_match_exhaustive(const ski::bc::BytecodeIr &proto,
                              uint32_t arms_index, value_t *subject) {
     return ski::vm_exec::match_exhaustive(proto, arms_index, subject);
 }
 
-bool ski_vm_match_pattern(const ski::bc::Proto &proto,
+bool ski_vm_match_pattern(const ski::bc::BytecodeIr &proto,
                           uint32_t pattern_index, value_t *subject,
                           std::vector<pattern_binding> &bindings) {
     return ski::vm_exec::Executor::match_pattern_proto(

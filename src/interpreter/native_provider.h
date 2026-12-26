@@ -15,21 +15,21 @@
 namespace ski {
 namespace aot {
 
-/* Stable 64-bit fingerprint of the normalized semantic Proto descriptor,
+/* Stable 64-bit fingerprint of the normalized semantic BytecodeIr descriptor,
  * used to match a compiled native entry at runtime.  Finalized Protos cache
  * their fingerprint and default-layout code_id. */
-std::uint64_t proto_fingerprint(const ski::bc::Proto &proto);
-/* Cached code_id for a finalized Proto with the default/empty layout. */
-ski::ipc::CodeId proto_identity_code_id(const ski::bc::Proto &proto);
+std::uint64_t proto_fingerprint(const ski::bc::BytecodeIr &proto);
+/* Cached code_id for a finalized BytecodeIr with the default/empty layout. */
+ski::ipc::CodeId proto_identity_code_id(const ski::bc::BytecodeIr &proto);
 /* Normalized semantic byte stream shared by fingerprint and code_id. */
-std::string proto_semantic_descriptor(const ski::bc::Proto &proto,
+std::string proto_semantic_descriptor(const ski::bc::BytecodeIr &proto,
                                       const ski::ipc::ProtoLayout *layout = nullptr);
 /* Capture closure/default/pattern layout owned by a function_code. */
 bool capture_function_layout(const function_code &code,
                              ski::ipc::ProtoLayout &out);
-/* Cached layout-qualified identity for a function_code-owned Proto body. */
+/* Cached layout-qualified identity for a function_code-owned BytecodeIr body. */
 bool function_code_identity(const function_code &code,
-                            const ski::bc::Proto &body,
+                            const ski::bc::BytecodeIr &body,
                             ski::ipc::CodeId &out);
 
 class native_provider;
@@ -50,18 +50,18 @@ struct native_thread_state {
 };
 void native_thread_state_swap(native_thread_state &state);
 
-/* Sets the Proto / function definition visible to helpers for the duration
+/* Sets the BytecodeIr / function definition visible to helpers for the duration
  * of a native call (or a direct probe invocation). */
 class native_call_scope {
   public:
-    native_call_scope(const ski::bc::Proto *proto, function_def *def,
+    native_call_scope(const ski::bc::BytecodeIr *proto, function_def *def,
                       bool top_level = false);
     ~native_call_scope();
     native_call_scope(const native_call_scope &) = delete;
     native_call_scope &operator=(const native_call_scope &) = delete;
 
   private:
-    const ski::bc::Proto *saved_proto_ = nullptr;
+    const ski::bc::BytecodeIr *saved_proto_ = nullptr;
     function_def *saved_def_ = nullptr;
     bool saved_top_level_ = false;
     const std::string *saved_private_package_ = nullptr;
@@ -73,9 +73,9 @@ class native_call_scope {
     bool changed_source_ = false;
 };
 
-/* Execute a Proto through the active provider when it has an entry.
+/* Execute a BytecodeIr through the active provider when it has an entry.
  * `handled` is false when the caller should use the VM instead. */
-struct value_t *execute_native_proto(const ski::bc::Proto &proto,
+struct value_t *execute_native_proto(const ski::bc::BytecodeIr &proto,
                                      struct value_t **args,
                                      std::size_t argc, bool top_level,
                                      bool &handled);
@@ -98,12 +98,12 @@ struct value_t *try_native_call(
 
 /* Call metadata reconstructed from the provider manifest.  The receiver can
  * build a transferred function from this without decoding the local image's
- * Proto payloads. */
+ * BytecodeIr payloads. */
 struct native_metadata_function {
     std::string name;
-    ski::bc::ProtoPtr proto;
-    std::vector<ski::bc::ProtoPtr> defaults;
-    ski::bc::ProtoPtr pattern_proto;
+    ski::bc::BytecodeIrPtr proto;
+    std::vector<ski::bc::BytecodeIrPtr> defaults;
+    ski::bc::BytecodeIrPtr pattern_proto;
     std::vector<std::uint32_t> pattern_roots;
     std::vector<std::uint32_t> upvalue_slots;
 };
@@ -111,7 +111,7 @@ struct native_metadata_function {
 /*
  * Loads a native code provider (a shared library built from LLVM IR) and
  * owns the helper table handed to it.  The provider is an optional runtime
- * optimization: a failed load leaves the caller on the Proto path.
+ * optimization: a failed load leaves the caller on the BytecodeIr path.
  */
 class native_provider {
   public:
@@ -175,7 +175,7 @@ class native_provider {
         ski::ipc::ProviderId id;
     };
     std::vector<bundle_component> components_;
-    std::unordered_map<std::string, std::shared_ptr<ski::bc::Proto>>
+    std::unordered_map<std::string, std::shared_ptr<ski::bc::BytecodeIr>>
         metadata_protos_;
     std::unordered_map<std::string, native_metadata_function> metadata_functions_;
     std::unordered_map<std::string, ski::ipc::TypeDesc> types_;

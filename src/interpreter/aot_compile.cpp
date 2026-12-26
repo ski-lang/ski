@@ -59,9 +59,9 @@ std::string shell_quote_arg(const std::string &value) {
     return quoted;
 }
 
-bool visit_native_proto(const ski::bc::Proto &proto,
+bool visit_native_proto(const ski::bc::BytecodeIr &proto,
                         ski::aot::native_module_builder &builder,
-                        std::unordered_set<const ski::bc::Proto *> &seen,
+                        std::unordered_set<const ski::bc::BytecodeIr *> &seen,
                         std::size_t &added, std::string &error,
                         const function_code *owner = nullptr) {
     if (!seen.insert(&proto).second)
@@ -94,13 +94,13 @@ bool visit_native_proto(const ski::bc::Proto &proto,
     for (const ski::bc::Constant &constant : proto.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&
             constant.function) {
-            const ski::bc::ProtoPtr nested =
+            const ski::bc::BytecodeIrPtr nested =
                 ski_vm_cached_code_proto(constant.function);
             if (nested &&
                 !visit_native_proto(*nested, builder, seen, added, error,
                                     constant.function.get()))
                 return false;
-            for (const ski::bc::ProtoPtr &fallback :
+            for (const ski::bc::BytecodeIrPtr &fallback :
                  ski_vm_default_protos(constant.function.get())) {
                 if (fallback &&
                     !visit_native_proto(*fallback, builder, seen, added, error))
@@ -108,7 +108,7 @@ bool visit_native_proto(const ski::bc::Proto &proto,
             }
         }
     }
-    for (const std::shared_ptr<const ski::bc::Proto> &defer :
+    for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
          proto.defer_protos) {
         if (defer && !visit_native_proto(*defer, builder, seen, added, error))
             return false;
@@ -127,18 +127,18 @@ bool visit_native_proto(const ski::bc::Proto &proto,
     auto visit_code = [&](const std::shared_ptr<function_code> &code) {
         if (!code)
             return true;
-        const ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
+        const ski::bc::BytecodeIrPtr nested = ski_vm_cached_code_proto(code);
         if (nested &&
             !visit_native_proto(*nested, builder, seen, added, error,
                                 code.get()))
             return false;
-        for (const ski::bc::ProtoPtr &fallback :
+        for (const ski::bc::BytecodeIrPtr &fallback :
              ski_vm_default_protos(code.get())) {
             if (fallback &&
                 !visit_native_proto(*fallback, builder, seen, added, error))
                 return false;
         }
-        ski::bc::ProtoPtr pattern;
+        ski::bc::BytecodeIrPtr pattern;
         std::vector<std::uint32_t> roots;
         if (ski_vm_cached_param_pattern_proto(code.get(), pattern, roots) &&
             pattern) {
@@ -186,16 +186,16 @@ bool compile_payloads_to_native(
     native_compile_result &out, std::string &error) {
     out = native_compile_result{};
     ski::aot::native_module_builder builder;
-    std::unordered_set<const ski::bc::Proto *> seen;
-    std::vector<std::shared_ptr<ski::bc::Proto>> roots;
+    std::unordered_set<const ski::bc::BytecodeIr *> seen;
+    std::vector<std::shared_ptr<ski::bc::BytecodeIr>> roots;
     std::size_t added = 0;
     auto visit_payload = [&](std::string_view payload,
                              std::array<std::uint8_t, 16> *out_id) -> bool {
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         std::string decode_error;
         if (!ski_vm_decode_proto_payload(std::string(payload), proto,
                                          decode_error)) {
-            error = "cannot decode a Proto for native compilation: " +
+            error = "cannot decode a BytecodeIr for native compilation: " +
                     decode_error;
             return false;
         }

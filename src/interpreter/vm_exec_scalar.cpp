@@ -534,7 +534,7 @@ inline char scalar_binary_op_char(uint8_t opcode) {
 } // namespace
 
 Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
-    const Proto &root_proto = proto();
+    const BytecodeIr &root_proto = proto();
     const ski::bc::ScalarPlan &root_plan = root_proto.scalar_plan;
     if (!root_plan.eligible || root_plan.version != 1 ||
         root_plan.ops.size() != root_proto.code.size() ||
@@ -552,14 +552,14 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
     struct ScalarDirectTarget {
         uint32_t load_pc = 0;
         ski::intrusive_ptr<function_def> def;
-        ProtoPtr proto_hold;
-        const Proto *proto = nullptr;
+        BytecodeIrPtr proto_hold;
+        const BytecodeIr *proto = nullptr;
         const ScalarPlan *plan = nullptr;
     };
     using ScalarTargetList = std::vector<ScalarDirectTarget>;
-    std::unordered_map<const Proto *, std::shared_ptr<ScalarTargetList>>
+    std::unordered_map<const BytecodeIr *, std::shared_ptr<ScalarTargetList>>
         target_lists;
-    std::unordered_map<const Proto *, bool> proto_tail_switches;
+    std::unordered_map<const BytecodeIr *, bool> proto_tail_switches;
     std::shared_ptr<const ScalarTargetList> current_targets;
     bool current_can_tail_switch = false;
 
@@ -575,9 +575,9 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         }
         const std::shared_ptr<scope_t> root_closure = current_def_->closure;
         const function_code *root_code = current_def_->code.get();
-        std::unordered_set<const Proto *> validated;
+        std::unordered_set<const BytecodeIr *> validated;
         bool validation_cross_module = false;
-        auto resolve_scalar_load = [&](const Proto &fp, const Instr &ins,
+        auto resolve_scalar_load = [&](const BytecodeIr &fp, const Instr &ins,
                                        Op op, struct symbol **out) -> bool {
             *out = nullptr;
             if (ins.b >= fp.consts.size())
@@ -608,9 +608,9 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             *out = sym;
             return true;
         };
-        std::function<bool(const function_def *, const Proto &)>
+        std::function<bool(const function_def *, const BytecodeIr &)>
             validate_frame = [&](const function_def *def,
-                                 const Proto &fp) -> bool {
+                                 const BytecodeIr &fp) -> bool {
             if (validated.find(&fp) != validated.end())
                 return true;
             const ScalarPlan &fp_plan = fp.scalar_plan;
@@ -743,7 +743,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     target_code->is_method ||
                     !target_code->generic_params.empty())
                     return false;
-                ProtoPtr target_proto =
+                BytecodeIrPtr target_proto =
                     ski_vm_prepare_function_body(target_def);
                 if (!target_proto)
                     return false;
@@ -820,7 +820,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         size_t return_pc = 0;
         size_t return_stack_index = 0;
         ScalarFrameData data;
-        const Proto *saved_proto = nullptr;
+        const BytecodeIr *saved_proto = nullptr;
         ski::intrusive_ptr<function_def> saved_def;
         std::shared_ptr<const ScalarTargetList> saved_targets;
         bool context_saved = false;
@@ -849,7 +849,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         return ScalarRunResult::Finished;
     };
 
-    const Proto *p = &root_proto;
+    const BytecodeIr *p = &root_proto;
     const ScalarPlan *plan = &root_plan;
     size_t code_size = p->code.size();
     const Instr *code = p->code.data();
@@ -970,7 +970,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 }
                 ScalarDirectTarget direct_target;
                 ski::intrusive_ptr<function_def> child_def;
-                const Proto *child_proto = nullptr;
+                const BytecodeIr *child_proto = nullptr;
                 std::shared_ptr<const ScalarTargetList> child_targets;
                 const function_code *code_def = nullptr;
                 if (self_call) {

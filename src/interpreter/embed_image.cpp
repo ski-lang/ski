@@ -385,20 +385,20 @@ bool decode_embed_image(std::string_view data,
     if (verify_protos) {
 #ifndef SKI_NATIVE_AOT_RUNTIME
         for (const std::string &proto_payload : image.entry_protos) {
-            std::shared_ptr<ski::bc::Proto> proto;
+            std::shared_ptr<ski::bc::BytecodeIr> proto;
             std::string decode_error;
             if (!ski_vm_decode_proto_payload(proto_payload, proto,
                                              decode_error))
                 return fail(error, embed_error_kind::Payload,
-                            "invalid embedded entry Proto: " + decode_error);
+                            "invalid embedded entry BytecodeIr: " + decode_error);
         }
         for (const embed_image_module &module : image.modules) {
-            std::shared_ptr<ski::bc::Proto> proto;
+            std::shared_ptr<ski::bc::BytecodeIr> proto;
             std::string decode_error;
             if (!ski_vm_decode_proto_payload(module.payload, proto,
                                              decode_error))
                 return fail(error, embed_error_kind::Payload,
-                            "invalid embedded module Proto " + module.path +
+                            "invalid embedded module BytecodeIr " + module.path +
                                 ": " + decode_error);
         }
 #else

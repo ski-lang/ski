@@ -23,7 +23,7 @@ using ski::bc::Instr;
 using ski::bc::Op;
 using ski::bc::PackageDesc;
 using ski::bc::PatternDesc;
-using ski::bc::Proto;
+using ski::bc::BytecodeIr;
 using ski::bc::codec::proto_codec_hooks;
 using ski::transfer_codec::reader;
 using ski::transfer_codec::writer;
@@ -46,15 +46,15 @@ std::string unique_temp_suffix() {
            std::to_string(counter.fetch_add(1));
 }
 
-std::shared_ptr<Proto> make_child(const char *name) {
-    auto proto = std::make_shared<Proto>();
+std::shared_ptr<BytecodeIr> make_child(const char *name) {
+    auto proto = std::make_shared<BytecodeIr>();
     proto->name = name;
     proto->package = "proto_codec_test";
     proto->version = 1;
     return proto;
 }
 
-void append_return(Proto &proto) {
+void append_return(BytecodeIr &proto) {
     Instr load;
     load.op = (uint8_t)Op::LoadNull;
     proto.code.push_back(load);
@@ -64,8 +64,8 @@ void append_return(Proto &proto) {
     proto.locs.resize(proto.code.size());
 }
 
-std::shared_ptr<Proto> make_root() {
-    auto root = std::make_shared<Proto>();
+std::shared_ptr<BytecodeIr> make_root() {
+    auto root = std::make_shared<BytecodeIr>();
     root->name = "root";
     root->package = "proto_codec_test";
     root->version = 1;
@@ -126,7 +126,7 @@ bool fail(const char *message, const std::string &detail = std::string()) {
 }
 
 bool run() {
-    const std::shared_ptr<Proto> root = make_root();
+    const std::shared_ptr<BytecodeIr> root = make_root();
     const proto_codec_hooks hooks;
 
     std::string error;
@@ -140,7 +140,7 @@ bool run() {
         return fail("encoding is not deterministic");
 
     reader in(first.data);
-    std::shared_ptr<Proto> decoded;
+    std::shared_ptr<BytecodeIr> decoded;
     if (!ski::bc::codec::read_proto(in, decoded, hooks, error))
         return fail("read failed", error);
     if (in.pos != in.data.size())
@@ -384,7 +384,7 @@ bool run_image() {
         return fail("image accepted a mismatched std fingerprint");
     expected.proto_codec_version ^= 1u;
     if (decode_image(bytes, expected, decoded, error))
-        return fail("image accepted a mismatched Proto ABI version");
+        return fail("image accepted a mismatched BytecodeIr ABI version");
     return true;
 }
 

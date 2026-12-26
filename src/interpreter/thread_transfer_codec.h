@@ -108,7 +108,7 @@ struct writer {
 
 struct reader {
     /* Non-owning view: callers keep the buffer alive for the read duration,
-     * which lets image/Proto decoding read slices of one buffer without
+     * which lets image/BytecodeIr decoding read slices of one buffer without
      * copying them first. */
     std::string_view data;
     std::size_t pos = 0;

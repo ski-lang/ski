@@ -26,9 +26,9 @@ struct thread_transfer_field {
     std::shared_ptr<thread_transfer_value> value;
 };
 
-/* One value captured by a Proto-backed thread entry or a transferred
+/* One value captured by a BytecodeIr-backed thread entry or a transferred
  * function.  `Data` values are owned data-only snapshots; `Function` values
- * point at another prepared Proto payload.  `Container` values hold nested
+ * point at another prepared BytecodeIr payload.  `Container` values hold nested
  * transfer values so containers may mix data, functions, heaps and
  * namespaces. */
 struct thread_transfer_value {
@@ -67,7 +67,7 @@ struct thread_transfer_heap {
 /* A function prepared in the parent thread and reconstructed in the child. */
 struct thread_transfer_function {
     std::string name;
-    ski::bc::ProtoPtr proto;
+    ski::bc::BytecodeIrPtr proto;
     /* Parallel to proto->upvalues. */
     std::vector<thread_transfer_value> captures;
     /* Parallel to proto->upvalues: parent-frame slot index or UINT32_MAX. */
@@ -75,12 +75,12 @@ struct thread_transfer_function {
     /* Parallel to proto->nparams; null entries mean the parameter is
      * required.  Defaults travel as compiled Protos and are evaluated where
      * the function is called. */
-    std::vector<ski::bc::ProtoPtr> defaults;
+    std::vector<ski::bc::BytecodeIrPtr> defaults;
     /* Optional compiled parameter-pattern set, parallel to the symlist. */
-    ski::bc::ProtoPtr pattern_proto;
+    ski::bc::BytecodeIrPtr pattern_proto;
     std::vector<uint32_t> pattern_roots;
     /* Runtime-only hint: this function value is attached as a type method
-     * even when the cached Proto predates method registration. */
+     * even when the cached BytecodeIr predates method registration. */
     bool is_method_hint = false;
 };
 
@@ -137,7 +137,7 @@ enum class ParamPatternResult {
 bool ski_vm_enabled();
 /*
  * Turn the VM on or off.  This only affects work that has not been compiled
- * yet: functions with a cached Proto continue to run through the VM even
+ * yet: functions with a cached BytecodeIr continue to run through the VM even
  * after the VM is disabled, because their source AST may already be gone.
  */
 void ski_vm_set_enabled(bool enabled);
@@ -154,13 +154,13 @@ void ski_vm_stats_merge_thread();
 struct value_t *ski_vm_eval_statement(struct ast *statement);
 
 /* Entry statement recording for application images.  While a record is
- * active, every top-level statement Proto compiled for the entry script is
+ * active, every top-level statement BytecodeIr compiled for the entry script is
  * appended in execution order. */
 void ski_vm_begin_statement_record(std::vector<std::string> &records);
 void ski_vm_end_statement_record();
 bool ski_vm_statement_record_active();
 bool ski_vm_record_statement(struct ast *statement);
-/* Keep a nested evaluation from appending its own Proto to the record. */
+/* Keep a nested evaluation from appending its own BytecodeIr to the record. */
 void ski_vm_statement_record_suspend();
 void ski_vm_statement_record_resume();
 
@@ -223,20 +223,20 @@ void ski_vm_forget_function_code(struct function_code *code);
 void ski_vm_shutdown();
 
 /*
- * Prepare an immutable Proto for a thread entry function.
+ * Prepare an immutable BytecodeIr for a thread entry function.
  * The function must be a synchronous, one-parameter function whose body can
  * run without the parent's global scope.  Captured upvalues are carried by
  * value and re-bound in the child runtime.
  */
 bool ski_vm_prepare_thread_proto(
-    const struct value_t *function, ski::bc::ProtoPtr &proto,
+    const struct value_t *function, ski::bc::BytecodeIrPtr &proto,
     std::string &error);
 
 /* Prepare a function value for transfer as a child-side function.  Bodies
  * must not contain nested functions, defers, default/pattern/variadic
  * parameters, or methods. */
 bool ski_vm_prepare_thread_helper(
-    const struct value_t *function, ski::bc::ProtoPtr &proto,
+    const struct value_t *function, ski::bc::BytecodeIrPtr &proto,
     std::string &error);
 
 /* Materialize a prepared transfer graph in the current (child) thread. */

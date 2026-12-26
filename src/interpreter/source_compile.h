@@ -18,13 +18,13 @@ namespace source_compile {
  * every request fails with a clear error instead of an unresolved symbol.
  * The frontend installs them from its entry points. */
 struct hooks {
-    ski::bc::ProtoPtr (*compile_statement)(struct ast *,
+    ski::bc::BytecodeIrPtr (*compile_statement)(struct ast *,
                                            const std::string &,
                                            std::string &) = nullptr;
-    ski::bc::ProtoPtr (*compile_default_expression)(
+    ski::bc::BytecodeIrPtr (*compile_default_expression)(
         struct function_code *, struct ast *, int, const std::string &,
         std::string &) = nullptr;
-    ski::bc::ProtoPtr (*compile_function_body)(struct function_code *,
+    ski::bc::BytecodeIrPtr (*compile_function_body)(struct function_code *,
                                                const std::string &,
                                                std::string &) = nullptr;
     std::shared_ptr<const compiled_pattern_set> (

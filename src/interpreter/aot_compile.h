@@ -8,7 +8,7 @@
 
 namespace ski {
 namespace bc {
-struct Proto;
+struct BytecodeIr;
 namespace store {
 struct application_image;
 struct embed_image;

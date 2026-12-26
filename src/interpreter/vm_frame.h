@@ -17,7 +17,7 @@ struct eval_context;
  * non-const pointers to both the slots and the recycling pools.
  */
 struct VmFrameView {
-    const ski::bc::Proto **proto = nullptr;
+    const ski::bc::BytecodeIr **proto = nullptr;
     size_t *pc = nullptr;
     size_t *scope_mark = nullptr;
     size_t *frame_stack_base = nullptr;

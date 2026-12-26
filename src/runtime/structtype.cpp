@@ -1943,7 +1943,7 @@ void structtype_install_builtin_enums() {
     install("std.websocket", "MessageType",
             {"Text", "Binary", "Pong", "Close"});
     install("std.meta", "TypeKind",
-            {"Builtin", "Struct", "Enum", "Proto", "Ref"});
+            {"Builtin", "Struct", "Enum", "BytecodeIr", "Ref"});
     install("std.regex", "Flag",
             {"Caseless", "Multiline", "Unicode"});
     install("std.http", "Protocol", {"Auto", "Http1", "Http2"});

@@ -1202,10 +1202,10 @@ static bool ensure_embedded_started(ski_engine *engine) {
     eval_capture_snapshot snapshot;
     eval_capture_begin(snapshot);
     for (std::string_view payload : state->image.entry.protos) {
-        std::shared_ptr<ski::bc::Proto> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> proto;
         if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
             set_error(engine, "embed.payload",
-                      "invalid embedded entry Proto: " + decode_error);
+                      "invalid embedded entry BytecodeIr: " + decode_error);
             ok = false;
             break;
         }

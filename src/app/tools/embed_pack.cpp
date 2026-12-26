@@ -1734,7 +1734,7 @@ bool validate_runtime_metadata(const runtime_payload &payload,
     if (payload.proto_codec_version != runtime_profile.proto_codec_version ||
         payload.proto_codec_version !=
             (std::uint64_t)ski::bc::store::kProtoAbiVersion) {
-        error = "runtime payload Proto codec version does not match this CLI";
+        error = "runtime payload BytecodeIr codec version does not match this CLI";
         return false;
     }
     if (payload.std_fingerprint != runtime_profile.std_fingerprint) {
