@@ -1,0 +1,186 @@
+import std;
+import std.syntax;
+
+func is_alpha(b) { return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95; }
+func is_digit(b) { return b >= 48 && b <= 57; }
+func is_alnum(b) { return is_alpha(b) || is_digit(b); }
+func is_space(b) { return b == 32 || b == 9 || b == 13; }
+
+func lex_one(src, cur) {
+  let c = std.syntax.peek(src, cur);
+  while (is_space(c)) {
+    cur = std.syntax.advance(src, cur);
+    c = std.syntax.peek(src, cur);
+  }
+  let start = cur;
+  if (c == -1) { return std.syntax.make_token("eof", "", std.syntax.make_span(src, start, start)); }
+  if (c == 10) { let end = std.syntax.advance(src, cur); return std.syntax.make_token("newline", "\n", std.syntax.make_span(src, start, end)); }
+  if (c == 47 && std.syntax.peek_at(src, cur.offset + 1) == 47) {
+    while (std.syntax.peek(src, cur) != -1 && std.syntax.peek(src, cur) != 10) { cur = std.syntax.advance(src, cur); }
+    return std.syntax.make_token("comment", std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+  }
+  if (is_alpha(c)) {
+    while (is_alnum(std.syntax.peek(src, cur))) { cur = std.syntax.advance(src, cur); }
+    let text = std.syntax.slice_text(src, start.offset, cur.offset);
+    let kind = "ident";
+    if (text == "let" || text == "return" || text == "func" || text == "if" || text == "else" || text == "true" || text == "false" || text == "null") { kind = "keyword"; }
+    return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
+  }
+  if (is_digit(c)) {
+    while (is_digit(std.syntax.peek(src, cur))) { cur = std.syntax.advance(src, cur); }
+    if (std.syntax.peek(src, cur) == 46 && is_digit(std.syntax.peek_at(src, cur.offset + 1))) {
+      cur = std.syntax.advance(src, cur);
+      while (is_digit(std.syntax.peek(src, cur))) { cur = std.syntax.advance(src, cur); }
+      return std.syntax.make_token("float", std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+    }
+    return std.syntax.make_token("int", std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+  }
+  if (c == 34) {
+    cur = std.syntax.advance(src, cur);
+    let done = false; let ok = true;
+    while (!done) {
+      let d = std.syntax.peek(src, cur);
+      if (d == -1 || d == 10) { done = true; ok = false; }
+      else { if (d == 92) { cur = std.syntax.advance(src, cur); if (std.syntax.peek(src, cur) != -1) { cur = std.syntax.advance(src, cur); } }
+      else { if (d == 34) { cur = std.syntax.advance(src, cur); done = true; } else { cur = std.syntax.advance(src, cur); } } }
+    }
+    let kind = "string"; if (!ok) { kind = "error"; }
+    return std.syntax.make_token(kind, std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+  }
+  let end = std.syntax.advance(src, cur);
+  let text = std.syntax.slice_text(src, start.offset, end.offset);
+  let kind = "symbol";
+  if (text == "=") { kind = "eq"; }
+  if (text == ";") { kind = "semi"; }
+  if (text == "(") { kind = "lparen"; }
+  if (text == ")") { kind = "rparen"; }
+  if (text == "{") { kind = "lbrace"; }
+  if (text == "}") { kind = "rbrace"; }
+  if (text == "+") { kind = "plus"; }
+  if (text == "-") { kind = "minus"; }
+  if (text == "*") { kind = "star"; }
+  if (text == "/") { kind = "slash"; }
+  if (text == ",") { kind = "comma"; }
+  return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, end));
+}
+
+func lex_all(source_name, text) {
+  let src = std.syntax.make_source(source_name, text);
+  let cur = std.syntax.make_cursor();
+  let out = [];
+  let done = false;
+  while (!done) {
+    let tok = lex_one(src, cur);
+    if (tok.kind != "comment" && tok.kind != "newline") {
+      out = std.list.append(out, std.syntax.token_to_dict(tok));
+    }
+    if (tok.kind == "eof") { done = true; }
+    else { cur = std.syntax.make_cursor_at(tok.span.end_offset, tok.span.end_line, tok.span.end_col); }
+  }
+  return out;
+}
+
+func tok(toks, i) {
+  if (i < 0 || i >= (toks).length()) { return toks[(toks).length() - 1]; }
+  return toks[i];
+}
+
+func span_dict(a, b) {
+  return {"file": a["file"], "startOffset": a["startOffset"], "startLine": a["startLine"], "startCol": a["startCol"], "endOffset": b["endOffset"], "endLine": b["endLine"], "endCol": b["endCol"]};
+}
+func node(kind, sp, fields) { return {"kind": kind, "span": sp, "fields": fields}; }
+
+func parse_primary(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "int" || t["kind"] == "float" || t["kind"] == "string" || t["kind"] == "ident") {
+    return [node(t["kind"], t["span"], {"value": t["text"]}), i + 1];
+  }
+  if (t["kind"] == "keyword" && (t["text"] == "true" || t["text"] == "false" || t["text"] == "null")) {
+    return [node("literal", t["span"], {"value": t["text"]}), i + 1];
+  }
+  if (t["kind"] == "lparen") {
+    let r = parse_expr(toks, i + 1);
+    let j = r[1];
+    let end = tok(toks, j);
+    if (end["kind"] == "rparen") { j = j + 1; }
+    return [node("group", span_dict(t["span"], tok(toks, j - 1)["span"]), {"expr": r[0]}), j];
+  }
+  return [node("error", t["span"], {"message": "unexpected token", "token": t["text"]}), i + 1];
+}
+
+func parse_mul(toks, i) {
+  let r = parse_primary(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "star" || t["kind"] == "slash") {
+      let rhs = parse_primary(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]), {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else { done = true; }
+  }
+  return [left, j];
+}
+
+func parse_add(toks, i) {
+  let r = parse_mul(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "plus" || t["kind"] == "minus") {
+      let rhs = parse_mul(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]), {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else { done = true; }
+  }
+  return [left, j];
+}
+
+func parse_expr(toks, i) { return parse_add(toks, i); }
+
+func parse_stmt(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "keyword" && t["text"] == "let") {
+    let name = tok(toks, i + 1);
+    let j = i + 2;
+    if (tok(toks, j)["kind"] == "eq") { j = j + 1; }
+    let rhs = parse_expr(toks, j);
+    j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("let", span_dict(t["span"], tok(toks, j - 1)["span"]), {"name": name["text"], "value": rhs[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "return") {
+    let rhs = parse_expr(toks, i + 1);
+    let j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]), {"value": rhs[0]}), j];
+  }
+  let ex = parse_expr(toks, i);
+  let j = ex[1];
+  if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+  return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
+}
+
+func parse_program(toks) {
+  let i = 0;
+  let items = [];
+  while (tok(toks, i)["kind"] != "eof") {
+    let r = parse_stmt(toks, i);
+    items = std.list.append(items, r[0]);
+    if (r[1] == i) { i = i + 1; } else { i = r[1]; }
+  }
+  let start = tok(toks, 0)["span"];
+  let end = tok(toks, (toks).length() - 1)["span"];
+  return node("program", span_dict(start, end), {"items": items});
+}
+
+let path = "input.ski";
+let text = "let x = 1;\n";
+let args = std.sys.args();
+if ((args).length() > 0) { path = args[0]; text = std.fs.read_text(path); }
+let toks = lex_all(path, text);
+std.console.write_line(std.json.stringify(parse_program(toks)));

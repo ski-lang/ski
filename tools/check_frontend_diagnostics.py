@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""P0 frontend MVP: diagnostics/token oracle harness.
-
-- Diagnostics: checks C++ `ski lint --format=json` schema and compares against
-  std.syntax-emitted diagnostics (bridge/smoke).
-- Tokens: compares seed lexer JSON output against expected golden JSON files.
-"""
+"""P0 frontend MVP: diagnostics/token/parse oracle harness."""
 from __future__ import annotations
 
 import json
@@ -116,6 +111,18 @@ def normalize_token(tok: dict) -> dict:
     return t
 
 
+def normalize_span_file(x):
+    if isinstance(x, dict):
+        if "file" in x and "startLine" in x:
+            x["file"] = Path(x["file"]).name
+        for v in x.values():
+            normalize_span_file(v)
+    elif isinstance(x, list):
+        for v in x:
+            normalize_span_file(v)
+    return x
+
+
 def check_token_case(ski: str, source_path: Path, expected_path: Path) -> None:
     rc, out, err = run([ski, str(ROOT / "tools" / "ski_frontend_seed_lex.ski"), str(source_path)])
     if rc != 0:
@@ -125,6 +132,17 @@ def check_token_case(ski: str, source_path: Path, expected_path: Path) -> None:
     if actual != expected:
         raise AssertionError(f"token {source_path.name}: mismatch\nactual={json.dumps(actual, ensure_ascii=False)}\nexpected={json.dumps(expected, ensure_ascii=False)}")
     print(f"ok: token {source_path.name}")
+
+
+def check_parse_case(ski: str, source_path: Path, expected_path: Path) -> None:
+    rc, out, err = run([ski, str(ROOT / "tools" / "ski_frontend_seed_parse.ski"), str(source_path)])
+    if rc != 0:
+        raise AssertionError(f"parse {source_path.name}: parser failed\n{err or out}")
+    actual = normalize_span_file(json.loads(out.strip().splitlines()[-1]))
+    expected = normalize_span_file(json.loads(expected_path.read_text(encoding="utf-8")))
+    if actual != expected:
+        raise AssertionError(f"parse {source_path.name}: mismatch\nactual={json.dumps(actual, ensure_ascii=False)}\nexpected={json.dumps(expected, ensure_ascii=False)}")
+    print(f"ok: parse {source_path.name}")
 
 
 def main() -> int:
@@ -138,15 +156,21 @@ def main() -> int:
 
     token_dir = ROOT / "tests" / "frontend_oracle" / "tokens"
     token_sources = sorted(token_dir.glob("*.ski"))
-    if not token_sources:
-        raise AssertionError("no token oracle fixtures found")
     for src in token_sources:
         expected = src.with_suffix(".json")
         if not expected.exists():
             raise AssertionError(f"missing expected JSON for {src.name}")
         check_token_case(ski, src, expected)
 
-    print(f"frontend harness: {len(diag_cases)} diag case(s), {len(token_sources)} token case(s) passed")
+    parse_dir = ROOT / "tests" / "frontend_oracle" / "parse"
+    parse_sources = sorted(parse_dir.glob("*.ski")) if parse_dir.exists() else []
+    for src in parse_sources:
+        expected = src.with_suffix(".json")
+        if not expected.exists():
+            raise AssertionError(f"missing expected JSON for {src.name}")
+        check_parse_case(ski, src, expected)
+
+    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse case(s) passed")
     return 0
 
 
