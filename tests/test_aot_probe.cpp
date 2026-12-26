@@ -2261,10 +2261,14 @@ bool run_from_source() {
             "  let q = pair_of(9);\n"
             "  return p[0] + q[0] + q[1];\n"
             "}\n"
+            "func three_arg(a: int, b: int, c: int): list[int] {\n"
+            "  return [a, b, c];\n"
+            "}\n"
             "func boxed_cases_probe(): int {\n"
             "  return rebind_case() + recurse_case() * 10 +\n"
             "         closure_case() * 100 + catch_case(5) +\n"
-            "         catch_case(-1) * 10 + stale_case() * 1000;\n"
+            "         catch_case(-1) * 10 + stale_case() * 1000 +\n"
+            "         three_arg(4, 5, 6)[2] * 100;\n"
             "}\n"
             "boxed_cases_probe\n",
             options, driver, probe_error);
@@ -2289,7 +2293,7 @@ bool run_from_source() {
                 "leaf", "other", "use_leaf", "rebind_case", "build",
                 "recurse_case", "make_adder", "call_closure",
                 "closure_case", "fail_leaf", "catch_case", "bad_arg",
-                "pair_of", "stale_case",
+                "pair_of", "stale_case", "three_arg",
             };
             auto find_helper_symbol =
                 [&](const char *name) -> struct symbol * {
@@ -2352,7 +2356,7 @@ bool run_from_source() {
                              probe_error.c_str());
         }
         if (good) {
-            const long long expected = 80218001;
+            const long long expected = 80218601;
             struct value_t *vm_result = call_value_args(driver, {});
             const bool vm_ok =
                 vm_result && vm_result->type == T_int &&

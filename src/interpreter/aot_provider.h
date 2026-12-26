@@ -223,9 +223,16 @@ struct ski_aot_helpers {
      * from a borrowed frame operand without boxing the container. */
     void *(*get_field_frame_hint)(void *, long long, long long, void *,
                                   long long, const char *, long long);
+    /* Arity-specialized boxed direct calls avoid a temporary argument array
+     * in generated code for the common 0-3 argument cases. */
+    void *(*boxed_direct_call_handle0)(void *, void **);
+    void *(*boxed_direct_call_handle1)(void *, void *, void **);
+    void *(*boxed_direct_call_handle2)(void *, void *, void *, void **);
+    void *(*boxed_direct_call_handle3)(void *, void *, void *, void *,
+                                       void **);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 77;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 78;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

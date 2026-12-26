@@ -5,11 +5,11 @@
   "metrics": {
     "entry_bytes": 298,
     "image_bytes": 69419,
-    "aot_build_ms": 135.3387710005336,
-    "worker_start_ms": 6.192586999532068,
-    "first_call_ms": 7.829135000065435,
-    "repeat_p50_ms": 0.8294830004160758,
-    "repeat_p95_ms": 1.0784189998958027,
-    "worker_rss_mb": 23.5
+    "aot_build_ms": 137.86699900083477,
+    "worker_start_ms": 6.097802001022501,
+    "first_call_ms": 7.491681000828976,
+    "repeat_p50_ms": 0.8091570016404148,
+    "repeat_p95_ms": 0.9881660007522441,
+    "worker_rss_mb": 26.49609375
   }
 }

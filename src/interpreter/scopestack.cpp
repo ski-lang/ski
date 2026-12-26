@@ -294,6 +294,9 @@ void adopt_scopes(scope_context &from, scope_context &to) {
     from.restore_stack.clear();
     from.global_slots.clear();
     from.gc_roots.clear();
+    from.native_root_frames.clear();
+    from.native_root_visitor_registered = false;
+    from.native_root_visitor_mark = 0;
     for (auto &token : from.inout_results)
         to.inout_results.push_back(std::move(token));
     from.inout_results.clear();
@@ -342,6 +345,9 @@ void donescope(scope_context &context) {
     context.prune_threshold = 4096;
     context.global_slots.clear();
     context.gc_roots.clear();
+    context.native_root_frames.clear();
+    context.native_root_visitor_registered = false;
+    context.native_root_visitor_mark = 0;
     /* Token destructors release any value still awaiting StoreBack. */
     context.inout_results.clear();
     context.free_inout_tokens.clear();

@@ -1617,8 +1617,22 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                             ", i64 " + std::to_string(instruction.a) + ")\n";
                     callee.reg = bound;
                 }
+                const auto direct_call_it =
+                    boxed_direct_by_call.find((std::uint32_t)pc);
+                const bool boxed_direct_call =
+                    direct_call_it != boxed_direct_by_call.end() &&
+                    callee.direct_callee_site ==
+                        (int)direct_call_it->second;
+                if (direct_call_it != boxed_direct_by_call.end() &&
+                    !boxed_direct_call) {
+                    fail(error,
+                         "boxed direct callee stack state mismatch");
+                    return -1;
+                }
+                const bool direct_arity_fast =
+                    boxed_direct_call && argc <= 3;
                 std::string array = "null";
-                if (argc > 0) {
+                if (argc > 0 && !direct_arity_fast) {
                     const std::string id = std::to_string(next++);
                     array = "%call_args" + id;
                     hoisted_alloc(array, "ptr", argc);
@@ -1632,18 +1646,6 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                         body += "  store ptr " + call_args[i].reg +
                                 ", ptr " + slot + "\n";
                     }
-                }
-                const auto direct_call_it =
-                    boxed_direct_by_call.find((std::uint32_t)pc);
-                const bool boxed_direct_call =
-                    direct_call_it != boxed_direct_by_call.end() &&
-                    callee.direct_callee_site ==
-                        (int)direct_call_it->second;
-                if (direct_call_it != boxed_direct_by_call.end() &&
-                    !boxed_direct_call) {
-                    fail(error,
-                         "boxed direct callee stack state mismatch");
-                    return -1;
                 }
                 std::vector<std::string> call_roots;
                 call_roots.reserve(argc + 1);
@@ -1673,7 +1675,25 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 }
                 const std::string reg = "%v" + std::to_string(next++);
                 const bool rooted = emit_root_push(call_roots);
-                if (boxed_direct_call) {
+                if (boxed_direct_call && argc == 0) {
+                    body += "  " + reg +
+                            " = call ptr %boxed_direct_call_handle0(ptr %frame, ptr %error_slot)\n";
+                } else if (boxed_direct_call && argc == 1) {
+                    body += "  " + reg +
+                            " = call ptr %boxed_direct_call_handle1(ptr %frame, ptr " +
+                            call_args[0].reg + ", ptr %error_slot)\n";
+                } else if (boxed_direct_call && argc == 2) {
+                    body += "  " + reg +
+                            " = call ptr %boxed_direct_call_handle2(ptr %frame, ptr " +
+                            call_args[0].reg + ", ptr " +
+                            call_args[1].reg + ", ptr %error_slot)\n";
+                } else if (boxed_direct_call && argc == 3) {
+                    body += "  " + reg +
+                            " = call ptr %boxed_direct_call_handle3(ptr %frame, ptr " +
+                            call_args[0].reg + ", ptr " +
+                            call_args[1].reg + ", ptr " +
+                            call_args[2].reg + ", ptr %error_slot)\n";
+                } else if (boxed_direct_call) {
                     body += "  " + reg +
                             " = call ptr %boxed_direct_call_handle(ptr %frame, ptr " +
                             array + ", i64 " + std::to_string(argc) +
@@ -4653,6 +4673,10 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         {"boxed_direct_prepare_frame", 145},
         {"get_field_hint", 146},
         {"get_field_frame_hint", 147},
+        {"boxed_direct_call_handle0", 148},
+        {"boxed_direct_call_handle1", 149},
+        {"boxed_direct_call_handle2", 150},
+        {"boxed_direct_call_handle3", 151},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

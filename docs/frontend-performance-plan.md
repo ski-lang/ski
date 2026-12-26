@@ -323,6 +323,21 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - **微基准**（`--suite micro --repeats 3 --rss`，基线已更新）：`micro_struct_bench` AOT 从 39ms 降到 32ms（-17.9%），`micro_method_bench` 70ms、`micro_global_bench` 119ms、`micro_list_bench` 53ms、`micro_slot_bench` 55ms；其余微基准在测量噪声范围内。Native IPC `entry_bytes=298`、`image_bytes=69419`、`repeat_p50_ms≈0.83`、`worker_rss_mb≈23.5`，仍满足体积 / 延迟门禁。
 - **验证**：`aot_probe_test`（含字段 hint + 小结构体构造回归）、`proto_codec_test`（含 `field_hint` round-trip）、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
 
+#### P3 补充优化二：帧 GC root 复用与 boxed direct 收敛（2026-12-26）
+
+- **Native 帧 / GC root 注册复用**：
+  - `scope_context` 增加 `native_root_frames` 与惰性单 visitor（`visit_native_frames`），native 帧需要 root 时只在 context 中注册/复用一次 visitor，`frame_new` / `frame_free` 只 push/pop frame 指针，不再每帧推入并裁剪 `gc_root_frame`；
+  - visitor 在每次 `ensure_frame_roots` 校验 `gc_root_frame` 槽位有效性（外部 `gc_root_scope` 弹出后可自动重建），`donescope` / `adopt_scopes` 清理 native root 列表与注册状态；
+  - 非 defer 函数跳过初始 / block `defer_scopes` vector 构造，降低递归调用帧的头尾开销。
+- **Boxed direct call 收敛**：
+  - helper 表追加 `boxed_direct_call_handle0` / `1` / `2` / `3`（索引 148–151，`kSkiAotHelpersVersion = 78`），AOT lowering 对 0–3 参数直接调用不再生成临时 `alloca` 参数数组，helper 内用局部小数组直接进入 native entry，超过 3 参数保留通用数组路径；
+  - `push_boxed_direct_handle` 增加按 callee / root `function_code` 指针、lifetime ID 与 argc 校验的资格缓存，避免每次调用重复 package / interned source 比较；
+  - 非 value-stats 构建下 boxed direct handle 内嵌 `func_value_t` 快照（保持 GC visitor 对 callee / closure 的标记），避免每次直接调用分配与回收临时 function value；value-stats 构建保留原 `dupval` / `freeval` 统计路径；
+  - `try_native_call_def` 对无泛型参数、非 method、无捕获 `type_env` 且当前无活动 type env 的调用跳过 `type_env_push` / `pop`，保持存在 generic barrier 时的原语义；
+  - 构造 / 字段提示缓存扩大到 128 槽并改进 hash，消除热点构造缓存冲突；补强 `aot_probe_test` 覆盖 0–3 参数 boxed direct 调用。
+- **结果**：profile 采样（放大到 2048 rounds 定位）显示 `ensure_frame_roots` 2.16%→0.65%、`try_native_call_def` 2.76%→1.75%、`native_call_scope` 3.03%→2.11%、构造缓存 miss / `type_key` / `Hash_bytes` 热点基本消失；安静测量 `frontend_parse_bench` AOT 41–43ms（基线 JSON 在宿主机噪声下记录为 44ms），相对本阶段前 44ms 基线持平至约 -5%。基线 JSON 已按当前机器重新记录：compiler AOT `57 / 44 / 85 / 83ms`，micro AOT 以 `micro_struct_bench` 33ms 为代表（其余在噪声范围内），Native IPC `entry_bytes=298`、`image_bytes=69419`。
+- **验证**：`aot_probe_test`、`proto_codec_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`（一次并发网络用例瞬态失败，单独复跑通过）、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
+
 ### P4：真实前端原型与 Native IPC 收口
 
 1. **真实前端原型验证**

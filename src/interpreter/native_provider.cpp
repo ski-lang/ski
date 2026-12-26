@@ -1252,28 +1252,49 @@ void *iter_item(void *value, long long index, long long which,
 struct boxed_direct_handle {
     struct value_t *owned = nullptr;
     function_def *def = nullptr;
+    bool inline_owned = false;
+    struct func_value_t inline_func;
 
     boxed_direct_handle() = default;
     boxed_direct_handle(const boxed_direct_handle &) = delete;
     boxed_direct_handle &operator=(const boxed_direct_handle &) = delete;
     boxed_direct_handle(boxed_direct_handle &&other) noexcept
-        : owned(other.owned), def(other.def) {
-        other.owned = nullptr;
+        : def(other.def), inline_owned(other.inline_owned) {
+        if (inline_owned) {
+            inline_func.type = T_func;
+            inline_func.def = std::move(other.inline_func.def);
+            owned = (struct value_t *)&inline_func;
+            other.inline_owned = false;
+            other.owned = nullptr;
+        } else {
+            owned = other.owned;
+            other.owned = nullptr;
+        }
         other.def = nullptr;
     }
     boxed_direct_handle &operator=(boxed_direct_handle &&other) noexcept {
         if (this != &other) {
-            if (owned)
+            if (owned && !inline_owned)
                 freeval(owned);
-            owned = other.owned;
+            inline_func.def = nullptr;
+            inline_owned = other.inline_owned;
             def = other.def;
-            other.owned = nullptr;
+            if (inline_owned) {
+                inline_func.type = T_func;
+                inline_func.def = std::move(other.inline_func.def);
+                owned = (struct value_t *)&inline_func;
+                other.inline_owned = false;
+                other.owned = nullptr;
+            } else {
+                owned = other.owned;
+                other.owned = nullptr;
+            }
             other.def = nullptr;
         }
         return *this;
     }
     ~boxed_direct_handle() {
-        if (owned)
+        if (owned && !inline_owned)
             freeval(owned);
     }
 };
@@ -1299,7 +1320,6 @@ struct native_frame {
     bool roots_registered = false;
     long long scope_depth = 0;
     scope_context *context = nullptr;
-    std::size_t root_mark = 0;
 };
 
 void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
@@ -1339,6 +1359,17 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
     for (struct value_t *value : frame->operand_roots) {
         if (value)
             mark(mark_ctx, value);
+    }
+}
+
+void visit_native_frames(void *ctx, gc_mark_fn mark, void *mark_ctx) {
+    scope_context *context = (scope_context *)ctx;
+    if (!context)
+        return;
+    for (void *raw : context->native_root_frames) {
+        native_frame *frame = (native_frame *)raw;
+        if (frame)
+            visit_native_frame(frame, mark, mark_ctx);
     }
 }
 
@@ -1422,8 +1453,24 @@ static void ensure_frame_roots(native_frame *frame) {
         return;
     if (!frame->context)
         frame->context = &active_scope_context();
-    frame->root_mark = gc_roots_push_visitor_inline(
-        *frame->context, frame, &visit_native_frame);
+    scope_context &context = *frame->context;
+    bool visitor_ok = context.native_root_visitor_registered &&
+                      context.native_root_visitor_mark <
+                          context.gc_roots.size();
+    if (visitor_ok) {
+        const gc_root_frame &entry =
+            context.gc_roots[context.native_root_visitor_mark];
+        visitor_ok = entry.kind == gc_root_frame::Kind::Visitor &&
+                     entry.ctx == &context &&
+                     entry.visit == &visit_native_frames;
+    }
+    if (!visitor_ok) {
+        context.native_root_visitor_mark =
+            gc_roots_push_visitor_inline(context, &context,
+                                         &visit_native_frames);
+        context.native_root_visitor_registered = true;
+    }
+    context.native_root_frames.push_back(frame);
     frame->roots_registered = true;
 }
 
@@ -1588,7 +1635,6 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     frame->pushed_function_scope = false;
     frame->roots_registered = false;
     frame->context = nullptr;
-    frame->root_mark = 0;
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
     bool need_roots = false;
     for (long long i = 0; i < nparams; ++i) {
@@ -1599,7 +1645,10 @@ void *frame_new(void **args, long long nparams, long long nslots) {
             need_roots = true;
     }
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
-    frame->defer_scopes.emplace_back();
+    const bool tracks_defers =
+        g_current_proto && g_current_proto->uses_defers;
+    if (tracks_defers)
+        frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
         (!g_current_def || native_proto_needs_scope(g_current_proto))) {
         std::shared_ptr<scope_t> closure =
@@ -1618,8 +1667,20 @@ void frame_free(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
         return;
-    if (frame->roots_registered)
-        gc_roots_pop_inline(*frame->context, frame->root_mark);
+    if (frame->roots_registered && frame->context) {
+        std::vector<void *> &frames =
+            frame->context->native_root_frames;
+        if (!frames.empty() && frames.back() == frame) {
+            frames.pop_back();
+        } else {
+            for (auto it = frames.begin(); it != frames.end(); ++it) {
+                if (*it == frame) {
+                    frames.erase(it);
+                    break;
+                }
+            }
+        }
+    }
     frame->roots_registered = false;
     for (void *handle : frame->iter_handles)
         native_iter_end(handle);
@@ -1643,7 +1704,6 @@ void frame_free(void *pointer) {
     frame->pushed_function_scope = false;
     frame->roots_registered = false;
     frame->context = nullptr;
-    frame->root_mark = 0;
     if (free_native_frames.size() < 256)
         free_native_frames.push_back(frame);
     else
@@ -2331,7 +2391,8 @@ void run_native_defer_scope(native_frame *frame,
 void push_scope(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
     if (frame) {
-        frame->defer_scopes.emplace_back();
+        if (g_current_proto && g_current_proto->uses_defers)
+            frame->defer_scopes.emplace_back();
         ++frame->scope_depth;
     }
     ski_vm_eval_pushscope();
@@ -2902,7 +2963,7 @@ struct construct_fast_cache_entry {
     std::vector<std::uint8_t> field_kinds;
 };
 
-thread_local construct_fast_cache_entry construct_fast_cache[32];
+thread_local construct_fast_cache_entry construct_fast_cache[128];
 
 static std::uint8_t construct_field_kind(
     const struct type_constraint &type) {
@@ -3031,10 +3092,12 @@ void *new_construct(long long index, void **items, long long count,
         const std::uint64_t generation =
             structtype_registry_generation();
         const std::size_t slot =
-            ((reinterpret_cast<std::uintptr_t>(proto) >> 4) ^
-             (reinterpret_cast<std::uintptr_t>(&desc) >> 4) ^
+            (((reinterpret_cast<std::uintptr_t>(proto) >> 4) *
+                  0x9E3779B97F4A7C15ull) ^
+             ((reinterpret_cast<std::uintptr_t>(&desc) >> 4) *
+                  0xBF58476D1CE4E5B9ull) ^
              static_cast<std::size_t>(index)) &
-            31u;
+            127u;
         construct_fast_cache_entry &cached = construct_fast_cache[slot];
         const bool hit =
             cached.proto == proto && cached.desc == &desc &&
@@ -3616,31 +3679,78 @@ static struct value_t *borrow_global_name(long long slot,
     return sym->val;
 }
 
+struct boxed_direct_elig_cache_entry {
+    const function_code *callee = nullptr;
+    const function_code *root = nullptr;
+    std::uint64_t callee_lifetime = 0;
+    std::uint64_t root_lifetime = 0;
+    long long argc = 0;
+    bool eligible = false;
+};
+
+thread_local boxed_direct_elig_cache_entry boxed_direct_elig_cache[16];
+
+static bool boxed_direct_eligible(function_code *code, function_code *root,
+                                  long long argc) {
+    if (!code || !root)
+        return false;
+    const std::size_t slot =
+        (((reinterpret_cast<std::uintptr_t>(code) >> 4) ^
+          (reinterpret_cast<std::uintptr_t>(root) >> 4) ^
+          static_cast<std::size_t>(argc)) *
+         0x9E3779B97F4A7C15ull) &
+        15u;
+    boxed_direct_elig_cache_entry &cached = boxed_direct_elig_cache[slot];
+    if (cached.callee == code && cached.root == root &&
+        cached.callee_lifetime == code->lifetime_id &&
+        cached.root_lifetime == root->lifetime_id &&
+        cached.argc == argc)
+        return cached.eligible;
+    bool eligible = !code->variadic && !code->is_generator &&
+                    !code->is_method && code->generic_params.empty() &&
+                    code->nparams == code->required_params &&
+                    (long long)code->nparams == argc &&
+                    code->package == root->package &&
+                    interned_source_for_code(code) ==
+                        interned_source_for_code(root);
+    cached.callee = code;
+    cached.root = root;
+    cached.callee_lifetime = code->lifetime_id;
+    cached.root_lifetime = root->lifetime_id;
+    cached.argc = argc;
+    cached.eligible = eligible;
+    return eligible;
+}
+
 static void push_boxed_direct_handle(native_frame *frame,
                                      struct value_t *callee,
                                      long long argc) {
     if (!frame)
         return;
     boxed_direct_handle handle;
-    handle.owned = callee ? dupval(callee) : nullptr;
+    bool direct = false;
+    struct func_value_t *fn = nullptr;
     if (callee && callee->type == T_func) {
-        struct func_value_t *fn = (struct func_value_t *)callee;
+        fn = (struct func_value_t *)callee;
         if (fn->def && fn->def->code && fn->type_args.empty()) {
             function_code *code = fn->def->code.get();
             function_code *root =
                 g_current_def && g_current_def->code
                     ? g_current_def->code.get()
                     : nullptr;
-            if (root && !code->variadic && !code->is_generator &&
-                !code->is_method && code->generic_params.empty() &&
-                code->nparams == code->required_params &&
-                (long long)code->nparams == argc &&
-                code->package == root->package &&
-                interned_source_for_code(code) ==
-                    interned_source_for_code(root)) {
+            if (boxed_direct_eligible(code, root, argc)) {
                 handle.def = fn->def.get();
+                direct = true;
             }
         }
+    }
+    if (direct && !ski_value_stats_enabled) {
+        handle.inline_owned = true;
+        handle.inline_func.type = T_func;
+        handle.inline_func.def = fn->def;
+        handle.owned = (struct value_t *)&handle.inline_func;
+    } else {
+        handle.owned = callee ? dupval(callee) : nullptr;
     }
     frame->direct_call_handles.push_back(std::move(handle));
     frame_note_root_value(frame, callee);
@@ -3673,8 +3783,8 @@ void boxed_direct_prepare_frame(void *frame_ptr, long long kind,
     push_boxed_direct_handle(frame, callee, argc);
 }
 
-void *boxed_direct_call_handle(void *frame_ptr, void **args,
-                               long long argc, void **error_out) {
+static void *boxed_direct_call_impl(void *frame_ptr, void **args,
+                                    long long argc, void **error_out) {
     if (error_out)
         *error_out = nullptr;
     native_frame *frame = (native_frame *)frame_ptr;
@@ -3712,6 +3822,36 @@ void *boxed_direct_call_handle(void *frame_ptr, void **args,
             return finish_checked_native_result(result, error_out);
     }
     return call_value_checked((void *)callee, args, argc, error_out);
+}
+
+void *boxed_direct_call_handle(void *frame_ptr, void **args,
+                               long long argc, void **error_out) {
+    return boxed_direct_call_impl(frame_ptr, args, argc, error_out);
+}
+
+void *boxed_direct_call_handle0(void *frame_ptr, void **error_out) {
+    return boxed_direct_call_impl(frame_ptr, nullptr, 0, error_out);
+}
+
+void *boxed_direct_call_handle1(void *frame_ptr, void *arg0,
+                                void **error_out) {
+    struct value_t *args[1] = {(struct value_t *)arg0};
+    return boxed_direct_call_impl(frame_ptr, (void **)args, 1, error_out);
+}
+
+void *boxed_direct_call_handle2(void *frame_ptr, void *arg0, void *arg1,
+                                void **error_out) {
+    struct value_t *args[2] = {(struct value_t *)arg0,
+                               (struct value_t *)arg1};
+    return boxed_direct_call_impl(frame_ptr, (void **)args, 2, error_out);
+}
+
+void *boxed_direct_call_handle3(void *frame_ptr, void *arg0, void *arg1,
+                                void *arg2, void **error_out) {
+    struct value_t *args[3] = {(struct value_t *)arg0,
+                               (struct value_t *)arg1,
+                               (struct value_t *)arg2};
+    return boxed_direct_call_impl(frame_ptr, (void **)args, 3, error_out);
 }
 
 long long scalar_self_guard_op(long long slot, const char *name,
@@ -4247,7 +4387,7 @@ struct field_hint_cache_entry {
     std::size_t field = 0;
 };
 
-thread_local field_hint_cache_entry field_hint_cache[64];
+thread_local field_hint_cache_entry field_hint_cache[128];
 
 static SKI_VALUE_ALWAYS_INLINE bool get_field_hint_fast(
     struct value_t *value, long long hint, const char *data,
@@ -4262,7 +4402,7 @@ static SKI_VALUE_ALWAYS_INLINE bool get_field_hint_fast(
     const std::size_t slot =
         ((reinterpret_cast<std::uintptr_t>(sv->def) >> 4) ^
          (reinterpret_cast<std::uintptr_t>(data) >> 4) ^
-         static_cast<std::size_t>(hint)) & 63u;
+         static_cast<std::size_t>(hint)) & 127u;
     field_hint_cache_entry &cached = field_hint_cache[slot];
     const std::size_t wanted = static_cast<std::size_t>(hint - 1);
     std::size_t field;
@@ -5344,6 +5484,10 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.boxed_direct_prepare_frame = &boxed_direct_prepare_frame;
     helpers.get_field_hint = &get_field_hint;
     helpers.get_field_frame_hint = &get_field_frame_hint;
+    helpers.boxed_direct_call_handle0 = &boxed_direct_call_handle0;
+    helpers.boxed_direct_call_handle1 = &boxed_direct_call_handle1;
+    helpers.boxed_direct_call_handle2 = &boxed_direct_call_handle2;
+    helpers.boxed_direct_call_handle3 = &boxed_direct_call_handle3;
 }
 
 
@@ -6896,12 +7040,23 @@ static struct value_t *try_native_call_def(
             {frame_name, caller_source, frame_line, frame_column});
         diag_frame.pushed = true;
     }
-    type_env_guard type_env(
-        code->is_method && argc > 0 ? args[0] : nullptr, code,
-        effective_type_args && !effective_type_args->empty()
-            ? effective_type_args
-            : nullptr,
-        &def->type_env);
+    struct type_env_fast_guard {
+        bool active = false;
+        ~type_env_fast_guard() {
+            if (active)
+                type_env_pop();
+        }
+    } type_env;
+    if (!code->generic_params.empty() || code->is_method ||
+        !def->type_env.empty() ||
+        !active_eval_context().type_envs.empty()) {
+        type_env.active = type_env_push(
+            code->is_method && argc > 0 ? args[0] : nullptr, code,
+            effective_type_args && !effective_type_args->empty()
+                ? effective_type_args
+                : nullptr,
+            &def->type_env);
+    }
     auto simple_param_matches = [](const struct type_constraint *type,
                                    const struct value_t *value) {
         if (!type)
@@ -7128,6 +7283,9 @@ void set_active_native_provider(native_provider *provider) {
         entry = construct_fast_cache_entry{};
     for (field_hint_cache_entry &entry : field_hint_cache)
         entry = field_hint_cache_entry{};
+    for (boxed_direct_elig_cache_entry &entry :
+         boxed_direct_elig_cache)
+        entry = boxed_direct_elig_cache_entry{};
     ski::vm::aot_provider_note_active(provider != nullptr);
 }
 

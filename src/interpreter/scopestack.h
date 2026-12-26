@@ -61,6 +61,12 @@ struct scope_context {
     uint64_t global_generation = 0;
     /* Explicit VM/JIT frame roots, in push order. */
     std::vector<gc_root_frame> gc_roots;
+    /* Native AOT frames that need marking, registered through one lazy
+     * visitor per context so recursive native calls avoid per-frame root
+     * registration traffic. */
+    std::vector<void *> native_root_frames;
+    std::size_t native_root_visitor_mark = 0;
+    bool native_root_visitor_registered = false;
     /* Tokens published by a callee Return or a decorated wrapper's
      * _inout.finish, awaiting StoreBack.  Owned by this fiber. */
     std::vector<std::shared_ptr<struct inout_token>> inout_results;
