@@ -194,8 +194,9 @@ parse_source(source_bytes, options)
 ### 5.2 宿主 SDK 目录：`ski embed sdk`
 
 除了直接交付最终 standalone 库/可执行文件，还提供单独命令生成给宿主开发者使用的
-SDK 目录。SDK 始终按平台组织并包含头文件、最终共享库、第三方依赖、导入库（Windows）、
-打包元数据以及可选的 CMake / pkg-config 描述：
+SDK 目录（E5 已实现；`ski embed sdk` 与 `ski embed pack --layout=sdk` 等价）。
+SDK 始终按平台组织并包含头文件、最终共享库、第三方依赖、导入库（Windows）、
+打包元数据以及 CMake / pkg-config 描述：
 
 ```text
 ski embed sdk <input.ski|input.skie> -o <name>

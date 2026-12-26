@@ -10,6 +10,9 @@
 #include "sha256.h"
 #include "ski_engine.h"
 
+#include "ski_engine_header.inc"
+#include "ski_license_text.inc"
+
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -1386,6 +1389,188 @@ bool compute_output(const std::string &output, output_info &out,
     return true;
 }
 
+struct sdk_manifest_info {
+    std::string package;
+    std::string include_dir;
+    std::string library;
+    std::string import_library;
+    std::string pkgconfig;
+    std::string cmake_config;
+    std::string cmake_version;
+    std::string license;
+};
+
+struct sdk_paths {
+    fs::path root;
+    fs::path include_dir;
+    fs::path header;
+    fs::path library_dir;
+    fs::path library;
+    fs::path import_library;
+    fs::path deps_dir;
+    std::string deps_rel;
+    fs::path pkgconfig;
+    fs::path cmake_dir;
+    fs::path cmake_config;
+    fs::path cmake_version;
+    fs::path license;
+    sdk_manifest_info info;
+};
+
+bool valid_sdk_product_name(const std::string &name) {
+    if (name.empty())
+        return false;
+    for (unsigned char c : name) {
+        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '.' ||
+              c == '+'))
+            return false;
+    }
+    return true;
+}
+
+std::string rel_slash(const fs::path &path) {
+    return slash_path(path.generic_string());
+}
+
+sdk_paths compute_sdk_paths(const output_info &out) {
+    sdk_paths sdk;
+    sdk.root = out.directory;
+    sdk.include_dir = sdk.root / "include";
+    sdk.header = sdk.include_dir / "ski" / "ski_engine.h";
+#if defined(_WIN32)
+    sdk.library_dir = sdk.root / "bin";
+    sdk.library = sdk.library_dir / out.library_filename;
+    sdk.import_library =
+        sdk.root / "lib" / (out.tagged_name + ".dll.a");
+    sdk.deps_dir = sdk.root / "bin";
+    sdk.deps_rel = "bin";
+#else
+    sdk.library_dir = sdk.root / "lib";
+    sdk.library = sdk.library_dir / out.library_filename;
+    sdk.deps_dir = sdk.root / "lib" / "ski";
+    sdk.deps_rel = "lib/ski";
+#endif
+    sdk.pkgconfig =
+        sdk.root / "lib" / "pkgconfig" / (out.product + ".pc");
+    sdk.cmake_dir = sdk.root / "lib" / "cmake" / out.product;
+    sdk.cmake_config =
+        sdk.cmake_dir / (out.product + "Config.cmake");
+    sdk.cmake_version =
+        sdk.cmake_dir / (out.product + "ConfigVersion.cmake");
+    sdk.license = sdk.root / "share" / "doc" / "ski" / "LICENSE";
+    sdk.info.package = out.product;
+    sdk.info.include_dir = "include";
+    sdk.info.library = rel_slash(fs::path(
+#if defined(_WIN32)
+        "bin"
+#else
+        "lib"
+#endif
+        ) / out.library_filename);
+#if defined(_WIN32)
+    sdk.info.import_library = "lib/" + out.tagged_name + ".dll.a";
+#endif
+    sdk.info.pkgconfig =
+        "lib/pkgconfig/" + out.product + ".pc";
+    sdk.info.cmake_config =
+        "lib/cmake/" + out.product + "/" + out.product + "Config.cmake";
+    sdk.info.cmake_version = "lib/cmake/" + out.product + "/" +
+                             out.product + "ConfigVersion.cmake";
+    sdk.info.license = "share/doc/ski/LICENSE";
+    return sdk;
+}
+
+std::string cmake_quote_text(const std::string &text) {
+    std::string out;
+    for (char c : text) {
+        if (c == '\\' || c == '"')
+            out.push_back('\\');
+        out.push_back(c);
+    }
+    return out;
+}
+
+bool write_sdk_pkgconfig(const sdk_paths &sdk,
+                         const output_info &out,
+                         const std::string &version,
+                         const std::string &level, std::string &error) {
+    std::string text;
+    text += "prefix=${pcfiledir}/../..\n";
+    text += "exec_prefix=${prefix}\n";
+    text += "libdir=${prefix}/lib\n";
+    text += "includedir=${prefix}/include\n\n";
+    text += "Name: " + out.product + "\n";
+    text += "Description: Ski embedded " + level + " library (" +
+            out.product + ")\n";
+    text += "Version: " + version + "\n";
+    text += "Cflags: -I${includedir}";
+#if defined(_WIN32)
+    text += " -DSKI_ENGINE_SHARED";
+#endif
+    text += "\n";
+    text += "Libs: -L${libdir} ";
+#if defined(_WIN32)
+    text += "-l:" + out.tagged_name + ".dll.a";
+#else
+    text += "-l" + out.tagged_name + " -Wl,-rpath,${libdir}";
+#endif
+    text += "\n";
+    return platform_write_file(sdk.pkgconfig.string(), text, false, error);
+}
+
+bool write_sdk_cmake_config(const sdk_paths &sdk,
+                            const output_info &out, std::string &error) {
+    const std::string target = out.product + "::" + out.product;
+    std::string text;
+    text +=
+        "get_filename_component(_ski_sdk_prefix "
+        "\"${CMAKE_CURRENT_LIST_DIR}/../../..\" ABSOLUTE)\n";
+    text += "if(NOT TARGET " + target + ")\n";
+    text += "  add_library(" + target + " SHARED IMPORTED)\n";
+    text += "  set_target_properties(" + target + " PROPERTIES\n";
+    text += "    IMPORTED_LOCATION \"${_ski_sdk_prefix}/" +
+            sdk.info.library + "\"\n";
+#if defined(_WIN32)
+    text += "    IMPORTED_IMPLIB \"${_ski_sdk_prefix}/" +
+            sdk.info.import_library + "\"\n";
+#endif
+    text +=
+        "    INTERFACE_INCLUDE_DIRECTORIES "
+        "\"${_ski_sdk_prefix}/include\"\n";
+#if defined(_WIN32)
+    text +=
+        "    INTERFACE_COMPILE_DEFINITIONS \"SKI_ENGINE_SHARED\"\n";
+#endif
+    text += "  )\n";
+    text += "endif()\n";
+    text += "set(" + out.product + "_FOUND TRUE)\n";
+    text += "set(" + out.product +
+            "_INCLUDE_DIRS \"${_ski_sdk_prefix}/include\")\n";
+    text += "set(" + out.product + "_LIBRARIES " + target + ")\n";
+    text += "unset(_ski_sdk_prefix)\n";
+    return platform_write_file(sdk.cmake_config.string(), text, false,
+                               error);
+}
+
+bool write_sdk_cmake_version(const sdk_paths &sdk,
+                             const std::string &version,
+                             std::string &error) {
+    std::string text;
+    text += "set(PACKAGE_VERSION \"" + cmake_quote_text(version) + "\")\n";
+    text += "if(NOT PACKAGE_FIND_VERSION)\n";
+    text += "  set(PACKAGE_VERSION_COMPATIBLE TRUE)\n";
+    text += "elseif(PACKAGE_FIND_VERSION VERSION_GREATER PACKAGE_VERSION)\n";
+    text += "  set(PACKAGE_VERSION_COMPATIBLE FALSE)\n";
+    text += "else()\n";
+    text += "  set(PACKAGE_VERSION_COMPATIBLE TRUE)\n";
+    text += "  if(PACKAGE_FIND_VERSION VERSION_EQUAL PACKAGE_VERSION)\n";
+    text += "    set(PACKAGE_VERSION_EXACT TRUE)\n";
+    text += "  endif()\n";
+    text += "endif()\n";
+    return platform_write_file(sdk.cmake_version.string(), text, false,
+                               error);
+}
+
 bool write_embed_manifest(const fs::path &directory,
                           const runtime_payload &payload,
                           const std::string &cli_version,
@@ -1393,8 +1578,11 @@ bool write_embed_manifest(const fs::path &directory,
                           const ski::bc::store::embed_image &image,
                           const std::string &image_bytes,
                           const std::string &library_filename,
+                          const std::string &import_library_field,
+                          const std::string &dependency_rel_dir,
                           const std::vector<linked_dependency> &deps,
                           const std::vector<std::string> &exports,
+                          const sdk_manifest_info *sdk,
                           std::string &error) {
     std::string out = "{\n";
     out += "  \"format_version\": 1,\n";
@@ -1441,15 +1629,34 @@ bool write_embed_manifest(const fs::path &directory,
     out += "  },\n";
     out += "  \"library\": {\n";
     out += "    \"file\": " + json_escape(library_filename) + ",\n";
-    out += "    \"import_library\": \"\",\n";
+    out += "    \"import_library\": " +
+           json_escape(import_library_field) + ",\n";
     out += "    \"header\": \"include/ski/ski_engine.h\"\n";
     out += "  },\n";
+    if (sdk) {
+        out += "  \"sdk\": {\n";
+        out += "    \"package\": " + json_escape(sdk->package) + ",\n";
+        out += "    \"include_dir\": " + json_escape(sdk->include_dir) +
+               ",\n";
+        out += "    \"library\": " + json_escape(sdk->library) + ",\n";
+        out += "    \"import_library\": " +
+               json_escape(sdk->import_library) + ",\n";
+        out += "    \"pkgconfig\": " + json_escape(sdk->pkgconfig) + ",\n";
+        out += "    \"cmake_config\": " +
+               json_escape(sdk->cmake_config) + ",\n";
+        out += "    \"cmake_version\": " +
+               json_escape(sdk->cmake_version) + ",\n";
+        out += "    \"license\": " + json_escape(sdk->license) + "\n";
+        out += "  },\n";
+    }
+    const fs::path dependency_directory =
+        directory / fs::path(dependency_rel_dir);
     out += "  \"dependencies\": [";
     for (std::size_t i = 0; i < deps.size(); ++i) {
         std::string dep_bytes;
         std::string read_error;
         if (!platform_read_file(
-                (directory / "ski" / deps[i].name).string(), dep_bytes,
+                (dependency_directory / deps[i].name).string(), dep_bytes,
                 read_error)) {
             error = "cannot hash dependency " + deps[i].name + ": " +
                     read_error;
@@ -1458,7 +1665,7 @@ bool write_embed_manifest(const fs::path &directory,
         out += i == 0 ? "\n" : ",\n";
         out += "    {\"name\": " + json_escape(deps[i].name) +
                ", \"path\": " +
-               json_escape("ski/" + deps[i].name) +
+               json_escape(dependency_rel_dir + "/" + deps[i].name) +
                ", \"sha256\": " +
                json_escape(hex_sha256(dep_bytes)) + "}";
     }
@@ -1641,12 +1848,7 @@ int pack_impl(const std::vector<std::string> &args,
                      program.c_str());
         return 2;
     }
-    if (layout == "sdk") {
-        report_pack_error(program, ski::bc::store::embed_error_kind::Toolchain,
-                          "sdk layout is implemented by the SDK stage; "
-                          "use --layout=standalone");
-        return 1;
-    }
+    const bool sdk_layout = layout == "sdk";
     const std::string host_tag = target_platform_tag();
     if (target_arg != "host" && target_arg != host_tag) {
         std::string target = target_arg;
@@ -1776,6 +1978,13 @@ int pack_impl(const std::vector<std::string> &args,
     if (!compute_output(output, out_info, runtime_error)) {
         report_pack_error(program, ski::bc::store::embed_error_kind::Output,
                           runtime_error);
+        return 1;
+    }
+    if (sdk_layout && !valid_sdk_product_name(out_info.product)) {
+        report_pack_error(
+            program, ski::bc::store::embed_error_kind::Output,
+            "invalid SDK package name '" + out_info.product +
+                "' (use letters, digits, '_', '-', '.' or '+')");
         return 1;
     }
     std::error_code ec;
@@ -1973,6 +2182,134 @@ int pack_impl(const std::vector<std::string> &args,
 
     const std::string cli_version =
         version_arg.empty() ? SKI_BUILD_VERSION : version_arg;
+    if (sdk_layout) {
+        sdk_paths sdk = compute_sdk_paths(out_info);
+        std::error_code sdk_ec;
+        if (fs::exists(sdk.root, sdk_ec) && !sdk_ec &&
+            !fs::is_directory(sdk.root, sdk_ec)) {
+            report_pack_error(
+                program, ski::bc::store::embed_error_kind::Output,
+                "output path is not a directory: " + sdk.root.string());
+            return 1;
+        }
+        fs::remove_all(sdk.root, sdk_ec);
+        if (sdk_ec) {
+            report_pack_error(program,
+                              ski::bc::store::embed_error_kind::Output,
+                              "cannot replace SDK directory: " +
+                                  sdk_ec.message());
+            return 1;
+        }
+        auto create_dir = [&](const fs::path &path) -> bool {
+            std::error_code mk_ec;
+            fs::create_directories(path, mk_ec);
+            if (mk_ec) {
+                report_pack_error(
+                    program, ski::bc::store::embed_error_kind::Output,
+                    "cannot create " + path.string() + ": " +
+                        mk_ec.message());
+                return false;
+            }
+            return true;
+        };
+        if (!create_dir(sdk.include_dir / "ski") ||
+            !create_dir(sdk.library_dir) ||
+            !create_dir(sdk.root / "lib" / "pkgconfig") ||
+            !create_dir(sdk.cmake_dir) ||
+            !create_dir(sdk.root / "share" / "ski") ||
+            !create_dir(sdk.license.parent_path()) ||
+            !create_dir(sdk.deps_dir))
+            return 1;
+#if defined(_WIN32)
+        if (!create_dir(sdk.import_library.parent_path()))
+            return 1;
+#endif
+        std::error_code copy_ec;
+        fs::copy_file(temp_library, sdk.library,
+                      fs::copy_options::overwrite_existing, copy_ec);
+        if (copy_ec) {
+            report_pack_error(program,
+                              ski::bc::store::embed_error_kind::Output,
+                              "cannot write " + sdk.library.string() + ": " +
+                                  copy_ec.message());
+            return 1;
+        }
+#if defined(_WIN32)
+        if (!fs::is_regular_file(import_library)) {
+            report_pack_error(
+                program, ski::bc::store::embed_error_kind::Link,
+                "Windows linker did not produce the SDK import library");
+            return 1;
+        }
+        copy_ec.clear();
+        fs::copy_file(import_library, sdk.import_library,
+                      fs::copy_options::overwrite_existing, copy_ec);
+        if (copy_ec) {
+            report_pack_error(
+                program, ski::bc::store::embed_error_kind::Output,
+                "cannot write " + sdk.import_library.string() + ": " +
+                    copy_ec.message());
+            return 1;
+        }
+#endif
+        for (const linked_dependency &dep : deps.deps) {
+            copy_ec.clear();
+            fs::copy_file(temp.path / "ski" / dep.name,
+                          sdk.deps_dir / dep.name,
+                          fs::copy_options::overwrite_existing, copy_ec);
+            if (copy_ec) {
+                report_pack_error(
+                    program, ski::bc::store::embed_error_kind::Deps,
+                    "cannot write dependency " + dep.name + ": " +
+                        copy_ec.message());
+                return 1;
+            }
+        }
+        if (!platform_write_file(sdk.header.string(),
+                                 kSkiEnginePublicHeader, false,
+                                 runtime_error)) {
+            report_pack_error(program,
+                              ski::bc::store::embed_error_kind::Output,
+                              "cannot write SDK header: " + runtime_error);
+            return 1;
+        }
+        if (!platform_write_file(sdk.license.string(),
+                                 kSkiEmbeddedLicenseText, false,
+                                 runtime_error)) {
+            report_pack_error(program,
+                              ski::bc::store::embed_error_kind::Output,
+                              "cannot write SDK license: " + runtime_error);
+            return 1;
+        }
+        if (!write_sdk_pkgconfig(sdk, out_info, cli_version, level,
+                                 runtime_error) ||
+            !write_sdk_cmake_config(sdk, out_info, runtime_error) ||
+            !write_sdk_cmake_version(sdk, cli_version, runtime_error)) {
+            report_pack_error(
+                program, ski::bc::store::embed_error_kind::Output,
+                "cannot write SDK package metadata: " + runtime_error);
+            return 1;
+        }
+        std::string import_field;
+#if defined(_WIN32)
+        import_field = sdk.info.import_library;
+#endif
+        if (!write_embed_manifest(sdk.root, payload, cli_version, level,
+                                  image, image_bytes,
+                                  out_info.library_filename, import_field,
+                                  sdk.deps_rel, deps.deps, exports,
+                                  &sdk.info, runtime_error)) {
+            report_pack_error(
+                program, ski::bc::store::embed_error_kind::Output,
+                "cannot write embed-manifest.json: " + runtime_error);
+            return 1;
+        }
+        std::printf(
+            "packed %s embedded SDK into %s (%s; %zu dependencies)\n",
+            level.c_str(), sdk.root.string().c_str(),
+            sdk.info.library.c_str(), deps.deps.size());
+        return 0;
+    }
     if (deps.deps.empty()) {
         std::error_code copy_ec;
         if (!out_info.parent_dir.empty())
@@ -2039,7 +2376,8 @@ int pack_impl(const std::vector<std::string> &args,
     }
     if (!write_embed_manifest(out_info.directory, payload, cli_version, level,
                               image, image_bytes, out_info.library_filename,
-                              deps.deps, exports, runtime_error)) {
+                              "", "ski", deps.deps, exports, nullptr,
+                              runtime_error)) {
         report_pack_error(program, ski::bc::store::embed_error_kind::Output,
                           "cannot write embed-manifest.json: " +
                               runtime_error);

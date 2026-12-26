@@ -140,6 +140,7 @@ static void print_usage(const char *program) {
                  "       %s embed build [--entry <name>] [--compress] [options] <entry.ski> -o <image.skie>\n"
                  "       %s embed inspect [--json] <file.skie>\n"
                  "       %s embed pack <entry.ski|image.skie> -o <name> [--level=bytecode|native] [options]\n"
+                 "       %s embed sdk <entry.ski|image.skie> -o <name> [--level=bytecode|native] [options]\n"
                  "       %s pack <entry|image> -o <executable>\n"
                  "       %s fmt [--check|-w|--write] [options] <file...|->\n"
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
@@ -165,7 +166,8 @@ static void print_usage(const char *program) {
                  "       %s --version\n",
                  program, program, program, program, program, program, program,
                  program, program, program, program, program, program, program,
-                 program, program, program, program, program, program, program);
+                 program, program, program, program, program, program, program,
+                 program);
 }
 
 int main(int argc, char **argv) {

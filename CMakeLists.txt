@@ -1192,6 +1192,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
   ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
   ${CMAKE_CURRENT_BINARY_DIR}
+  ${SKI_EMBEDDED_DIR}
 )
 target_link_libraries(${PROJECT_NAME} PRIVATE ski_builtins ski_interpreter)
 if(WIN32 AND MINGW)
@@ -1934,6 +1935,40 @@ endif()
 # ---------------------------------------------------------------------------
 # Private embedded runtime payload for `ski embed pack`
 # ---------------------------------------------------------------------------
+set(SKI_EMBED_SDK_HEADER_INC
+  ${SKI_EMBEDDED_DIR}/ski_engine_header.inc)
+set(SKI_EMBED_SDK_LICENSE_INC
+  ${SKI_EMBEDDED_DIR}/ski_license_text.inc)
+add_custom_command(
+  OUTPUT ${SKI_EMBED_SDK_HEADER_INC}
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${SKI_EMBEDDED_DIR}
+  COMMAND ${CMAKE_COMMAND}
+    -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/src/engine/ski_engine.h
+    -DOUTPUT=${SKI_EMBED_SDK_HEADER_INC}
+    -DSYMBOL=kSkiEnginePublicHeader
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_asset.cmake
+  DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/engine/ski_engine.h
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_asset.cmake
+  VERBATIM)
+add_custom_command(
+  OUTPUT ${SKI_EMBED_SDK_LICENSE_INC}
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${SKI_EMBEDDED_DIR}
+  COMMAND ${CMAKE_COMMAND}
+    -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
+    -DOUTPUT=${SKI_EMBED_SDK_LICENSE_INC}
+    -DSYMBOL=kSkiEmbeddedLicenseText
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_asset.cmake
+  DEPENDS
+    ${CMAKE_CURRENT_SOURCE_DIR}/LICENSE
+    ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_asset.cmake
+  VERBATIM)
+add_custom_target(ski_embed_sdk_assets
+  DEPENDS ${SKI_EMBED_SDK_HEADER_INC} ${SKI_EMBED_SDK_LICENSE_INC})
+add_dependencies(${PROJECT_NAME} ski_embed_sdk_assets)
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/app/tools/embed_pack.cpp
+  APPEND PROPERTY OBJECT_DEPENDS
+  "${SKI_EMBED_SDK_HEADER_INC};${SKI_EMBED_SDK_LICENSE_INC}")
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
   set(SKI_EMBED_ARCH "arm64")
 else()
@@ -3302,6 +3337,16 @@ if(BUILD_TESTING)
               $<TARGET_FILE:${PROJECT_NAME}>
               ${CMAKE_C_COMPILER})
     set_tests_properties(embed_pack_test PROPERTIES
+      LABELS "core"
+      TIMEOUT 300
+    )
+    add_test(NAME embed_sdk_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embed_sdk.py
+              $<TARGET_FILE:${PROJECT_NAME}>
+              ${CMAKE_C_COMPILER}
+              ${CMAKE_COMMAND})
+    set_tests_properties(embed_sdk_test PROPERTIES
       LABELS "core"
       TIMEOUT 300
     )

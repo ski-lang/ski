@@ -528,7 +528,7 @@ cpack --config build/CPackConfig.cmake -G TGZ
 
 嵌入式镜像 / standalone / SDK 的交付约定（详见
 [`embed-aot-plan.md`](embed-aot-plan.md) 与 [`embed-aot-spec.md`](embed-aot-spec.md)；
-E1–E4 已实现，SDK 打包在 E5 实施）：
+E1–E5 已实现，发布 / CI 集成在 E6 实施）：
 
 - `ski embed build` 生成的 `.skie` 是 bytecode-only 单文件镜像，不包含 runtime，
   不添加平台字符串；
@@ -537,8 +537,11 @@ E1–E4 已实现，SDK 打包在 E5 实施）：
   `-<os>-<arch>`，已有后缀时不重复；需要多文件交付时统一生成
   `<name>-<os>-<arch>/` 目录（根目录最终库 + `ski/` 第三方依赖 +
   `share/ski/embed-manifest.json`），无第三方动态依赖时交付单文件；
-- `ski embed sdk` 生成宿主开发 SDK 目录，包含 `include/ski/ski_engine.h`、
-  最终共享库、第三方依赖、Windows 导入库、CMake / pkg-config 与 manifest；
+- `ski embed sdk`（或 `ski embed pack --layout=sdk`）始终生成宿主开发 SDK
+  目录，包含 `include/ski/ski_engine.h`、最终共享库、第三方依赖、
+  Windows 导入库、CMake package config、pkg-config、manifest 与 LICENSE；
+  目录可整体移动，宿主通过 `find_package(<name> CONFIG)` + `<name>::<name>`
+  或 `pkg-config <name>` 编译运行；
 - 不向宿主公开静态 runtime 库；`.a` / `.lib` 仅作为 CLI / 发布流程私有中间产物，
   不进入 SDK，也不要求宿主编译器与 Ski runtime 的 C++ ABI 匹配；
 - Windows 嵌入式运行时自身静态链接 MinGW compiler runtime 与启用的第三方库，

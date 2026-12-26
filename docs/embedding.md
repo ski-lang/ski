@@ -372,11 +372,17 @@ int main(void) {
 - E4 已提供 `ski embed pack <entry.ski|image.skie> -o <name>
   [--entry <name>] [--level=bytecode|native] [--profile=embed|app|full]
   [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
-  [--layout=standalone] [--version <version>]`：生成最终共享库并校验只导出
+  [--layout=standalone|sdk] [--version <version>]`：生成最终共享库并校验只导出
   `ski_engine_*`；有第三方动态依赖时输出 `<name>-<os>-<arch>/`（根目录最终库、
   `ski/` 依赖、`share/ski/embed-manifest.json`），Windows 静态运行时单文件
-  `.dll` 可脱离 MSYS2 PATH 加载。`--layout=sdk` 留待 E5 的 `ski embed sdk`
-  复用同一打包流程。
+  `.dll` 可脱离 MSYS2 PATH 加载。
+- E5 已提供 `ski embed sdk`（等价 `ski embed pack --layout=sdk`）：始终生成
+  可重定位的 `<name>-<os>-<arch>/` 开发目录，包含 `include/ski/ski_engine.h`、
+  `lib/lib<name>-<os>-<arch>.so|dylib`（Windows 为 `bin/*.dll` + `lib/*.dll.a`）、
+  `lib/ski/` 或 `bin/` 第三方依赖、`lib/pkgconfig/<name>.pc`、
+  `lib/cmake/<name>/<name>Config.cmake`（`<name>::<name>` 导入目标）、
+  `share/ski/embed-manifest.json` 与 `share/doc/ski/LICENSE`；不复制任何公开
+  runtime 静态归档或重复 runtime。
 
 ### 嵌入式镜像入口 C API
 

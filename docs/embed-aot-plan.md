@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest 已完成；E5 `ski embed sdk` 打包待实施 |
+| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest、E5 `ski embed sdk` 宿主开发布局已完成；E6 发布 / CI 集成待实施 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -502,23 +502,45 @@ app_embed-windows-x86_64/
   - Linux / Windows 本地构建均通过；Windows 最终 `.dll` 可脱离 MSYS2 PATH
     由静态 C 宿主加载运行。
 
-后续（E5）：
+后续（E5，已完成）：
 
 - `ski embed sdk` 与 `ski embed pack --layout=sdk` 复用同一打包流程，增加
   头文件、最终库、Windows 导入库、CMake / pkg-config 描述、LICENSE 与 SDK
-  目录校验；`--layout=sdk` 当前在 E4 明确报错，不静默生成不完整目录。
+  目录校验；`--layout=sdk` 已不再是错误路径。
 
 验收：`ski embed pack --level=bytecode|native` 均能运行嵌入式 entry；
 产物只导出 `ski_engine_*`；单文件 / 目录规则符合命名规范；不交付公共静态库；
 Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加载。
 
-### E5：`ski embed sdk` 与宿主开发布局
+### E5：`ski embed sdk` 与宿主开发布局（已完成）
 
-- `ski embed sdk` / `--layout=sdk` 生成完整目录；
-- 导出头文件、最终库、Windows 导入库、依赖、CMake package config、pkg-config、
-  manifest、LICENSE；
-- 校验 SDK 可重定位（移动目录后宿主仍可编译运行），不包含静态 runtime 归档、
-  原始 `.a` / `.lib` 或重复 runtime。
+已完成：
+
+- 新增 `ski embed sdk`（等价 `ski embed pack --layout=sdk`），复用 E4 链接 /
+  符号 / 依赖收集逻辑，始终生成 `<name>-<os>-<arch>/` 多文件目录；
+- Linux / macOS 布局：`include/ski/ski_engine.h`、`lib/lib<name>-<os>-<arch>.so|dylib`、
+  `lib/ski/<third-party shared libraries>`、`lib/pkgconfig/<name>.pc`、
+  `lib/cmake/<name>/<name>Config.cmake` + `ConfigVersion.cmake`、
+  `share/ski/embed-manifest.json`、`share/doc/ski/LICENSE`；
+- Windows 布局：`include/ski/ski_engine.h`、`bin/<name>-windows-x86_64.dll`、
+  `lib/<name>-windows-x86_64.dll.a`、`lib/pkgconfig/<name>.pc`、
+  `lib/cmake/<name>/<name>Config.cmake` + `ConfigVersion.cmake`、
+  `share/ski/embed-manifest.json`、`share/doc/ski/LICENSE`；
+- CMake / pkg-config 包名与主目标为 `<name>` / `<name>::<name>`，统一暴露
+  `ski_engine_*` C API；宿主只需 `#include <ski/ski_engine.h>` 并链接导入目标；
+  Linux/macOS RPATH `$ORIGIN/ski` / `@loader_path/ski`，pkg-config / CMake 描述
+  均使用相对 SDK 前缀的可重定位路径；
+- SDK manifest 在冻结顶层字段基础上记录 `sdk` 对象（package / include_dir /
+  library / import_library / pkgconfig / cmake_config / cmake_version / license
+  相对路径）；
+- 新增 `tests/test_embed_sdk.py`：
+  - bytecode `ski embed sdk` 与 native `ski embed pack --layout=sdk` 生成目录；
+  - 目录内容 / manifest / 头文件 / LICENSE / 依赖哈希校验；
+  - 移动 SDK 目录后分别通过 `pkg-config` 与 CMake `find_package` 编译并运行
+    最小 C 宿主（默认 entry 返回 42）；
+  - 校验无静态 runtime 归档 / 原始 `.a`/`.lib` / 中间 provider / duplicate
+    runtime（Windows 仅保留导入库 `.dll.a`）；
+  - Linux / Windows 本地验证通过，macOS 待 macOS CI runner 验证。
 
 验收：Linux/macOS/Windows 各用最小 C 宿主通过 `pkg-config` 与 CMake
 `find_package` 编译并运行；目录中不存在公开 runtime 静态库。
