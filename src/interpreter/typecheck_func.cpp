@@ -215,6 +215,8 @@ struct GenericVarScopeGuard {
 bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_type, const TypeNode *expected){
     if (!def)
         return true;
+    if (def->name && *def->name)
+        g_function_defs[def->name] = def;
     /* Strict mode nudges exported API boundaries toward annotated
      * signatures.  Local helpers, imported packages and anonymous functions
      * are exempt so strict stays usable. */
@@ -332,6 +334,17 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     FunctionSig sig;
     if (def->sl)
         sig = signature_from_symlist(def->sl);
+    if (def->name && *def->name) {
+        std::size_t pi = 0;
+        for (struct symlist *sl = def->sl; sl; sl = sl->next) {
+            if (sl->variadic) continue;
+            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
+                std::string v = "__implicit_" + std::string(def->name) + "_" + std::to_string(pi);
+                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
+            }
+            ++pi;
+        }
+    }
     if (!scanned_constraints.empty()) {
         std::size_t param_index = 0;
         for (struct symlist *item = def->sl; item; item = item->next) {
@@ -853,6 +866,18 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
     if (!code)
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
+    /* Named functions: unannotated params are implicit generics. */
+    if (!code->name.empty()) {
+        std::size_t pi = 0;
+        for (struct symlist *sl = code->sl; sl; sl = sl->next) {
+            if (sl->variadic) continue;
+            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
+                std::string v = "__implicit_" + code->name + "_" + std::to_string(pi);
+                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
+            }
+            ++pi;
+        }
+    }
     apply_inferred_param_types(code, sig);
     const struct type_constraint *ret =
         code->ret_type ? code->ret_type.get()
@@ -880,6 +905,17 @@ const TypeNode *Checker::function_type_from_def_impl(
         return type_builtin(TYPE_FUNCTION);
     std::shared_ptr<function_code> code = get_function_code(def);
     FunctionSig sig = signature_from_symlist(def->sl);
+    if (def->name && *def->name) {
+        std::size_t pi = 0;
+        for (struct symlist *sl = def->sl; sl; sl = sl->next) {
+            if (sl->variadic) continue;
+            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
+                std::string v = "__implicit_" + std::string(def->name) + "_" + std::to_string(pi);
+                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
+            }
+            ++pi;
+        }
+    }
     sig.is_generator = def->is_generator;
     if (def->is_generator) {
         const TypeNode *element = nullptr;

@@ -23,6 +23,7 @@ std::unordered_map<std::string, const TypeNode *>
     g_generator_element_types;
 std::unordered_map<std::string, const TypeNode *>
     g_generator_send_type_map;
+std::unordered_map<std::string, struct funcdef *> g_function_defs;
 
 } // namespace detail
 } // namespace typecheck

@@ -587,7 +587,13 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                                 Env &env, const TypeNode *&result,
                                 const GenericFunctionMeta *generic_meta,
                                 const struct function_code *callee_code,
-                                const TypeNode *expected){
+                                const TypeNode *expected,
+                                struct funcdef *callee_def){
+    if (!callee_def && callee_code && !callee_code->name.empty()) {
+        auto it = g_function_defs.find(callee_code->name);
+        if (it != g_function_defs.end())
+            callee_def = it->second;
+    }
     TypeBindings bindings;
     auto finish = [&]() -> bool {
         if (callee_code)
@@ -798,6 +804,27 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             report_error(line, column, message.c_str());
             return false;
         }
+    }
+
+    /* Instantiate and check body at call site for generic/implicit params. */
+    if (callee_def && callee_def->ast) {
+        Env local;
+        local.parent = &env;
+        local.flow_boundary = true;
+        std::size_t pi = 0;
+        for (struct symlist *sl = callee_def->sl; sl; sl = sl->next) {
+            const char *name = sl->sym && sl->sym->name ? sl->sym->name : "";
+            const TypeNode *pt = pi < (std::size_t)count
+                                     ? type_function_param(callee_type, pi)
+                                     : type_any();
+            pt = instantiate_type(pt, bindings);
+            if (pi < actual_types.size() && actual_types[pi] &&
+                (!pt || pt->kind == TYPE_ANY || pt->kind == TYPE_VAR))
+                pt = actual_types[pi];
+            local.define(name ? name : "", pt);
+            if (!sl->variadic) ++pi;
+        }
+        infer(callee_def->ast, local);
     }
 
     for (std::size_t i = 0; i < args.size(); ++i) {
@@ -1826,8 +1853,18 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         if (it != functions.end()) {
             sig = it->second;
             auto known = function_codes.find(path);
-            if (known != function_codes.end())
+            if (known != function_codes.end()) {
                 callee_code = known->second;
+                std::size_t pi = 0;
+                for (struct symlist *sl = callee_code->sl; sl; sl = sl->next) {
+                    if (sl->variadic) continue;
+                    if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
+                        std::string v = "__implicit_" + path + "_" + std::to_string(pi);
+                        sig.params[pi] = ski::typecheck::type_variable(v.c_str());
+                    }
+                    ++pi;
+                }
+            }
             found = true;
         } else {
             struct symbol *sym = lookupsym(path.c_str());
@@ -1837,6 +1874,17 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 if (fn->def && fn->def->code) {
                     callee_code = fn->def->code.get();
                     sig = signature_from_symlist(fn->def->code->sl);
+                    {
+                        std::size_t pi = 0;
+                        for (struct symlist *sl = fn->def->code->sl; sl; sl = sl->next) {
+                            if (sl->variadic) continue;
+                            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
+                                std::string v = "__implicit_" + path + "_" + std::to_string(pi);
+                                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
+                            }
+                            ++pi;
+                        }
+                    }
                     apply_inferred_param_types(fn->def->code.get(), sig);
                     const struct type_constraint *ret =
                         fn->def->code->ret_type
@@ -1852,6 +1900,17 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         }
         if (found) {
             mark_scalar_callee(callee_code);
+            struct funcdef *callee_def = nullptr;
+            auto def_it = g_function_defs.find(path);
+            if (def_it != g_function_defs.end())
+                callee_def = def_it->second;
+            if (type_contains_vars(function_type_from_sig(sig))) {
+                if (!check_polymorphic_call(
+                        function_type_from_sig(sig), args, env, result,
+                        nullptr, callee_code, expected, callee_def))
+                    return false;
+                return true;
+            }
             if (!check_call_args(sig, args, env, true, exact_call))
                 return false;
             result = signature_result_type(sig);

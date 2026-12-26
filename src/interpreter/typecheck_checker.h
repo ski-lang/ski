@@ -377,7 +377,8 @@ struct Checker : public BuiltinContext {
                                 Env &env, const TypeNode *&result,
                                 const GenericFunctionMeta *generic_meta = nullptr,
                                 const struct function_code *callee_code = nullptr,
-                                const TypeNode *expected = nullptr);
+                                const TypeNode *expected = nullptr,
+                                struct funcdef *callee_def = nullptr);
 
     bool direct_builtin_functype(const struct ast *callee, int &functype);
 

@@ -62,6 +62,7 @@ inline std::string generic_defaults_key(const char *source,
  * is converted to a static TypeNode. */
 extern std::unordered_map<std::string, std::vector<const TypeNode *>>
     g_generic_default_types;
+extern std::unordered_map<std::string, struct funcdef *> g_function_defs;
 
 
 struct StaticTypeInfo {
