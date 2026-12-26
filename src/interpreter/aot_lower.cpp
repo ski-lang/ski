@@ -1673,7 +1673,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
 
     std::size_t skip_until_pc = 0;
     std::unordered_set<std::uint32_t> suppressed_pops;
-    auto mark_result_discarded = [&](std::size_t pc) {
+    auto discard_pop_pc = [&](std::size_t pc) -> std::size_t {
         std::size_t next_pc = pc + 1;
         while (next_pc < proto.code.size() &&
                !targets.count(static_cast<std::uint32_t>(next_pc)) &&
@@ -1685,8 +1685,17 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             targets.count(static_cast<std::uint32_t>(next_pc)) ||
             static_cast<ski::bc::Op>(proto.code[next_pc].op) !=
                 ski::bc::Op::Pop) {
-            return false;
+            return SIZE_MAX;
         }
+        return next_pc;
+    };
+    auto can_discard_result = [&](std::size_t pc) {
+        return discard_pop_pc(pc) != SIZE_MAX;
+    };
+    auto mark_result_discarded = [&](std::size_t pc) {
+        const std::size_t next_pc = discard_pop_pc(pc);
+        if (next_pc == SIZE_MAX)
+            return false;
         suppressed_pops.insert(static_cast<std::uint32_t>(next_pc));
         return true;
     };
@@ -3507,6 +3516,96 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     item.gc_safe = true;
                     stack.push_back(std::move(item));
                     break;
+                }
+                if (pc + 1 < proto.code.size() &&
+                    !targets.count((std::uint32_t)(pc + 1))) {
+                    const ski::bc::Instr &next_ins = proto.code[pc + 1];
+                    const ski::bc::Op next_op = (ski::bc::Op)next_ins.op;
+                    const bool is_store =
+                        next_op == ski::bc::Op::StoreSlot ||
+                        next_op == ski::bc::Op::DefineSlot;
+                    if (is_store &&
+                        next_ins.b != instruction.b &&
+                        fast_slot_int_ok(instruction.b, false) &&
+                        fast_slot_int_ok(next_ins.b,
+                                         next_op == ski::bc::Op::DefineSlot) &&
+                        can_discard_result(pc + 1)) {
+                        (void)mark_result_discarded(pc + 1);
+                        // Int fast copy: src slot -> dst slot, result discarded.
+                        const std::string id = std::to_string(next++);
+                        const std::string src_addr = "%v" + std::to_string(next++);
+                        body += "  " + src_addr +
+                                " = getelementptr ptr, ptr %fast_slots, i64 " +
+                                std::to_string(instruction.b) + "\n";
+                        const std::string src = "%v" + std::to_string(next++);
+                        body += "  " + src + " = load ptr, ptr " + src_addr + "\n";
+                        const std::string dst_addr = "%v" + std::to_string(next++);
+                        body += "  " + dst_addr +
+                                " = getelementptr ptr, ptr %fast_slots, i64 " +
+                                std::to_string(next_ins.b) + "\n";
+                        const std::string dst_old = "%v" + std::to_string(next++);
+                        body += "  " + dst_old + " = load ptr, ptr " + dst_addr + "\n";
+                        const std::string lstore = "Lsc_store" + id;
+                        const std::string lslow = "Lsc_slow" + id;
+                        const std::string ldone = "Lsc_done" + id;
+                        const std::string snonnull = "%sc_sn" + id;
+                        body += "  " + snonnull + " = icmp ne ptr " + src + ", null\n";
+                        body += "  br i1 " + snonnull + ", label %Lsc_int" + id + ", label %" + lslow + "\n";
+                        body += "Lsc_int" + id + ":\n";
+                        const std::string sint = fast_type_check_int(src);
+                        body += "  br i1 " + sint + ", label %Lsc_old" + id + ", label %" + lslow + "\n";
+                        body += "Lsc_old" + id + ":\n";
+                        const std::string oldnonnull = "%sc_on" + id;
+                        body += "  " + oldnonnull + " = icmp ne ptr " + dst_old + ", null\n";
+                        body += "  br i1 " + oldnonnull + ", label %Lsc_oldi" + id + ", label %" + lstore + "\n";
+                        body += "Lsc_oldi" + id + ":\n";
+                        const std::string oint = fast_type_check_int(dst_old);
+                        body += "  br i1 " + oint + ", label %Lsc_relchk" + id + ", label %" + lslow + "\n";
+                        body += "Lsc_relchk" + id + ":\n";
+                        body += "  br i1 %fast_stats_on, label %" + lslow + ", label %Lsc_fast" + id + "\n";
+                        body += "Lsc_fast" + id + ":\n";
+                        const std::string same = "%sc_same" + id;
+                        body += "  " + same + " = icmp eq ptr " + dst_old + ", " + src + "\n";
+                        body += "  br i1 " + same + ", label %" + ldone + ", label %Lsc_do" + id + "\n";
+                        body += "Lsc_do" + id + ":\n";
+                        const std::string oiaddr = "%sc_oia" + id;
+                        body += "  " + oiaddr + " = getelementptr i8, ptr " + dst_old + ", i64 %fast_int_interned_off\n";
+                        const std::string oiv = "%sc_oiv" + id;
+                        body += "  " + oiv + " = load i8, ptr " + oiaddr + "\n";
+                        const std::string ointern = "%sc_oin" + id;
+                        body += "  " + ointern + " = icmp eq i8 " + oiv + ", 0\n";
+                        body += "  br i1 " + ointern + ", label %Lsc_rel" + id + ", label %" + lstore + "\n";
+                        body += "Lsc_rel" + id + ":\n";
+                        fast_release_known_int(dst_old);
+                        body += "  br label %" + lstore + "\n";
+                        body += lstore + ":\n";
+                        const std::string sv = fast_unbox_int(src);
+                        const std::string boxed = fast_box_int(sv, false);
+                        body += "  store ptr " + boxed + ", ptr " + dst_addr + "\n";
+                        body += "  br label %" + ldone + "\n";
+                        body += lslow + ":\n";
+                        emit_lazy_location();
+                        const std::string dup = "%v" + std::to_string(next++);
+                        body += "  " + dup + " = call ptr %dup_value(ptr " + src + ")\n";
+                        const std::string st = "%v" + std::to_string(next++);
+                        body += "  " + st + " = call ptr %slot_store_discard(ptr %frame, i64 " +
+                                std::to_string(next_ins.b) +
+                                ", ptr " + dup + ", i64 " +
+                                (next_op == ski::bc::Op::DefineSlot ? "1" : "0") +
+                                ", i64 " +
+                                ((next_ins.flags & ski::bc::kInstrFlagStoreExact) ? "1" : "0") +
+                                ")\n";
+                        const std::string ok = "%v" + std::to_string(next++);
+                        body += "  " + ok + " = icmp eq ptr " + st + ", null\n";
+                        const std::string lfail = "Lsc_fail" + id;
+                        body += "  br i1 " + ok + ", label %" + lfail + ", label %" + ldone + "\n";
+                        body += lfail + ":\n";
+                        body += "  br label %" + ldone + "\n";
+                        body += ldone + ":\n";
+                        current_block = ldone;
+                        skip_until_pc = pc + 2;
+                        break;
+                    }
                 }
                 const std::string reg = fast_load_frame_value(
                     "%fast_slots", instruction.b);
