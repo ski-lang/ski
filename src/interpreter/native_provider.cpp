@@ -40,10 +40,12 @@
 #include "vm_eval.h"
 
 
+#if !defined(SKI_NATIVE_AOT_RUNTIME)
 #ifdef _WIN32
 #include <windows.h>
 #else
 #include <dlfcn.h>
+#endif
 #endif
 
 #include <algorithm>
@@ -58,7 +60,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(SKI_NATIVE_AOT_RUNTIME)
 #include <elf.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -3918,7 +3920,7 @@ void initialize_helpers(ski_aot_helpers &helpers) {
 }
 
 
-#if defined(__linux__)
+#if defined(__linux__) && !defined(SKI_NATIVE_AOT_RUNTIME)
 struct elf_loaded_object {
     void *mapping = nullptr;
     std::size_t mapping_size = 0;
@@ -4247,6 +4249,7 @@ native_provider::~native_provider() {
     unload();
 }
 
+#ifndef SKI_NATIVE_AOT_RUNTIME
 bool native_provider::load(const std::string &path, std::string &error) {
     unload();
     error.clear();
@@ -4361,6 +4364,19 @@ bool native_provider::load_from_bytes(const std::string &bytes,
     temporary_root_ = directory.string();
     return true;
 }
+#else
+bool native_provider::load(const std::string &, std::string &error) {
+    error = "dynamic native provider loading is unavailable in the "
+            "native-AOT runtime";
+    return false;
+}
+
+bool native_provider::load_from_bytes(const std::string &, std::string &error) {
+    error = "dynamic native provider loading is unavailable in the "
+            "native-AOT runtime";
+    return false;
+}
+#endif
 
 bool native_provider::attach_static(const ski_aot_entry_table *entries,
                                     const ski_aot_manifest *manifest,
@@ -5121,6 +5137,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
 }
 
 void native_provider::unload() {
+#ifndef SKI_NATIVE_AOT_RUNTIME
     if (handle_) {
 #ifdef _WIN32
         FreeLibrary((HMODULE)handle_);
@@ -5137,17 +5154,20 @@ void native_provider::unload() {
     }
 #endif
     object_symbols_.clear();
+#endif
     components_.clear();
     helpers_ = ski_aot_helpers{};
     entries_ = nullptr;
     provider_id_ = ski::ipc::ProviderId{};
     manifest_.clear();
     clear_manifest_metadata();
+#ifndef SKI_NATIVE_AOT_RUNTIME
     if (!temporary_root_.empty()) {
         std::error_code ec;
         std::filesystem::remove_all(temporary_root_, ec);
         temporary_root_.clear();
     }
+#endif
 }
 
 void native_provider::add_borrowed_component(native_provider *provider,
@@ -5282,6 +5302,10 @@ const ski_aot_entry *native_provider::find_code(
 }
 
 void *native_provider::lookup(const std::string &name) const {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+    (void)name;
+    return nullptr;
+#else
     if (handle_) {
 #ifdef _WIN32
         return (void *)GetProcAddress((HMODULE)handle_, name.c_str());
@@ -5291,6 +5315,7 @@ void *native_provider::lookup(const std::string &name) const {
     }
     auto found = object_symbols_.find(name);
     return found == object_symbols_.end() ? nullptr : found->second;
+#endif
 }
 
 struct value_t *try_native_call(

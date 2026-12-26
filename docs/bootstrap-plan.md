@@ -162,7 +162,7 @@ parse_source(source_bytes, options)
     module 产物）时生成目录，目录名为 `<name>-<os>-<arch>/`，包含已带平台字符串
     的主库/可执行文件、第三方依赖库与 manifest；完全自包含、不依赖外部动态库时
     可输出单文件；`.skie` 是单文件字节码镜像，始终不生成目录。
-- CLI 提供独立打包子命令（命令名后续确定，例如 `ski embed pack`），输入嵌入式
+- CLI 提供独立打包子命令 `ski embed pack`（E4 已实现），输入嵌入式
   Ski 源码或 `.skie` 镜像、入口、目标平台和 profile，输出单个库文件：
   - 共享库（`.so` / `.dylib` / `.dll`）：把预编译嵌入式运行时归档、AOT 生成的
     代码对象、嵌入式 manifest/注册表和导出配置链接成一个库；对外只导出

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册已完成；E4 `ski embed pack` 打包待实施 |
+| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest 已完成；E5 `ski embed sdk` 打包待实施 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -468,14 +468,45 @@ app_embed-windows-x86_64/
 - `ski embed pack` 将 E2 runtime objects + E3 生成 provider object / binding +
   manifest 正式链接为最终 `.so/.dylib/.dll` 并按命名 / 目录规则交付。
 
-### E4：`ski embed pack` standalone
+### E4：`ski embed pack` standalone（已完成）
 
-- 实现 `bytecode` / `native` 共享库打包、目标 / profile 匹配、平台后缀命名、
-  第三方依赖目录生成、manifest 和隐藏符号 / 导出校验；
-- Linux / macOS / Windows 各自 RPATH / `@loader_path` / DLL 查找布局；
-- 默认只把最终共享库交付给宿主；无第三方动态依赖时验证单文件模式，有依赖时
-  验证统一 `<name>-<os>-<arch>/` 目录；
-- 补 smoke：C 宿主编译、链接、运行 entry；`ldd` / `otool -L` / DLL 依赖检查。
+已完成：
+
+- 新增 `ski embed pack <entry.ski|image.skie> -o <name>`（`src/app/tools/embed_pack.cpp`）：
+  - 支持源码与 `.skie`（含压缩镜像）输入，默认 `bytecode`，显式
+    `--level=native` 复用 `aot_compile` 生成静态 provider，无 VM 回退；
+  - 支持 `--entry`、`--level`、`--profile`、`--target=host|<os>-<arch>`、
+    `--runtime`、`--layout=standalone|sdk`、`--version` 参数与冻结退出码；
+  - 平台目录 / 文件命名复用 `-<os>-<arch>` 插入与去重规则；有第三方动态
+    依赖时生成 `<name>-<os>-<arch>/`（根目录库 + `ski/` 依赖目录 +
+    `share/ski/embed-manifest.json`），无第三方动态依赖时交付单文件库；
+  - 最终库经符号校验只导出 `ski_engine_*`，并生成嵌入镜像 / 运行时版本 /
+    ABI / target / profile / 依赖哈希 / 导出表 manifest；
+  - Windows 使用静态 payload 归档与 `-static` / `--exclude-all-symbols`
+    链接，生成单文件 `<name>-windows-x86_64.dll`；检查导入表只允许系统
+    DLL / UCRT；
+- 私有 runtime 载荷（内部目标 `ski_embed_runtime_bytecode/native`）：
+  - CMake 在每个构建的 `embed-runtime/<os>-<arch>/<profile>/` 生成
+    `runtime-manifest.json` 与私有静态归档 / 直接与传递第三方依赖；
+  - 通过配置期依赖闭包收集链接参数，构建期脚本校验 / 复制私有文件并写
+    SHA-256；Linux 递归闭包包含第三方运行时库；Windows 去除第三方静态
+    归档的意外 `.drectve` export 指令，只保留引擎 API 导出；
+  - `ski` 构建依赖 payload，安装规则放到
+    `lib/ski/private/embed/<os>-<arch>/<profile>/`，不进入公开 SDK；
+- 新增 `tests/test_embed_pack.py` 端到端测试：
+  - 源码 / `.skie` / 压缩镜像的 bytecode 与 native 打包；
+  - C 宿主编译、链接并运行默认 entry（`math.add` 返回 42）、缺失 entry、
+    `run_file` 拒绝与重复 engine；
+  - 符号 / 目录 / 依赖 / manifest / 平台后缀去重 / 参数与 target 错误；
+  - runtime manifest 版本与私有文件校验失败、显式 `--runtime` 发现；
+  - Linux / Windows 本地构建均通过；Windows 最终 `.dll` 可脱离 MSYS2 PATH
+    由静态 C 宿主加载运行。
+
+后续（E5）：
+
+- `ski embed sdk` 与 `ski embed pack --layout=sdk` 复用同一打包流程，增加
+  头文件、最终库、Windows 导入库、CMake / pkg-config 描述、LICENSE 与 SDK
+  目录校验；`--layout=sdk` 当前在 E4 明确报错，不静默生成不完整目录。
 
 验收：`ski embed pack --level=bytecode|native` 均能运行嵌入式 entry；
 产物只导出 `ski_engine_*`；单文件 / 目录规则符合命名规范；不交付公共静态库；

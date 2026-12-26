@@ -526,15 +526,17 @@ cpack --config build/CPackConfig.cmake -G TGZ
   `include/ski/ski_engine.h`，Windows 为 `bin/libski_engine.dll` 与导入库），
   以及其所需的本机依赖；宿主可直接链接发布包内的嵌入式引擎。
 
-嵌入式镜像 / standalone / SDK 的后续交付约定（规划，详见
-[`embed-aot-plan.md`](embed-aot-plan.md) 与 [`embed-aot-spec.md`](embed-aot-spec.md)）：
+嵌入式镜像 / standalone / SDK 的交付约定（详见
+[`embed-aot-plan.md`](embed-aot-plan.md) 与 [`embed-aot-spec.md`](embed-aot-spec.md)；
+E1–E4 已实现，SDK 打包在 E5 实施）：
 
 - `ski embed build` 生成的 `.skie` 是 bytecode-only 单文件镜像，不包含 runtime，
   不添加平台字符串；
 - `ski embed pack` 生成自包含共享库（Linux `.so`、macOS `.dylib`、Windows `.dll`），
   `bytecode` / `native` 均可；`native` 共享库与 standalone 可执行文件名称自动插入
   `-<os>-<arch>`，已有后缀时不重复；需要多文件交付时统一生成
-  `<name>-<os>-<arch>/` 目录；
+  `<name>-<os>-<arch>/` 目录（根目录最终库 + `ski/` 第三方依赖 +
+  `share/ski/embed-manifest.json`），无第三方动态依赖时交付单文件；
 - `ski embed sdk` 生成宿主开发 SDK 目录，包含 `include/ski/ski_engine.h`、
   最终共享库、第三方依赖、Windows 导入库、CMake / pkg-config 与 manifest；
 - 不向宿主公开静态 runtime 库；`.a` / `.lib` 仅作为 CLI / 发布流程私有中间产物，

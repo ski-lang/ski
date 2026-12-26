@@ -1,4 +1,5 @@
 #include "embed_tool.h"
+#include "embed_pack.h"
 
 #include "embed_image.h"
 #include "lint_tool.h"
@@ -47,8 +48,13 @@ void print_usage(const std::string &program) {
         "usage: %s embed build [--entry <name>] [--compress] "
         "[--typecheck=off|loose|warn|strict] [-I <dir>|--package-path <dir>]... "
         "[--encoding <name>] <entry.ski> -o <image.skie>\n"
-        "       %s embed inspect [--json] <file.skie>\n",
-        program.c_str(), program.c_str());
+        "       %s embed inspect [--json] <file.skie>\n"
+        "       %s embed pack <entry.ski|image.skie> -o <name> "
+        "[--entry <name>] [--level=bytecode|native] "
+        "[--profile=embed|app|full] [--target=host|<os>-<arch>] "
+        "[--runtime <embed-runtime-payload>] [--layout=standalone|sdk] "
+        "[--version <version>]\n",
+        program.c_str(), program.c_str(), program.c_str());
 }
 
 bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
@@ -186,6 +192,136 @@ int embed_build(const std::vector<std::string> &args,
     if (fs::path(output).extension().empty())
         output += ski::bc::store::kEmbedImageExtension;
 
+    ski::embed::build_image_result result;
+    const int status =
+        ski::embed::build_image_memory(entry, entry_name, compress, mode,
+                                       forwarded, result);
+    if (status != 0) {
+        if (result.error.kind != ski::bc::store::embed_error_kind::None)
+            report_error(program, result.error);
+        return status == 2 ? 2 : 1;
+    }
+
+    ski::bc::store::embed_error error;
+    if (!ski::bc::store::write_embed_image_file(output, result.bytes, error)) {
+        report_error(program, error);
+        return 1;
+    }
+    std::printf("packed %zu module(s) into %s (%zu bytes%s)\n",
+                result.image.modules.size(), output.c_str(),
+                result.bytes.size(), compress ? ", compressed" : "");
+    return 0;
+}
+
+int embed_inspect(const std::vector<std::string> &args,
+                  const std::string &program) {
+    std::string path;
+    bool json = false;
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg == "--json") {
+            json = true;
+        } else if (!arg.empty() && arg[0] == '-') {
+            print_usage(program);
+            return 2;
+        } else if (path.empty()) {
+            path = arg;
+        } else {
+            print_usage(program);
+            return 2;
+        }
+    }
+    if (path.empty()) {
+        print_usage(program);
+        return 2;
+    }
+    ski::bc::store::embed_image image;
+    ski::bc::store::embed_error error;
+    const ski::bc::store::embed_runtime_profile expected =
+        ski::bc::store::current_embed_runtime_profile();
+    if (!ski::bc::store::read_embed_image_file(path, expected, image, error)) {
+        report_error(program, error);
+        return 1;
+    }
+    if (json) {
+        std::printf("{\n");
+        std::printf("  \"image\": %s,\n", json_escape(path).c_str());
+        std::printf("  \"format_version\": %u,\n",
+                    (unsigned)image.format_version);
+        std::printf("  \"profile\": %s,\n",
+                    json_escape(ski::bc::store::embed_profile_name(
+                                    image.profile))
+                        .c_str());
+        std::printf("  \"compressed\": %s,\n",
+                    image.compressed ? "true" : "false");
+        std::printf("  \"runtime_abi_hash\": %u,\n",
+                    (unsigned)image.runtime_abi_hash);
+        std::printf("  \"proto_codec_version\": %u,\n",
+                    (unsigned)image.proto_codec_version);
+        std::printf("  \"std_fingerprint\": %u,\n",
+                    (unsigned)image.std_fingerprint);
+        std::printf("  \"typecheck_mode\": %u,\n",
+                    (unsigned)image.typecheck_mode);
+        std::printf("  \"build_id\": %llu,\n",
+                    (unsigned long long)image.build_id);
+        std::printf("  \"source_name\": %s,\n",
+                    json_escape(image.source_name).c_str());
+        std::printf("  \"entry_name\": %s,\n",
+                    json_escape(image.entry_name).c_str());
+        std::printf("  \"line_count\": %u,\n",
+                    (unsigned)image.line_count);
+        std::printf("  \"entry_proto_count\": %zu,\n",
+                    image.entry_protos.size());
+        std::printf("  \"module_count\": %zu,\n", image.modules.size());
+        std::printf("  \"modules\": [");
+        for (std::size_t i = 0; i < image.modules.size(); ++i) {
+            const ski::bc::store::embed_image_module &module =
+                image.modules[i];
+            std::printf(
+                "%s\n    {\"path\": %s, \"version\": %s, \"key\": %s, "
+                "\"source_name\": %s, \"size\": %zu}",
+                i == 0 ? "" : ",",
+                json_escape(module.path).c_str(),
+                json_escape(module.version).c_str(),
+                json_escape(module.key).c_str(),
+                json_escape(module.source_name).c_str(),
+                module.payload.size());
+        }
+        std::printf("%s]\n}\n", image.modules.empty() ? "" : "\n  ");
+        return 0;
+    }
+    std::printf("image: %s\n", path.c_str());
+    std::printf("format: %u\n", (unsigned)image.format_version);
+    std::printf("profile: %s\n",
+                ski::bc::store::embed_profile_name(image.profile));
+    std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
+    std::printf("runtime abi: %u\n", (unsigned)image.runtime_abi_hash);
+    std::printf("proto codec: %u\n", (unsigned)image.proto_codec_version);
+    std::printf("std fingerprint: %u\n", (unsigned)image.std_fingerprint);
+    std::printf("build id: %llu\n", (unsigned long long)image.build_id);
+    std::printf("source: %s\n", image.source_name.c_str());
+    std::printf("entry name: %s\n", image.entry_name.c_str());
+    std::printf("entry protos: %zu\n", image.entry_protos.size());
+    std::printf("entry lines: %u\n", (unsigned)image.line_count);
+    std::printf("modules: %zu\n", image.modules.size());
+    for (const ski::bc::store::embed_image_module &module : image.modules) {
+        std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
+                    module.version.c_str(), module.key.c_str(),
+                    module.payload.size());
+    }
+    return 0;
+}
+
+} // namespace
+
+namespace ski {
+namespace embed {
+
+int build_image_memory(const std::string &entry, const std::string &entry_name,
+                       bool compress, ski::typecheck::Mode mode,
+                       const std::vector<std::string> &forwarded,
+                       build_image_result &out) {
+    out = build_image_result{};
     struct vm_enable_guard {
         bool previous;
         vm_enable_guard() : previous(ski_vm_enabled()) {
@@ -196,16 +332,23 @@ int embed_build(const std::vector<std::string> &args,
 
     std::string native_error;
     if (!reject_native_modules(entry, native_error)) {
-        std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
-                     ski::bc::store::embed_error_kind_name(
-                         ski::bc::store::embed_error_kind::NativeUnsupported),
-                     native_error.c_str());
+        out.status = 1;
+        out.error.kind =
+            ski::bc::store::embed_error_kind::NativeUnsupported;
+        out.error.message = native_error;
         return 1;
     }
 
     const fs::path cache =
         fs::temp_directory_path() / ("ski-embed-" + unique_suffix());
     std::error_code ec;
+    struct cache_cleanup {
+        fs::path path;
+        ~cache_cleanup() {
+            std::error_code cleanup_ec;
+            fs::remove_all(path, cleanup_ec);
+        }
+    } cleanup{cache};
     const std::string original_module_cache = ski::modfile::cache_dir();
 
     /* Stage project module sources like `image build`, so imports resolve
@@ -326,17 +469,17 @@ int embed_build(const std::vector<std::string> &args,
     } sink_guard;
 
     std::vector<std::string> lint_args;
-    lint_args.push_back(program);
+    lint_args.push_back("ski");
     lint_args.push_back("lint");
     for (const std::string &flag : forwarded)
         lint_args.push_back(flag);
     lint_args.push_back(entry);
     std::vector<std::string> entry_protos;
     ski_vm_begin_statement_record(entry_protos);
-    const int status = run_lint_tool(lint_args, program);
+    const int status = run_lint_tool(lint_args, "ski");
     ski_vm_end_statement_record();
     if (status != 0) {
-        fs::remove_all(cache, ec);
+        out.status = status;
         return status;
     }
     image.entry_protos = std::move(entry_protos);
@@ -344,132 +487,40 @@ int embed_build(const std::vector<std::string> &args,
     std::string entry_source;
     std::string read_error;
     if (!platform_read_file(entry, entry_source, read_error)) {
-        std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
-                     ski::bc::store::embed_error_kind_name(
-                         ski::bc::store::embed_error_kind::Output),
-                     read_error.c_str());
-        fs::remove_all(cache, ec);
+        out.status = 1;
+        out.error.kind = ski::bc::store::embed_error_kind::Output;
+        out.error.message = read_error;
         return 1;
     }
     image.line_count = count_lines(entry_source);
-    fs::remove_all(cache, ec);
 
     std::string bytes;
     ski::bc::store::embed_error error;
     if (!ski::bc::store::encode_embed_image(image, compress, bytes, error)) {
-        report_error(program, error);
+        out.status = 1;
+        out.error = error;
         return 1;
     }
-    if (!ski::bc::store::write_embed_image_file(output, bytes, error)) {
-        report_error(program, error);
+    /* Module payloads in the capture image are views into the local
+     * payload_owners deque.  Re-decode the encoded bytes so the returned
+     * image owns its payload storage and stays valid for native compilation. */
+    ski::bc::store::embed_image owned;
+    if (!ski::bc::store::decode_embed_image(
+            std::string_view(bytes.data(), bytes.size()),
+            ski::bc::store::current_embed_runtime_profile(), owned, error,
+            false)) {
+        out.status = 1;
+        out.error = error;
         return 1;
     }
-    std::printf("packed %zu module(s) into %s (%zu bytes%s)\n",
-                image.modules.size(), output.c_str(), bytes.size(),
-                compress ? ", compressed" : "");
+    out.status = 0;
+    out.image = std::move(owned);
+    out.bytes = std::move(bytes);
     return 0;
 }
 
-int embed_inspect(const std::vector<std::string> &args,
-                  const std::string &program) {
-    std::string path;
-    bool json = false;
-    for (std::size_t i = 3; i < args.size(); ++i) {
-        const std::string &arg = args[i];
-        if (arg == "--json") {
-            json = true;
-        } else if (!arg.empty() && arg[0] == '-') {
-            print_usage(program);
-            return 2;
-        } else if (path.empty()) {
-            path = arg;
-        } else {
-            print_usage(program);
-            return 2;
-        }
-    }
-    if (path.empty()) {
-        print_usage(program);
-        return 2;
-    }
-    ski::bc::store::embed_image image;
-    ski::bc::store::embed_error error;
-    const ski::bc::store::embed_runtime_profile expected =
-        ski::bc::store::current_embed_runtime_profile();
-    if (!ski::bc::store::read_embed_image_file(path, expected, image, error)) {
-        report_error(program, error);
-        return 1;
-    }
-    if (json) {
-        std::printf("{\n");
-        std::printf("  \"image\": %s,\n", json_escape(path).c_str());
-        std::printf("  \"format_version\": %u,\n",
-                    (unsigned)image.format_version);
-        std::printf("  \"profile\": %s,\n",
-                    json_escape(ski::bc::store::embed_profile_name(
-                                    image.profile))
-                        .c_str());
-        std::printf("  \"compressed\": %s,\n",
-                    image.compressed ? "true" : "false");
-        std::printf("  \"runtime_abi_hash\": %u,\n",
-                    (unsigned)image.runtime_abi_hash);
-        std::printf("  \"proto_codec_version\": %u,\n",
-                    (unsigned)image.proto_codec_version);
-        std::printf("  \"std_fingerprint\": %u,\n",
-                    (unsigned)image.std_fingerprint);
-        std::printf("  \"typecheck_mode\": %u,\n",
-                    (unsigned)image.typecheck_mode);
-        std::printf("  \"build_id\": %llu,\n",
-                    (unsigned long long)image.build_id);
-        std::printf("  \"source_name\": %s,\n",
-                    json_escape(image.source_name).c_str());
-        std::printf("  \"entry_name\": %s,\n",
-                    json_escape(image.entry_name).c_str());
-        std::printf("  \"line_count\": %u,\n",
-                    (unsigned)image.line_count);
-        std::printf("  \"entry_proto_count\": %zu,\n",
-                    image.entry_protos.size());
-        std::printf("  \"module_count\": %zu,\n", image.modules.size());
-        std::printf("  \"modules\": [");
-        for (std::size_t i = 0; i < image.modules.size(); ++i) {
-            const ski::bc::store::embed_image_module &module =
-                image.modules[i];
-            std::printf(
-                "%s\n    {\"path\": %s, \"version\": %s, \"key\": %s, "
-                "\"source_name\": %s, \"size\": %zu}",
-                i == 0 ? "" : ",",
-                json_escape(module.path).c_str(),
-                json_escape(module.version).c_str(),
-                json_escape(module.key).c_str(),
-                json_escape(module.source_name).c_str(),
-                module.payload.size());
-        }
-        std::printf("%s]\n}\n", image.modules.empty() ? "" : "\n  ");
-        return 0;
-    }
-    std::printf("image: %s\n", path.c_str());
-    std::printf("format: %u\n", (unsigned)image.format_version);
-    std::printf("profile: %s\n",
-                ski::bc::store::embed_profile_name(image.profile));
-    std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
-    std::printf("runtime abi: %u\n", (unsigned)image.runtime_abi_hash);
-    std::printf("proto codec: %u\n", (unsigned)image.proto_codec_version);
-    std::printf("std fingerprint: %u\n", (unsigned)image.std_fingerprint);
-    std::printf("build id: %llu\n", (unsigned long long)image.build_id);
-    std::printf("source: %s\n", image.source_name.c_str());
-    std::printf("entry name: %s\n", image.entry_name.c_str());
-    std::printf("entry protos: %zu\n", image.entry_protos.size());
-    std::printf("entry lines: %u\n", (unsigned)image.line_count);
-    std::printf("modules: %zu\n", image.modules.size());
-    for (const ski::bc::store::embed_image_module &module : image.modules) {
-        std::printf("  %s@%s %s %zu bytes\n", module.path.c_str(),
-                    module.version.c_str(), module.key.c_str(),
-                    module.payload.size());
-    }
-    return 0;
-}
-
-} // namespace
+} // namespace embed
+} // namespace ski
 
 int run_embed_tool(const std::vector<std::string> &args,
                    const std::string &program) {
@@ -484,6 +535,8 @@ int run_embed_tool(const std::vector<std::string> &args,
         return embed_build(args, program);
     if (args[2] == "inspect")
         return embed_inspect(args, program);
+    if (args[2] == "pack")
+        return run_embed_pack(args, program);
     print_usage(program);
     return 2;
 }

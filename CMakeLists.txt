@@ -10,6 +10,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+set(SKI_VERSION "0.1.0" CACHE STRING
+    "Release version used by installers and package metadata")
+
 find_package(Threads REQUIRED)
 
 option(SKI_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
@@ -1169,6 +1172,7 @@ add_executable(${PROJECT_NAME}
   src/app/tools/lint_tool.cpp
   src/app/tools/image_tool.cpp
   src/app/tools/embed_tool.cpp
+  src/app/tools/embed_pack.cpp
   src/app/tools/lsp/json_rpc.cpp
   src/app/tools/lsp/lsp_json.cpp
   src/app/tools/lsp/lsp_server.cpp
@@ -1183,6 +1187,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/src/app
   ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins
   ${CMAKE_CURRENT_SOURCE_DIR}/src/builtins/ffi
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
   ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
   ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
   ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
@@ -1377,6 +1382,45 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     SKI_NATIVE_AOT_RUNTIME=1)
   set_target_properties(ski_embed_engine_native_objects PROPERTIES
     POSITION_INDEPENDENT_CODE ON)
+
+  # Internal private runtime archives linked by `ski embed pack` after the
+  # generated image binding / AOT provider objects.  They are never installed
+  # as host-facing static libraries.
+  add_library(ski_embed_runtime_bytecode STATIC
+    $<TARGET_OBJECTS:ski_embed_engine_bytecode_objects>
+    $<TARGET_OBJECTS:ski_bytecode_runtime_objects>)
+  target_link_libraries(ski_embed_runtime_bytecode PUBLIC
+    ski_builtins
+    ski_vm
+    ski_vm_support
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context)
+  add_dependencies(ski_embed_runtime_bytecode
+    ski_embed_engine_bytecode_objects
+    ski_bytecode_runtime_objects)
+
+  add_library(ski_embed_runtime_native STATIC
+    $<TARGET_OBJECTS:ski_embed_engine_native_objects>
+    $<TARGET_OBJECTS:ski_native_runtime_objects>)
+  target_link_libraries(ski_embed_runtime_native PUBLIC
+    ski_builtins
+    ski_vm_support
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context)
+  add_dependencies(ski_embed_runtime_native
+    ski_embed_engine_native_objects
+    ski_native_runtime_objects)
+
+  if(ZLIB_FOUND)
+    target_link_libraries(ski_embed_runtime_bytecode PUBLIC ZLIB::ZLIB)
+    target_link_libraries(ski_embed_runtime_native PUBLIC ZLIB::ZLIB)
+  endif()
 
 if(WIN32)
   target_sources(${PROJECT_NAME} PRIVATE src/app/ski.rc)
@@ -1885,6 +1929,130 @@ if(APPLE)
     ${SKI_CORE_SERVICES_LIBRARY}
     ${SKI_CORE_FOUNDATION_LIBRARY}
   )
+endif()
+
+# ---------------------------------------------------------------------------
+# Private embedded runtime payload for `ski embed pack`
+# ---------------------------------------------------------------------------
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  set(SKI_EMBED_ARCH "arm64")
+else()
+  set(SKI_EMBED_ARCH "x86_64")
+endif()
+if(WIN32)
+  set(SKI_EMBED_OS "windows")
+elseif(APPLE)
+  set(SKI_EMBED_OS "macos")
+else()
+  set(SKI_EMBED_OS "linux")
+endif()
+set(SKI_EMBED_PLATFORM_TAG "${SKI_EMBED_OS}-${SKI_EMBED_ARCH}")
+set(SKI_EMBED_TOOLCHAIN "${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}")
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_runtime_collect.cmake)
+
+add_executable(ski_embed_runtime_metadata
+  src/app/embed_runtime_metadata.cpp
+  src/runtime/sha256.cpp
+)
+target_include_directories(ski_embed_runtime_metadata PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}/backends/common/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+  ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  ${CMAKE_CURRENT_BINARY_DIR}/embedded
+)
+target_compile_definitions(ski_embed_runtime_metadata PRIVATE
+  SKI_BUILD_VERSION="${SKI_VERSION}"
+  SKI_PROFILE_NAME="${SKI_PROFILE}"
+  SKI_PROFILE_ID=${SKI_PROFILE_ID}
+  ${SKI_FEATURE_DEFINITIONS}
+)
+if(DEFINED _ski_eh_definitions)
+  target_compile_definitions(ski_embed_runtime_metadata PRIVATE
+    ${_ski_eh_definitions})
+endif()
+add_dependencies(ski_embed_runtime_metadata ski_std_fingerprint)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(ski_embed_runtime_metadata PRIVATE -Wall -Wextra)
+endif()
+
+if(TARGET ski_embed_runtime_bytecode AND TARGET ski_embed_runtime_native)
+  ski_embed_collect_runtime_links(
+    _ski_embed_bc_tokens _ski_embed_bc_targets _ski_embed_bc_paths
+    ski_embed_runtime_bytecode)
+  ski_embed_collect_runtime_links(
+    _ski_embed_na_tokens _ski_embed_na_targets _ski_embed_na_paths
+    ski_embed_runtime_native)
+
+  set(_ski_embed_all_targets
+    ${_ski_embed_bc_targets} ${_ski_embed_na_targets})
+  list(REMOVE_DUPLICATES _ski_embed_all_targets)
+  set(_ski_embed_all_paths
+    ${_ski_embed_bc_paths} ${_ski_embed_na_paths})
+  list(REMOVE_DUPLICATES _ski_embed_all_paths)
+
+  set(_ski_embed_plan "")
+  foreach(_tgt IN LISTS _ski_embed_all_targets)
+    string(APPEND _ski_embed_plan
+      "copy_target\t${_tgt}\t$<TARGET_FILE:${_tgt}>\n")
+  endforeach()
+  foreach(_path IN LISTS _ski_embed_all_paths)
+    string(APPEND _ski_embed_plan "copy_path\t${_path}\n")
+  endforeach()
+  foreach(_token IN LISTS _ski_embed_bc_tokens)
+    string(APPEND _ski_embed_plan "link_bytecode\t${_token}\n")
+  endforeach()
+  foreach(_token IN LISTS _ski_embed_na_tokens)
+    string(APPEND _ski_embed_plan "link_native\t${_token}\n")
+  endforeach()
+
+  set(SKI_EMBED_RUNTIME_ROOT
+    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime)
+  set(SKI_EMBED_RUNTIME_DIR
+    ${SKI_EMBED_RUNTIME_ROOT}/${SKI_EMBED_PLATFORM_TAG}/${SKI_PROFILE})
+  set(SKI_EMBED_RUNTIME_PLAN
+    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime-plan-${SKI_PROFILE}.txt)
+  set(SKI_EMBED_RUNTIME_METADATA
+    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime-metadata-${SKI_PROFILE}.txt)
+  set(SKI_EMBED_RUNTIME_MANIFEST
+    ${SKI_EMBED_RUNTIME_DIR}/runtime-manifest.json)
+  file(GENERATE OUTPUT "${SKI_EMBED_RUNTIME_PLAN}"
+       CONTENT "${_ski_embed_plan}")
+
+  set(_ski_embed_payload_deps ski_embed_runtime_metadata)
+  foreach(_tgt IN LISTS _ski_embed_all_targets)
+    get_target_property(_imported "${_tgt}" IMPORTED)
+    if(NOT _imported)
+      list(APPEND _ski_embed_payload_deps "${_tgt}")
+    endif()
+  endforeach()
+
+  add_custom_command(
+    OUTPUT "${SKI_EMBED_RUNTIME_MANIFEST}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${SKI_EMBED_RUNTIME_DIR}"
+    COMMAND $<TARGET_FILE:ski_embed_runtime_metadata>
+            "${SKI_EMBED_RUNTIME_METADATA}"
+    COMMAND ${CMAKE_COMMAND}
+      -DPAYLOAD_DIR=${SKI_EMBED_RUNTIME_DIR}
+      -DPLAN_FILE=${SKI_EMBED_RUNTIME_PLAN}
+      -DMETADATA_FILE=${SKI_EMBED_RUNTIME_METADATA}
+      -DPROFILE=${SKI_PROFILE}
+      -DTARGET_OS=${SKI_EMBED_OS}
+      -DTARGET_ARCH=${SKI_EMBED_ARCH}
+      -DTARGET_TAG=${SKI_EMBED_PLATFORM_TAG}
+      -DTOOLCHAIN=${SKI_EMBED_TOOLCHAIN}
+      -DOBJCOPY=${CMAKE_OBJCOPY}
+      -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_runtime_payload.cmake
+    DEPENDS
+      ${_ski_embed_payload_deps}
+      ${SKI_EMBED_RUNTIME_PLAN}
+      ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_runtime_payload.cmake
+    VERBATIM)
+  add_custom_target(ski_embed_runtime_payload
+    DEPENDS "${SKI_EMBED_RUNTIME_MANIFEST}")
+  add_dependencies(${PROJECT_NAME} ski_embed_runtime_payload)
 endif()
 
 # Optional host-op backends.  OpenBLAS uses the same toolchain as the main
@@ -3126,6 +3294,18 @@ if(BUILD_TESTING)
   else()
     message(WARNING "Python3 not found; ski_tests will not be registered")
   endif()
+  if(TARGET ski_embed_runtime_payload AND TARGET ${PROJECT_NAME} AND
+     Python3_Interpreter_FOUND)
+    add_test(NAME embed_pack_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embed_pack.py
+              $<TARGET_FILE:${PROJECT_NAME}>
+              ${CMAKE_C_COMPILER})
+    set_tests_properties(embed_pack_test PROPERTIES
+      LABELS "core"
+      TIMEOUT 300
+    )
+  endif()
 endif()
 
 # Layer labels make it possible to run a subset of tests by std layer:
@@ -3170,9 +3350,6 @@ if(POLICY CMP0087)
   cmake_policy(SET CMP0087 NEW)
 endif()
 
-set(SKI_VERSION "0.1.0" CACHE STRING
-    "Release version used by installers and package metadata")
-
 if(SKI_BUILD_SHARED_ENGINE)
   set_target_properties(ski_engine PROPERTIES VERSION ${SKI_VERSION})
   if(APPLE)
@@ -3197,7 +3374,9 @@ endif()
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
   SKI_BUILD_VERSION="${SKI_VERSION}"
-  SKI_BUILD_JIT=$<BOOL:${SKI_ENABLE_JIT}>)
+  SKI_BUILD_JIT=$<BOOL:${SKI_ENABLE_JIT}>
+  SKI_BUILD_CXX="${CMAKE_CXX_COMPILER}"
+  SKI_BUILD_TOOLCHAIN="${SKI_EMBED_TOOLCHAIN}")
 
 set(SKI_RUNTIME_LIBDIR "${CMAKE_INSTALL_LIBDIR}/ski")
 if(APPLE)
@@ -3229,6 +3408,12 @@ if(SKI_BUILD_SHARED_ENGINE)
           ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
   install(FILES src/engine/ski_engine.h
           DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/ski)
+endif()
+
+if(TARGET ski_embed_runtime_payload)
+  # Private CLI payload for `ski embed pack`; never exposed as host SDK files.
+  install(DIRECTORY "${SKI_EMBED_RUNTIME_ROOT}/"
+          DESTINATION "${CMAKE_INSTALL_LIBDIR}/ski/private/embed")
 endif()
 
 if(UNIX)

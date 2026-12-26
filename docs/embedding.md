@@ -369,6 +369,14 @@ int main(void) {
 - 依赖非系统第三方动态库或需要 SDK 开发布局时输出统一平台目录
   `<name>-<os>-<arch>/`；SDK 目录包含头文件、最终库、依赖、导入库和
   CMake / pkg-config 描述。
+- E4 已提供 `ski embed pack <entry.ski|image.skie> -o <name>
+  [--entry <name>] [--level=bytecode|native] [--profile=embed|app|full]
+  [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
+  [--layout=standalone] [--version <version>]`：生成最终共享库并校验只导出
+  `ski_engine_*`；有第三方动态依赖时输出 `<name>-<os>-<arch>/`（根目录最终库、
+  `ski/` 依赖、`share/ski/embed-manifest.json`），Windows 静态运行时单文件
+  `.dll` 可脱离 MSYS2 PATH 加载。`--layout=sdk` 留待 E5 的 `ski embed sdk`
+  复用同一打包流程。
 
 ### 嵌入式镜像入口 C API
 
