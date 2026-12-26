@@ -383,6 +383,11 @@ int main(void) {
   `lib/cmake/<name>/<name>Config.cmake`（`<name>::<name>` 导入目标）、
   `share/ski/embed-manifest.json` 与 `share/doc/ski/LICENSE`；不复制任何公开
   runtime 静态归档或重复 runtime。
+- E6 已把匹配平台 / profile 的私有 embedded runtime 载荷安装到发布包的
+  `lib/ski/private/embed/<os>-<arch>/<profile>/`，release smoke 会校验私有
+  载荷并在解压后的发布包内执行 `ski embed build / inspect / pack / sdk`，
+  再用最小 C 宿主通过 `pkg-config` 与 CMake `find_package` 编译运行 SDK
+  entry；公开发布面仍只有 `ski_engine.h` 与 `libski_engine` 共享库。
 
 ### 嵌入式镜像入口 C API
 

@@ -528,7 +528,7 @@ cpack --config build/CPackConfig.cmake -G TGZ
 
 嵌入式镜像 / standalone / SDK 的交付约定（详见
 [`embed-aot-plan.md`](embed-aot-plan.md) 与 [`embed-aot-spec.md`](embed-aot-spec.md)；
-E1–E5 已实现，发布 / CI 集成在 E6 实施）：
+E1–E6 已实现，全面验证 / 性能基线在 E7 实施）：
 
 - `ski embed build` 生成的 `.skie` 是 bytecode-only 单文件镜像，不包含 runtime，
   不添加平台字符串；

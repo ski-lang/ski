@@ -118,7 +118,7 @@ parse_source(source_bytes, options)
 
 具体阶段、接口和验收见 [`embed-aot-plan.md`](embed-aot-plan.md)。
 
-发布版应自带嵌入式运行时的构建产物，由 CLI 在打包阶段把“嵌入式运行时 + 嵌入式 Ski 代码”组装成一个最终库文件：
+发布版应自带嵌入式运行时的构建产物，由 CLI 在打包阶段把“嵌入式运行时 + 嵌入式 Ski 代码”组装成一个最终库文件。E6 已将该私有 runtime 载荷随发布包安装到 `lib/ski/private/embed/<os>-<arch>/<profile>/`，release workflow 在解压包内执行 `ski embed sdk` 并用宿主编译运行；公开发布面只保留 `ski_engine.h` 与共享库。
 
 - 发布包提供匹配目标平台 / 架构 / profile 的嵌入式产物，例如
   `ski_engine.h`、自包含共享库、版本/ABI/profile 元数据，以及仅供 CLI 在打包

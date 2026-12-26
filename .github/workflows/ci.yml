@@ -329,6 +329,7 @@ jobs:
             mingw-w64-ucrt-x86_64-zstd
             mingw-w64-ucrt-x86_64-lz4
             mingw-w64-ucrt-x86_64-libuv
+            mingw-w64-ucrt-x86_64-llvm
             mingw-w64-ucrt-x86_64-python
 
       - name: Configure
@@ -346,6 +347,9 @@ jobs:
         run: |
           ctest --test-dir build --output-on-failure \
             -R 'lexer_test|type_text_parser_test|bytecode_verifier_test|runtime_link_test|gc_roots_test|vm_link_test|engine_c_api_test|http1_parser_test|fiber_teardown_test'
+
+      - name: Run embedded image and SDK tests
+        run: ctest --test-dir build --output-on-failure -R embed
 
   macos:
     runs-on: macos-latest
@@ -366,6 +370,7 @@ jobs:
             flex \
             libffi \
             libuv \
+            llvm \
             lz4 \
             nghttp2 \
             ninja \
@@ -375,6 +380,9 @@ jobs:
             python3 \
             sqlite \
             zstd
+
+      - name: Add LLVM tools to PATH
+        run: echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
 
       - name: Configure
         # Leave SKI_ENABLE_JIT unset so CI checks the macOS default (ON).
@@ -452,6 +460,53 @@ jobs:
 
       - name: Core language tests
         run: python3 tools/run_core_tests.py build/ski
+
+  embed-profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bison \
+            cmake \
+            flex \
+            g++ \
+            libboost-context-dev \
+            libbrotli-dev \
+            libffi-dev \
+            liblz4-dev \
+            libnghttp2-dev \
+            libpcre2-dev \
+            libsqlite3-dev \
+            libssl-dev \
+            libuv1-dev \
+            libzstd-dev \
+            llvm \
+            ninja-build \
+            pkg-config \
+            python3 \
+            zlib1g-dev
+
+      - name: Configure embed profile
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_TESTING=ON \
+            -DSKI_PROFILE=embed
+
+      - name: Build embed tests
+        run: |
+          cmake --build build --target \
+            ski embed_image_test embed_engine_bytecode_test \
+            embed_native_host_test --parallel
+
+      - name: Run embed build, pack, SDK and C ABI tests
+        run: ctest --test-dir build --output-on-failure -R embed
 
   standalone:
     runs-on: ubuntu-latest

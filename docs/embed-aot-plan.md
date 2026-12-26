@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest、E5 `ski embed sdk` 宿主开发布局已完成；E6 发布 / CI 集成待实施 |
+| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest、E5 `ski embed sdk` 宿主开发布局、E6 发布包私有 runtime 载荷 / CI 与 release smoke 已完成；E7 全面验证与性能基线待实施 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -545,18 +545,39 @@ Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加
 验收：Linux/macOS/Windows 各用最小 C 宿主通过 `pkg-config` 与 CMake
 `find_package` 编译并运行；目录中不存在公开 runtime 静态库。
 
-### E6：发布与 CI 集成
+### E6：发布与 CI 集成（已完成）
 
-- CMake 产出匹配 target / profile 的私有 embedded runtime 载荷与元数据，
-  公共 release 包仍只提供 `ski_engine.h` 和共享库；
-- release 工作流在 Linux x86_64、macOS arm64、Windows x86_64 构建并安装
-  embedded runtime 载荷；校验包内无公开静态 runtime 库；
-- CI 增加 embed profile 矩阵、`ski embed build/pack/sdk/inspect` 测试、
-  平台命名回归、发布包 smoke（从解压包执行 `ski embed sdk` 并用宿主编译运行）；
-- 更新 release notes / building / embedding / bootstrap-plan 引用。
+已完成：
 
-验收：CI 与 release smoke 全绿；发布包、SDK 与 manifest 版本一致；
-`SKI_PROFILE=embed` 语义测试通过。
+- 安装规则把当前 profile 的私有 embedded runtime 载荷放入
+  `lib/ski/private/embed/<os>-<arch>/<profile>/`；发布归档保留该私有目录，
+  公共头文件仍只有 `include/ski/ski_engine.h`，公开共享库仍只有
+  `libski_engine` / runtime executables；
+- 新增 `tools/check_embed_release.py` 与 `tests/embed_sdk_smoke.c`，供 release
+  工作流对解压后的 Linux / macOS / Windows 发布包执行：
+  - 校验 `runtime-manifest.json` 的版本、profile、target、ABI 字段、private
+    files 哈希与 bytecode/native 链接计划，确认私有载荷包含 bytecode/native
+    两套运行时归档；
+  - 扫描发布包，拒绝私有目录外的原始 `.a` / `.lib`（Windows `.dll.a` 导入库
+    例外）；
+  - 运行包内 `ski embed build / inspect / pack / sdk`，验证 SDK 头文件与
+    LICENSE 字节一致以及 manifest / target 元数据；
+  - 用 `pkg-config` 与 CMake `find_package` 两种方式编译并运行最小 C 宿主
+    （默认 entry 返回 42）；
+- 更新 `.github/workflows/ci.yml`：
+  - `windows-mingw` 安装 UCRT64 LLVM 并运行 `ctest -R embed`；
+  - `macos` 安装 Homebrew LLVM 并加入 PATH，运行完整功能测试（含 embed）；
+  - 新增 `embed-profile` job：`SKI_PROFILE=embed` 下构建并运行全部 embed
+    image / pack / SDK / C ABI 测试；
+  - 保留既有 `profiles` embed/app/full 语言语义矩阵；
+- 更新 `.github/workflows/release.yml`：三平台 release smoke 调用
+  `check_embed_release.py`，从解压包生成 SDK 并由宿主编译运行；
+- 文档更新：`docs/releasing.md`、`docs/building.md`、`docs/embedding.md`、
+  `docs/bootstrap-plan.md`。
+
+验收：CI 与 release smoke 在 Linux / Windows 本地流程与脚本验证通过；macOS
+路径待 macOS CI runner 运行；`embed` profile CTest、release 包私有载荷校验与
+发布包 SDK smoke 通过。
 
 ### E7：全面验证与性能基线
 

@@ -19,7 +19,14 @@
 - macOS 检查 `otool -L` 无 Homebrew 绝对路径、ad-hoc 签名有效，再验证
   `ski --version`；
 - 运行一个最小脚本并检查输出；
-- `ski lint --typecheck=strict` 检查该脚本。
+- `ski lint --typecheck=strict` 检查该脚本；
+- 校验发布包内私有 embedded runtime 载荷
+  （`lib/ski/private/embed/<os>-<arch>/<profile>/runtime-manifest.json`、
+  bytecode/native 私有归档、ABI / target / profile 与文件哈希），拒绝私有目录
+  外的 `.a` / `.lib` 静态 runtime 归档（Windows `.dll.a` 导入库例外）；
+- 从解压包运行包内 `ski embed build / inspect / pack / sdk`，并用最小 C 宿主
+  通过 `pkg-config` 与 CMake `find_package` 编译并运行生成的 SDK entry
+  （`tools/check_embed_release.py` + `tests/embed_sdk_smoke.c`）。
 
 Linux/macOS 直接 smoke test `tar.gz` 解压后的二进制；Windows smoke test
 `zip` 便携包并确认 NSIS `setup.exe` 已生成（静默安装与卸载验证可在本地或
@@ -74,6 +81,7 @@ sh install.sh
       ski_bytecode_runtime
       ski_native_runtime
     lib/ski/...
+    lib/ski/private/embed/<os>-<arch>/<profile>/...
     share/doc/ski/...
   bin/
     ski -> ../versions/<version>/bin/ski
@@ -81,7 +89,10 @@ sh install.sh
 
 Release 包包含 `ski` 与两个 CLI-free runtime（`ski_bytecode_runtime`、
 `ski_native_runtime`）；`ski image pack` 默认从同目录选择匹配的 runtime，
-无需用户手动拷贝。
+无需用户手动拷贝。发布包同时携带匹配平台 / profile 的私有 embedded runtime
+载荷供 `ski embed pack` / `ski embed sdk` 使用；公开宿主面仍只有
+`include/ski/ski_engine.h` 与 `libski_engine` 共享库，不发布公开静态 runtime
+归档。
 
 `install.sh` 行为：
 
