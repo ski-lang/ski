@@ -1175,6 +1175,8 @@ add_executable(${PROJECT_NAME}
   src/app/tools/build_tool.cpp
   src/app/tools/format_tool.cpp
   src/app/tools/get_tool.cpp
+  src/app/tools/lex_tool.cpp
+  src/app/tools/lex_tool.cpp
   src/app/tools/lint_tool.cpp
   src/app/tools/image_tool.cpp
   src/app/tools/embed_tool.cpp

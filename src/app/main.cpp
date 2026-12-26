@@ -54,6 +54,7 @@
 #include "tools/build_tool.h"
 #include "tools/format_tool.h"
 #include "tools/get_tool.h"
+#include "tools/lex_tool.h"
 #include "tools/lint_tool.h"
 #include "tools/image_tool.h"
 #include "tools/embed_tool.h"
@@ -342,6 +343,8 @@ int main(int argc, char **argv) {
         return run_embed_tool(args, program);
     if (args.size() > 1 && args[1] == "lint")
         return run_lint_tool(args, program);
+    if (args.size() > 1 && args[1] == "lex")
+        return run_lex_tool(args, program);
     if (args.size() > 2 && args[1] == "image" && args[2] == "run") {
         /* `image run <file>` is the ordinary script path with an image
          * argument; drop the two words and fall through. */
