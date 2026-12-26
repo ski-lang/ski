@@ -288,8 +288,8 @@ void collect_type_decls(const std::string &source,
             continue;
         analysis_type_info info;
         info.name = def->name;
-        info.kind = "ir";
-        info.signature = "ir " + def->name +
+        info.kind = "proto";
+        info.signature = "proto " + def->name +
                          format_generic_params(def->generic_params,
                                                def->generic_constraints);
         for (const method_sig &sig : def->methods) {

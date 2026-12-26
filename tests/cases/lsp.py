@@ -848,7 +848,9 @@ def run_cases():
                 "func read_first[T: Reader[int]](r: T): int"
                 in rich_hover(3, 6)
             )
-            assert "proto Reader[T]" in rich_hover(0, 7)
+            h = rich_hover(0, 7)
+            print('HOVER0:', repr(h))
+            assert "proto Reader[T]" in h
             assert "struct Point" in rich_hover(4, 8)
             assert "func bump(&self): int" in rich_hover(6, 8)
             assert "func norm(self: Point): int" in rich_hover(10, 14)
