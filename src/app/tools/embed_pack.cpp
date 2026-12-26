@@ -1149,6 +1149,26 @@ bool bundle_dependencies(const fs::path &library, const runtime_payload &payload
         return platform_run_command_status(command, {}, status) &&
                status == 0;
     };
+    auto install_name = [&](const fs::path &current) -> std::string {
+        std::string output;
+        if (!run_capture("otool -D " + quote_arg(current.string()), output,
+                         {}))
+            return std::string();
+        std::istringstream stream(output);
+        std::string line;
+        bool first = true;
+        while (std::getline(stream, line)) {
+            line = trim_copy(line);
+            if (line.empty())
+                continue;
+            if (first) {
+                first = false;
+                continue;
+            }
+            return line;
+        }
+        return std::string();
+    };
     auto resolve_dependency = [&](const std::string &dep,
                                   const fs::path &current) -> fs::path {
         if (dep.rfind("@loader_path/", 0) == 0) {
@@ -1199,6 +1219,7 @@ bool bundle_dependencies(const fs::path &library, const runtime_payload &payload
             error = "cannot inspect dylib dependencies: " + output;
             return false;
         }
+        const std::string self_name = install_name(current);
         std::istringstream stream(output);
         std::string line;
         bool first = true;
@@ -1213,7 +1234,7 @@ bool bundle_dependencies(const fs::path &library, const runtime_payload &payload
             const std::size_t space = line.find(" (");
             std::string dep = trim_copy(
                 space == std::string::npos ? line : line.substr(0, space));
-            if (dep.empty())
+            if (dep.empty() || dep == self_name)
                 continue;
             const std::string name = fs::path(dep).filename().string();
             if (name.empty() || is_system_library_name(name) ||
@@ -1248,6 +1269,7 @@ bool bundle_dependencies(const fs::path &library, const runtime_payload &payload
         if (!run_capture("otool -L " + quote_arg(current.string()), output,
                          {}))
             continue;
+        const std::string self_name = install_name(current);
         std::istringstream stream(output);
         std::string line;
         bool first = true;
@@ -1262,8 +1284,8 @@ bool bundle_dependencies(const fs::path &library, const runtime_payload &payload
             const std::size_t space = line.find(" (");
             const std::string dep = trim_copy(
                 space == std::string::npos ? line : line.substr(0, space));
-            if (dep.empty() || is_system_library_name(
-                                    fs::path(dep).filename().string()) ||
+            if (dep.empty() || dep == self_name ||
+                is_system_library_name(fs::path(dep).filename().string()) ||
                 is_system_library_path(dep))
                 continue;
             const std::string name = fs::path(dep).filename().string();
