@@ -8739,18 +8739,53 @@ static struct value_t *try_native_call_def(
                          (!type_args || type_args->empty()) &&
                          !proto->inout_receiver;
     if (pass_borrowed) {
-        struct symlist *check_param = code->sl;
-        for (std::size_t i = 0; i < fixed && i < argc; ++i) {
-            struct value_t *arg = args[i];
-            if (!arg ||
-                (value_may_be_readonly(arg) && value_is_readonly(arg)) ||
-                (check_param && check_param->type &&
-                 !simple_param_matches(check_param->type, arg))) {
-                pass_borrowed = false;
-                break;
+        struct param_borrow_fast_entry {
+            const function_code *code = nullptr;
+            std::uint64_t lifetime_id = 0;
+            bool shape_ok = false;
+            std::uint8_t count = 0;
+            const struct type_constraint *types[8] = {};
+        };
+        thread_local param_borrow_fast_entry cache[128];
+        const std::size_t cslot = pointer_cache_slot(code, 127u);
+        param_borrow_fast_entry &ce = cache[cslot];
+        if (!(ce.code == code && ce.lifetime_id == code->lifetime_id)) {
+            ce = param_borrow_fast_entry{};
+            ce.code = code;
+            ce.lifetime_id = code->lifetime_id;
+            ce.count = (std::uint8_t)(fixed < 8 ? fixed : 255);
+            ce.shape_ok = fixed < 8;
+            if (ce.shape_ok) {
+                struct symlist *p = code->sl;
+                for (std::size_t i = 0; i < fixed && p; ++i, p = p->next)
+                    ce.types[i] = p->type;
             }
-            if (check_param)
-                check_param = check_param->next;
+        }
+        if (ce.shape_ok && ce.count == fixed && argc == fixed) {
+            for (std::size_t i = 0; i < fixed; ++i) {
+                struct value_t *arg = args[i];
+                if (!arg ||
+                    (value_may_be_readonly(arg) && value_is_readonly(arg)) ||
+                    (ce.types[i] &&
+                     !simple_param_matches(ce.types[i], arg))) {
+                    pass_borrowed = false;
+                    break;
+                }
+            }
+        } else {
+            struct symlist *check_param = code->sl;
+            for (std::size_t i = 0; i < fixed && i < argc; ++i) {
+                struct value_t *arg = args[i];
+                if (!arg ||
+                    (value_may_be_readonly(arg) && value_is_readonly(arg)) ||
+                    (check_param && check_param->type &&
+                     !simple_param_matches(check_param->type, arg))) {
+                    pass_borrowed = false;
+                    break;
+                }
+                if (check_param)
+                    check_param = check_param->next;
+            }
         }
     }
     if (pass_borrowed) {
