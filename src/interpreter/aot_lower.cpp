@@ -3172,6 +3172,37 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error, "constant index out of range"); return -1; }
                 const ski::bc::Constant &constant =
                     proto.consts[instruction.b];
+                /* Peephole: LoadConst(int) + StoreSlot/DefineSlot(discard) */
+                if (pc + 1 < proto.code.size() &&
+                    !targets.count((std::uint32_t)(pc + 1)) &&
+                    constant.kind == ski::bc::ConstantKind::Value &&
+                    constant.value && constant.value->type == T_int) {
+                    const ski::bc::Instr &next_ins = proto.code[pc + 1];
+                    const ski::bc::Op next_op = (ski::bc::Op)next_ins.op;
+                    const bool is_store =
+                        next_op == ski::bc::Op::StoreSlot ||
+                        next_op == ski::bc::Op::DefineSlot;
+                    if (is_store && next_ins.b < slot_count &&
+                        fast_slot_int_ok(next_ins.b,
+                                         next_op == ski::bc::Op::DefineSlot) &&
+                        can_discard_result(pc + 1)) {
+                        (void)mark_result_discarded(pc + 1);
+                        const long long iv =
+                            ((struct int_value_t *)constant.value.get())->value;
+                        const std::string reg = "%v" + std::to_string(next++);
+                        body += "  " + reg + " = call ptr %make_int(i64 " +
+                                std::to_string(iv) + ")\n";
+                        const std::string stored = fast_store_slot(
+                            (long long)next_ins.b, reg,
+                            next_op == ski::bc::Op::DefineSlot,
+                            (next_ins.flags & ski::bc::kInstrFlagStoreExact) != 0,
+                            true);
+                        if (!emit_value_failure_check(stored))
+                            { fail(error, "inconsistent state at a handler merge"); return -1; }
+                        skip_until_pc = pc + 2;
+                        break;
+                    }
+                }
                 auto cached = cached_constants.find(instruction.b);
                 if (cached != cached_constants.end()) {
                     const bool singleton = constant_is_singleton(constant);
