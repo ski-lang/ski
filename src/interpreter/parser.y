@@ -1644,19 +1644,37 @@ static struct ast *append_tuple_explist(struct ast *chain,
     return chain;
 }
 
+static struct symlist *lambda_param_from_ast(struct ast *param,
+                                             int line, int column) {
+    if (param && param->nodetype == 'N') {
+        const char *name = ((struct symref *)param)->name;
+        struct symlist *out =
+            newsymlist(newsym(name ? name : ""), NULL, NULL);
+        return out;
+    }
+    if (param && param->nodetype == 'x') {
+        struct spread_node *spread = (struct spread_node *)param;
+        if (spread->value && spread->value->nodetype == 'N') {
+            const char *name = ((struct symref *)spread->value)->name;
+            struct symlist *out =
+                newsymlist(newsym(name ? name : ""), NULL, NULL, true);
+            return out;
+        }
+    }
+    diag_set_location(line, column);
+    yyerror("lambda parameter must be a name; use Callable for a "
+            "function type argument");
+    return NULL;
+}
+
 static struct ast *make_single_lambda(struct ast *param, struct ast *body,
                                       int line, int column) {
-    if (!param || param->nodetype != 'N') {
-        diag_set_location(line, column);
-        yyerror("lambda parameter must be a name; use Callable for a "
-                "function type argument");
+    struct symlist *params = lambda_param_from_ast(param, line, column);
+    if (!params) {
         treefree(param);
         treefree(body);
         return newnullast();
     }
-    const char *name = ((struct symref *)param)->name;
-    struct symlist *params =
-        newsymlist(newsym(name ? name : ""), NULL, NULL);
     treefree(param);
     return newfunc(NULL, params, newret(body), false,
                    finish_function());
@@ -1668,17 +1686,13 @@ static struct ast *make_tuple_lambda(struct ast *tuple, struct ast *body,
     struct symlist *tail = NULL;
     for (struct list_node *item = (struct list_node *)tuple; item;
          item = (struct list_node *)item->next) {
-        if (!item->value || item->value->nodetype != 'N') {
-            diag_set_location(line, column);
-            yyerror("lambda parameter must be a name; use Callable for a "
-                    "function type argument");
+        struct symlist *param =
+            lambda_param_from_ast(item->value, line, column);
+        if (!param) {
             treefree(tuple);
             treefree(body);
             return newnullast();
         }
-        const char *name = ((struct symref *)item->value)->name;
-        struct symlist *param =
-            newsymlist(newsym(name ? name : ""), NULL, NULL);
         if (tail)
             tail->next = param;
         else
@@ -3458,6 +3472,11 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
     | '(' tuple_body ')' RARROW lambda_start exp {
         $$ = make_tuple_lambda($2, $6, @2.first_line, @2.first_column);
       }
+    | '(' ELLIPSIS NAME ')' RARROW lambda_start exp {
+        struct symlist *params = newsymlist(newsym($3), NULL, NULL, true);
+        $$ = newfunc(NULL, params, newret($7), false, finish_function());
+        free($3);
+      }
     | NAME RARROW lambda_start lambda_block {
         $$ = newfunc(NULL, newsymlist(newsym($1), NULL, NULL),
                      newret($4), false, finish_function());
@@ -3472,6 +3491,11 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
       }
     | '(' tuple_body ')' RARROW lambda_start lambda_block {
         $$ = make_tuple_lambda($2, $6, @2.first_line, @2.first_column);
+      }
+    | '(' ELLIPSIS NAME ')' RARROW lambda_start lambda_block {
+        struct symlist *params = newsymlist(newsym($3), NULL, NULL, true);
+        $$ = newfunc(NULL, params, newret($7), false, finish_function());
+        free($3);
       }
     | '(' exp ')'                         { $$ = $2; }
     | REF '(' exp ')'                     {
@@ -4074,6 +4098,9 @@ tuple_pattern_items: pattern ',' pattern_items {
     ;
 tuple_body: exp ',' exp                   {
         $$ = newtuple($1, newlist($3, NULL));
+      }
+    | exp ',' ELLIPSIS exp                {
+        $$ = newtuple($1, newlist(newspread($4), NULL));
       }
     | exp ','                            {
         $$ = newtuple($1, NULL);
