@@ -12,7 +12,7 @@
 #include "gc_roots.h"
 #include "pattern.h"
 #include "native_provider.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 #include "refvalue.h"
 #include "scalar_contract.h"
 #include "scopestack.h"

@@ -1,6 +1,6 @@
 #include "native_provider.h"
 
-#include "proto_codec.h"
+#include "bytecode_ir_codec.h"
 #include "scalar_contract.h"
 
 #include "pattern.h"
@@ -7999,7 +7999,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
 
     std::unordered_map<const function_code *, ski::ipc::CodeId> pending;
     for (const raw_metadata &record : raw_records) {
-        ski::bc::codec::proto_codec_hooks hooks;
+        ski::bc::codec::bytecode_ir_codec_hooks hooks;
         hooks.read_value =
             [](transfer_codec::reader &reader_value,
                transfer_codec::value_owner &value, int depth,

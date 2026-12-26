@@ -1,7 +1,7 @@
 #include "embed_image.h"
 
 #include "platform.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 #include "sha256.h"
 #include "thread_transfer_codec.h"
 #ifndef SKI_NATIVE_AOT_RUNTIME
@@ -93,7 +93,7 @@ bool parse_embed_profile(const std::string &name, std::uint8_t &profile) {
 embed_runtime_profile current_embed_runtime_profile() {
     const runtime_profile runtime = current_runtime_profile();
     embed_runtime_profile profile;
-    profile.proto_codec_version = kProtoAbiVersion;
+    profile.bytecode_ir_codec_version = kProtoAbiVersion;
     profile.std_fingerprint = runtime.std_hash;
 #ifdef SKI_PROFILE_ID
     profile.profile = static_cast<std::uint8_t>(SKI_PROFILE_ID);
@@ -106,7 +106,7 @@ embed_runtime_profile current_embed_runtime_profile() {
 void apply_embed_runtime_profile(embed_image &image) {
     const runtime_profile runtime = current_runtime_profile();
     image.runtime_abi_hash = runtime.runtime_abi_hash;
-    image.proto_codec_version = kProtoAbiVersion;
+    image.bytecode_ir_codec_version = kProtoAbiVersion;
     image.std_fingerprint = runtime.std_hash;
 #ifdef SKI_PROFILE_ID
     image.profile = static_cast<std::uint8_t>(SKI_PROFILE_ID);
@@ -118,7 +118,7 @@ void apply_embed_runtime_profile(embed_image &image) {
 bool embed_image_fingerprint_matches(const embed_image &image,
                                      const embed_runtime_profile &expected) {
     return image.format_version == kEmbedImageFormatVersion &&
-           image.proto_codec_version == expected.proto_codec_version &&
+           image.bytecode_ir_codec_version == expected.bytecode_ir_codec_version &&
            image.std_fingerprint == expected.std_fingerprint &&
            image.profile == expected.profile;
 }
@@ -162,7 +162,7 @@ bool encode_embed_image(const embed_image &image, bool compress,
     const std::uint32_t flags = compress ? kEmbedFlagCompressed : 0u;
     out.u32(flags);
     out.u32(image.runtime_abi_hash);
-    out.u32(image.proto_codec_version);
+    out.u32(image.bytecode_ir_codec_version);
     out.u32(image.std_fingerprint);
     out.u8(image.profile);
     out.u32(image.typecheck_mode);
@@ -266,7 +266,7 @@ bool decode_embed_image(std::string_view data,
 
     std::uint8_t profile = 0;
     if (!in.u32(image.runtime_abi_hash) ||
-        !in.u32(image.proto_codec_version) ||
+        !in.u32(image.bytecode_ir_codec_version) ||
         !in.u32(image.std_fingerprint) || !in.u8(profile) ||
         !in.u32(image.typecheck_mode) || !in.u64(image.build_id))
         return fail(error, embed_error_kind::Truncated,

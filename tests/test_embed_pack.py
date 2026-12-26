@@ -413,8 +413,8 @@ def run_cases():
             assert manifest["image"]["module_count"] == info["module_count"]
             assert manifest["image"]["entry_proto_count"] == \
                 info["entry_proto_count"]
-            assert manifest["runtime"]["proto_codec_version"] == \
-                info["proto_codec_version"]
+            assert manifest["runtime"]["bytecode_ir_codec_version"] == \
+                info["bytecode_ir_codec_version"]
             assert manifest["runtime"]["std_fingerprint"] == \
                 info["std_fingerprint"]
 

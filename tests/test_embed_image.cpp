@@ -108,7 +108,7 @@ int main() {
     CHECK(std::strcmp(embed_error_kind_name(error.kind), "embed.checksum") == 0);
 
     embed_runtime_profile wrong = expected;
-    wrong.proto_codec_version += 1;
+    wrong.bytecode_ir_codec_version += 1;
     CHECK(!decode_embed_image(encoded, wrong, decoded, error, false));
     CHECK(error.kind == embed_error_kind::Fingerprint);
     wrong = expected;

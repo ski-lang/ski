@@ -22,7 +22,7 @@
 #include "platform.h"
 #include "sha256.h"
 #include "typecheck.h"
-#include "proto_codec.h"
+#include "bytecode_ir_codec.h"
 
 #include <cstdint>
 #include <cstring>
@@ -1940,8 +1940,8 @@ bool is_declaration_function(const ski::bc::BytecodeIr &proto,
     return false;
 }
 
-ski::bc::codec::proto_codec_hooks make_proto_hooks() {
-    ski::bc::codec::proto_codec_hooks hooks;
+ski::bc::codec::bytecode_ir_codec_hooks make_proto_hooks() {
+    ski::bc::codec::bytecode_ir_codec_hooks hooks;
     hooks.write_value =
         [](writer &out, const struct value_t *value, int depth,
            std::string &error) {

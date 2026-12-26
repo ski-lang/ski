@@ -167,7 +167,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   | `runtime_mixed_bench` | 343 | 257 | 272 | 51 | -25% |
 
   4 个基准 AOT 均不慢于 VM，几何平均下降约 **24.5%**；AOT image bytes 相对 P0 基线略降或持平，build / RSS 无不可解释回退。
-- **验证**：`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`、`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`docs_sync_test`、`native_strict_scan_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0`（CI 配置）通过。
+- **验证**：`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`、`aot_probe_test`、`bytecode_ir_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`docs_sync_test`、`native_strict_scan_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0`（CI 配置）通过。
 - **后续**：P1 的高收益项已达成 exit；槽位地址缓存、静态 builtin lowering 细化与更大范围 `dup_value` / `release_value` 收敛按 profile 继续在 P2 / P3 推进。
 
 ### P2：类型化引用 / 容器 / 结构体快路径（1–2 周）
@@ -218,7 +218,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 
   P2 exit 全部达成：`frontend_lex_bench` / `frontend_typecheck_bench` AOT 分别约 1.29× / 0.85× JIT（≤1.5×）；`frontend_parse_bench` / `runtime_mixed_bench` 分别约 1.77× / 1.92× JIT（≤2.5×），且相对 P1 基线分别下降 65.7% / 61.9%（≥50%）。AOT image bytes 相对 P1 基线基本持平或略降，RSS 无回退。
 - **微基准**（`--suite micro --repeats 3 --rss`，基线已更新到 `benchmarks/bench_micro_baseline.json`）：AOT 分别为 `micro_global_bench` 128、`micro_struct_bench` 48、`micro_method_bench` 81、`micro_closure_bench` 73、`micro_builtin_bench` 91、`micro_bytes_bench` 62、`micro_string_bench` 27、`micro_list_bench` 61、`micro_dict_bench` 54、`micro_slot_bench` 75 ms；`micro_string_bench` 512 rounds 回归验证通过。另修正 `tools/bench_backends.py` 的 RSS 采样在极短进程上漏采的问题，并重录 compiler / micro / native IPC 基线（native IPC `entry_bytes=298`、`image_bytes=69701`、`worker_start_ms≈6.2`、`repeat_p50_ms≈0.84`、`worker_rss_mb≈23.5`）。
-- **验证**：`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`、`aot_probe_test`、`native_strict_scan_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`docs_sync_test`、`boundary_check_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0`（CI 配置）通过。native strict scan 0 skip / 0 VM fallback。
+- **验证**：`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`、`aot_probe_test`、`native_strict_scan_test`、`bytecode_ir_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`docs_sync_test`、`boundary_check_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0`（CI 配置）通过。native strict scan 0 skip / 0 VM fallback。
 - **后续**：P2 类型化引用 / 容器 / 结构体快路径目标已达成；非标量直接调用 ABI、闭包调用与更大范围引用计数收敛按计划进入 P3，Windows 实机与固定机器长期门禁仍待补齐。
 
 ### P3：非标量直接调用、闭包 / 方法与引用计数优化（1–2 周）
@@ -269,7 +269,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 
   P3 第一阶段性能目标已达成：`frontend_parse_bench` / `runtime_mixed_bench` AOT 约 1.79× / 1.78× JIT（≤2× JIT），`frontend_lex_bench` / `frontend_typecheck_bench` 已快于本机 JIT 基线。AOT image bytes / build / RSS 无明显回退。
 - **微基准**（`--suite micro --repeats 3 --rss`，基线已更新到 `benchmarks/bench_micro_baseline.json`）：AOT 分别为 `micro_global_bench` 121、`micro_struct_bench` 40、`micro_method_bench` 76、`micro_closure_bench` 63、`micro_builtin_bench` 92、`micro_bytes_bench` 51、`micro_string_bench` 24、`micro_list_bench` 56、`micro_dict_bench` 52、`micro_slot_bench` 57 ms；Native IPC 基线 `entry_bytes=298`、`image_bytes=69357`、`worker_start_ms≈5.5`、`repeat_p50_ms≈0.78`、`worker_rss_mb≈24.3`。
-- **验证**：`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test`、`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过。
+- **验证**：`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`bytecode_ir_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test`、`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过。
 - **后续**：继续完成 P3 剩下的非标量直接调用 ABI 扩展、方法 / 闭包绑定与更大范围无装箱调用收敛，并补齐 Windows 实机 / 固定机器长期门禁；本阶段新增的 lowering 融合 / 缓存路径均保持旧镜像拒绝策略，helper 版本升至 73。
 
 #### P3 实施记录（第二阶段，2026-12-26）
@@ -297,20 +297,20 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 
   P3 exit 性能目标已达成：`frontend_parse_bench` / `runtime_mixed_bench` AOT 约 1.69× / 1.65× JIT（≤2× JIT），`frontend_lex_bench` / `frontend_typecheck_bench` 快于本机 JIT 基线；`frontend_lex_bench` 的 +1ms 属测量噪声，AOT image bytes / build / RSS 在门禁范围内。
 - **微基准**（`--suite micro --repeats 3 --rss`，基线已更新）：AOT 分别为 `micro_global_bench` 121、`micro_struct_bench` 39、`micro_method_bench` 72、`micro_closure_bench` 63、`micro_builtin_bench` 89、`micro_bytes_bench` 49、`micro_string_bench` 22、`micro_list_bench` 53、`micro_dict_bench` 52、`micro_slot_bench` 55 ms；Native IPC 基线 `entry_bytes=298`、`image_bytes=69357`、`worker_start_ms≈6.2`、`repeat_p50_ms≈0.83`、`worker_rss_mb≈24.8`。
-- **验证**：`aot_probe_test` 增加 boxed direct 回归（非标量返回重绑定、闭包调用、递归、异常 recover、参数求值失败残留 handle）；`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过；compiler / micro / native IPC 基线 `--check` 通过。
+- **验证**：`aot_probe_test` 增加 boxed direct 回归（非标量返回重绑定、闭包调用、递归、异常 recover、参数求值失败残留 handle）；`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`bytecode_ir_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过；compiler / micro / native IPC 基线 `--check` 通过。
 - **后续**：P3 非标量直接调用、方法 / 闭包快路径与引用计数 / 无装箱收敛已落地；剩余为 Windows 实机验证、长期固定机器相对门禁，以及进入 P4 真实前端原型 / Native IPC 收口。helper 版本升至 75，旧镜像继续按现有 manifest / helper 版本策略拒绝。
 
 #### P3 补充优化：静态字段提示与小结构体构造缓存（2026-12-26）
 
 - **静态字段索引提示**：
   - 编译器为已知返回类型的直接调用补全静态类型推断（`ufncall::scalar_direct_code` 的 annotated / inferred 返回类型，仅用于编译期 hint；`infer_type_is_runtime_safe` 保持普通调用不改变 runtime slot type 约束）；
-  - 为 `GetFieldName` 与 `GetIndexBaseCached` 的常量字符串字段读取写入 1-based `IndexDesc::field_hint`；`proto_codec` 追加 `field_hint` 字段并把 `kProtoAbiVersion` 增至 `3010`（旧字节码因版本拒绝，缺省 0 时回退完整字段名查找）；
+  - 为 `GetFieldName` 与 `GetIndexBaseCached` 的常量字符串字段读取写入 1-based `IndexDesc::field_hint`；`bytecode_ir_codec` 追加 `field_hint` 字段并把 `kProtoAbiVersion` 增至 `3010`（旧字节码因版本拒绝，缺省 0 时回退完整字段名查找）；
   - helper 表追加 `get_field_hint`（146）与 `get_field_frame_hint`（147），`kSkiAotHelpersVersion = 77`；AOT 对 `LoadSlot/LoadParam/LoadConst + GetFieldName` 做借用 base 的融合读取，`GetIndexBaseCached` 的 Slot/Param base 直接走 `get_field_frame_hint`，避免容器 `dup_value` / `frame_slot` 开销；
   - runtime 对 hint 校验 `struct_def`、字段名和 registry generation（线程局部字段提示缓存避免每次 `memcmp`），校验失败回退 `get_field_named`；`get_field_named_slow` 标记 noinline，热路径保持小栈帧；`structtype_registry_generation()` 改为头文件内联 relaxed atomic 读取。
 - **小结构体构造快路径**：
   - `new_construct` 增加按 `(Proto, ConstructDesc*, source/name, registry generation)` 校验的线程局部构造缓存，缓存 `struct_def` 与字段 expected kind 表；命中且字段类型匹配时直接分配 payload + `newstructval`，跳过 `runtime_resolve_type_args`、struct 名称解析、字段名比较与通用 `build_struct_value_fields`；
   - 不满足条件、存在 spread / is_ref / 泛型 / 字段类型不符时转入 noinline `new_construct_slow`，保持原有 coercion / 默认值 / 错误清理语义；provider 切换时清理构造与字段提示缓存；
-  - 新增 `proto_codec_test` 的 `field_hint` round-trip 校验与 `aot_probe_test` 的字段 hint / 小结构体构造 AOT 回归。
+  - 新增 `bytecode_ir_codec_test` 的 `field_hint` round-trip 校验与 `aot_probe_test` 的字段 hint / 小结构体构造 AOT 回归。
 - **结果**（Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新）：
 
   | 负载 | 补充优化前 AOT(ms) | 当前 AOT(ms) | 当前 VM(ms) | 当前 JIT(ms) | AOT/JIT | 相对前基线 |
@@ -321,7 +321,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   | `runtime_mixed_bench` | 84 | 82 | 267 | 49 | 1.67× | -2.4% |
 
 - **微基准**（`--suite micro --repeats 3 --rss`，基线已更新）：`micro_struct_bench` AOT 从 39ms 降到 32ms（-17.9%），`micro_method_bench` 70ms、`micro_global_bench` 119ms、`micro_list_bench` 53ms、`micro_slot_bench` 55ms；其余微基准在测量噪声范围内。Native IPC `entry_bytes=298`、`image_bytes=69419`、`repeat_p50_ms≈0.83`、`worker_rss_mb≈23.5`，仍满足体积 / 延迟门禁。
-- **验证**：`aot_probe_test`（含字段 hint + 小结构体构造回归）、`proto_codec_test`（含 `field_hint` round-trip）、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
+- **验证**：`aot_probe_test`（含字段 hint + 小结构体构造回归）、`bytecode_ir_codec_test`（含 `field_hint` round-trip）、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
 
 #### P3 补充优化二：帧 GC root 复用与 boxed direct 收敛（2026-12-26）
 
@@ -336,7 +336,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   - `try_native_call_def` 对无泛型参数、非 method、无捕获 `type_env` 且当前无活动 type env 的调用跳过 `type_env_push` / `pop`，保持存在 generic barrier 时的原语义；
   - 构造 / 字段提示缓存扩大到 128 槽并改进 hash，消除热点构造缓存冲突；补强 `aot_probe_test` 覆盖 0–3 参数 boxed direct 调用。
 - **结果**：profile 采样（放大到 2048 rounds 定位）显示 `ensure_frame_roots` 2.16%→0.65%、`try_native_call_def` 2.76%→1.75%、`native_call_scope` 3.03%→2.11%、构造缓存 miss / `type_key` / `Hash_bytes` 热点基本消失；安静测量 `frontend_parse_bench` AOT 41–43ms（基线 JSON 在宿主机噪声下记录为 44ms），相对本阶段前 44ms 基线持平至约 -5%。基线 JSON 已按当前机器重新记录：compiler AOT `57 / 44 / 85 / 83ms`，micro AOT 以 `micro_struct_bench` 33ms 为代表（其余在噪声范围内），Native IPC `entry_bytes=298`、`image_bytes=69419`。
-- **验证**：`aot_probe_test`、`proto_codec_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`（一次并发网络用例瞬态失败，单独复跑通过）、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
+- **验证**：`aot_probe_test`、`bytecode_ir_codec_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`（一次并发网络用例瞬态失败，单独复跑通过）、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
 
 #### P3 补充优化三：AOT ≤ JIT 全量收敛（2026-12-26）
 
@@ -371,7 +371,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   | `micro_dict_bench` | 38 | 54 | ✓ |
   | `micro_slot_bench` | 7 | 15 | ✓ |
 
-- **验证**：`aot_probe_test`、`proto_codec_test`、`bytecode_verifier_test`、`frame_values_test`、`scalar_contract_test`、`native_strict_scan_test`（78 scripts：74 ok / 4 env-skips，0 static skip / 0 runtime fallback）、`vm_differential_test`、`backend_switches_test`、`value_stats_test`、`jit_smoke_test`、`jit_differential_test`、`native_ipc_test`、`gc_stress_test`、`scalar_stress_test`、`thread_stress_test`、`worker_vm_stress_test`、`ski_tests`、`ski_vm_tests` 通过；ASan+UBSan 构建的 `aot_probe_test` / `proto_codec_test` / `scalar_stress_test` 通过；compiler / micro 基线 `--check` 通过。
+- **验证**：`aot_probe_test`、`bytecode_ir_codec_test`、`bytecode_verifier_test`、`frame_values_test`、`scalar_contract_test`、`native_strict_scan_test`（78 scripts：74 ok / 4 env-skips，0 static skip / 0 runtime fallback）、`vm_differential_test`、`backend_switches_test`、`value_stats_test`、`jit_smoke_test`、`jit_differential_test`、`native_ipc_test`、`gc_stress_test`、`scalar_stress_test`、`thread_stress_test`、`worker_vm_stress_test`、`ski_tests`、`ski_vm_tests` 通过；ASan+UBSan 构建的 `aot_probe_test` / `bytecode_ir_codec_test` / `scalar_stress_test` 通过；compiler / micro 基线 `--check` 通过。
 
 ### P4：真实前端原型与 Native IPC 收口
 
@@ -396,7 +396,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 每次阶段提交至少运行：
 
 - `compiler_bench_test`、`native_ipc_bench_test`、`perf_baseline_test`；
-- `aot_probe_test`、`native_strict_scan_test`、`proto_codec_test`、`ipc_native_protocol_test`；
+- `aot_probe_test`、`native_strict_scan_test`、`bytecode_ir_codec_test`、`ipc_native_protocol_test`；
 - `native_ipc_test`；
 - `vm_differential_test`、`backend_switches_test`；
 - `jit_smoke_test` / `jit_differential_test`（涉及共享路径或 JIT 同步改动时）；
@@ -423,7 +423,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   - `src/interpreter/native_provider.{h,cpp}`
   - `src/interpreter/aot_scalar_lower.{h,cpp}`（若扩展 typed / direct-call 计划）
 - 编译 / 类型元数据：
-  - `src/interpreter/bytecode.{h,cpp}`、`proto_codec.*`
+  - `src/interpreter/bytecode.{h,cpp}`、`bytecode_ir_codec.*`
   - `src/interpreter/compiler.cpp`、`compiler_analysis.*`、`typecheck_*`
   - `src/interpreter/ipc_native_protocol.*`、`aot_lower.cpp` manifest 编码
 - 运行时共享服务：

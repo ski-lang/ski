@@ -1,5 +1,5 @@
 #include "image_store.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 
 #include <cstddef>
 #include <cstdint>

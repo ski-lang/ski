@@ -7,7 +7,7 @@
 #include "package.h"
 #include "path.h"
 #include "platform.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 #include "typecheck.h"
 #include "vm.h"
 #include "vm_internal.h"
@@ -260,8 +260,8 @@ int embed_inspect(const std::vector<std::string> &args,
                     image.compressed ? "true" : "false");
         std::printf("  \"runtime_abi_hash\": %u,\n",
                     (unsigned)image.runtime_abi_hash);
-        std::printf("  \"proto_codec_version\": %u,\n",
-                    (unsigned)image.proto_codec_version);
+        std::printf("  \"bytecode_ir_codec_version\": %u,\n",
+                    (unsigned)image.bytecode_ir_codec_version);
         std::printf("  \"std_fingerprint\": %u,\n",
                     (unsigned)image.std_fingerprint);
         std::printf("  \"typecheck_mode\": %u,\n",
@@ -300,7 +300,7 @@ int embed_inspect(const std::vector<std::string> &args,
                 ski::bc::store::embed_profile_name(image.profile));
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
     std::printf("runtime abi: %u\n", (unsigned)image.runtime_abi_hash);
-    std::printf("proto codec: %u\n", (unsigned)image.proto_codec_version);
+    std::printf("proto codec: %u\n", (unsigned)image.bytecode_ir_codec_version);
     std::printf("std fingerprint: %u\n", (unsigned)image.std_fingerprint);
     std::printf("build id: %llu\n", (unsigned long long)image.build_id);
     std::printf("source: %s\n", image.source_name.c_str());

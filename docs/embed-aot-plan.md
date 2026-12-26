@@ -154,7 +154,7 @@ header:
   u32 header_size
   u32 flags         bit0 = compressed；未知位拒绝
   u32 runtime_abi_hash  仅诊断，不参与跨平台拒绝
-  u32 proto_codec_version
+  u32 bytecode_ir_codec_version
   u32 std_fingerprint
   u8  profile       0=embed / 1=app / 2=full
   u32 typecheck_mode
@@ -176,7 +176,7 @@ trailer:
 
 - 只允许 bytecode / Proto 载荷；没有 native provider 字段、没有 ABI 绑定指针
   宽度的字段；不嵌入源码文本；`platform_key` 不参与跨平台兼容判断。
-- 兼容判断只比较 `format_version`、`proto_codec_version`、`std_fingerprint`
+- 兼容判断只比较 `format_version`、`bytecode_ir_codec_version`、`std_fingerprint`
   与 `profile`；细节和上限见 [`embed-aot-spec.md`](embed-aot-spec.md)。
 - 加载时校验：magic、格式版本、flags、长度上限、兼容指纹、Proto 解码、
   `bc::verify()`、SHA-256；损坏 / 截断 / 版本不符返回结构化错误。
@@ -329,7 +329,7 @@ app_embed-windows-x86_64/
 
 ### 5.7 版本与兼容校验
 
-- 所有产物头部写 `runtime_abi_hash`、`proto_codec_version`、`std_fingerprint`、
+- 所有产物头部写 `runtime_abi_hash`、`bytecode_ir_codec_version`、`std_fingerprint`、
   profile、format version；`.skie` 不写 `platform_key` 兼容性限制，但共享库 /
   AOT 对象绑定目标平台，元数据记录 target。
 - CLI 在打包前拒绝：
@@ -597,7 +597,7 @@ Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加
   - 新增 `fuzz_embed_manifest`，fuzz AOT provider manifest 元数据、版本、
     helper table / 类型编码解析；
   - CI fuzzers job 构建并短跑 `fuzz_embed_image`、`fuzz_embed_manifest`、
-    `fuzz_proto_store`；
+    `fuzz_bytecode_ir_store`；
   - `embed_pack_test` 增加 runtime manifest 非法 JSON、缺少必需字段、路径
     穿越 file 名、版本 / checksum 不匹配与无效 Proto 的拒绝测试；
 - 体积与冷启动基线：

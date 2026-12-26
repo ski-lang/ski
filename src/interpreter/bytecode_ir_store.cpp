@@ -1,4 +1,4 @@
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 
 #include "modfile.h"
 #include "sha256.h"
@@ -167,14 +167,14 @@ void apply_runtime_profile(artifact_header &header) {
     header.compiler_hash = profile.compiler_hash;
     header.std_hash = profile.std_hash;
     header.platform_key = profile.platform_key;
-    header.proto_codec_version = kProtoAbiVersion;
+    header.bytecode_ir_codec_version = kProtoAbiVersion;
 }
 
 bool fingerprint_matches(const artifact_header &header,
                          const artifact_header &expected) {
     return header.format_version == expected.format_version &&
            header.runtime_abi_hash == expected.runtime_abi_hash &&
-           header.proto_codec_version == expected.proto_codec_version &&
+           header.bytecode_ir_codec_version == expected.bytecode_ir_codec_version &&
            header.typecheck_mode == expected.typecheck_mode &&
            header.std_hash == expected.std_hash &&
            header.compiler_hash == expected.compiler_hash &&
@@ -193,7 +193,7 @@ bool image_fingerprint_matches(const artifact_header &header,
      * compatibility.  Pointer width, endianness, compiler, platform,
      * typecheck mode and build id must not reject an image. */
     return header.format_version == expected.format_version &&
-           header.proto_codec_version == expected.proto_codec_version &&
+           header.bytecode_ir_codec_version == expected.bytecode_ir_codec_version &&
            (expected.std_hash == 0 || header.std_hash == expected.std_hash);
 }
 
@@ -209,7 +209,7 @@ std::string artifact_key(const artifact_header &header) {
     };
     add("format", std::to_string(header.format_version));
     add("abi", std::to_string(header.runtime_abi_hash));
-    add("proto", std::to_string(header.proto_codec_version));
+    add("proto", std::to_string(header.bytecode_ir_codec_version));
     add("mode", std::to_string(header.typecheck_mode));
     add("build", std::to_string(header.build_id));
     add("deps", std::to_string(header.dep_closure_hash));
@@ -270,7 +270,7 @@ bool encode_artifact(
     out.u16((std::uint16_t)header_size);
     out.u32(header.flags);
     out.u32(header.runtime_abi_hash);
-    out.u32(header.proto_codec_version);
+    out.u32(header.bytecode_ir_codec_version);
     out.u32(header.typecheck_mode);
     out.u64(header.build_id);
     out.u32(header.dep_closure_hash);
@@ -319,7 +319,7 @@ bool decode_artifact(
     std::uint16_t header_size = 0;
     if (!in.u16(format) || !in.u16(header_size) || !in.u32(header.flags) ||
         !in.u32(header.runtime_abi_hash) ||
-        !in.u32(header.proto_codec_version) ||
+        !in.u32(header.bytecode_ir_codec_version) ||
         !in.u32(header.typecheck_mode) || !in.u64(header.build_id) ||
         !in.u32(header.dep_closure_hash) || !in.u32(header.std_hash) ||
         !in.u32(header.compiler_hash) || !in.str(header.platform_key))

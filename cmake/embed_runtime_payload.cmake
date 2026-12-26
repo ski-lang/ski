@@ -31,7 +31,7 @@ foreach(_line IN LISTS _meta_lines)
     set("MD_${_key}" "${_val}")
   endif()
 endforeach()
-foreach(_required runtime_version runtime_abi_hash proto_codec_version
+foreach(_required runtime_version runtime_abi_hash bytecode_ir_codec_version
                   std_fingerprint helper_table_version entry_table_version
                   aot_manifest_version engine_api_version)
   if(NOT DEFINED MD_${_required} OR "${MD_${_required}}" STREQUAL "")
@@ -335,7 +335,7 @@ set(_manifest "{\n")
 string(APPEND _manifest "  \"format_version\": 1,\n")
 string(APPEND _manifest "  \"runtime_version\": \"${_json_runtime_version}\",\n")
 string(APPEND _manifest "  \"runtime_abi_hash\": ${MD_runtime_abi_hash},\n")
-string(APPEND _manifest "  \"proto_codec_version\": ${MD_proto_codec_version},\n")
+string(APPEND _manifest "  \"bytecode_ir_codec_version\": ${MD_bytecode_ir_codec_version},\n")
 string(APPEND _manifest "  \"std_fingerprint\": ${MD_std_fingerprint},\n")
 string(APPEND _manifest "  \"helper_table_version\": ${MD_helper_table_version},\n")
 string(APPEND _manifest "  \"entry_table_version\": ${MD_entry_table_version},\n")

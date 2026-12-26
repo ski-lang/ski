@@ -1,5 +1,5 @@
-#ifndef SKI_PROTO_CODEC_H
-#define SKI_PROTO_CODEC_H
+#ifndef SKI_BYTECODE_IR_CODEC_H
+#define SKI_BYTECODE_IR_CODEC_H
 
 #include "bytecode.h"
 #include "thread_transfer_codec.h"
@@ -22,7 +22,7 @@ namespace codec {
  * by the host through these hooks, so the codec owns the bytecode structure
  * while the caller owns how runtime attachments are represented.
  */
-struct proto_codec_hooks {
+struct bytecode_ir_codec_hooks {
     std::function<bool(transfer_codec::writer &, const struct value_t *,
                        int depth, std::string &error)>
         write_value;
@@ -60,19 +60,19 @@ struct proto_codec_hooks {
 };
 
 bool write_proto(transfer_codec::writer &out, const BytecodeIr &proto,
-                 const proto_codec_hooks &hooks, std::string &error);
+                 const bytecode_ir_codec_hooks &hooks, std::string &error);
 bool read_proto(transfer_codec::reader &in, std::shared_ptr<BytecodeIr> &proto,
-                const proto_codec_hooks &hooks, std::string &error);
+                const bytecode_ir_codec_hooks &hooks, std::string &error);
 
 /* Metadata-only variant: omits instruction/location arrays and requires the
  * reference hooks for nested BytecodeIr nodes.  Used by the native provider
  * manifest; receivers no longer need the original image BytecodeIr payloads. */
 bool write_bytecode_ir_metadata(transfer_codec::writer &out, const BytecodeIr &proto,
-                          const proto_codec_hooks &hooks,
+                          const bytecode_ir_codec_hooks &hooks,
                           std::string &error);
 bool read_bytecode_ir_metadata(transfer_codec::reader &in,
                          std::shared_ptr<BytecodeIr> &proto,
-                         const proto_codec_hooks &hooks,
+                         const bytecode_ir_codec_hooks &hooks,
                          std::string &error);
 
 } // namespace codec

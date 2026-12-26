@@ -112,7 +112,7 @@ bool prepare_application_image(embedded_state &state) {
     image.fingerprint.format_version =
         static_cast<std::uint32_t>(ski::bc::store::kFormatVersion);
     image.fingerprint.runtime_abi_hash = embed.runtime_abi_hash;
-    image.fingerprint.proto_codec_version = embed.proto_codec_version;
+    image.fingerprint.bytecode_ir_codec_version = embed.bytecode_ir_codec_version;
     image.fingerprint.std_hash = embed.std_fingerprint;
     image.fingerprint.typecheck_mode = embed.typecheck_mode;
     image.fingerprint.build_id = embed.build_id;
@@ -1310,7 +1310,7 @@ int ski_engine_embed_info(const ski_engine *const_engine,
     out->version = SKI_ENGINE_IMAGE_INFO_VERSION;
     out->format_version = state.embed.format_version;
     out->runtime_abi_hash = state.embed.runtime_abi_hash;
-    out->proto_codec_version = state.embed.proto_codec_version;
+    out->bytecode_ir_codec_version = state.embed.bytecode_ir_codec_version;
     out->std_fingerprint = state.embed.std_fingerprint;
     out->profile = state.embed.profile;
     out->level = state.native_level ? 1u : 0u;

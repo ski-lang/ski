@@ -69,7 +69,7 @@ def check_private_payload(root, version, tag, profile):
     assert manifest.get("profile") == profile, manifest
     target = manifest.get("target", {})
     assert target.get("platform_tag") == tag, target
-    for key in ("runtime_abi_hash", "proto_codec_version", "std_fingerprint",
+    for key in ("runtime_abi_hash", "bytecode_ir_codec_version", "std_fingerprint",
                 "helper_table_version", "entry_table_version",
                 "aot_manifest_version", "engine_api_version"):
         assert isinstance(manifest.get(key), int), (key, manifest.get(key))

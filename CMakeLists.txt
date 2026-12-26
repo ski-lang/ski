@@ -820,8 +820,8 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/thread_transfer_serialize.cpp
   src/interpreter/thread_transfer_codec.cpp
   src/interpreter/ipc_native_protocol.cpp
-  src/interpreter/proto_codec.cpp
-  src/interpreter/proto_store.cpp
+  src/interpreter/bytecode_ir_codec.cpp
+  src/interpreter/bytecode_ir_store.cpp
   src/interpreter/aot_lower.cpp
   src/interpreter/aot_scalar_lower.cpp
   src/interpreter/aot_compile.cpp
@@ -1137,9 +1137,9 @@ if(SKI_BUILD_FUZZERS)
     LINK_FLAGS "-fsanitize=fuzzer"
   )
 
-  add_executable(fuzz_proto_store fuzz/fuzz_proto_store.cpp)
-  target_link_libraries(fuzz_proto_store PRIVATE ski_interpreter)
-  set_target_properties(fuzz_proto_store PROPERTIES
+  add_executable(fuzz_bytecode_ir_store fuzz/fuzz_bytecode_ir_store.cpp)
+  target_link_libraries(fuzz_bytecode_ir_store PRIVATE ski_interpreter)
+  set_target_properties(fuzz_bytecode_ir_store PROPERTIES
     LINK_FLAGS "-fsanitize=fuzzer"
   )
 
@@ -1543,7 +1543,7 @@ add_custom_command(
 )
 add_custom_target(ski_std_fingerprint DEPENDS ${SKI_STD_FINGERPRINT_OUTPUT})
 add_dependencies(ski_exec_host ski_std_fingerprint)
-set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/proto_store.cpp
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter/bytecode_ir_store.cpp
   APPEND PROPERTY OBJECT_DEPENDS "${SKI_STD_FINGERPRINT_OUTPUT}")
 # package.cpp includes the generated .inc files directly; make sure editing a
 # lib/std/*.ski source rebuilds the object instead of reusing a stale string.
@@ -2549,17 +2549,17 @@ if(BUILD_TESTING)
     endif()
   endif()
 
-  add_executable(proto_codec_test
-    tests/test_proto_codec.cpp
+  add_executable(bytecode_ir_codec_test
+    tests/test_bytecode_ir_codec.cpp
   )
   # The test exercises interpreter internals (proto/image codec), not the
   # public embedding API.
-  target_link_libraries(proto_codec_test PRIVATE ski_interpreter)
+  target_link_libraries(bytecode_ir_codec_test PRIVATE ski_interpreter)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_compile_options(proto_codec_test PRIVATE -Wall -Wextra)
+    target_compile_options(bytecode_ir_codec_test PRIVATE -Wall -Wextra)
   endif()
-  add_test(NAME proto_codec_test COMMAND proto_codec_test)
-  set_tests_properties(proto_codec_test PROPERTIES LABELS "core")
+  add_test(NAME bytecode_ir_codec_test COMMAND bytecode_ir_codec_test)
+  set_tests_properties(bytecode_ir_codec_test PROPERTIES LABELS "core")
 
   add_executable(ipc_native_protocol_test
     tests/test_ipc_native_protocol.cpp

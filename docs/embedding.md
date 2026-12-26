@@ -404,7 +404,7 @@ typedef struct ski_engine_image_info {
     uint32_t version;
     uint32_t format_version;
     uint32_t runtime_abi_hash;
-    uint32_t proto_codec_version;
+    uint32_t bytecode_ir_codec_version;
     uint32_t std_fingerprint;
     uint32_t profile;
     uint32_t level;

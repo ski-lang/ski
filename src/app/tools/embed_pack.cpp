@@ -6,7 +6,7 @@
 #include "embed_tool.h"
 #include "path.h"
 #include "platform.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 #include "sha256.h"
 #include "ski_engine.h"
 
@@ -481,7 +481,7 @@ struct runtime_payload {
     fs::path dir;
     std::string runtime_version;
     std::uint64_t runtime_abi_hash = 0;
-    std::uint64_t proto_codec_version = 0;
+    std::uint64_t bytecode_ir_codec_version = 0;
     std::uint64_t std_fingerprint = 0;
     std::uint64_t helper_table_version = 0;
     std::uint64_t entry_table_version = 0;
@@ -532,7 +532,7 @@ bool load_runtime_payload(const fs::path &dir, const std::string &profile_name,
     }
     if (!get_string(&root, "runtime_version", out.runtime_version, error) ||
         !get_uint(&root, "runtime_abi_hash", out.runtime_abi_hash, error) ||
-        !get_uint(&root, "proto_codec_version", out.proto_codec_version,
+        !get_uint(&root, "bytecode_ir_codec_version", out.bytecode_ir_codec_version,
                   error) ||
         !get_uint(&root, "std_fingerprint", out.std_fingerprint, error) ||
         !get_uint(&root, "helper_table_version", out.helper_table_version,
@@ -1616,8 +1616,8 @@ bool write_embed_manifest(const fs::path &directory,
     out += "    \"version\": " + json_escape(payload.runtime_version) + ",\n";
     out += "    \"runtime_abi_hash\": " +
            std::to_string(payload.runtime_abi_hash) + ",\n";
-    out += "    \"proto_codec_version\": " +
-           std::to_string(payload.proto_codec_version) + ",\n";
+    out += "    \"bytecode_ir_codec_version\": " +
+           std::to_string(payload.bytecode_ir_codec_version) + ",\n";
     out += "    \"std_fingerprint\": " +
            std::to_string(payload.std_fingerprint) + ",\n";
     out += "    \"helper_table_version\": " +
@@ -1731,8 +1731,8 @@ bool validate_runtime_metadata(const runtime_payload &payload,
         error = "runtime payload ABI hash does not match this CLI";
         return false;
     }
-    if (payload.proto_codec_version != runtime_profile.proto_codec_version ||
-        payload.proto_codec_version !=
+    if (payload.bytecode_ir_codec_version != runtime_profile.bytecode_ir_codec_version ||
+        payload.bytecode_ir_codec_version !=
             (std::uint64_t)ski::bc::store::kProtoAbiVersion) {
         error = "runtime payload BytecodeIr codec version does not match this CLI";
         return false;

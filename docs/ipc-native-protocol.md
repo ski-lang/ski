@@ -35,7 +35,7 @@
 
 核心问题：
 
-1. **代码与数据混在同一条 IPC 通道里**。函数体、默认参数、pattern matcher、类型方法和字段默认函数都以 `Proto` 形式发送；任何 `opcode` / `proto_codec` / `Proto` 布局变化都会让线路格式失效。
+1. **代码与数据混在同一条 IPC 通道里**。函数体、默认参数、pattern matcher、类型方法和字段默认函数都以 `Proto` 形式发送；任何 `opcode` / `bytecode_ir_codec` / `Proto` 布局变化都会让线路格式失效。
 2. **接收端被迫保留字节码前端/反序列化能力**。`ski_native_runtime` 虽然不链接 VM/JIT/frontend，但跨进程入口仍需要 Proto 解码、`function_code` 重建和类型元数据解码，无法做到真正的 "只有 native provider + 数据"。
 3. **无法利用子进程已有的 native provider**。`native_provider::find()` 仍由 `proto_fingerprint(*proto)` 驱动；父进程必须先发送 Proto，子进程才能计算 fingerprint，再命中预编译入口。
 4. **启动成本与负载膨胀**。闭包/默认参数/pattern/方法携带完整字节码，跨进程每调用一次都重复传输、解析和重建。
@@ -302,7 +302,7 @@ INVOKE {
 1. 在 lowering 完成/定稿后为所有可调用代码单元分配 `code_id`，收集其默认/pattern/类型方法/字段默认的依赖，写入 provider manifest。
 2. 生成 native provider entry table v3，导出 code_id → entry / scalar_abi / 调用元数据，以及 type_id → 类型/方法/默认 code refs。
 3. 在镜像头增加 `native_manifest` section（摘要/版本/provider_id/元数据），与现有 `native_provider` 一起加载；`application_image` 只保留 manifest 供 IPC 解析，不要求 IPC 解析器访问 Proto。
-4. 发布 `provider_id` 与 `artifact_sha256`；镜像格式版本递增并更新 `proto_codec`/image fingerprint 规则。
+4. 发布 `provider_id` 与 `artifact_sha256`；镜像格式版本递增并更新 `bytecode_ir_codec`/image fingerprint 规则。
 5. 构建期校验：镜像中任何可能被 `entry.encode`/`spawn_function` 引用的函数、默认参数、pattern、方法都必须有 `code_id`；不允许 lowering 失败的函数进入可传输集合。
 
 ### 5.2 运行期
@@ -386,7 +386,7 @@ INVOKE {
   - **ProviderTypeRef manifest 收尾**：新增 `type_id_from_desc()` 规范化类型身份（覆盖类型形状、方法/字段默认 code_id，不覆盖 provider index/captures）；native 编码在 manifest 命中且无捕获函数时输出 `ProviderTypeRef`，动态类型回退 `InlineTypeDesc`；接收端从 provider manifest 解析类型形状、方法/字段默认可执行函数并注册类型，缺失类型、type_id 冲突、provider 不匹配和 `ProviderTypeRef` 字段不一致返回明确错误。`tests/native_ipc.py` 断言 native entry 类型均以 `ProviderTypeRef` 传输，覆盖字段默认函数、类型方法、返回 struct 结果、多 provider 类型解析、缺失类型与 type 冲突拒绝；`tests/test_ipc_native_protocol.cpp` 覆盖 type_id 稳定性与敏感性。同时修复 worker 请求线程退出时释放 VM cache 以及 provider 元数据 Proto 跨线程保留，保证复用 worker 连续返回/构造带默认值类型的稳定性。
   - **镜像原生执行路径**：image 格式 v9 为 entry/internal module 保存 `native_code_id`；`SKI_NATIVE_AOT_RUNTIME` 的 `standalone_main` 与 `package_eval` 直接按 code_id 从 provider manifest 取 metadata Proto 并进入 native entry，不再解码镜像 Proto；`thread_transfer_serialize.cpp` 在 `SKI_NATIVE_AOT_RUNTIME` 下编译掉 legacy `write_proto/read_proto` 与 `ski_vm_decode_proto_payload`。
   - **Native IPC 性能 / 体积基线工具**：新增 `tools/bench_native_ipc.py`，构建小闭包 native 镜像并直连 `--ipc-native-worker` 采集 `entry_bytes`、`image_bytes`、`aot_build_ms`、`worker_start_ms`、`first_call_ms`、`repeat_p50_ms`、`repeat_p95_ms`、`worker_rss_mb`；校验 entry 为 SKNP EntryDescriptor 且不含 `STTH`/`SKPR` 字节码负载；支持 `--write-baseline` / `--baseline` / `--max-regression` 机器本地相对门禁，并注册 `native_ipc_bench_test`（label `bench`）。当前本机 Linux x86-64 Release 基线：`entry_bytes=298`、`image_bytes=71085`、`aot_build_ms≈135`、`worker_start_ms≈6.8`、`first_call_ms≈8.2`、`repeat_p50_ms≈0.82`、`repeat_p95_ms≈0.99`、`worker_rss_mb≈23.7`（`--samples 3 --iterations 30`；固定机器重新采集）。
-  - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`proto_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
+  - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`bytecode_ir_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
   - N2 收尾：`ProviderTypeRef`、完整类型/方法 metadata 与 `code_id` 规范化语义描述（调用/闭包/default/pattern 布局）已完成；后续仅保留跨平台验证与性能门禁等非功能性收尾。
   - N3 收尾：保持 SKPR Bytecode Entry Transport 对 `--level=bytecode` 镜像与 `ski_bytecode_runtime` 长期可用；native provider 模式默认走 SKNP；严格开关只用于显式拒绝，不作为删除 bytecode 功能的前置步骤。

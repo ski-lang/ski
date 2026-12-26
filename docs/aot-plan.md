@@ -86,7 +86,7 @@ u16          format_version      // 布局变化即 +1，不存在向下兼容
 u16          header_size
 u32          flags               // 未知位必须拒绝
 u32          runtime_abi_hash    // build id、指针宽度、字节序、value_t 布局版本
-u32          proto_codec_version
+u32          bytecode_ir_codec_version
 u32          typecheck_mode      // off / loose / warn / strict
 u64          build_id
 hash32       dep_closure_hash
@@ -105,7 +105,7 @@ trailer      SHA-256(header..sections)
 
 ### 5.3 key 与失效条件
 
-`key = SHA-256(format_version, build_id, runtime_abi_hash, proto_codec_version, typecheck_mode, dep_closure_hash, std_hash, platform_key)`
+`key = SHA-256(format_version, build_id, runtime_abi_hash, bytecode_ir_codec_version, typecheck_mode, dep_closure_hash, std_hash, platform_key)`
 
 任一变化即 miss：
 
@@ -169,7 +169,7 @@ trailer SHA-256
 
 ```text
 build_id / runtime_abi_hash
-opcode_set_version / proto_codec_version
+opcode_set_version / bytecode_ir_codec_version
 value_layout_version / pointer width / endianness
 jit: on | off
 vm_only: true | false
@@ -319,7 +319,7 @@ LLVM 是**可选的构建期依赖**：
 | 阶段 | 内容 | 依赖 | 量级 |
 | --- | --- | --- | --- |
 | P0 | 测量与基线 | 无 | 2–3 天 |
-| P1 | 抽取 `proto_codec` | P0 | 1 周 |
+| P1 | 抽取 `bytecode_ir_codec` | P0 | 1 周 |
 | P2 | 只读字节码缓存 | P1 | 1 周 |
 | P3 | 写回、失效与并发 | P2 | 1 周 |
 | P4 | 指标与默认值决策 | P3 | 2–3 天 |
@@ -348,9 +348,9 @@ LLVM 是**可选的构建期依赖**：
 - 二进制体积（本机构建，含调试信息）：约 188 MiB。
 - **判定**：达到“用户模块前端工作占冷启动 ≥ 20–30%”的门槛，P2 继续；`SKI_BC_CACHE` 默认仍为 `off`。
 
-### P1 抽取 `proto_codec`
+### P1 抽取 `bytecode_ir_codec`
 
-- 新建 `src/interpreter/proto_codec.{h,cpp}`，把 `thread_transfer_serialize.cpp` 中的 Proto 编解码迁出；
+- 新建 `src/interpreter/bytecode_ir_codec.{h,cpp}`，把 `thread_transfer_serialize.cpp` 中的 Proto 编解码迁出；
 - 线程传输作为第一个客户端，行为不变；
 - 增加对象表以保持共享与环的确定性输出；
 - 支持嵌套 package（`Proto::packages` / `PackageDesc::body`）；
@@ -358,7 +358,7 @@ LLVM 是**可选的构建期依赖**：
 
 ### P2 只读字节码缓存
 
-- 新建 `src/interpreter/proto_store.{h,cpp}`：header 解析、指纹校验、读取；
+- 新建 `src/interpreter/bytecode_ir_store.{h,cpp}`：header 解析、指纹校验、读取；
 - 在模块加载入口接入 `SKI_BC_CACHE=read`；
 - 验收：二跑输出与首跑完全一致；损坏 / 截断 / 版本错 / 依赖变更自动回退；关闭时无可测性能回归。
 

@@ -1,5 +1,5 @@
-#ifndef SKI_PROTO_STORE_H
-#define SKI_PROTO_STORE_H
+#ifndef SKI_BYTECODE_IR_STORE_H
+#define SKI_BYTECODE_IR_STORE_H
 
 #include <cstdint>
 #include <functional>
@@ -18,7 +18,7 @@ inline constexpr uint16_t kFormatVersion = 1u;
  * opcode set changes in a way that invalidates compiled Protos. */
 inline constexpr uint32_t kRuntimeAbiVersion = 3u;
 /* Portable ABI version of compiled Protos, stored in the
- * proto_codec_version header field.  It must only change when Protos become
+ * bytecode_ir_codec_version header field.  It must only change when Protos become
  * invalid on every platform (opcode set, codec layout, VM semantics), never
  * for pointer width, endianness, compiler or feature differences: .skim
  * application images are meant to run on any platform. */
@@ -56,7 +56,7 @@ struct artifact_header {
     uint32_t format_version = kFormatVersion;
     uint32_t flags = 0;
     uint32_t runtime_abi_hash = 0;
-    uint32_t proto_codec_version = 1;
+    uint32_t bytecode_ir_codec_version = 1;
     uint32_t typecheck_mode = 0;
     uint64_t build_id = 0;
     uint32_t dep_closure_hash = 0;

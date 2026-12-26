@@ -85,7 +85,7 @@ typedef struct ski_engine_image_info {
     uint32_t version;             /* SKI_ENGINE_IMAGE_INFO_VERSION */
     uint32_t format_version;      /* .skie format_version */
     uint32_t runtime_abi_hash;
-    uint32_t proto_codec_version;
+    uint32_t bytecode_ir_codec_version;
     uint32_t std_fingerprint;
     uint32_t profile;             /* 0 = embed, 1 = app, 2 = full */
     uint32_t level;               /* 0 = bytecode, 1 = native */

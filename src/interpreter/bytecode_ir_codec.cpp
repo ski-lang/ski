@@ -1,4 +1,4 @@
-#include "proto_codec.h"
+#include "bytecode_ir_codec.h"
 
 #include "compiler_optimize.h"
 #include "verifier.h"
@@ -27,7 +27,7 @@ constexpr uint32_t kMaxCount = 1000000u;
 /* Per-call codec state: host hooks plus the object table that keeps shared
  * BytecodeIr nodes single-instance and makes cycles terminate. */
 struct codec_state {
-    const proto_codec_hooks *hooks = nullptr;
+    const bytecode_ir_codec_hooks *hooks = nullptr;
     bool metadata_only = false;
     std::unordered_map<const BytecodeIr *, uint32_t> write_ids;
     uint32_t next_id = 0;
@@ -39,14 +39,14 @@ thread_local codec_state *g_state = nullptr;
 struct codec_scope {
     codec_state state;
     codec_state *saved = nullptr;
-    explicit codec_scope(const proto_codec_hooks &hooks) : saved(g_state) {
+    explicit codec_scope(const bytecode_ir_codec_hooks &hooks) : saved(g_state) {
         state.hooks = &hooks;
         g_state = &state;
     }
     ~codec_scope() { g_state = saved; }
 };
 
-const proto_codec_hooks &active_hooks() { return *g_state->hooks; }
+const bytecode_ir_codec_hooks &active_hooks() { return *g_state->hooks; }
 
 bool write_proto_body(writer &out, const ski::bc::BytecodeIr &proto,
                       std::string &error);
@@ -1783,7 +1783,7 @@ bool read_proto_body(reader &in,
 } // namespace
 
 bool write_proto(writer &out, const BytecodeIr &proto,
-                 const proto_codec_hooks &hooks, std::string &error) {
+                 const bytecode_ir_codec_hooks &hooks, std::string &error) {
     codec_scope scope(hooks);
     /* The root is object 0 so a nested node can point back to it. */
     g_state->write_ids.emplace(&proto, g_state->next_id++);
@@ -1791,7 +1791,7 @@ bool write_proto(writer &out, const BytecodeIr &proto,
 }
 
 bool read_proto(reader &in, std::shared_ptr<BytecodeIr> &proto,
-                const proto_codec_hooks &hooks, std::string &error) {
+                const bytecode_ir_codec_hooks &hooks, std::string &error) {
     codec_scope scope(hooks);
     proto = std::make_shared<BytecodeIr>();
     g_state->read_objects.push_back(proto);
@@ -1799,7 +1799,7 @@ bool read_proto(reader &in, std::shared_ptr<BytecodeIr> &proto,
 }
 
 bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &proto,
-                          const proto_codec_hooks &hooks,
+                          const bytecode_ir_codec_hooks &hooks,
                           std::string &error) {
     codec_scope scope(hooks);
     g_state->metadata_only = true;
@@ -1807,7 +1807,7 @@ bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &proto,
 }
 
 bool read_bytecode_ir_metadata(reader &in, std::shared_ptr<BytecodeIr> &proto,
-                         const proto_codec_hooks &hooks,
+                         const bytecode_ir_codec_hooks &hooks,
                          std::string &error) {
     codec_scope scope(hooks);
     g_state->metadata_only = true;

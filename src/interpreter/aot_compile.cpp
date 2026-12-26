@@ -6,7 +6,7 @@
 #include "image_store.h"
 #include "ipc_native_protocol.h"
 #include "platform.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 #include "vm.h"
 #include "vm_internal.h"
 

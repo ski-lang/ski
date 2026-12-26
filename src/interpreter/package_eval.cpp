@@ -27,7 +27,7 @@
 #include "user_macros.h"
 #include "valuetype.h"
 #include "vm_internal.h"
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 #include "image_store.h"
 #include "native_provider.h"
 

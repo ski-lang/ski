@@ -39,7 +39,7 @@ void write_image_header(transfer_codec::writer &out,
     out.u32(header_size);
     out.u32(flags);
     out.u32(image.fingerprint.runtime_abi_hash);
-    out.u32(image.fingerprint.proto_codec_version);
+    out.u32(image.fingerprint.bytecode_ir_codec_version);
     out.u32(image.fingerprint.typecheck_mode);
     out.u64(image.fingerprint.build_id);
     out.u32(image.fingerprint.std_hash);
@@ -183,7 +183,7 @@ bool decode_image(std::string_view data,
         std::string_view ignored;
         if (!in.u16(format) || !in.u32(header_size) || !in.u32(flags) ||
             !in.u32(fingerprint.runtime_abi_hash) ||
-            !in.u32(fingerprint.proto_codec_version) ||
+            !in.u32(fingerprint.bytecode_ir_codec_version) ||
             !in.u32(fingerprint.typecheck_mode) ||
             !in.u64(fingerprint.build_id) ||
             !in.u32(fingerprint.std_hash) ||

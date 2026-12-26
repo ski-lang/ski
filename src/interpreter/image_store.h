@@ -1,7 +1,7 @@
 #ifndef SKI_IMAGE_STORE_H
 #define SKI_IMAGE_STORE_H
 
-#include "proto_store.h"
+#include "bytecode_ir_store.h"
 
 #include <array>
 #include <cstddef>

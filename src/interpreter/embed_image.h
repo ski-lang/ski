@@ -68,7 +68,7 @@ struct embed_image_module {
 struct embed_image {
     std::uint16_t format_version = kEmbedImageFormatVersion;
     std::uint32_t runtime_abi_hash = 0;
-    std::uint32_t proto_codec_version = 0;
+    std::uint32_t bytecode_ir_codec_version = 0;
     std::uint32_t std_fingerprint = 0;
     std::uint8_t profile = 0;
     std::uint32_t typecheck_mode = 0;
@@ -85,7 +85,7 @@ struct embed_image {
 
 /* Portable compatibility fields for a .skie image. */
 struct embed_runtime_profile {
-    std::uint32_t proto_codec_version = 0;
+    std::uint32_t bytecode_ir_codec_version = 0;
     std::uint32_t std_fingerprint = 0;
     std::uint8_t profile = 0;
 };

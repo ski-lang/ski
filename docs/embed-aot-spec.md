@@ -23,7 +23,7 @@ header:
   u32  header_size         从文件开头到 header 末尾的字节数
   u32  flags               bit0 = compressed；其余位为 0
   u32  runtime_abi_hash    仅诊断 / 元数据；不参与跨平台拒绝
-  u32  proto_codec_version
+  u32  bytecode_ir_codec_version
   u32  std_fingerprint
   u8   profile             0 = embed, 1 = app, 2 = full
   u32  typecheck_mode      0 = off, 1 = loose, 2 = warn, 3 = strict
@@ -68,7 +68,7 @@ checksum:
 
 ```text
 format_version == 1
-proto_codec_version == 当前 runtime 的 Proto ABI 版本
+bytecode_ir_codec_version == 当前 runtime 的 Proto ABI 版本
 std_fingerprint == 当前 runtime 的 std 指纹
 profile == 当前嵌入式 runtime 构建的 profile
 ```
@@ -170,7 +170,7 @@ typedef struct ski_engine_image_info {
     uint32_t version;             /* SKI_ENGINE_IMAGE_INFO_VERSION */
     uint32_t format_version;      /* .skie format_version */
     uint32_t runtime_abi_hash;
-    uint32_t proto_codec_version;
+    uint32_t bytecode_ir_codec_version;
     uint32_t std_fingerprint;
     uint32_t profile;             /* 0 = embed, 1 = app, 2 = full */
     uint32_t level;               /* 0 = bytecode, 1 = native */
@@ -217,7 +217,7 @@ SKI_ENGINE_API int ski_engine_embed_info(
   "runtime": {
     "version": "<version>",
     "runtime_abi_hash": 0,
-    "proto_codec_version": 0,
+    "bytecode_ir_codec_version": 0,
     "std_fingerprint": 0,
     "helper_table_version": 0,
     "entry_table_version": 0,
@@ -272,7 +272,7 @@ Windows 嵌入式运行时静态链接，因此 `dependencies` 应记录非系�
 format_version = 1
 runtime_version
 runtime_abi_hash
-proto_codec_version
+bytecode_ir_codec_version
 std_fingerprint
 helper_table_version
 entry_table_version

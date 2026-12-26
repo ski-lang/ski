@@ -3,7 +3,7 @@
 #include "aot_scalar_lower.h"
 #include "ipc_native_protocol.h"
 #include "native_provider.h"
-#include "proto_codec.h"
+#include "bytecode_ir_codec.h"
 #include "static_type.h"
 #include "structeval.h"
 #include "thread_transfer_codec.h"
@@ -7547,7 +7547,7 @@ bool native_module_builder::add_impl(
 std::string native_module_builder::text() {
     std::vector<std::pair<std::string, std::string>> metadata_blobs;
     metadata_blobs.reserve(metadata_protos_.size());
-    ski::bc::codec::proto_codec_hooks hooks;
+    ski::bc::codec::bytecode_ir_codec_hooks hooks;
     hooks.write_value =
         [](ski::transfer_codec::writer &out, const struct value_t *value,
            int depth, std::string &error) {

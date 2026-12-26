@@ -99,7 +99,7 @@ int main(int argc, char **argv) {
     CHECK(info.version == SKI_ENGINE_IMAGE_INFO_VERSION);
     CHECK(info.format_version == 1);
     CHECK(info.runtime_abi_hash != 0);
-    CHECK(info.proto_codec_version != 0);
+    CHECK(info.bytecode_ir_codec_version != 0);
     CHECK(info.std_fingerprint != 0);
     CHECK(info.profile <= 2);
     CHECK(info.level == 0);

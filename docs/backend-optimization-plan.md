@@ -48,7 +48,7 @@
    - VM、JIT、AOT、builtin、FFI、镜像之间传递的值仍遵守现有所有权规则。
 3. **GC 根与所有权**：未装箱标量不持有 GC 指针；一旦装箱 / 存入容器 / 被闭包捕获 / 跨调用边界，必须恢复现有 `dupval` / `freeval`、COW 与 GC root 规则。
 4. **控制流复杂语义**：handler / defer / generator / fiber / `&self` 写回 / 异常 unwinding 都有帧状态；首阶段对这些结构采取排除或整体 fallback，不能局部拆开处理。
-5. **序列化版本化**：新增元数据必须覆盖 `proto_codec`、`thread_transfer_serialize`、`proto_store`、`image_store`、`aot_provider` helper 表与缓存 key；任何不匹配都按现有策略失效或拒绝，不静默使用旧产物。
+5. **序列化版本化**：新增元数据必须覆盖 `bytecode_ir_codec`、`thread_transfer_serialize`、`bytecode_ir_store`、`image_store`、`aot_provider` helper 表与缓存 key；任何不匹配都按现有策略失效或拒绝，不静默使用旧产物。
 6. **双架构**：JIT / AOT 都必须同时维护 x86-64 与 AArch64；不能只改一端。
 7. **性能验证**：当前只有 `work(300)` 等少量微基准；必须先补编译器类负载与真实对照基线，再决定实现优先级。
 
@@ -297,7 +297,7 @@ CI 策略：
   - `src/interpreter/static_type.h`、`typecheck_facts.*`、`typecheck_assign.cpp`、`typecheck_stmt.cpp`、`typecheck_expr.cpp`、`typecheck_call.cpp`
   - `src/interpreter/compiler.cpp`、`compiler_analysis.*`（生成 / 清理计划）
 - **序列化与缓存**：
-  - `src/interpreter/proto_codec.*`、`thread_transfer_serialize.cpp`、`proto_store.*`
+  - `src/interpreter/bytecode_ir_codec.*`、`thread_transfer_serialize.cpp`、`bytecode_ir_store.*`
   - `src/interpreter/image_store.*`、`src/interpreter/vm_bridge.cpp`（缓存失效 / 重录）
   - `src/app/tools/image_tool.cpp`、`src/interpreter/native_provider.*`
 - **运行时契约**：
@@ -310,7 +310,7 @@ CI 策略：
 - **VM**：
   - `src/interpreter/vm_bridge.cpp`、`vm_exec_binary.cpp`、`vm_slots.cpp`、`vm_exec_frames.cpp`、`vm_exec_run.cpp`
 - **测试 / 基准**：
-  - `benchmarks/` 新基准、`tests/jit*`、`tests/ski/*`、`tests/test_proto_codec.cpp`、线程传输 / 镜像 / GC root 测试
+  - `benchmarks/` 新基准、`tests/jit*`、`tests/ski/*`、`tests/test_bytecode_ir_codec.cpp`、线程传输 / 镜像 / GC root 测试
   - `docs/backend-optimization-plan.md`、`docs/aot-plan.md`、`docs/bytecode.md`、`docs/roadmap.md`
 
 ## 11. 开关、指标与回退
@@ -369,8 +369,8 @@ CI 策略：
   - `bytecode.h` 增加 `ScalarKind` / `ScalarParamInfo` / `ScalarSlotInfo` / `ScalarOpInfo` / `ScalarPlan`；
   - `bytecode.cpp` 增加保守 `build_scalar_plan()`，覆盖标量参数 / 槽位 / 运算 / 比较 / 分支 / 循环资格分析；
   - 编译器在 `finalize_proto()` 生成计划，并从显式标量类型与字面量推断槽位种子；
-  - `proto_codec` 完成计划序列化 / 反序列化与合法性检查，`kPayloadVersion`、`kProtoAbiVersion` 递增；`proto_fingerprint` 纳入计划；
-  - `proto_codec_test` 增加计划 round-trip 断言。
+  - `bytecode_ir_codec` 完成计划序列化 / 反序列化与合法性检查，`kPayloadVersion`、`kProtoAbiVersion` 递增；`proto_fingerprint` 纳入计划；
+  - `bytecode_ir_codec_test` 增加计划 round-trip 断言。
 - **U2 核心完成（随机 fuzz / 统计待补）**
   - 新增 `src/interpreter/scalar_contract.{h,cpp}`，提供共享无 boxing 的 `int` / `float` / `bool` 运算、比较、truthy、negate、increment 快路原语和 owning `apply_*` 慢路径；
   - 契约语义对齐 `apply_binary_value` / `apply_unary_negate` / `apply_increment` / `do_compare`，覆盖溢出、除零 / 取模、移位范围、NaN、±Inf、-0.0 等边界；
@@ -389,7 +389,7 @@ CI 策略：
   - `scalar_contract` 增加 `byte_binary` / `byte_mixed_shift` 及其 `apply_*` 慢路径，覆盖 `byte` 回绕（加法/减法/乘法/取模/移位）、除零、移位范围（byte 左值 limit 8、int 左值 limit 64）等语义；
   - AOT helper 表追加 `char_value` / `byte_value` / `scalar_byte_binary` / `scalar_byte_mixed_shift`（`kSkiAotHelpersVersion = 63`）；
   - `aot_scalar_lower` 支持 `char` / `byte` 参数 guard/unbox、槽位、常量、box/unbox、比较、`char` truthy、`byte` 算术/位运算/移位/取反/自增自减，慢路径统一走共享契约；
-  - `proto_codec` 的计划 kind 校验扩展到 `Char`/`Byte`，round-trip 测试覆盖新类型；
+  - `bytecode_ir_codec` 的计划 kind 校验扩展到 `Char`/`Byte`，round-trip 测试覆盖新类型；
   - 测试补充 `char_lt`、`byte_add`、`byte_mix`、`byte_shift`、`byte_neg`、`byte_not`、`char_not`、`byte_cmp`，以及 `defer` / `handler` / `closure` 函数必须不获得 `ScalarPlan`、继续走 generic native fallback 的边界测试。
 - **U4.4 已落地**
   - 新增 `benchmarks/lexer_byte_bench.ski`（byte 环绕状态机、`byte` 比较 / 复合赋值 / 位掩码）与 C 对照实现；
@@ -407,7 +407,7 @@ CI 策略：
 
     注：单机中位数波动仍存在；`lexer_byte_bench` 在本轮优化后达到 C 同量级。`scalar_loop_bench` / `compiler_state_bench` 的剩余差距主要来自必须保留的整数溢出/错误语义与装箱边界；
   - scalar→scalar 直接调用快路径暂缓：当前 callee 是运行时栈上的函数值（例如 `LoadGlobal` / `LoadName` 后的 `Call`），AOT provider 入口表仅暴露 boxed `value_t*` ABI，需先在 U7 设计跨 Proto 的未装箱调用 ABI / guard 回退，暂不把函数内调用纳入 `ScalarPlan`；
-  - 测试：`aot_probe_test` / `scalar_contract_test` / `proto_codec_test` 全部通过。
+  - 测试：`aot_probe_test` / `scalar_contract_test` / `bytecode_ir_codec_test` 全部通过。
 - **U5 主要落地（JIT 未装箱标量帧与标量快路径）**
   - JIT 新增 `ski_jit_scalar_binary` helper，x86-64 / AArch64 的标量二元 opcode 在 `ScalarPlan` eligible 时把 `lhs_kind / rhs_kind / result_kind` 打包传入 helper，避免通用 `apply_binary_value` 动态分派，失败时仍回退 generic；
   - `ski_jit_binary`、`ski_jit_compare`（CmpJump）、`ski_jit_compare_value`（Cmp*）、`ski_jit_neg` 接入 `scalar_contract` 的 int/float/byte/char/bool 快路；`ski_jit_neg` 的整数溢出仍走既有错误路径；
@@ -445,7 +445,7 @@ CI 策略：
     | `lexer_byte_bench` | 6839 | 1151 | 5.9× | 59 | 9 | 9.51 |
 
     VM 仍保持参考语义路径；当前收益来自 eligible 帧避免逐 op 装箱 / 引用计数 / 动态类型分派，通用 VM 路径未改变语义；
-  - 测试：`vm_differential` 增加固定标量循环 / 浮点 / char / 错误诊断对照（160 例通过），`jit_differential`（48 例）、`vm_link_test`、`aot_probe`、`proto_codec`、`scalar_contract`、`docs_sync` 全部通过。
+  - 测试：`vm_differential` 增加固定标量循环 / 浮点 / char / 错误诊断对照（160 例通过），`jit_differential`（48 例）、`vm_link_test`、`aot_probe`、`bytecode_ir_codec`、`scalar_contract`、`docs_sync` 全部通过。
 - **U7 部分落地（AOT / JIT / VM 标量自递归 / tail self-call 未装箱内部调用 + AOT / JIT / VM 跨函数标量直接调用 / direct tail）**
   - 类型检查器在静态解析到 callee 函数代码等于当前正在检查函数时记录 `ufncall::scalar_self_call`，在函数体内解析到其他静态已知函数时记录 `ufncall::scalar_direct_code`；编译器为普通非 tail 与 return 位置的 tail 调用（无 spread / type-args / launch / raw-async 的简单命名调用）在 callee load（`LoadGlobal` / `LoadName`）与 `Call` / `TailCall` 上写入 `kInstrFlagScalarSelfCall = 0x20` 或 `kInstrFlagScalarDirectCall = 0x40`，并为非 self 直接调用附加 `CallDesc` scalar 参数 / 返回 kind 元数据；`CallDesc` 编码字段追加，`kProtoAbiVersion` 递增到 7，bytecode / verifier / 通用后端忽略未知标记并保持原动态调用语义；
   - `compute_scalar_plan` 识别成对标记：`LoadGlobal/LoadName` 作为内部 callee token，self `Call` / `TailCall` 要求 argc 与当前函数参数个数一致、每个实参的静态 scalar kind 与参数类型匹配并以函数 `return_kind` 推导；direct `Call` / `TailCall` 从 `CallDesc` 校验参数 kind 并取得静态返回 kind，`Call` 继续栈类型推导，`TailCall` 作为终止控制流不 fallthrough；普通调用 / 混合参数 / 动态 callee 仍使函数保持 ineligible 并走通用路径；
@@ -465,7 +465,7 @@ CI 策略：
     | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
     | `scalar_call_bench` | 209.5 | 1030.5 | 37 | 86 | 31.5 | 1799 | 6.6 |
 
-    已优化的 scalar tail self-call / direct tail-call 只复用当前未装箱帧、不增加 `vm_call_depth`，因此 `SKI_VM_MAX_DEPTH` 只限制初始调用与非 tail 栈帧，不限制 tail 迭代次数（测试以 `SKI_VM_MAX_DEPTH=2` 跑 100000 次 tail 递归验证）；非 tail 递归 / 未优化 generic 栈帧仍保留最大深度保护；VM / JIT / AOT 自递归未装箱内部调用相对各自 generic 基线均明显提速；`aot_probe_test` 补充 typed `fib` 自递归 VM / AOT 数值对照、全局重绑定 guard fallback、tail self-call 深度对照与直接调用 scalar ABI 注册 / 数值对照，`vm_differential` / `jit_differential` 补充自递归 / tail self-call / 直接调用 AST/VM/JIT 对照及 float / bool / byte 递归、全局重绑定 guard fallback、递归异常诊断用例；`vm_differential` 固定程序覆盖 VM 标量自递归 / tail self-call 混合参数 / 直接调用含槽位目标 / guard fallback / 递归异常，`jit_differential` 64 例（含 direct 链式调用 / 目标自递归 / float / bool / byte 目标 / 同签名 scalar 重绑定 / guard fallback 与 direct tail 图 / diag 用例），`aot_probe_test` 覆盖 direct-call 与 direct-tail scalar ABI 注册 / 数值对照，`proto_codec` 覆盖 direct-call `CallDesc` round-trip；`vm_differential`、`ski_vm_tests`、`jit_smoke`、`aot_probe`、`vm_link`、`proto_codec`、`scalar_contract`、`docs_sync`、`gc_stress` 通过；GC stress 递归、镜像 / 缓存 round-trip、AOT / JIT scalar direct-call 与 direct-tail 链式 / 100000 深 tail / 诊断 / 重绑定 fallback 与 AArch64 分支语法检查手工验证通过；typed tail self-call 10M 迭代手工对比：VM scalar 352 ms / VM generic 2165 ms，JIT scalar 26 ms / JIT generic 283 ms，AOT scalar ~1 ms 且不受 generic AOT 深度策略限制；typed direct-call 1M 循环手工对比：VM scalar 140 ms / VM generic 653 ms，AOT scalar 100k 循环约 2 ms / generic AOT 68 ms，JIT scalar 27 ms / generic JIT 53 ms；
+    已优化的 scalar tail self-call / direct tail-call 只复用当前未装箱帧、不增加 `vm_call_depth`，因此 `SKI_VM_MAX_DEPTH` 只限制初始调用与非 tail 栈帧，不限制 tail 迭代次数（测试以 `SKI_VM_MAX_DEPTH=2` 跑 100000 次 tail 递归验证）；非 tail 递归 / 未优化 generic 栈帧仍保留最大深度保护；VM / JIT / AOT 自递归未装箱内部调用相对各自 generic 基线均明显提速；`aot_probe_test` 补充 typed `fib` 自递归 VM / AOT 数值对照、全局重绑定 guard fallback、tail self-call 深度对照与直接调用 scalar ABI 注册 / 数值对照，`vm_differential` / `jit_differential` 补充自递归 / tail self-call / 直接调用 AST/VM/JIT 对照及 float / bool / byte 递归、全局重绑定 guard fallback、递归异常诊断用例；`vm_differential` 固定程序覆盖 VM 标量自递归 / tail self-call 混合参数 / 直接调用含槽位目标 / guard fallback / 递归异常，`jit_differential` 64 例（含 direct 链式调用 / 目标自递归 / float / bool / byte 目标 / 同签名 scalar 重绑定 / guard fallback 与 direct tail 图 / diag 用例），`aot_probe_test` 覆盖 direct-call 与 direct-tail scalar ABI 注册 / 数值对照，`bytecode_ir_codec` 覆盖 direct-call `CallDesc` round-trip；`vm_differential`、`ski_vm_tests`、`jit_smoke`、`aot_probe`、`vm_link`、`bytecode_ir_codec`、`scalar_contract`、`docs_sync`、`gc_stress` 通过；GC stress 递归、镜像 / 缓存 round-trip、AOT / JIT scalar direct-call 与 direct-tail 链式 / 100000 深 tail / 诊断 / 重绑定 fallback 与 AArch64 分支语法检查手工验证通过；typed tail self-call 10M 迭代手工对比：VM scalar 352 ms / VM generic 2165 ms，JIT scalar 26 ms / JIT generic 283 ms，AOT scalar ~1 ms 且不受 generic AOT 深度策略限制；typed direct-call 1M 循环手工对比：VM scalar 140 ms / VM generic 653 ms，AOT scalar 100k 循环约 2 ms / generic AOT 68 ms，JIT scalar 27 ms / generic JIT 53 ms；
 - **最终收尾与 DoD 签核（2026-12-25，已 rebase 到上游 `8bef06aa`）**
   - 全量核心回归：`ctest --test-dir build -L core -j 8` 通过 **44/44**（含 VM / JIT 差分、GC stress、AOT probe、switch matrix、scalar stress、native strict scan、REPL / HTTP / soak 等）；
   - sanitizer / TSAN：`scalar_stress_sanitize_test`（ASan + UBSan）、`scalar_stress_lsan_test`（LSan）、`aot_probe_test`（ASan）与 `scalar_stress_tsan_test`（TSAN）通过；CI sanitizer job 已补齐 `clang` / `llvm` 与 `SKI_ENABLE_JIT=ON`；

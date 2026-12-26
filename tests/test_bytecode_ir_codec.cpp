@@ -1,5 +1,5 @@
-#include "proto_codec.h"
-#include "proto_store.h"
+#include "bytecode_ir_codec.h"
+#include "bytecode_ir_store.h"
 #include "image_store.h"
 #include "package_internal.h"
 
@@ -24,7 +24,7 @@ using ski::bc::Op;
 using ski::bc::PackageDesc;
 using ski::bc::PatternDesc;
 using ski::bc::BytecodeIr;
-using ski::bc::codec::proto_codec_hooks;
+using ski::bc::codec::bytecode_ir_codec_hooks;
 using ski::transfer_codec::reader;
 using ski::transfer_codec::writer;
 
@@ -49,7 +49,7 @@ std::string unique_temp_suffix() {
 std::shared_ptr<BytecodeIr> make_child(const char *name) {
     auto proto = std::make_shared<BytecodeIr>();
     proto->name = name;
-    proto->package = "proto_codec_test";
+    proto->package = "bytecode_ir_codec_test";
     proto->version = 1;
     return proto;
 }
@@ -67,7 +67,7 @@ void append_return(BytecodeIr &proto) {
 std::shared_ptr<BytecodeIr> make_root() {
     auto root = std::make_shared<BytecodeIr>();
     root->name = "root";
-    root->package = "proto_codec_test";
+    root->package = "bytecode_ir_codec_test";
     root->version = 1;
     append_return(*root);
 
@@ -127,7 +127,7 @@ bool fail(const char *message, const std::string &detail = std::string()) {
 
 bool run() {
     const std::shared_ptr<BytecodeIr> root = make_root();
-    const proto_codec_hooks hooks;
+    const bytecode_ir_codec_hooks hooks;
 
     std::string error;
     writer first;
@@ -267,7 +267,7 @@ bool run_store_file() {
         return fail("file artifact encode failed", error);
     const std::filesystem::path directory =
         std::filesystem::temp_directory_path() /
-        ("ski_proto_store_test_" + unique_temp_suffix());
+        ("ski_bytecode_ir_store_test_" + unique_temp_suffix());
     std::filesystem::remove_all(directory);
     const std::string path = (directory / "entry.skibc").string();
     if (!write_artifact(path, artifact, error))
@@ -382,7 +382,7 @@ bool run_image() {
     other_std.std_hash ^= 1u;
     if (decode_image(bytes, other_std, decoded, error))
         return fail("image accepted a mismatched std fingerprint");
-    expected.proto_codec_version ^= 1u;
+    expected.bytecode_ir_codec_version ^= 1u;
     if (decode_image(bytes, expected, decoded, error))
         return fail("image accepted a mismatched BytecodeIr ABI version");
     return true;
