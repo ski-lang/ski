@@ -1004,11 +1004,13 @@ bool inspect_exports(const fs::path &library, std::string &error,
         if (line.empty())
             continue;
         std::istringstream parts(line);
-        std::string address;
+        std::string token;
         std::string symbol;
-        if (!(parts >> address >> symbol))
+        while (parts >> token)
+            symbol = token;
+        if (symbol.empty())
             continue;
-        if (!symbol.empty() && symbol[0] == '_')
+        if (symbol[0] == '_')
             symbol.erase(symbol.begin());
         exports.push_back(symbol);
     }
