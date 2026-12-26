@@ -212,6 +212,7 @@
 | [`generic-runtime-plan.md`](generic-runtime-plan.md) | 泛型运行时类型信息保留与约束校验 |
 | [`gc-optimization-plan.md`](gc-optimization-plan.md) | GC 触发预算、安全点与线程句柄能力模型 |
 | [`embedded-minimal-plan.md`](embedded-minimal-plan.md) | 嵌入式最小运行时档位、编译分级与依赖裁剪 |
+| [`embed-aot-plan.md`](embed-aot-plan.md) | `.skie` 嵌入式镜像、嵌入式 bytecode / native AOT 运行时、`ski embed` CLI 与宿主 SDK 实施计划 |
 | [`test-plan.md`](test-plan.md) | `std.test` 与 `ski test` runner 设计 / 实施记录 |
 | [`type-inference-plan.md`](type-inference-plan.md) | 未标注参数 / 返回值推导规则与流敏收窄 |
 | [`type-name-value-plan.md`](type-name-value-plan.md) | 类型名与值一致性规则（P1–P5） |

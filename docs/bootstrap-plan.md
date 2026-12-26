@@ -116,29 +116,127 @@ parse_source(source_bytes, options)
 
 ### 5.1 发布产物与 CLI 打包
 
+具体阶段、接口和验收见 [`embed-aot-plan.md`](embed-aot-plan.md)。
+
 发布版应自带嵌入式运行时的构建产物，由 CLI 在打包阶段把“嵌入式运行时 + 嵌入式 Ski 代码”组装成一个最终库文件：
 
 - 发布包提供匹配目标平台 / 架构 / profile 的嵌入式产物，例如
-  `ski_engine.h`、`libski_engine_embed.a` 等静态运行时归档，以及版本/ABI/profile
-  元数据；优先覆盖 `embed` 档，避免把完整 HTTP / DB / tensor 依赖带入默认嵌入库。
+  `ski_engine.h`、自包含共享库、版本/ABI/profile 元数据，以及仅供 CLI 在打包
+  阶段使用的私有运行时对象/归档；优先覆盖 `embed` 档，避免把完整 HTTP / DB /
+  tensor 依赖带入默认嵌入库。
+- 不面向宿主提供静态库交付：C++ runtime 静态库与宿主编译器、标准库 ABI、
+  链接参数和符号可见性容易不匹配。宿主/SDK 只使用窄 C ABI 的共享库
+  （Linux `.so`、macOS `.dylib`、Windows `.dll` + 对应导入库）；
+  `.a` / `.lib` 仅可作为发布工具链内部或 CLI 打包阶段的私有中间产物，不进入
+  SDK、不作为公开产物文档化，也不承诺可被宿主直接链接。
+- 嵌入式镜像使用 `.skie`（Ski Embedded Image），与通用应用镜像 `.skim` 区分：
+  - `.skim` 是可移植或带 native provider 的应用镜像，不包含 runtime；
+  - `.skie` 是面向嵌入式交付的镜像：封装解析完成的模块闭包、入口元数据、
+    目标平台 / profile / ABI / runtime 摘要；
+  - `.skie` 固定使用 `bytecode` 级别：单文件、跨平台可复用，内嵌 Proto / 字节码，
+    由嵌入式 VM / JIT 执行，不携带平台相关原生代码；`native` 编译只用于
+    standalone 交付或现有 `.skim` 镜像级别；
+  - `.skie` 是 Ski 自有格式，不是可直接链接的共享库；CI 打包和后续
+    `ski embed pack` 以它作为输入之一，最终嵌入式 standalone 交付统一使用平台
+    共享库扩展名（Linux `.so` / macOS `.dylib` / Windows `.dll`）；
+  - standalone 共享库支持 `bytecode` 与 `native` 两种级别：
+    - `bytecode`：内嵌运行时与 `.skie` 字节码镜像，由嵌入式 VM / JIT 执行，
+      镜像部分保持跨平台；库本身仍按目标平台构建；
+    - `native`：编译期把模块闭包 lower 为 AOT provider / 原生机器码对象，并随
+      最终共享库一起嵌入 manifest / helper table；产物绑定目标 OS / 架构 / ABI，
+      运行时直接加载库内 provider，不写临时 provider 文件；
+  - `native` 级别最终共享库名称自动插入 `-<os>-<arch>` 平台字符串（例如
+    `libapp_embed-linux-x86_64.so`、`libapp_embed-macos-arm64.dylib`、
+    `app_embed-windows-x86_64.dll`）；名称已以对应平台字符串结尾时不重复添加；
+  - 所有需要生成目录的打包产物统一使用同一套目录规则：目录名在请求名称后插入
+    `-<os>-<arch>`，已以该平台字符串结尾时不重复添加；目录内主产物（可执行文件 /
+    共享库）以及平台相关镜像同样使用相同的平台字符串规则；
+  - 独立 standalone 可执行文件名称同样自动插入 `-<os>-<arch>` 平台字符串
+    （如 `hello-linux-x86_64/hello-linux-x86_64`、
+    `hello-windows-x86_64/hello-windows-x86_64.exe`）；与现有 native 镜像命名
+    规则一致，名称已以平台字符串结尾时不重复添加；
+  - 仅当交付需要多文件（依赖非系统第三方动态库、同目录运行时文件或 native
+    module 产物）时生成目录，目录名为 `<name>-<os>-<arch>/`，包含已带平台字符串
+    的主库/可执行文件、第三方依赖库与 manifest；完全自包含、不依赖外部动态库时
+    可输出单文件；`.skie` 是单文件字节码镜像，始终不生成目录。
 - CLI 提供独立打包子命令（命令名后续确定，例如 `ski embed pack`），输入嵌入式
-  Ski 源码或应用镜像、入口、目标平台和 profile，输出单个库文件：
+  Ski 源码或 `.skie` 镜像、入口、目标平台和 profile，输出单个库文件：
   - 共享库（`.so` / `.dylib` / `.dll`）：把预编译嵌入式运行时归档、AOT 生成的
     代码对象、嵌入式 manifest/注册表和导出配置链接成一个库；对外只导出
     `ski_engine_*` 等明确 C API，内部符号隐藏；
-  - 静态归档（`.a`）如提供，只合并对象文件；宿主仍需自行处理系统依赖和编译器
-    ABI 兼容，因此共享库是更推荐的跨编译单元交付形态。
+  - 静态归档（`.a` / `.lib`）仅作为 CLI 内部打包时合并运行时材料和 AOT 对象的
+    中间产物，不对外提供、不进入 SDK；嵌入式 standalone 交付统一为自包含共享库
+    （Linux `.so`、macOS `.dylib`、Windows `.dll`），由宿主直接链接或加载。
 - CLI 打包流程：
-  1. 前端解析并生成应用镜像 / native AOT provider 对象；
+  1. 前端解析并生成单文件 `.skie` 字节码镜像；native 级别则生成平台相关 AOT
+     provider 对象（需要可用 LLVM 工具链）；
   2. 按当前 CLI 版本、目标平台、profile 和 ABI 选择发布包中的匹配嵌入式运行时；
-  3. 将运行时归档、AOT 代码、manifest 与入口注册一起链接/归档成单库；
-  4. 校验导出符号、helper table / runtime ABI / 版本，必要时裁剪或签名。
+  3. 将运行时归档、可选 AOT 代码、manifest 与入口注册一起链接/归档成单库；
+     若最终库依赖非系统第三方动态库，则整理为带平台字符串的目录交付；
+  4. 校验导出符号、helper table / runtime ABI / 版本、第三方依赖闭包，必要时
+     裁剪或签名。
 - 约束：
   - 发布资产和 CLI 必须来自同一版本/构建配置，CLI 必须拒绝不匹配的嵌入式产物；
   - AOT 代码不能依赖运行时临时写出 provider 文件，helper table 应在同一库/进程内解析；
   - 共享库内部是唯一 runtime，宿主不再链接第二套 Ski runtime；
+  - 宿主可见边界只暴露 C ABI 与共享库；不要求宿主编译器与 Ski 运行时使用相同
+    C++ 标准库 / ABI，也不发布可供宿主静态链接的 runtime 归档；
+  - `native` 级别允许打包裁剪源前端 / VM 的 AOT-only 运行时，此时不提供动态源码求值；
+    `bytecode` 级别则保留嵌入式 VM / JIT 与字节码前端兼容路径；
   - AOT 代码生成所需的 LLVM 工具链必须在打包时可用，或在发布版中提供受控路径；
   - 代码/入口元数据随库保存，使宿主只需加载最终库并通过 C API 调用嵌入式入口。
+
+### 5.2 宿主 SDK 目录：`ski embed sdk`
+
+除了直接交付最终 standalone 库/可执行文件，还提供单独命令生成给宿主开发者使用的
+SDK 目录。SDK 始终按平台组织并包含头文件、最终共享库、第三方依赖、导入库（Windows）、
+打包元数据以及可选的 CMake / pkg-config 描述：
+
+```text
+ski embed sdk <input.ski|input.skie> -o <name>
+    [--level=bytecode|native] [--profile=embed|app|full]
+    [--target=<os>-<arch>] [--runtime <embed-runtime>] [--version <version>]
+```
+
+约束与行为：
+
+- 输出目录统一为 `<name>-<os>-<arch>/`（已带平台字符串时不重复添加）；
+- 输入可为源码或 `.skie`；`bytecode` 级别将 `.skie` 镜像与嵌入式运行时打包，
+  `native` 级别将 AOT provider 与运行时打包；最终共享库始终是原生二进制；
+- 目录内不复制原始 `libski_engine_embed.a`、不重复放置 `libski_engine` 共享库、
+  不放中间 `.skim` / `.skie` provider 文件；SDK 内只有一份最终 runtime 实现；
+- Linux / macOS 目录示例：
+
+  ```text
+  app_embed-linux-x86_64/
+    include/ski/ski_engine.h
+    lib/libapp_embed-linux-x86_64.so
+    lib/ski/<third-party shared libraries>
+    lib/pkgconfig/app_embed.pc
+    lib/cmake/app_embed/app_embedConfig.cmake
+    share/ski/embed-manifest.json
+    share/doc/ski/LICENSE
+  ```
+
+- Windows 目录示例：
+
+  ```text
+  app_embed-windows-x86_64/
+    include/ski/ski_engine.h
+    bin/app_embed-windows-x86_64.dll
+    bin/<third-party DLLs>
+    lib/app_embed-windows-x86_64.dll.a
+    lib/cmake/app_embed/app_embedConfig.cmake
+    share/ski/embed-manifest.json
+    share/doc/ski/LICENSE
+  ```
+
+- `embed-manifest.json` 记录 CLI / 运行时版本、ABI / helper table / runtime 摘要、
+  profile、level、目标平台、入口、库文件名、依赖列表和导出 C API；
+- CMake / pkg-config 导入目标统一暴露 `ski_engine_*` C API；宿主只需要
+  `#include <ski/ski_engine.h>` 并链接最终共享库；
+- `ski embed sdk` 是 `ski embed pack --layout=sdk` 的等价显式入口，普通
+  `ski embed pack` 只输出 standalone 交付，不自动复制头文件和 SDK 描述文件。
 
 ## 6. 验收门槛
 
