@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结已完成（[`embed-aot-spec.md`](embed-aot-spec.md)）；E1 起待实施（`bootstrap-plan.md`、`aot-plan.md`、`embedded-minimal-plan.md` 为上游设计） |
+| 状态 | E0 规格冻结已完成（[`embed-aot-spec.md`](embed-aot-spec.md)）；E1 `.skie` 格式与 `ski embed build/inspect` 已实现；E2 起待实施 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -363,15 +363,26 @@ app_embed-windows-x86_64/
 
 验收：格式、CLI、SDK、命名规格文档评审通过；无代码行为变更。
 
-### E1：`.skie` 镜像格式与 `ski embed build/inspect`
+### E1：`.skie` 镜像格式与 `ski embed build/inspect`（基础实现已完成）
 
-- 新增 `embed_image` 编解码与校验、`ski embed build` / `inspect`；
-- 复用现有源码闭包收集与 Proto 编译 / lint 流程，确保 hermetic；
-- 拒绝 `.skim` 当 `.skie`、拒绝 native provider、拒绝版本 / 指纹不匹配；
-- 添加 golden、截断 / 损坏 / 超大长度 / 递归图 / 未知 flags 测试和 fuzz 入口。
+已完成：
 
-验收：用 `ski embed inspect --json` 检查构建产物；`.skie` 可在无源码树环境
-解析模块闭包；错误输入稳定返回错误不崩溃。
+- 新增 `src/interpreter/embed_image.{h,cpp}`：按规格实现 `.skie` v1 编解码、
+  SHA-256 / 压缩 / 上限 / 指纹校验、Proto 解码校验与结构化 `embed.*` 错误；
+- 新增 `src/app/tools/embed_tool.{h,cpp}` 与 `ski embed build` / `inspect`
+  CLI：源码闭包内存捕获、无源码文本、默认 `.skie` 扩展名、`--entry` /
+  `--compress` / typecheck / package path 参数；
+- 拒绝带 native module 声明的项目（`embed.native_unsupported`）；
+- 新增 `embed_image_test` 单元测试与 `tests/cases/embed.py` CLI 测试，覆盖
+  往返、压缩、checksum / 指纹 / flags / 截断 / 头大小校验、inspect JSON；
+- 新增 `fuzz/fuzz_embed_image.cpp` 目标；
+- 在 full profile 的 Linux / Windows 构建及 `embed_image_test` 上验证通过。
+
+后续（E2 联调时补充）：
+
+- 递归 Proto 图 / 恶意模块表更完整的 fuzz 语料；
+- `.skie` 在嵌入式无前端 runtime 中的加载与执行集成（E2）；
+- 包 manifest 元数据与 `.skie` 的协作方式需在 E2 本地包用例中验证。
 
 ### E2：嵌入式 runtime 目标与 C ABI
 

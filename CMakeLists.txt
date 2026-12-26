@@ -169,6 +169,16 @@ if(SKI_FEATURE_DEFINITIONS)
   endif()
 endif()
 
+if(SKI_PROFILE MATCHES "^(embed|app|full)$")
+  if(SKI_PROFILE STREQUAL "embed")
+    set(SKI_PROFILE_ID 0)
+  elseif(SKI_PROFILE STREQUAL "app")
+    set(SKI_PROFILE_ID 1)
+  else()
+    set(SKI_PROFILE_ID 2)
+  endif()
+  add_compile_definitions(SKI_PROFILE_ID=${SKI_PROFILE_ID})
+endif()
 message(STATUS "Ski profile: ${SKI_PROFILE}")
 foreach(_ski_feature
         NET HTTP HTTP_SERVER WEBSOCKET THREADS PROCESS TENSOR TENSOR_PLUGIN
@@ -766,6 +776,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/native_provider.cpp
   src/interpreter/pattern_proto.cpp
   src/interpreter/image_store.cpp
+  src/interpreter/embed_image.cpp
   src/interpreter/error_report.cpp
   src/interpreter/eval.cpp
   src/interpreter/eval_control.cpp
@@ -1072,6 +1083,12 @@ if(SKI_BUILD_FUZZERS)
     LINK_FLAGS "-fsanitize=fuzzer"
   )
 
+  add_executable(fuzz_embed_image fuzz/fuzz_embed_image.cpp)
+  target_link_libraries(fuzz_embed_image PRIVATE ski_interpreter)
+  set_target_properties(fuzz_embed_image PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
+
   add_executable(fuzz_thread_transfer fuzz/fuzz_thread_transfer.cpp)
   target_link_libraries(fuzz_thread_transfer PRIVATE ski_interpreter)
   set_target_properties(fuzz_thread_transfer PROPERTIES
@@ -1094,6 +1111,7 @@ add_executable(${PROJECT_NAME}
   src/app/tools/get_tool.cpp
   src/app/tools/lint_tool.cpp
   src/app/tools/image_tool.cpp
+  src/app/tools/embed_tool.cpp
   src/app/tools/lsp/json_rpc.cpp
   src/app/tools/lsp/lsp_json.cpp
   src/app/tools/lsp/lsp_server.cpp
@@ -2006,6 +2024,16 @@ if(BUILD_TESTING)
     LABELS "core"
     ENVIRONMENT "SKI_VM=1"
   )
+
+  add_executable(embed_image_test
+    tests/test_embed_image.cpp
+  )
+  target_link_libraries(embed_image_test PRIVATE ski_interpreter)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(embed_image_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME embed_image_test COMMAND embed_image_test)
+  set_tests_properties(embed_image_test PROPERTIES LABELS "core")
 
   add_executable(proto_codec_test
     tests/test_proto_codec.cpp

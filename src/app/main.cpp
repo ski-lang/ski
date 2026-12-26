@@ -56,6 +56,7 @@
 #include "tools/get_tool.h"
 #include "tools/lint_tool.h"
 #include "tools/image_tool.h"
+#include "tools/embed_tool.h"
 #include "tools/lsp_tool.h"
 #include "tools/test_tool.h"
 
@@ -136,6 +137,8 @@ static void print_usage(const char *program) {
                  "       %s image build [--compress] [options] <entry> -o <image>\n"
                  "       %s image inspect [options] <image>\n"
                  "       %s image run <image> [args...]\n"
+                 "       %s embed build [--entry <name>] [--compress] [options] <entry.ski> -o <image.skie>\n"
+                 "       %s embed inspect [--json] <file.skie>\n"
                  "       %s pack <entry|image> -o <executable>\n"
                  "       %s fmt [--check|-w|--write] [options] <file...|->\n"
                  "       %s lsp --stdio [--typecheck=off|loose|warn|strict] "
@@ -161,7 +164,7 @@ static void print_usage(const char *program) {
                  "       %s --version\n",
                  program, program, program, program, program, program, program,
                  program, program, program, program, program, program, program,
-                 program, program, program, program);
+                 program, program, program, program, program, program);
 }
 
 int main(int argc, char **argv) {
@@ -332,6 +335,8 @@ int main(int argc, char **argv) {
         print_usage(program);
         return 2;
     }
+    if (args.size() > 1 && args[1] == "embed")
+        return run_embed_tool(args, program);
     if (args.size() > 1 && args[1] == "lint")
         return run_lint_tool(args, program);
     if (args.size() > 2 && args[1] == "image" && args[2] == "run") {
