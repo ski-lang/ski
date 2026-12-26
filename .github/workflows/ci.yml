@@ -108,7 +108,11 @@ jobs:
       - name: Test with PostgreSQL, MySQL and Valkey
         run: |
           ctest --test-dir build --output-on-failure \
-            -E '^thread_bench_test$'
+            -E '^(thread_bench_test|native_strict_scan_openblas_plugin_test)$'
+
+      - name: Native strict scan (openblas plugin)
+        run: ctest --test-dir build --output-on-failure -R '^native_strict_scan_openblas_plugin_test$'
+        timeout-minutes: 30
 
       # Shared CI runners can briefly throttle thread creation.  Retry only
       # the spawn benchmark; a real regression still fails every attempt.
