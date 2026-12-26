@@ -67,10 +67,10 @@ bool read_proto(transfer_codec::reader &in, std::shared_ptr<BytecodeIr> &proto,
 /* Metadata-only variant: omits instruction/location arrays and requires the
  * reference hooks for nested BytecodeIr nodes.  Used by the native provider
  * manifest; receivers no longer need the original image BytecodeIr payloads. */
-bool write_proto_metadata(transfer_codec::writer &out, const BytecodeIr &proto,
+bool write_bytecode_ir_metadata(transfer_codec::writer &out, const BytecodeIr &proto,
                           const proto_codec_hooks &hooks,
                           std::string &error);
-bool read_proto_metadata(transfer_codec::reader &in,
+bool read_bytecode_ir_metadata(transfer_codec::reader &in,
                          std::shared_ptr<BytecodeIr> &proto,
                          const proto_codec_hooks &hooks,
                          std::string &error);

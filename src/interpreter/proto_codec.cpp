@@ -1798,7 +1798,7 @@ bool read_proto(reader &in, std::shared_ptr<BytecodeIr> &proto,
     return read_proto_body(in, proto, error);
 }
 
-bool write_proto_metadata(writer &out, const BytecodeIr &proto,
+bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &proto,
                           const proto_codec_hooks &hooks,
                           std::string &error) {
     codec_scope scope(hooks);
@@ -1806,7 +1806,7 @@ bool write_proto_metadata(writer &out, const BytecodeIr &proto,
     return write_proto_body(out, proto, error);
 }
 
-bool read_proto_metadata(reader &in, std::shared_ptr<BytecodeIr> &proto,
+bool read_bytecode_ir_metadata(reader &in, std::shared_ptr<BytecodeIr> &proto,
                          const proto_codec_hooks &hooks,
                          std::string &error) {
     codec_scope scope(hooks);

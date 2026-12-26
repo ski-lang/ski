@@ -1459,7 +1459,7 @@ bool run_from_source() {
             }
             if (direct_ok) {
                 const ski_aot_entry *entry = compiled.provider->find(
-                    ski::aot::proto_fingerprint(*direct_proto));
+                    ski::aot::bytecode_ir_fingerprint(*direct_proto));
                 direct_ok = entry && entry->entry && entry->scalar_abi;
                 if (!direct_ok)
                     std::fprintf(stderr,
@@ -1562,7 +1562,7 @@ bool run_from_source() {
                      {mid_proto.get(), sink_proto.get()}) {
                     const ski_aot_entry *entry =
                         compiled.provider->find(
-                            ski::aot::proto_fingerprint(*proto));
+                            ski::aot::bytecode_ir_fingerprint(*proto));
                     if (!entry || !entry->entry || !entry->scalar_abi) {
                         std::fprintf(
                             stderr,

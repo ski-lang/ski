@@ -279,14 +279,14 @@ inline constexpr std::uint64_t kSkiAotHelpersVersion = 82;
  *   void *(*)(struct ski_aot_helpers *, void **args)
  * where args is the evaluated parameter array. */
 struct ski_aot_entry {
-    std::uint64_t proto_hash;
+    std::uint64_t bytecode_ir_hash;
     const char *name;
     void *entry;
     /* Internal unboxed scalar ABI for scalar-plan functions, or null. */
     void *scalar_abi;
     /* 128-bit code identity assigned at AOT build time.  Stored as two
      * little-endian 64-bit words so generated LLVM IR needs no byte array
-     * escaping.  Find by proto_hash remains available for legacy callers. */
+     * escaping.  Find by bytecode_ir_hash remains available for legacy callers. */
     std::uint64_t code_id_low;
     std::uint64_t code_id_high;
 };

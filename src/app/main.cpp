@@ -747,7 +747,7 @@ int main(int argc, char **argv) {
             }
             if (native_holder) {
                 const std::uint64_t entry_hash =
-                    ski::aot::proto_fingerprint(*proto);
+                    ski::aot::bytecode_ir_fingerprint(*proto);
                 if (const ski_aot_entry *entry =
                         native_holder->find(entry_hash)) {
                     using entry_type = value_t *(*)(void *, value_t **);

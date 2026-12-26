@@ -348,7 +348,7 @@ int main(int argc, char **argv) {
         }
         const ski_aot_entry *native_entry =
             native_holder ? native_holder->find(
-                                ski::aot::proto_fingerprint(*proto))
+                                ski::aot::bytecode_ir_fingerprint(*proto))
                           : nullptr;
         if (native_entry) {
             using entry_type = value_t *(*)(void *, value_t **);

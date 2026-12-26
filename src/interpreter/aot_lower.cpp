@@ -7266,7 +7266,7 @@ bool lower_function(const ski::bc::BytecodeIr &proto, const std::string &symbol,
 
 } // namespace
 
-bool lower_proto_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
+bool lower_bytecode_ir_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
                          std::string &error) {
     std::string function;
     if (!lower_function(proto, "native_entry", function, error))
@@ -7288,7 +7288,7 @@ std::string metadata_key(const ski::ipc::CodeId &id) {
     return metadata_key(id.bytes);
 }
 
-std::vector<std::uint8_t> proto_upvalue_use(const ski::bc::BytecodeIr &proto) {
+std::vector<std::uint8_t> bytecode_ir_upvalue_use(const ski::bc::BytecodeIr &proto) {
     std::vector<std::uint8_t> used(proto.upvalues.size(), 0);
     std::unordered_map<std::string, std::size_t> by_name;
     for (std::size_t i = 0; i < proto.upvalues.size(); ++i)
@@ -7340,7 +7340,7 @@ std::vector<std::uint8_t> proto_upvalue_use(const ski::bc::BytecodeIr &proto) {
     return used;
 }
 
-std::vector<std::string> proto_global_use(const ski::bc::BytecodeIr &proto) {
+std::vector<std::string> bytecode_ir_global_use(const ski::bc::BytecodeIr &proto) {
     std::vector<std::string> names;
     std::unordered_set<std::string> seen;
     auto is_upvalue = [&](const std::string &name) {
@@ -7426,8 +7426,8 @@ void native_module_builder::note_function_code(
     collect_metadata(*body, &id);
     function_meta meta;
     meta.upvalue_slots = layout.upvalue_slots;
-    meta.upvalue_used = proto_upvalue_use(*body);
-    meta.global_names = proto_global_use(*body);
+    meta.upvalue_used = bytecode_ir_upvalue_use(*body);
+    meta.global_names = bytecode_ir_global_use(*body);
     const std::vector<ski::bc::BytecodeIrPtr> defaults =
         ski_vm_default_protos(code.get());
     meta.default_present = layout.default_present;
@@ -7518,7 +7518,7 @@ bool native_module_builder::add_impl(
     const ski::bc::BytecodeIr &proto, const ski::ipc::ProtoLayout *layout,
     const ski::ipc::CodeId *identity_override, std::uint64_t &hash,
     std::string &error) {
-    hash = proto_fingerprint(proto);
+    hash = bytecode_ir_fingerprint(proto);
     const ski::ipc::CodeId identity =
         identity_override
             ? *identity_override
@@ -7595,7 +7595,7 @@ std::string native_module_builder::text() {
     for (const auto &item : metadata_protos_) {
         ski::transfer_codec::writer blob;
         std::string error;
-        if (!ski::bc::codec::write_proto_metadata(blob, *item.second,
+        if (!ski::bc::codec::write_bytecode_ir_metadata(blob, *item.second,
                                                   hooks, error))
             return std::string();
         metadata_blobs.emplace_back(item.first, std::move(blob.data));

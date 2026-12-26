@@ -663,7 +663,7 @@ bool index_writes_self(const ski::bc::IndexDesc &desc) {
  * parameter stores, field/index writes rooted at `self`, and nested `&self`
  * write-backs all target either parameter 0 or the `self` name.
  */
-bool proto_inout_self_unchanged(const BytecodeIr &proto) {
+bool bytecode_ir_inout_self_unchanged(const BytecodeIr &proto) {
     if (!proto.inout_receiver || proto.suppress_inout_capture)
         return false;
     if (!proto.params_direct || proto.has_closures || proto.uses_defers ||
@@ -730,7 +730,7 @@ bool finalize_proto(ski::bc::BytecodeIr &proto, std::string &error) {
         return false;
     proto.max_stack = max_stack;
     proto.returns_exact = bytecode_ir_returns_exact(proto);
-    proto.inout_self_unchanged = proto_inout_self_unchanged(proto);
+    proto.inout_self_unchanged = bytecode_ir_inout_self_unchanged(proto);
     ski::bc::build_scalar_plan(proto);
 
     proto.slots_direct_safe = true;

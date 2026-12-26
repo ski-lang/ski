@@ -82,7 +82,7 @@ class native_module_builder {
  * Add/Sub/Mul/Div/Mod, Neg, CmpJump, Jump, LoadNull, Pop, PushScope,
  * PopScope and Return.
  */
-bool lower_proto_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
+bool lower_bytecode_ir_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
                          std::string &error);
 
 } // namespace aot

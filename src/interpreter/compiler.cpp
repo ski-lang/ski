@@ -96,7 +96,7 @@ bool type_constraint_mentions_var(const struct type_constraint *type) {
 
 /* A JIT frame only needs a TypeEnv entry when its own types can mention a
  * type parameter; methods always do (the receiver supplies them). */
-bool proto_may_need_type_env(const function_code *code,
+bool bytecode_ir_may_need_type_env(const function_code *code,
                              const BytecodeIr &proto) {
     if (!code)
         return true;
@@ -5365,7 +5365,7 @@ BytecodeIrPtr ski_compile_default_expression(
     return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
 }
 
-static bool check_proto_default_references(
+static bool check_bytecode_ir_default_references(
     const ski::bc::BytecodeIr &proto,
     const std::vector<std::string> &forbidden,
     std::unordered_set<const struct function_code *> &visited,
@@ -5401,7 +5401,7 @@ static bool check_proto_default_references(
             compile_error);
         if (!nested)
             continue;
-        if (!check_proto_default_references(*nested, forbidden, visited,
+        if (!check_bytecode_ir_default_references(*nested, forbidden, visited,
                                             error))
             return false;
     }
@@ -5435,7 +5435,7 @@ bool ski_check_default_references(
         return true;
 
     std::unordered_set<const struct function_code *> visited;
-    return check_proto_default_references(compiler.proto, forbidden, visited,
+    return check_bytecode_ir_default_references(compiler.proto, forbidden, visited,
                                           error);
 }
 
@@ -5612,7 +5612,7 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
         return nullptr;
     }
     compiler.proto.may_need_type_env =
-        proto_may_need_type_env(code, compiler.proto);
+        bytecode_ir_may_need_type_env(code, compiler.proto);
     if (compiler.inout_receiver &&
         (compiler.proto.code.empty() ||
          static_cast<Op>(compiler.proto.code.back().op) != Op::Return)) {

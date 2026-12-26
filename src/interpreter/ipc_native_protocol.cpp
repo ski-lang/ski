@@ -1085,7 +1085,7 @@ std::string provider_id_hex(const ProviderId &id) {
 }
 
 CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto) {
-    return ski::aot::proto_identity_code_id(proto);
+    return ski::aot::bytecode_ir_identity_code_id(proto);
 }
 
 CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto,
@@ -1100,9 +1100,9 @@ CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto,
         layout.default_ids.empty() && !layout.has_pattern &&
         layout.pattern_roots.empty();
     if (empty_layout)
-        return ski::aot::proto_identity_code_id(proto);
+        return ski::aot::bytecode_ir_identity_code_id(proto);
     std::string material = "ski-code-v2";
-    material += ski::aot::proto_semantic_descriptor(proto, &layout);
+    material += ski::aot::bytecode_ir_semantic_descriptor(proto, &layout);
     const std::string digest = ski_sha256_bytes(material);
     CodeId id;
     std::memcpy(id.bytes.data(), digest.data(), id.bytes.size());

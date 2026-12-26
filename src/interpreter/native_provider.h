@@ -18,11 +18,11 @@ namespace aot {
 /* Stable 64-bit fingerprint of the normalized semantic BytecodeIr descriptor,
  * used to match a compiled native entry at runtime.  Finalized Protos cache
  * their fingerprint and default-layout code_id. */
-std::uint64_t proto_fingerprint(const ski::bc::BytecodeIr &proto);
+std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &proto);
 /* Cached code_id for a finalized BytecodeIr with the default/empty layout. */
-ski::ipc::CodeId proto_identity_code_id(const ski::bc::BytecodeIr &proto);
+ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &proto);
 /* Normalized semantic byte stream shared by fingerprint and code_id. */
-std::string proto_semantic_descriptor(const ski::bc::BytecodeIr &proto,
+std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &proto,
                                       const ski::ipc::ProtoLayout *layout = nullptr);
 /* Capture closure/default/pattern layout owned by a function_code. */
 bool capture_function_layout(const function_code &code,
@@ -133,7 +133,7 @@ class native_provider {
     void unload();
     void *lookup(const std::string &name) const;
     ski_aot_helpers *helpers() { return &helpers_; }
-    const ski_aot_entry *find(std::uint64_t proto_hash) const;
+    const ski_aot_entry *find(std::uint64_t bytecode_ir_hash) const;
     const ski_aot_entry *find_code(const ski::ipc::CodeId &code_id) const;
     bool find_metadata(const ski::ipc::CodeId &code_id,
                        native_metadata_function &out) const;

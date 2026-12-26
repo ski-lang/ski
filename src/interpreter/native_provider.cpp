@@ -190,7 +190,7 @@ class ProtoSemanticEncoder {
             out.u32(root);
     }
 
-    void write_proto_node(ski::transfer_codec::writer &out,
+    void write_bytecode_ir_node(ski::transfer_codec::writer &out,
                           const ski::bc::BytecodeIr &proto,
                           const ski::ipc::ProtoLayout *layout, int depth) {
         if (!depth || depth > 64) {
@@ -212,7 +212,7 @@ class ProtoSemanticEncoder {
                             int depth) {
         out.u8(proto ? 1 : 0);
         if (proto)
-            write_proto_node(out, *proto, nullptr, depth + 1);
+            write_bytecode_ir_node(out, *proto, nullptr, depth + 1);
     }
 
     void write_function_ref(ski::transfer_codec::writer &out,
@@ -231,7 +231,7 @@ class ProtoSemanticEncoder {
             out.u8(1);
             ski::ipc::ProtoLayout layout;
             capture_function_layout(*code, layout);
-            write_proto_node(out, *body, &layout, depth + 1);
+            write_bytecode_ir_node(out, *body, &layout, depth + 1);
         } else {
             out.u8(0);
             out.str(code->name);
@@ -593,7 +593,7 @@ class ProtoSemanticEncoder {
         for (const auto &defer : proto.defer_protos) {
             out.u8(defer ? 1 : 0);
             if (defer)
-                write_proto_node(out, *defer, nullptr, depth + 1);
+                write_bytecode_ir_node(out, *defer, nullptr, depth + 1);
         }
         out.u32(static_cast<std::uint32_t>(proto.defer_captures.size()));
         for (const std::vector<ski::bc::DeferCapture> &captures :
@@ -654,7 +654,7 @@ void compute_function_layout(const function_code &code,
     }
 }
 
-void cached_proto_identity(const ski::bc::BytecodeIr &proto,
+void cached_bytecode_ir_identity(const ski::bc::BytecodeIr &proto,
                            std::uint64_t &fingerprint,
                            ski::ipc::CodeId &code_id) {
     ski::bc::BytecodeIrIdentityCache &cache = proto.identity_cache;
@@ -666,7 +666,7 @@ void cached_proto_identity(const ski::bc::BytecodeIr &proto,
             return;
         }
     }
-    const std::string descriptor = proto_semantic_descriptor(proto);
+    const std::string descriptor = bytecode_ir_semantic_descriptor(proto);
     const std::string fp_digest = ski_sha256_bytes(
         std::string("ski-proto-v2") + descriptor);
     std::uint64_t computed_fingerprint = 0;
@@ -766,20 +766,20 @@ bool function_code_identity(const function_code &code,
     return true;
 }
 
-std::string proto_semantic_descriptor(const ski::bc::BytecodeIr &proto,
+std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &proto,
                                       const ski::ipc::ProtoLayout *layout) {
     ProtoSemanticEncoder encoder;
     return encoder.describe(proto, layout);
 }
 
-std::uint64_t proto_fingerprint(const ski::bc::BytecodeIr &proto) {
+std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &proto) {
     std::uint64_t fingerprint = 0;
     ski::ipc::CodeId code_id;
-    cached_proto_identity(proto, fingerprint, code_id);
+    cached_bytecode_ir_identity(proto, fingerprint, code_id);
     return fingerprint;
 }
 
-ski::ipc::CodeId proto_identity_code_id(const ski::bc::BytecodeIr &proto) {
+ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &proto) {
     if (proto.has_native_code_id) {
         ski::ipc::CodeId id;
         id.bytes = proto.native_code_id;
@@ -787,14 +787,14 @@ ski::ipc::CodeId proto_identity_code_id(const ski::bc::BytecodeIr &proto) {
     }
     std::uint64_t fingerprint = 0;
     ski::ipc::CodeId code_id;
-    cached_proto_identity(proto, fingerprint, code_id);
+    cached_bytecode_ir_identity(proto, fingerprint, code_id);
     return code_id;
 }
 
 /* Resolve a BytecodeIr against the active provider.  Manifest-backed Protos carry
  * a provider-assigned code id and have no bytecode to hash; ordinary source
  * or image Protos resolve through the normalized semantic fingerprint. */
-static const ski_aot_entry *find_proto_entry(native_provider *provider,
+static const ski_aot_entry *find_bytecode_ir_entry(native_provider *provider,
                                              const ski::bc::BytecodeIr &proto) {
     if (!provider)
         return nullptr;
@@ -803,7 +803,7 @@ static const ski_aot_entry *find_proto_entry(native_provider *provider,
         id.bytes = proto.native_code_id;
         return provider->find_code(id);
     }
-    return provider->find(proto_fingerprint(proto));
+    return provider->find(bytecode_ir_fingerprint(proto));
 }
 
 static struct value_t *try_native_call_def(
@@ -1750,7 +1750,7 @@ struct native_frame_pool {
 
 thread_local native_frame_pool free_native_frames;
 
-bool native_proto_needs_scope(const ski::bc::BytecodeIr *proto) {
+bool native_bytecode_ir_needs_scope(const ski::bc::BytecodeIr *proto) {
     if (!proto)
         return true;
     return proto->uses_names || proto->has_closures ||
@@ -1904,7 +1904,7 @@ struct param_borrow_cache_entry {
 
 thread_local param_borrow_cache_entry param_borrow_cache[64];
 
-static bool proto_params_borrowable(const ski::bc::BytecodeIr *proto) {
+static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *proto) {
     if (!proto)
         return false;
     const std::size_t slot = pointer_cache_slot(proto, 63u);
@@ -2022,7 +2022,7 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     }
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
     const bool borrow_params =
-        nparams > 0 && proto_params_borrowable(g_current_proto);
+        nparams > 0 && bytecode_ir_params_borrowable(g_current_proto);
     frame->params_borrowed = borrow_params;
     bool need_roots = false;
     for (long long i = 0; i < nparams; ++i) {
@@ -2040,7 +2040,7 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     if (tracks_defers)
         frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
-        (!g_current_def || native_proto_needs_scope(g_current_proto))) {
+        (!g_current_def || native_bytecode_ir_needs_scope(g_current_proto))) {
         std::shared_ptr<scope_t> closure =
             g_current_def ? g_current_def->closure : current_scope();
         pushscope_closure(closure);
@@ -2063,7 +2063,7 @@ void *fast_frame_enter(void **args, long long nparams, long long nslots) {
     }
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
     const bool borrow_params =
-        nparams > 0 && proto_params_borrowable(g_current_proto);
+        nparams > 0 && bytecode_ir_params_borrowable(g_current_proto);
     frame->params_borrowed = borrow_params;
     bool need_roots = false;
     for (long long i = 0; i < nparams; ++i) {
@@ -2079,7 +2079,7 @@ void *fast_frame_enter(void **args, long long nparams, long long nslots) {
     if (proto && proto->uses_defers)
         frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
-        (!g_current_def || native_proto_needs_scope(proto))) {
+        (!g_current_def || native_bytecode_ir_needs_scope(proto))) {
         std::shared_ptr<scope_t> closure =
             g_current_def ? g_current_def->closure : current_scope();
         pushscope_closure(closure);
@@ -2775,7 +2775,7 @@ void run_native_defer_scope(native_frame *frame,
         struct value_t *result = nullptr;
         native_provider *provider = active_native_provider();
         const ski_aot_entry *entry =
-            find_proto_entry(provider, *defers[i - 1].proto);
+            find_bytecode_ir_entry(provider, *defers[i - 1].proto);
         if (entry && entry->entry) {
             using entry_type =
                 struct value_t *(*)(void *, struct value_t **);
@@ -5139,7 +5139,7 @@ static bool validate_scalar_direct_graph(
         cross_module = true;
         return false;
     }
-    const ski_aot_entry *entry = find_proto_entry(provider, proto);
+    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, proto);
     if (!entry || !entry->scalar_abi)
         return false;
     if (!visited.insert(&proto).second)
@@ -5290,7 +5290,7 @@ void *scalar_direct_resolve_op(long long slot, const char *name,
                                             false);
         return nullptr;
     }
-    const ski_aot_entry *entry = find_proto_entry(provider, *proto);
+    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, *proto);
     const bool ok = entry && entry->scalar_abi;
     ski::scalar::scalar_stats_note_guard(Channel::AotResolve, ok, false);
     return ok ? entry->scalar_abi : nullptr;
@@ -7932,7 +7932,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         }
         const ski_aot_entry &entry = entries_->entries[i];
         if (entry.code_id_low != low || entry.code_id_high != high ||
-            entry.proto_hash != hash) {
+            entry.bytecode_ir_hash != hash) {
             error = "native provider manifest entry mismatch";
             return false;
         }
@@ -8074,7 +8074,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
             };
         transfer_codec::reader blob(record.blob);
         std::shared_ptr<ski::bc::BytecodeIr> parsed;
-        if (!ski::bc::codec::read_proto_metadata(blob, parsed, hooks,
+        if (!ski::bc::codec::read_bytecode_ir_metadata(blob, parsed, hooks,
                                                  error))
             return false;
         if (blob.pos != blob.data.size()) {
@@ -8654,20 +8654,20 @@ bool native_provider::find_type_at(
 }
 
 const ski_aot_entry *native_provider::find(
-    std::uint64_t proto_hash) const {
+    std::uint64_t bytecode_ir_hash) const {
     if (!entries_ && components_.empty())
         return nullptr;
     if (entries_) {
         for (std::uint64_t i = 0; i < entries_->count; ++i) {
             const ski_aot_entry &entry = entries_->entries[i];
-            if (entry.proto_hash == proto_hash && entry.entry)
+            if (entry.bytecode_ir_hash == bytecode_ir_hash && entry.entry)
                 return &entry;
         }
     }
     for (const bundle_component &component : components_) {
         if (component.provider) {
             if (const ski_aot_entry *entry =
-                    component.provider->find(proto_hash))
+                    component.provider->find(bytecode_ir_hash))
                 return entry;
         }
     }
@@ -8795,7 +8795,7 @@ static struct value_t *try_native_call_def(
         proto = ski_vm_cached_code_proto_raw(code);
         if (!proto)
             return nullptr;
-        entry = find_proto_entry(provider, *proto);
+        entry = find_bytecode_ir_entry(provider, *proto);
         if (!entry || !entry->entry)
             return nullptr;
         canonical_package =
@@ -9118,7 +9118,7 @@ struct value_t *execute_native_proto(const ski::bc::BytecodeIr &proto,
     native_provider *provider = active_native_provider();
     if (!provider)
         return nullptr;
-    const ski_aot_entry *entry = find_proto_entry(provider, proto);
+    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, proto);
     if (!entry || !entry->entry)
         return nullptr;
     native_call_scope scope(&proto, nullptr, top_level);
