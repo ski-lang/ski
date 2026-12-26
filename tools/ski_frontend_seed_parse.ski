@@ -248,6 +248,37 @@ func parse_stmt(toks, i) {
     if (elseb != null) { endspan = elseb["span"]; }
     return [node("if", span_dict(t["span"], endspan), {"cond": cond[0], "then": thenb[0], "else": elseb}), j];
   }
+  if (t["kind"] == "keyword" && t["text"] == "while") {
+    let j = i + 1;
+    if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+    let cond = parse_expr(toks, j);
+    j = cond[1];
+    if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    let body = parse_block(toks, j);
+    j = body[1];
+    return [node("while", span_dict(t["span"], body[0]["span"]), {"cond": cond[0], "body": body[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "func") {
+    let name = tok(toks, i + 1);
+    let j = i + 2;
+    let params = [];
+    if (tok(toks, j)["kind"] == "lparen") {
+      j = j + 1;
+      if (tok(toks, j)["kind"] != "rparen") {
+        let pdone = false;
+        while (!pdone) {
+          let p = tok(toks, j);
+          params = std.list.append(params, p["text"]);
+          j = j + 1;
+          if (tok(toks, j)["kind"] == "comma") { j = j + 1; } else { pdone = true; }
+        }
+      }
+      if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    }
+    let body = parse_block(toks, j);
+    j = body[1];
+    return [node("func", span_dict(t["span"], body[0]["span"]), {"name": name["text"], "params": params, "body": body[0]}), j];
+  }
   if (t["kind"] == "lbrace") {
     return parse_block(toks, i);
   }
