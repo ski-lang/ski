@@ -293,6 +293,104 @@ package syntax {
     };
   }
 
+  export func span_to_dict(sp) {
+    if (!_is_named_struct(sp, "Span")) {
+      std.error.fail!("syntax.span_to_dict expects a syntax.Span");
+    }
+    return {
+      "file": sp.file,
+      "startOffset": sp.start_offset,
+      "endOffset": sp.end_offset,
+      "startLine": sp.start_line,
+      "startCol": sp.start_col,
+      "endLine": sp.end_line,
+      "endCol": sp.end_col
+    };
+  }
+
+  export func utf8_decode(data, offset) {
+    if (std.type.kind_of(data) != "bytes") {
+      std.error.fail!("syntax.utf8_decode expects bytes");
+    }
+    _require_int("syntax.utf8_decode", offset, "an offset");
+    let n = (data).length();
+    if (offset < 0 || offset >= n) {
+      return { "valid": false, "codepoint": -1, "length": 0 };
+    }
+    let b0 = _as_byte(data[offset]);
+    if (b0 < 128) {
+      return { "valid": true, "codepoint": b0, "length": 1 };
+    }
+
+    let need = 0;
+    let min_cp = 0;
+    let cp = 0;
+    if (b0 >= 194 && b0 <= 223) {
+      need = 2;
+      min_cp = 128;
+      cp = b0 - 192;
+    } else {
+      if (b0 >= 224 && b0 <= 239) {
+        need = 3;
+        min_cp = 2048;
+        cp = b0 - 224;
+      } else {
+        if (b0 >= 240 && b0 <= 244) {
+          need = 4;
+          min_cp = 65536;
+          cp = b0 - 240;
+        } else {
+          return { "valid": false, "codepoint": -1, "length": 1 };
+        }
+      }
+    }
+
+    if (offset + need > n) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+
+    let i = 1;
+    while (i < need) {
+      let bx = _as_byte(data[offset + i]);
+      if (bx < 128 || bx > 191) {
+        return { "valid": false, "codepoint": -1, "length": 1 };
+      }
+      cp = cp * 64 + (bx - 128);
+      i = i + 1;
+    }
+
+    if (cp < min_cp) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+    if (cp > 1114111) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+    if (cp >= 55296 && cp <= 57343) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+    if (need == 3 && b0 == 224 && cp < 2048) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+    if (need == 4 && b0 == 240 && cp < 65536) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+    if (need == 4 && b0 > 244) {
+      return { "valid": false, "codepoint": -1, "length": 1 };
+    }
+    return { "valid": true, "codepoint": cp, "length": need };
+  }
+
+  export func node_to_dict(node) {
+    if (!_is_named_struct(node, "Node")) {
+      std.error.fail!("syntax.node_to_dict expects a syntax.Node");
+    }
+    return {
+      "kind": node.kind,
+      "span": span_to_dict(node.span),
+      "fields": node.fields
+    };
+  }
+
   export func token_to_dict(tok) {
     if (!_is_named_struct(tok, "Token")) {
       std.error.fail!("syntax.token_to_dict expects a syntax.Token");
@@ -300,15 +398,7 @@ package syntax {
     return {
       "kind": tok.kind,
       "text": tok.text,
-      "span": {
-        "file": tok.span.file,
-        "startOffset": tok.span.start_offset,
-        "endOffset": tok.span.end_offset,
-        "startLine": tok.span.start_line,
-        "startCol": tok.span.start_col,
-        "endLine": tok.span.end_line,
-        "endCol": tok.span.end_col
-      }
+      "span": span_to_dict(tok.span)
     };
   }
 
@@ -320,15 +410,7 @@ package syntax {
       "severity": diag.severity,
       "code": diag.code,
       "message": diag.message,
-      "span": {
-        "file": diag.span.file,
-        "startOffset": diag.span.start_offset,
-        "endOffset": diag.span.end_offset,
-        "startLine": diag.span.start_line,
-        "startCol": diag.span.start_col,
-        "endLine": diag.span.end_line,
-        "endCol": diag.span.end_col
-      },
+      "span": span_to_dict(diag.span),
       "notes": diag.notes
     };
   }

@@ -58,7 +58,6 @@ check.test("syntax rejects invalid ranges", func() {
   check.error(func() { return std.syntax.make_cursor_at(-1, 1, 1); }, "non-negative");
 });
 
-
 check.test("syntax token and dict export", func() {
   let src = std.syntax.make_source("t.ski", "let");
   let start = std.syntax.make_cursor();
@@ -75,4 +74,32 @@ check.test("syntax token and dict export", func() {
   check.equal(dd["severity"], "error");
   check.equal(dd["code"], "E1");
 });
+
+check.test("syntax utf8 decode and node export", func() {
+  let ascii = std.bytes.from_string("A");
+  let a = std.syntax.utf8_decode(ascii, 0);
+  check.is_true(a["valid"]);
+  check.same(a["codepoint"], 65);
+  check.same(a["length"], 1);
+
+  let euro = std.bytes.from_string("€");
+  let e = std.syntax.utf8_decode(euro, 0);
+  check.is_true(e["valid"]);
+  check.same(e["codepoint"], 8364);
+  check.same(e["length"], 3);
+
+  let bad = std.bytes.from_hex("80");
+  let b = std.syntax.utf8_decode(bad, 0);
+  check.is_false(b["valid"]);
+  check.same(b["length"], 1);
+
+  let src = std.syntax.make_source("n.ski", "x");
+  let sp = std.syntax.make_span(src, std.syntax.make_cursor(), std.syntax.advance_n(src, std.syntax.make_cursor(), 1));
+  let nd = std.syntax.make_node("Ident", sp, {"name": "x"});
+  let d = std.syntax.node_to_dict(nd);
+  check.equal(d["kind"], "Ident");
+  check.equal(d["fields"]["name"], "x");
+  check.same(d["span"]["endCol"], 2);
+});
+
 std.sys.exit(check.finish());

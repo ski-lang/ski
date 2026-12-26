@@ -5861,6 +5861,9 @@ std.syntax.make_token(kind, text, span) -> Token
 std.syntax.make_node(kind, span, fields) -> Node
 std.syntax.token_to_dict(tok) -> dict
 std.syntax.diagnostic_to_dict(diag) -> dict
+std.syntax.span_to_dict(sp) -> dict
+std.syntax.node_to_dict(node) -> dict
+std.syntax.utf8_decode(data, offset) -> dict
 ```
 
 Types: `Span`, `Diagnostic`, `Source`, `Cursor`.
