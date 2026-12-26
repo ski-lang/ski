@@ -1,0 +1,75 @@
+import std;
+import std.test as check;
+
+struct Point {
+  x: int;
+  y: int;
+}
+
+func add_pair((a, b)) {
+  return a + b;
+}
+
+func sum_point(Point { x, y }) {
+  return x + y;
+}
+
+func head_tail([head, ...tail]) {
+  return head + tail.length();
+}
+
+check.test("tuple and list destructuring", func() {
+  let (a, b) = (1, 2);
+  check.equal(a + b, 3);
+  let [c, d] = [4, 5];
+  check.equal(c + d, 9);
+});
+
+check.test("nested destructuring", func() {
+  let (a, [b, c], {d, e: renamed}) = (1, [2, 3], {"d": 4, "e": 5});
+  check.equal(a + b + c + d + renamed, 15);
+});
+
+check.test("dict and struct destructuring", func() {
+  let {x, y} = {"x": 10, "y": 20};
+  check.equal(x + y, 30);
+  let Point { x: px, y: py } = Point { x: 3, y: 4 };
+  check.equal(px + py, 7);
+});
+
+check.test("rest destructuring", func() {
+  let [h, ...t] = [1, 2, 3];
+  check.equal(h, 1);
+  check.equal(t, [2, 3]);
+  let {x, ...rest} = {"x": 1, "y": 2, "z": 3};
+  check.equal(x, 1);
+  check.equal(rest["y"] + rest["z"], 5);
+});
+
+check.test("parameter destructuring", func() {
+  check.equal(add_pair((2, 5)), 7);
+  check.equal(sum_point(Point { x: 6, y: 1 }), 7);
+  check.equal(head_tail([10, 20, 30]), 12);
+});
+
+check.test("const destructuring is read-only", func() {
+  const [a, b] = [1, 2];
+  check.equal(a + b, 3);
+  check.error(func() {
+    a = 9;
+    return a;
+  }, "cannot assign to constant");
+});
+
+check.test("destructuring mismatch fails", func() {
+  check.error(func() {
+    let [a, b] = [1];
+    return a + b;
+  }, "destructuring pattern did not match list");
+  check.error(func() {
+    let {x} = {"y": 1};
+    return x;
+  }, "destructuring pattern did not match dict");
+});
+
+std.sys.exit(check.finish());
