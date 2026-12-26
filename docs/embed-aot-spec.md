@@ -1,0 +1,303 @@
+# 嵌入式镜像 / AOT / CLI 规格冻结（E0）
+
+| 项目 | 内容 |
+| --- | --- |
+| 阶段 | E0：规格冻结与技术预研 |
+| 状态 | `.skie` 格式、CLI、C ABI、manifest 与兼容规则已冻结；Linux / Windows 静态 provider 链接尖峰通过；macOS 尖峰待 macOS CI 验证 |
+| 关联 | [`embed-aot-plan.md`](embed-aot-plan.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedding.md`](embedding.md) |
+
+## 1. `.skie` 嵌入式镜像格式 v1
+
+所有整数均为小端；`string` 为 `u32 length + length bytes`；无对齐填充。
+文件中不存在源码文本字段；诊断只依赖 Proto 中的位置表与 `line_count`。
+
+```text
+file:
+  header
+  payload
+  sha256(header || payload)[32]
+
+header:
+  magic[6]                 "SKIEMB"
+  u16  format_version      1
+  u32  header_size         从文件开头到 header 末尾的字节数
+  u32  flags               bit0 = compressed；其余位为 0
+  u32  runtime_abi_hash    仅诊断 / 元数据；不参与跨平台拒绝
+  u32  proto_codec_version
+  u32  std_fingerprint
+  u8   profile             0 = embed, 1 = app, 2 = full
+  u32  typecheck_mode      0 = off, 1 = loose, 2 = warn, 3 = strict
+  u64  build_id
+  string source_name
+  string entry_name        可为空；非空时为默认 entry
+  u32  line_count
+  u32  entry_proto_count
+  string entry_proto[entry_proto_count]
+  u32  module_count
+  module[module_count]:
+    string path
+    string version
+    string key
+    string source_name
+    u32  payload_size      必须 > 0
+
+payload:
+  依次拼接每个 module 的 Proto payload，顺序与 module table 一致；
+  flags.bit0 = 1 时整个 payload 为 zlib 压缩流
+
+checksum:
+  32 字节 SHA-256，覆盖 header 和存储态的 payload（压缩后的字节）
+```
+
+### 1.1 上限与校验
+
+| 项目 | 上限 / 规则 |
+| --- | --- |
+| `format_version` | 必须等于 `1`；不匹配拒绝，无向下兼容 |
+| `flags` | 只允许 `0x1`（compressed）；未知位拒绝 |
+| `header_size` | 必须等于解析器实际 header 边界，且 `<= 64 MiB` |
+| `entry_proto_count` / `module_count` | `<= 1,000,000` |
+| 单个 `string` | `<= 64 MiB`（复用 `thread_transfer_codec` 限制） |
+| 解压后 payload | `<= 512 MiB`，必须刚好等于 module payload 大小总和 |
+| 模块 payload | 必须非空；解码后必须通过 `bc::verify()` |
+| checksum | 必须匹配；任何截断 / 尾随数据 / 版本不符都返回错误 |
+
+### 1.2 兼容判断
+
+`.skie` 是可跨 OS / 架构迁移的 bytecode 镜像，兼容判断只检查：
+
+```text
+format_version == 1
+proto_codec_version == 当前 runtime 的 Proto ABI 版本
+std_fingerprint == 当前 runtime 的 std 指纹
+profile == 当前嵌入式 runtime 构建的 profile
+```
+
+`runtime_abi_hash`、`typecheck_mode`、`build_id`、`source_name` 和
+`line_count` 不参与拒绝判断；`runtime_abi_hash` 保存在 header 中供
+`ski embed inspect` / manifest / 诊断显示。加载后仍执行结构校验和
+`bc::verify()`；不通过则不进入执行路径。
+
+### 1.3 hermetic 约束
+
+- `.skie` 构建阶段必须把用户模块、内嵌 std 模块及其 import 闭包全部写入
+  module table。
+- 运行时安装该镜像后禁止源码树回退；镜像内缺失模块按 `package not found`
+  类错误处理，不读取宿主磁盘源码。
+- 带 native module 的项目不能生成 `.skie`；构建命令返回明确错误并提示使用
+  `ski embed pack --level=native`。
+
+### 1.4 错误 kind 冻结
+
+| kind | 触发场景 |
+| --- | --- |
+| `embed.format` | magic / format_version / header_size / flags / profile 非法 |
+| `embed.truncated` | 输入截断、长度越界、模块 / entry 表不完整 |
+| `embed.limit` | 超过上表计数 / 字符串 / payload 上限 |
+| `embed.checksum` | SHA-256 或压缩流校验失败 |
+| `embed.fingerprint` | Proto ABI / std 指纹 / profile 不兼容 |
+| `embed.payload` | Proto 解码或 `bc::verify()` 失败 |
+| `embed.native_unsupported` | `.skie` 构建遇到 native module 或 native 字段 |
+| `embed.toolchain` | `opt` / `llc` / 链接器缺失或目标不支持 |
+| `embed.runtime` | 私有 runtime 载荷缺失、版本 / ABI / target 不匹配 |
+| `embed.link` | 最终共享库链接、导出符号或唯一 runtime 校验失败 |
+| `embed.deps` | 第三方依赖收集、RPATH / DLL 布局或 manifest 生成失败 |
+| `embed.output` | 输出路径非法或写入失败 |
+
+## 2. CLI 命令冻结
+
+```text
+ski embed build <entry.ski> -o <name>.skie
+    [--entry <default-entry>] [--compress]
+    [--typecheck=off|loose|warn|strict]
+    [-I <dir> | --package-path <dir>] [--encoding <name>]
+
+ski embed pack <entry.ski|image.skie> -o <name>
+    [--entry <default-entry>]
+    [--level=bytecode|native] [--profile=embed|app|full]
+    [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
+    [--layout=standalone|sdk] [--version <version>]
+
+ski embed sdk <entry.ski|image.skie> -o <name>
+    [--entry <default-entry>]
+    [--level=bytecode|native] [--profile=embed|app|full]
+    [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
+    [--version <version>]
+
+ski embed inspect <file.skie|library> [--json]
+```
+
+- `--entry` 只在输出 `.skie` 时写入 `entry_name`；传入已有 `.skie` 时若与原
+  `entry_name` 冲突则报错。
+- `ski embed build` 输出扩展名缺省补 `.skie`；不添加平台字符串；不回写源码路径。
+- `ski embed pack` 输出名称统一按 `-<os>-<arch>` 追加规则；`--layout=sdk` 与
+  `ski embed sdk` 完全等价。
+- `--target` 仅允许当前 host 支持的三个发布目标：
+  `linux-x86_64`、`macos-arm64`、`windows-x86_64`；其他显式目标报
+  `embed.toolchain`。
+- 参数错误退出码 `2`；构建 / 打包 / 校验失败退出码 `1`。
+
+## 3. 嵌入式引擎 C ABI 草案冻结
+
+保留所有现有 `ski_engine_*` 符号与 `SKI_ENGINE_1` 导出约定；新增：
+
+```c
+#define SKI_ENGINE_IMAGE_INFO_VERSION 1u
+
+typedef struct ski_engine_image_info {
+    /* 调用方初始化为 sizeof(ski_engine_image_info) */
+    size_t size;
+    uint32_t version;             /* SKI_ENGINE_IMAGE_INFO_VERSION */
+    uint32_t format_version;      /* .skie format_version */
+    uint32_t runtime_abi_hash;
+    uint32_t proto_codec_version;
+    uint32_t std_fingerprint;
+    uint32_t profile;             /* 0 = embed, 1 = app, 2 = full */
+    uint32_t level;               /* 0 = bytecode, 1 = native */
+    uint32_t reserved;
+    uint64_t build_id;
+    const char *default_entry;    /* 可为 NULL；库内静态字符串 */
+    const char *source_name;      /* 可为 NULL；库内静态字符串 */
+} ski_engine_image_info;
+
+/* 执行当前库内嵌镜像的 entry；entry 为 NULL 时使用 manifest 默认入口。 */
+SKI_ENGINE_API ski_status ski_engine_run_entry(
+    ski_engine *engine, const char *entry,
+    const ski_host_function *functions, size_t function_count,
+    ski_value **result);
+
+/* 查询库内镜像元数据；成功返回 1，失败返回 0 并记录 engine 错误。 */
+SKI_ENGINE_API int ski_engine_embed_info(
+    const ski_engine *engine, ski_engine_image_info *out);
+```
+
+规则：
+
+- `ski_engine_embed_info` 不执行脚本，可在 owner thread 上多次调用；`out->size`
+  过小或 `out == NULL` 返回 0 并设 `engine.argument`。
+- `ski_engine_run_entry` 在 owner thread 上执行；非 owner thread 返回
+  `engine.thread`；镜像未初始化 / 无默认 entry / 找不到 entry 返回
+  `engine.entry`；执行失败沿用现有错误 kind。
+- 库内镜像描述符是链接期生成对象中的静态只读数据，运行期不读取 `/.skie`
+  文件、不写临时 provider 文件。
+- `ski_engine_run_file` 在完整源码构建保留；嵌入式库保留符号但返回
+  `engine.unsupported`（源码前端已裁剪），或按构建宏裁剪；不启动源码回退。
+
+## 4. `embed-manifest.json` v1
+
+每个 standalone / SDK 产物写 `share/ski/embed-manifest.json`（Windows 为
+`share\ski\embed-manifest.json`），字段固定为以下 JSON 对象（新增可选字段
+必须提升 `format_version`）：
+
+```json
+{
+  "format_version": 1,
+  "product": "ski-embed",
+  "cli_version": "<version>",
+  "runtime": {
+    "version": "<version>",
+    "runtime_abi_hash": 0,
+    "proto_codec_version": 0,
+    "std_fingerprint": 0,
+    "helper_table_version": 0,
+    "entry_table_version": 0,
+    "manifest_version": 0
+  },
+  "target": {
+    "os": "linux|macos|windows",
+    "arch": "x86_64|arm64",
+    "platform_tag": "<os>-<arch>",
+    "toolchain": "<build toolchain id>"
+  },
+  "profile": "embed|app|full",
+  "level": "bytecode|native",
+  "entry": {
+    "default": "<name or empty>",
+    "source_name": "<name>"
+  },
+  "image": {
+    "format_version": 1,
+    "sha256": "<hex>",
+    "compressed": false,
+    "module_count": 0,
+    "entry_proto_count": 0
+  },
+  "library": {
+    "file": "<platform library filename>",
+    "import_library": "<windows import lib or empty>",
+    "header": "include/ski/ski_engine.h"
+  },
+  "dependencies": [
+    {"name": "<soname/dll>", "path": "<relative path>", "sha256": "<hex>"}
+  ],
+  "exports": ["ski_engine_new", "..."]
+}
+```
+
+- `target.platform_tag` 与产物文件名 `-<os>-<arch>` 必须一致；
+- `level=native` 时 `target` 必须非空且与 AOT 对象目标一致；
+- 依赖路径必须是产物目录内相对路径；
+- manifest 自身不包含 `.skie` 字节或源码文本。
+
+## 5. 私有 runtime 载荷元数据 v1
+
+发布包中 CLI 私有目录下的嵌入式 runtime 载荷附带 `runtime-manifest.json`，
+供 `ski embed pack` 在链接前校验：
+
+```text
+format_version = 1
+runtime_version
+runtime_abi_hash
+proto_codec_version
+std_fingerprint
+helper_table_version
+entry_table_version
+aot_manifest_version
+profile          embed | app | full
+target           os / arch / platform_tag / toolchain
+engine_api_version
+private_files    [对象 / 归档 / 元数据文件名与 sha256]
+dependencies     [需要随最终库交付的第三方动态库 basename]
+```
+
+任何字段与当前 CLI / 目标 / profile 不匹配时，在创建输出前直接失败
+（`embed.runtime`），不尝试链接不匹配的对象文件。
+
+## 6. E0 静态 provider 链接尖峰结果
+
+目标：验证“AOT provider 对象静态链接进最终共享库、runtime 通过内部符号引用
+descriptor / entry table、不写临时 provider 文件、外部只导出 C API”在三平台可行。
+
+### 6.1 Linux x86_64（WSL2 GCC，已验证）
+
+- provider 对象以 `-fvisibility=hidden` 编译，含 static helper table、entry table
+  与只读 descriptor；
+- API 对象引用 descriptor，以 `default` visibility 导出唯一入口；
+- 共享库链接 `-Wl,--version-script` 仅导出 API；
+- 结果：`dlopen` + `dlsym` 调用返回预期值；`nm -D --defined-only` 只出现 API
+  符号；descriptor / helper table / entry table 未进入动态符号表。
+
+### 6.2 Windows x86_64（MSYS2 UCRT64 GCC，已验证）
+
+- provider 对象以 hidden visibility 编译，API 使用 `__declspec(dllexport)`；
+- 共享库不写临时 provider 文件，runtime 与 provider 在同一 DLL 内直接通过
+  内部符号解析；
+- 结果：`LoadLibraryA` + `GetProcAddress` 调用返回预期值；`objdump -p` 的导出表
+  只有 API 符号，provider descriptor 未导出。
+
+### 6.3 macOS arm64（结构性检查，待 CI 运行时验证）
+
+- 现有 `cmake/ski_engine.exports` 只导出 `_ski_engine_*` 符号，静态 provider
+  对象与 runtime 同处一个 dylib，内部引用由链接器解析，不依赖动态导出；
+- E0 本地环境无 macOS 运行条件，纳入 E2 / E3 的 macOS CI 验证项；若
+  `-dead_strip` 或导出列表影响内部 descriptor 引用，使用显式保留链接选项，
+  不改变只导出 C API 的约束。
+
+## 7. E0 结论与后续入口
+
+- `.skie` 格式、CLI、C ABI、manifest / runtime 元数据与错误 kind 冻结为本文件；
+  后续实现以本文件为准。
+- E1 直接按 §1 / §2 实现 `embed_image` 与 `ski embed build/inspect`；
+- E2 / E3 按 §3 / §6 实现嵌入式引擎与静态 provider 注册；
+- 命名、目录、平台字符串、成功路径布局同步写入 `docs/building.md` 与
+  `docs/embedding.md`。

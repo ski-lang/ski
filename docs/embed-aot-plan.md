@@ -2,9 +2,9 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 实施计划（未开始编码；依赖 [`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)） |
+| 状态 | E0 规格冻结已完成（[`embed-aot-spec.md`](embed-aot-spec.md)）；E1 起待实施（`bootstrap-plan.md`、`aot-plan.md`、`embedded-minimal-plan.md` 为上游设计） |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
-| 关联 | [`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
+| 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
 ## 1. 范围与固定约束
 
@@ -93,21 +93,27 @@ Proto ABI / std 指纹；最终共享库本身仍按目标平台生成。
 
 ```text
 ski embed build <entry.ski> -o <name>.skie
-    [--compress] [--strip-source] [--typecheck=off|loose|warn|strict]
+    [--entry <default-entry>] [--compress]
+    [--typecheck=off|loose|warn|strict]
     [-I <dir> | --package-path <dir>] [--encoding <name>]
 
 ski embed pack <entry.ski|image.skie> -o <name>
+    [--entry <default-entry>]
     [--level=bytecode|native] [--profile=embed|app|full]
     [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
     [--layout=standalone|sdk] [--version <version>]
 
 ski embed sdk <entry.ski|image.skie> -o <name>
+    [--entry <default-entry>]
     [--level=bytecode|native] [--profile=embed|app|full]
     [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
     [--version <version>]
 
 ski embed inspect <file.skie|library> [--json]
 ```
+
+具体字段、上限、错误 kind 与 manifest schema 见
+[`embed-aot-spec.md`](embed-aot-spec.md)。
 
 规则：
 
@@ -136,41 +142,42 @@ ski embed inspect <file.skie|library> [--json]
 容器头和严格校验：
 
 ```text
+file    = header || payload || sha256(header || payload)[32]
 header:
-  magic              "SKIEMB\0"（独立于 .skim 的 "SKIIMG"）
-  format_version     u16（不兼容即拒绝，不做向下兼容）
-  header_size        u32
-  flags              u32（compressed / source 等受控位，未知位拒绝）
-  runtime_abi_hash   u32
-  proto_codec_version u32
-  std_fingerprint    u32
-  profile             u8（embed / app / full）
-  typecheck_mode     u32
-  build_id           u64（用于诊断 / 版本校验）
-  entry:
-    source_name      string
-    entry_name       string（可选默认入口）
-    line_count       u32
-    proto_count      u32
-    protos           [string payload]
-  module_table:
-    path, version, key, source_name, kind, payload/source
+  magic[6]          "SKIEMB"（独立于 .skim 的 "SKIIMG"）
+  u16 format_version = 1（不兼容即拒绝，不做向下兼容）
+  u32 header_size
+  u32 flags         bit0 = compressed；未知位拒绝
+  u32 runtime_abi_hash  仅诊断，不参与跨平台拒绝
+  u32 proto_codec_version
+  u32 std_fingerprint
+  u8  profile       0=embed / 1=app / 2=full
+  u32 typecheck_mode
+  u64 build_id
+  string source_name
+  string entry_name（可空；非空时为默认 entry）
+  u32 line_count
+  u32 entry_proto_count
+  string entry_proto[entry_proto_count]
+  u32 module_count
+  module: path, version, key, source_name, u32 payload_size（>0，全为 Proto）
 payload:
-  可选 zlib 压缩的模块 payload 合集
+  按 module 表顺序拼接的 Proto payload；flags.bit0 时可整体 zlib 压缩
 trailer:
-  SHA-256(header..payload)
+  SHA-256(header || 存储态 payload)
 ```
 
 格式约束：
 
 - 只允许 bytecode / Proto 载荷；没有 native provider 字段、没有 ABI 绑定指针
-  宽度的字段；`platform_key` 不参与跨平台兼容判断。
-- 加载时校验：magic、格式版本、flags、fingerprint、长度上限、Proto ABI、
+  宽度的字段；不嵌入源码文本；`platform_key` 不参与跨平台兼容判断。
+- 兼容判断只比较 `format_version`、`proto_codec_version`、`std_fingerprint`
+  与 `profile`；细节和上限见 [`embed-aot-spec.md`](embed-aot-spec.md)。
+- 加载时校验：magic、格式版本、flags、长度上限、兼容指纹、Proto 解码、
   `bc::verify()`、SHA-256；损坏 / 截断 / 版本不符返回结构化错误。
-- 入口执行默认使用 hermetic 模式：只解析镜像内模块；源码树回退必须被禁止。
-  用户模块、内嵌 std 模块、动态 import 的静态闭包在构建期全部进入镜像。
-- `.skie` 默认保留诊断所需 line table；源文本是否内嵌由 `--strip-source` 控制，
-  默认按嵌入式体积优先策略剥离源文本（保留诊断位置）。
+- 入口执行强制 hermetic：只解析镜像内模块；用户模块、内嵌 std 模块、动态
+  import 的静态闭包在构建期全部进入镜像；源码树回退必须被禁止。
+- `.skie` 不携带源码文本，诊断依赖 Proto 位置表和 `line_count`。
 - `.skie` 不执行 native provider；`ski_embed_build` 遇到需要 native module 的
   项目时明确报错并提示使用 `ski embed pack --level=native` / SDK。
 
@@ -200,7 +207,7 @@ trailer:
 ### 5.3 嵌入式引擎 C ABI
 
 保留现有 `ski_engine_*` 生命周期、值、回调、异步和错误接口；为编译进库的镜像
-增加窄入口 API（名称可在 P2 评审确定，以下为基线建议）：
+增加窄入口 API（冻结声明以 [`embed-aot-spec.md`](embed-aot-spec.md) §3 为准）：
 
 ```c
 /* 执行当前库内嵌镜像的 entry；entry 为 NULL 时使用 manifest 默认入口。 */
@@ -211,7 +218,7 @@ SKI_ENGINE_API ski_status ski_engine_run_entry(
 
 /* 查询库内镜像的版本 / profile / 级别 / 默认入口元数据。 */
 SKI_ENGINE_API int ski_engine_embed_info(
-    const ski_engine *engine, ski_engine_embed_info *out);
+    const ski_engine *engine, ski_engine_image_info *out);
 ```
 
 实现约束：
@@ -327,7 +334,7 @@ app_embed-windows-x86_64/
 
 | 阶段 | 工作 | 依赖 | 估算 |
 | --- | --- | --- | --- |
-| E0 | 规格冻结与技术预研 | 无 | 2–3 天 |
+| E0 | 规格冻结与技术预研（规格 / Linux / Windows 完成，macOS 验证并入 E2） | 无 | 2–3 天 |
 | E1 | `.skie` 镜像格式、build / inspect | E0 | 3–5 天 |
 | E2 | 嵌入式 runtime 目标与 C ABI | E1 | 4–6 天 |
 | E3 | 可复用 AOT 编译 + 静态 provider 注册 | E2 | 5–8 天 |
@@ -336,15 +343,23 @@ app_embed-windows-x86_64/
 | E6 | 发布 / CI / 产物校验 | E5 | 3–5 天 |
 | E7 | 全面验证、fuzz、性能与文档 | E6 | 3–5 天 |
 
-### E0：规格冻结与技术预研
+### E0：规格冻结与技术预研（规格与 Linux / Windows 尖峰已完成）
 
-- 固定 `.skie` header / flags / 长度上限 / manifest schema / 错误 kind；
-- 固定 `ski_engine_run_entry` / `ski_engine_embed_info` C ABI 草案和 config
-  版本校验；
-- 验证 Linux x86_64、macOS arm64、Windows x86_64 上静态链接 provider 对象、
-  hidden symbols、导出表和 helper table 的可行性；
-- 把本计划的命名 / 目录 / 版本约束同步到 `docs/building.md` 与
-  `docs/embedding.md`。
+已完成：
+
+- [`embed-aot-spec.md`](embed-aot-spec.md) 冻结 `.skie` 格式 v1、上限、兼容判断、
+  错误 kind、CLI 参数、C ABI（`ski_engine_run_entry` / `ski_engine_embed_info`
+  + `ski_engine_image_info`）、`embed-manifest.json` v1 与私有 runtime 载荷元数据；
+- Linux x86_64 与 Windows x86_64 静态 provider 对象链接尖峰通过：provider 符号
+  隐藏、runtime 直接引用内部 descriptor / entry table、不写临时 provider 文件、
+  动态/导出符号表只包含唯一 C API；
+- 命名 / 目录 / 平台字符串 / 无公开静态库 / SDK 布局约束已同步到
+  `docs/building.md`、`docs/embedding.md`、`docs/bootstrap-plan.md`。
+
+剩余：
+
+- macOS arm64 的同一尖峰需在 macOS CI 或本地 runner 验证（E2 / E3 验收项），
+  当前结构性检查依赖现有 `cmake/ski_engine.exports` 导出列表。
 
 验收：格式、CLI、SDK、命名规格文档评审通过；无代码行为变更。
 
