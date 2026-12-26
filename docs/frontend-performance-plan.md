@@ -356,20 +356,20 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 
   | 负载 | AOT(ms) | JIT(ms) | AOT ≤ JIT |
   | --- | ---: | ---: | :---: |
-  | `frontend_lex_bench` | 36 | 57 | ✓ |
-  | `frontend_parse_bench` | 26 | 28 | ✓ |
-  | `frontend_typecheck_bench` | 68 | 117 | ✓ |
-  | `runtime_mixed_bench` | 36 | 48 | ✓ |
+  | `frontend_lex_bench` | 37 | 53 | ✓ |
+  | `frontend_parse_bench` | 26 | 27 | ✓ |
+  | `frontend_typecheck_bench` | 61 | 112 | ✓ |
+  | `runtime_mixed_bench` | 35 | 49 | ✓ |
   | `micro_global_bench` | 3 | 3 | ✓ |
-  | `micro_struct_bench` | 17 | 21 | ✓ |
-  | `micro_method_bench` | 7 | 8 | ✓ |
-  | `micro_closure_bench` | 9 | 20 | ✓ |
-  | `micro_builtin_bench` | 76 | 135 | ✓ |
-  | `micro_bytes_bench` | 28 | 65 | ✓ |
-  | `micro_string_bench` | 15 | 33 | ✓ |
-  | `micro_list_bench` | 34 | 61 | ✓ |
-  | `micro_dict_bench` | 40 | 58 | ✓ |
-  | `micro_slot_bench` | 9 | 15 | ✓ |
+  | `micro_struct_bench` | 17 | 18 | ✓ |
+  | `micro_method_bench` | 6 | 8 | ✓ |
+  | `micro_closure_bench` | 7 | 20 | ✓ |
+  | `micro_builtin_bench` | 77 | 135 | ✓ |
+  | `micro_bytes_bench` | 27 | 62 | ✓ |
+  | `micro_string_bench` | 13 | 31 | ✓ |
+  | `micro_list_bench` | 32 | 56 | ✓ |
+  | `micro_dict_bench` | 38 | 54 | ✓ |
+  | `micro_slot_bench` | 7 | 15 | ✓ |
 
 - **验证**：`aot_probe_test`、`proto_codec_test`、`bytecode_verifier_test`、`frame_values_test`、`scalar_contract_test`、`native_strict_scan_test`（78 scripts：74 ok / 4 env-skips，0 static skip / 0 runtime fallback）、`vm_differential_test`、`backend_switches_test`、`value_stats_test`、`jit_smoke_test`、`jit_differential_test`、`native_ipc_test`、`gc_stress_test`、`scalar_stress_test`、`thread_stress_test`、`worker_vm_stress_test`、`ski_tests`、`ski_vm_tests` 通过；ASan+UBSan 构建的 `aot_probe_test` / `proto_codec_test` / `scalar_stress_test` 通过；compiler / micro 基线 `--check` 通过。
 
