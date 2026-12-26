@@ -49,7 +49,7 @@ def run_cases():
                             cwd=root)
         assert inspected.returncode == 0, inspected.stderr
         info = json.loads(inspected.stdout)
-        assert info["format_version"] == 1, info
+        assert info["format_version"] == 2, info
         assert info["profile"] in ("embed", "app", "full"), info
         assert info["compressed"] is False, info
         assert info["entry_name"] == "main", info

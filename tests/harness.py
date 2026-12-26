@@ -657,6 +657,8 @@ def check_extended_stdlib():
     )
 
     with tempfile.TemporaryDirectory() as tmp:
+        if sys.platform == "win32":
+            tmp = tmp.replace("/", "\\")
         base = tmp.replace("\\", "\\\\").replace('"', '\\"')
         host_sep = "\\" if sys.platform == "win32" else "/"
         host_join = f"{tmp}{host_sep}a{host_sep}b{host_sep}x.txt"

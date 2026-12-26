@@ -38,6 +38,7 @@
 #include "vm_internal.h"
 #include "import_runtime.h"
 #include "package.h"
+#include "../platform/platform.h"
 #include "vm_helpers.h"
 #include "vm_state.h"
 #include "vm_host.h"
@@ -7746,12 +7747,40 @@ bool native_provider::load_from_bytes(const std::string &bytes,
         return false;
     }
 #if defined(_WIN32)
+    const bool is_pe = bytes.size() >= 2 &&
+                       static_cast<unsigned char>(bytes[0]) == 'M' &&
+                       static_cast<unsigned char>(bytes[1]) == 'Z';
+    const std::filesystem::path object = directory / "provider.o";
     const std::filesystem::path file = directory / "provider.dll";
 #elif defined(__APPLE__)
     const std::filesystem::path file = directory / "provider.dylib";
 #else
     const std::filesystem::path file = directory / "provider.so";
 #endif
+#if defined(_WIN32)
+    {
+        const std::filesystem::path &out_path = is_pe ? file : object;
+        std::ofstream out(out_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            error = "cannot write the native provider";
+            std::filesystem::remove_all(directory, ec);
+            return false;
+        }
+        out.write(bytes.data(), (std::streamsize)bytes.size());
+    }
+    if (!is_pe) {
+        // AOT image bytes are a relocatable COFF object; link to a DLL for LoadLibrary.
+        const std::string cmd =
+            std::string("gcc -shared -o \"") + file.string() + "\" \"" +
+            object.string() + "\"";
+        int status = -1;
+        if (!platform_run_command_status(cmd, {}, status) || status != 0) {
+            error = "cannot link native provider object";
+            std::filesystem::remove_all(directory, ec);
+            return false;
+        }
+    }
+#else
     {
         std::ofstream out(file, std::ios::binary | std::ios::trunc);
         if (!out) {
@@ -7761,6 +7790,7 @@ bool native_provider::load_from_bytes(const std::string &bytes,
         }
         out.write(bytes.data(), (std::streamsize)bytes.size());
     }
+#endif
     if (!load(file.string(), error)) {
         std::filesystem::remove_all(directory, ec);
         return false;

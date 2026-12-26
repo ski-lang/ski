@@ -61,7 +61,7 @@ int main() {
     info.size = sizeof(info);
     CHECK(ski_engine_embed_info(engine, &info) == 1);
     CHECK(info.version == SKI_ENGINE_IMAGE_INFO_VERSION);
-    CHECK(info.format_version == 1);
+    CHECK(info.format_version == 2);
     CHECK(info.level == 1);
     CHECK(info.default_entry != nullptr &&
           std::strcmp(info.default_entry, "main") == 0);

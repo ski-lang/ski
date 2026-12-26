@@ -115,7 +115,10 @@ def compute_gate_failures(skip_protos, runtime_fallbacks, build_failures,
 def scan_one(
     binary, source, timeout, keep_images, image_dir, temp_root, work_env
 ):
-    rel = os.path.relpath(source, ROOT)
+    try:
+        rel = os.path.relpath(source, ROOT)
+    except ValueError:
+        rel = os.path.abspath(source)
     task_tmp = tempfile.mkdtemp(prefix="scan-", dir=temp_root)
     result = {
         "file": rel,
@@ -130,9 +133,10 @@ def scan_one(
         "stdout": "",
         "stderr_tail": "",
     }
+    safe_rel = rel.replace(os.sep, "__").replace(":", "_").replace("/", "__")
     image_path = os.path.join(
         image_dir,
-        rel.replace(os.sep, "__") + "-" + platform_tag() + ".skim",
+        safe_rel + "-" + platform_tag() + ".skim",
     )
     task_env = dict(work_env)
     task_env["TMPDIR"] = task_tmp

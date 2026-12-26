@@ -97,7 +97,7 @@ int main(int argc, char **argv) {
     CHECK(ski_engine_embed_info(engine, &info) == 1);
     CHECK(info.size == sizeof(info));
     CHECK(info.version == SKI_ENGINE_IMAGE_INFO_VERSION);
-    CHECK(info.format_version == 1);
+    CHECK(info.format_version == 2);
     CHECK(info.runtime_abi_hash != 0);
     CHECK(info.bytecode_ir_codec_version != 0);
     CHECK(info.std_fingerprint != 0);

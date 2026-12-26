@@ -525,10 +525,14 @@ struct value_t *fs_do_glob(const fs::path &pattern, bool recursive) {
 
     fs::path base;
     for (std::size_t i = 0; i < first_wildcard; ++i) {
-        if (parts[i] == "/")
-            base = text_path("/");
-        else
+        if (parts[i] == "/" || parts[i] == "\\") {
+            if (base.empty())
+                base = text_path(parts[i]);
+            else
+                base /= text_path(parts[i]);
+        } else {
             base /= text_path(parts[i]);
+        }
     }
     if (base.empty())
         base = text_path(".");

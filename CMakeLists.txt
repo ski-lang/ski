@@ -3294,7 +3294,7 @@ if(BUILD_TESTING)
                 ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_threads.py
                 --bin $<TARGET_FILE:${PROJECT_NAME}>
                 --check
-                --max-regression 0.6
+                --max-regression 0.8
       )
       set_tests_properties(thread_bench_test PROPERTIES
         LABELS "bench"

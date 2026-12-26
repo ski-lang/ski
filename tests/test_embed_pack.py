@@ -47,7 +47,7 @@ int main(int argc, char **argv) {
     info.size = sizeof(info);
     if (!ski_engine_embed_info(e, &info) ||
         info.version != SKI_ENGINE_IMAGE_INFO_VERSION ||
-        info.format_version != 1 || info.level != expected_level ||
+        info.format_version != 2 || info.level != expected_level ||
         info.default_entry == NULL || strcmp(info.default_entry, "main") != 0) {
         fprintf(stderr, "bad image info level=%u entry=%s\n", info.level,
                 info.default_entry ? info.default_entry : "(null)");
