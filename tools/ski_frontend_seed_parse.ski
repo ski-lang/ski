@@ -90,9 +90,41 @@ func span_dict(a, b) {
 }
 func node(kind, sp, fields) { return {"kind": kind, "span": sp, "fields": fields}; }
 
+func parse_call(toks, i, callee) {
+  let j = i;
+  let done = false;
+  let out = callee;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "lparen") {
+      j = j + 1;
+      let args = [];
+      if (tok(toks, j)["kind"] != "rparen") {
+        let adone = false;
+        while (!adone) {
+          let ar = parse_expr(toks, j);
+          args = std.list.append(args, ar[0]);
+          j = ar[1];
+          if (tok(toks, j)["kind"] == "comma") { j = j + 1; } else { adone = true; }
+        }
+      }
+      let end = tok(toks, j);
+      if (end["kind"] == "rparen") { j = j + 1; }
+      out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]), {"callee": out, "args": args});
+    } else {
+      done = true;
+    }
+  }
+  return [out, j];
+}
+
 func parse_primary(toks, i) {
   let t = tok(toks, i);
-  if (t["kind"] == "int" || t["kind"] == "float" || t["kind"] == "string" || t["kind"] == "ident") {
+  if (t["kind"] == "ident") {
+    let n = node("ident", t["span"], {"value": t["text"]});
+    return parse_call(toks, i + 1, n);
+  }
+  if (t["kind"] == "int" || t["kind"] == "float" || t["kind"] == "string") {
     return [node(t["kind"], t["span"], {"value": t["text"]}), i + 1];
   }
   if (t["kind"] == "keyword" && (t["text"] == "true" || t["text"] == "false" || t["text"] == "null")) {
