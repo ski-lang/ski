@@ -3931,12 +3931,91 @@ void defer_run_all(void *pointer) {
     }
 }
 
+static bool try_bind_simple_match_pattern(native_frame *frame,
+                                          const ski::bc::Proto &proto,
+                                          std::uint32_t index,
+                                          struct value_t *subject,
+                                          bool binding_const) {
+    simple_param_pattern_plan plan;
+    if (!plan_simple_param_pattern(proto, index, frame->slots.size(), plan))
+        return false;
+    if (plan.kind == simple_param_pattern_plan::Kind::List) {
+        if (!subject || subject->type != T_list)
+            return false;
+        auto *list = (struct list_value_t *)subject;
+        if (!list->payload || list->payload.use_count() != 1 ||
+            list->payload->items.size() != plan.slot_indices.size())
+            return false;
+        for (size_t i = 0; i < plan.slot_indices.size(); ++i) {
+            value_t *bound = list->payload->items[i];
+            list->payload->items[i] = nullptr;
+            if (bound) {
+                if (binding_const)
+                    value_mark_readonly(bound);
+                else
+                    value_thaw_for_store(bound);
+            }
+            frame->slots.reset((std::uint32_t)plan.slot_indices[i], bound);
+            frame_note_root_value(frame, bound);
+        }
+        return true;
+    }
+    if (plan.kind == simple_param_pattern_plan::Kind::Dict) {
+        if (!subject || subject->type != T_dict)
+            return false;
+        auto *dict = (struct dict_value_t *)subject;
+        if (!dict->payload || dict->payload.use_count() != 1)
+            return false;
+        const ski::bc::PatternDesc &pattern = proto.patterns[index];
+        const size_t count = pattern.fields.size();
+        int found_inline[8];
+        std::vector<int> found_heap;
+        int *found = found_inline;
+        if (count > 8) {
+            found_heap.resize(count);
+            found = found_heap.data();
+        }
+        for (size_t i = 0; i < count; ++i) {
+            int pos = ski::vm::pattern_dict_string_key_index(
+                dict, pattern.fields[i].key.c_str());
+            if (pos < 0)
+                return false;
+            for (size_t j = 0; j < i; ++j) {
+                if (found[j] == pos)
+                    return false;
+            }
+            found[i] = pos;
+        }
+        for (size_t i = 0; i < count; ++i) {
+            value_t *bound =
+                dict->payload->items[(size_t)found[i]].second;
+            dict->payload->items[(size_t)found[i]].second = nullptr;
+            if (bound) {
+                if (binding_const)
+                    value_mark_readonly(bound);
+                else
+                    value_thaw_for_store(bound);
+            }
+            frame->slots.reset((std::uint32_t)plan.slot_indices[i], bound);
+            frame_note_root_value(frame, bound);
+        }
+        return true;
+    }
+    return false;
+}
+
 long long match_pattern(void *pointer, long long index, void *subject,
                         long long mode, long long binding_const) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame || !g_current_proto || !subject || index < 0 ||
         (std::size_t)index >= g_current_proto->patterns.size())
         return 0;
+    if (mode == 1 &&
+        try_bind_simple_match_pattern(frame, *g_current_proto,
+                                      (std::uint32_t)index,
+                                      (struct value_t *)subject,
+                                      binding_const != 0))
+        return 1;
     std::vector<struct pattern_binding> bindings;
 #ifdef SKI_NATIVE_AOT_RUNTIME
     const bool matched = match_pattern_proto_native(
