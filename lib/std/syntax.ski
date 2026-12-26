@@ -96,7 +96,7 @@ package syntax {
     return Source {
       name: name,
       text: text,
-      data: std.bytes.from_string(text)
+      data: std.string.as_bytes(text)
     };
   }
 
