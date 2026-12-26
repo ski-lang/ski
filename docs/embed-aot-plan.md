@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 bytecode runtime / C ABI / Windows 静态链接已完成；E3 native provider 静态注册待实施 |
+| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册已完成；E4 `ski embed pack` 打包待实施 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -428,17 +428,45 @@ app_embed-windows-x86_64/
 - 生成并安装带 `runtime-manifest.json` 的私有 embedded runtime 载荷，供
   `ski embed pack` 链接（E4）。
 
-### E3：AOT 编译复用工具体系与静态 provider 注册
+### E3：AOT 编译复用工具体系与静态 provider 注册（已完成）
 
-- 抽取 `aot_compile` 模块；复用 `collect_native_provider` 与
-  `native_module_builder`，去掉 image-tool 专属依赖；
-- 增加静态 provider 描述符与 `native_provider` 静态注册路径；
-- 将生成对象直接链接进测试宿主共享库，覆盖目标平台；
-- 严格模式：任何 Proto 无法 lower、缺 entry / body 均构建期失败；无 VM 回退。
+已完成：
 
-验收：同一组差分用例在 VM、bytecode embedded、native embedded 上输出一致；
-native 库中无 `dlopen` / `LoadLibrary` / `provider.*` 写入路径；helper table /
-manifest 版本不匹配稳定失败。
+- 新增 `src/interpreter/aot_compile.{h,cpp}`，从 `image_tool.cpp` 抽取
+  `visit_native_proto` / `collect_native_provider`：
+  - `compile_application_image_to_native` 供现有 `ski image build --level=native`
+    使用；
+  - `compile_embed_image_to_native` 供 `.skie` / `ski embed pack` 使用；
+  - native-AOT runtime 构建中该模块编译为明确报错 stub，不引入
+    `ski_vm_decode_proto_payload` 依赖；
+- `native_provider` 新增静态注册接口：
+  - `attach_static(entry_table, manifest, error)` 直接从链接期对象取得
+    helper table / entry table / manifest，不调用 `dlopen` / `LoadLibrary`，
+    不写临时 provider 文件；
+  - manifest 解析提取为 `load_manifest_bytes(std::string_view, ...)`，动态加载
+    与静态注册共用同一校验路径；
+- `ski_engine_embed.h` 扩展内部 descriptor：`native_provider` 指针、entry / module
+  code id 表；`ski_engine.cpp` native 路径 attach 静态 provider、填充
+  `application_image` native code id，并在首次 `run_entry` 时按 code id 调用
+  native entry；
+- 新增测试链路：
+  - `tests/embed_native_provider_builder.cpp` 从 `.skie` 生成 AOT object +
+    引用 `ski_aot_entry_table` / `ski_aot_manifest` 的 binding source；
+  - `tests/test_embed_native_host.cpp` 链接共享库，验证 native 级别
+    `ski_engine_run_entry` / `embed_info` / 默认 entry / 重复 engine；
+  - `embed_native_engine_test` 在 Linux 与 Windows 上通过；
+- 验证：
+  - Linux WSL：`embed_native_engine_test`、`embed_engine_bytecode_test`、
+    `embed_image_test` 通过；现有 `ski image build --level=native` 与
+    `image verify` 通过；
+  - Windows MSYS2 UCRT64：native provider object + binding 链接进测试共享库并通过，
+    `objdump -p libembed_native_engine_test.dll` 只显示 Windows 系统 DLL / UCRT；
+  - Windows 该测试共享库使用 `-static` 链接，未引入 MinGW / 第三方 DLL。
+
+后续（E4）：
+
+- `ski embed pack` 将 E2 runtime objects + E3 生成 provider object / binding +
+  manifest 正式链接为最终 `.so/.dylib/.dll` 并按命名 / 目录规则交付。
 
 ### E4：`ski embed pack` standalone
 

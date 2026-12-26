@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -120,6 +121,11 @@ class native_provider {
     /* Materialize an in-memory provider next to the temporary directory and
      * load it.  The file is removed on unload. */
     bool load_from_bytes(const std::string &bytes, std::string &error);
+    /* Attach a provider object linked directly into the current library /
+     * executable (no dlopen / temporary file). */
+    bool attach_static(const ski_aot_entry_table *entries,
+                       const ski_aot_manifest *manifest,
+                       std::string &error);
     void unload();
     void *lookup(const std::string &name) const;
     ski_aot_helpers *helpers() { return &helpers_; }
@@ -152,6 +158,7 @@ class native_provider {
 
   private:
     bool load_manifest_metadata(std::string &error);
+    bool load_manifest_bytes(std::string_view bytes, std::string &error);
     void clear_manifest_metadata();
     void *handle_ = nullptr;
     ski_aot_helpers helpers_{};

@@ -821,6 +821,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/proto_store.cpp
   src/interpreter/aot_lower.cpp
   src/interpreter/aot_scalar_lower.cpp
+  src/interpreter/aot_compile.cpp
   src/interpreter/native_provider.cpp
   src/interpreter/pattern_proto.cpp
   src/interpreter/image_store.cpp
@@ -1358,6 +1359,7 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   target_include_directories(ski_embed_engine_bytecode_objects PRIVATE
     ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
   target_compile_definitions(ski_embed_engine_bytecode_objects PRIVATE
+    SKI_ENGINE_BUILD=1
     SKI_ENGINE_EMBEDDED=1
     SKI_NO_SOURCE_FALLBACK=1)
   set_target_properties(ski_embed_engine_bytecode_objects PROPERTIES
@@ -1369,6 +1371,7 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   target_include_directories(ski_embed_engine_native_objects PRIVATE
     ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
   target_compile_definitions(ski_embed_engine_native_objects PRIVATE
+    SKI_ENGINE_BUILD=1
     SKI_ENGINE_EMBEDDED=1
     SKI_NO_SOURCE_FALLBACK=1
     SKI_NATIVE_AOT_RUNTIME=1)
@@ -2210,6 +2213,78 @@ if(BUILD_TESTING)
     set_tests_properties(embed_engine_bytecode_test PROPERTIES
       LABELS "core"
       ENVIRONMENT "SKI_VM=1")
+
+    if(TARGET ski_embed_engine_native_objects)
+      add_executable(embed_native_provider_builder
+        tests/embed_native_provider_builder.cpp)
+      target_link_libraries(embed_native_provider_builder PRIVATE
+        ski_interpreter)
+      if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(embed_native_provider_builder PRIVATE
+          -Wall -Wextra)
+      endif()
+      set(SKI_EMBED_NATIVE_PROVIDER_OBJECT
+        ${CMAKE_CURRENT_BINARY_DIR}/embed_engine_test_provider.o)
+      set(SKI_EMBED_NATIVE_BINDING_SOURCE
+        ${CMAKE_CURRENT_BINARY_DIR}/embed_engine_test_binding.cpp)
+      add_custom_command(
+        OUTPUT
+          ${SKI_EMBED_NATIVE_PROVIDER_OBJECT}
+          ${SKI_EMBED_NATIVE_BINDING_SOURCE}
+        COMMAND $<TARGET_FILE:embed_native_provider_builder>
+          ${SKI_EMBED_ENGINE_TEST_IMAGE}
+          ${SKI_EMBED_NATIVE_PROVIDER_OBJECT}
+          ${SKI_EMBED_NATIVE_BINDING_SOURCE}
+          main
+        DEPENDS
+          embed_native_provider_builder
+          ${SKI_EMBED_ENGINE_TEST_IMAGE}
+        VERBATIM)
+      add_custom_target(ski_embed_native_provider_fixture
+        DEPENDS
+          ${SKI_EMBED_NATIVE_PROVIDER_OBJECT}
+          ${SKI_EMBED_NATIVE_BINDING_SOURCE})
+      set_source_files_properties(${SKI_EMBED_NATIVE_BINDING_SOURCE}
+        PROPERTIES GENERATED TRUE)
+      add_library(embed_native_engine_test SHARED
+        ${SKI_EMBED_NATIVE_BINDING_SOURCE})
+      target_include_directories(embed_native_engine_test PUBLIC
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/engine)
+      target_include_directories(embed_native_engine_test PRIVATE
+        ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
+      target_sources(embed_native_engine_test PRIVATE
+        $<TARGET_OBJECTS:ski_embed_engine_native_objects>
+        $<TARGET_OBJECTS:ski_native_runtime_objects>)
+      target_link_libraries(embed_native_engine_test PRIVATE
+        ${SKI_EMBED_NATIVE_PROVIDER_OBJECT}
+        ski_builtins
+        ski_vm_support
+        ski_bytecode
+        ski_value_runtime
+        ski_runtime
+        ${SKI_LIBUV_TARGET}
+        Boost::context)
+      if(ZLIB_FOUND)
+        target_link_libraries(embed_native_engine_test PRIVATE ZLIB::ZLIB)
+      endif()
+      if(WIN32 AND MINGW)
+        target_link_options(embed_native_engine_test PRIVATE -static)
+      endif()
+      add_dependencies(embed_native_engine_test
+        ski_embed_native_provider_fixture)
+      add_executable(embed_native_host_test tests/test_embed_native_host.cpp)
+      target_include_directories(embed_native_host_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/engine)
+      target_link_libraries(embed_native_host_test PRIVATE
+        embed_native_engine_test)
+      if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(embed_native_host_test PRIVATE -Wall -Wextra)
+      endif()
+      add_test(NAME embed_native_engine_test
+        COMMAND embed_native_host_test)
+      set_tests_properties(embed_native_engine_test PROPERTIES
+        LABELS "core")
+    endif()
   endif()
 
   add_executable(proto_codec_test

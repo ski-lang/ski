@@ -16,6 +16,7 @@
 #include "http2.h"
 #include "image_store.h"
 #include "native_async.h"
+#include "native_provider.h"
 #include "net.h"
 #include "package.h"
 #include "platform.h"
@@ -51,6 +52,7 @@ struct embedded_state {
     ski_engine_embedded_image descriptor{};
     ski::bc::store::embed_image embed;
     ski::bc::store::application_image image;
+    std::unique_ptr<ski::aot::native_provider> native_provider_holder;
     bool native_level = false;
     bool started = false;
 };
@@ -83,15 +85,23 @@ thread_local ski_engine *engine_active_ptr = nullptr;
 std::mutex module_mutex;
 bool modules_ready = false;
 
-std::mutex embedded_registry_mutex;
-ski_engine_embedded_image registered_embedding{};
-bool has_registered_embedding = false;
+struct embedded_registry_state {
+    std::mutex mutex;
+    ski_engine_embedded_image image{};
+    bool has_image = false;
+};
+
+embedded_registry_state &embedded_registry() {
+    static embedded_registry_state state;
+    return state;
+}
 
 bool copy_registered_embedding(ski_engine_embedded_image &out) {
-    std::lock_guard<std::mutex> lock(embedded_registry_mutex);
-    if (!has_registered_embedding)
+    embedded_registry_state &registry = embedded_registry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    if (!registry.has_image)
         return false;
-    out = registered_embedding;
+    out = registry.image;
     return true;
 }
 
@@ -115,8 +125,20 @@ bool prepare_application_image(embedded_state &state) {
     image.entry.protos.reserve(embed.entry_protos.size());
     for (const std::string &proto : embed.entry_protos)
         image.entry.protos.push_back(proto);
+    const ski_engine_embedded_native_provider *native =
+        state.native_level ? state.descriptor.native_provider : nullptr;
+    if (native && native->entry_code_ids &&
+        native->entry_code_count == embed.entry_protos.size()) {
+        image.entry.native_code_ids.resize(native->entry_code_count);
+        for (std::size_t i = 0; i < native->entry_code_count; ++i) {
+            std::memcpy(image.entry.native_code_ids[i].data(),
+                        native->entry_code_ids[i], 16);
+        }
+    }
     image.modules.reserve(embed.modules.size());
-    for (const ski::bc::store::embed_image_module &module : embed.modules) {
+    for (std::size_t i = 0; i < embed.modules.size(); ++i) {
+        const ski::bc::store::embed_image_module &module =
+            embed.modules[i];
         ski::bc::store::image_module converted;
         converted.path = module.path;
         converted.version = module.version;
@@ -126,6 +148,12 @@ bool prepare_application_image(embedded_state &state) {
         converted.stored_kind = 1;
         converted.stored_size =
             static_cast<std::uint32_t>(module.payload.size());
+        if (native && native->module_code_ids &&
+            native->module_code_count == embed.modules.size()) {
+            std::memcpy(converted.native_code_id.data(),
+                        native->module_code_ids[i], 16);
+            converted.has_native_code_id = true;
+        }
         image.modules.push_back(std::move(converted));
     }
     image.hermetic = true;
@@ -229,6 +257,7 @@ void shutdown_engine() {
     ski_vm_shutdown();
     ski::bc::store::uninstall_active_image();
     ski::bc::store::set_active_image_path(std::string());
+    ski::aot::set_active_native_provider(nullptr);
     structtype_shutdown();
     event_loop_shutdown();
     process_spawn_finish();
@@ -247,9 +276,10 @@ void ski_embed_register_image(const ski_engine_embedded_image *image) {
         (image->level != SKI_ENGINE_LEVEL_BYTECODE &&
          image->level != SKI_ENGINE_LEVEL_NATIVE))
         return;
-    std::lock_guard<std::mutex> lock(embedded_registry_mutex);
-    registered_embedding = *image;
-    has_registered_embedding = true;
+    embedded_registry_state &registry = embedded_registry();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    registry.image = *image;
+    registry.has_image = true;
 }
 
 void ski_engine_config_init(ski_engine_config *config) {
@@ -351,6 +381,36 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
             return nullptr;
         }
         prepare_application_image(*state);
+        if (state->native_level) {
+#ifdef SKI_NATIVE_AOT_RUNTIME
+            const ski_engine_embedded_native_provider *native =
+                descriptor.native_provider;
+            if (!native ||
+                native->version !=
+                    SKI_ENGINE_EMBEDDED_NATIVE_PROVIDER_VERSION ||
+                !native->entry_table || !native->manifest) {
+                set_error(engine, "engine.embed",
+                          "native embedded image has no static provider");
+                ski_context_set(nullptr);
+                delete engine;
+                return nullptr;
+            }
+            state->native_provider_holder =
+                std::make_unique<ski::aot::native_provider>();
+            std::string native_error;
+            if (!state->native_provider_holder->attach_static(
+                    static_cast<const ski_aot_entry_table *>(
+                        native->entry_table),
+                    static_cast<const ski_aot_manifest *>(
+                        native->manifest),
+                    native_error)) {
+                set_error(engine, "embed.runtime", native_error);
+                ski_context_set(nullptr);
+                delete engine;
+                return nullptr;
+            }
+#endif
+        }
         engine->embedded = std::move(state);
     }
 
@@ -363,7 +423,13 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
         ski::bc::store::install_active_image(engine->embedded->image);
         ski::bc::store::set_active_image_path(std::string());
 #ifndef SKI_NATIVE_AOT_RUNTIME
-        ski_vm_set_enabled(true);
+        if (!engine->embedded->native_level)
+            ski_vm_set_enabled(true);
+#else
+        if (engine->embedded->native_provider_holder) {
+            ski::aot::set_active_native_provider(
+                engine->embedded->native_provider_holder.get());
+        }
 #endif
     }
     package_install_default_std();
@@ -1073,10 +1139,53 @@ ski_status ski_engine_run_file(ski_engine *engine, const char *path,
 
 #ifdef SKI_NATIVE_AOT_RUNTIME
 static bool ensure_embedded_started(ski_engine *engine) {
-    (void)engine;
-    set_error(engine, "engine.embed",
-              "native embedded runtime requires a native provider");
-    return false;
+    embedded_state *state = engine->embedded.get();
+    if (!state) {
+        set_error(engine, "engine.embed", "engine has no embedded image");
+        return false;
+    }
+    if (state->started)
+        return true;
+    if (!state->native_provider_holder) {
+        set_error(engine, "engine.embed",
+                  "native embedded provider is not attached");
+        return false;
+    }
+    ski::aot::native_provider *provider =
+        state->native_provider_holder.get();
+    if (state->image.entry.native_code_ids.size() !=
+        state->image.entry.protos.size()) {
+        set_error(engine, "engine.embed",
+                  "native embedded image has no entry code ids");
+        return false;
+    }
+    using entry_type = value_t *(*)(void *, value_t **);
+    for (const std::array<std::uint8_t, 16> &bytes :
+         state->image.entry.native_code_ids) {
+        ski::ipc::CodeId id;
+        id.bytes = bytes;
+        const ski_aot_entry *native_entry = provider->find_code(id);
+        ski::aot::native_metadata_function metadata;
+        if (!native_entry || !native_entry->entry ||
+            !provider->find_metadata(id, metadata) || !metadata.proto) {
+            set_error(engine, "engine.entry",
+                      "embedded image entry has no native implementation");
+            return false;
+        }
+        const int errors_before = diag_error_count();
+        ski::aot::native_call_scope scope(metadata.proto.get(), nullptr,
+                                          true);
+        value_t *value =
+            ((entry_type)native_entry->entry)(provider->helpers(), nullptr);
+        freeval(value);
+        if (diag_error_count() != errors_before) {
+            set_error(engine, "script.runtime",
+                      "embedded native image entry execution failed");
+            return false;
+        }
+    }
+    state->started = true;
+    return true;
 }
 #else
 static bool ensure_embedded_started(ski_engine *engine) {
@@ -1139,11 +1248,6 @@ ski_status ski_engine_run_entry(ski_engine *engine, const char *entry,
     if (!engine->embedded) {
         set_error(engine, "engine.embed",
                   "engine library has no embedded image");
-        return SKI_ERROR;
-    }
-    if (engine->embedded->native_level) {
-        set_error(engine, "engine.embed",
-                  "native embedded runtime is not available in this build");
         return SKI_ERROR;
     }
     if (!ensure_embedded_started(engine))

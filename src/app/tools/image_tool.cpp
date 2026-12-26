@@ -2,7 +2,7 @@
 
 #include "image_store.h"
 #include "ipc_native_protocol.h"
-#include "aot_lower.h"
+#include "aot_compile.h"
 #include "binding_registry.h"
 #include "native_artifact.h"
 #include "lint_tool.h"
@@ -337,6 +337,7 @@ std::uint64_t read_u64_le(const char *data) {
     return value;
 }
 
+#if defined(__linux__) || defined(__APPLE__)
 std::string shell_quote(const std::string &value) {
     std::string quoted = "\"";
     for (char c : value) {
@@ -350,6 +351,7 @@ std::string shell_quote(const std::string &value) {
     quoted += "\"";
     return quoted;
 }
+#endif
 
 std::string trim_copy(const std::string &text) {
     const std::size_t begin = text.find_first_not_of(" \t\r\n");
@@ -819,210 +821,6 @@ int pack_image(const std::vector<std::string> &args,
     return 0;
 }
 
-bool visit_native_proto(const ski::bc::Proto &proto,
-                        ski::aot::native_module_builder &builder,
-                        std::unordered_set<const ski::bc::Proto *> &seen,
-                        std::size_t &added, std::string &error,
-                        const function_code *owner = nullptr) {
-    if (!seen.insert(&proto).second)
-        return true;
-    std::uint64_t hash = 0;
-    std::string lowering_error;
-    const bool registered =
-        owner ? builder.add_function(*owner, proto, hash, lowering_error)
-              : builder.add(proto, hash, lowering_error);
-    if (registered) {
-        ++added;
-    } else {
-        if (std::getenv("SKI_AOT_DEBUG"))
-            std::fprintf(stderr, "[aot] skip %s::%s@%d: %s\n",
-                         proto.package.empty() ? "<entry>"
-                                               : proto.package.c_str(),
-                         proto.name.empty() ? "<top>"
-                                            : proto.name.c_str(),
-                         proto.def_line, lowering_error.c_str());
-        error = "cannot lower ";
-        error += proto.package.empty() ? "<entry>" : proto.package;
-        error += "::";
-        error += proto.name.empty() ? "<top>" : proto.name;
-        error += "@";
-        error += std::to_string(proto.def_line);
-        error += " to native code: ";
-        error += lowering_error;
-        return false;
-    }
-    for (const ski::bc::Constant &constant : proto.consts) {
-        if (constant.kind == ski::bc::ConstantKind::Function &&
-            constant.function) {
-            const ski::bc::ProtoPtr nested =
-                ski_vm_cached_code_proto(constant.function);
-            if (nested &&
-                !visit_native_proto(*nested, builder, seen, added, error,
-                                    constant.function.get()))
-                return false;
-            for (const ski::bc::ProtoPtr &fallback :
-                 ski_vm_default_protos(constant.function.get())) {
-                if (fallback &&
-                    !visit_native_proto(*fallback, builder, seen, added, error))
-                    return false;
-            }
-        }
-    }
-    for (const std::shared_ptr<const ski::bc::Proto> &defer :
-         proto.defer_protos) {
-        if (defer && !visit_native_proto(*defer, builder, seen, added, error))
-            return false;
-    }
-    for (const ski::bc::PackageDesc &package : proto.packages) {
-        if (package.body &&
-            !visit_native_proto(*package.body, builder, seen, added, error))
-            return false;
-    }
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
-        if (pattern.literal_expr &&
-            !visit_native_proto(*pattern.literal_expr, builder, seen, added, error))
-            return false;
-    }
-    auto visit_code = [&](const std::shared_ptr<function_code> &code) {
-        if (!code)
-            return true;
-        const ski::bc::ProtoPtr nested = ski_vm_cached_code_proto(code);
-        if (nested &&
-            !visit_native_proto(*nested, builder, seen, added, error,
-                                code.get()))
-            return false;
-        for (const ski::bc::ProtoPtr &fallback :
-             ski_vm_default_protos(code.get())) {
-            if (fallback &&
-                !visit_native_proto(*fallback, builder, seen, added, error))
-                return false;
-        }
-        ski::bc::ProtoPtr pattern;
-        std::vector<std::uint32_t> roots;
-        if (ski_vm_cached_param_pattern_proto(code.get(), pattern, roots) &&
-            pattern) {
-            for (const ski::bc::PatternDesc &item : pattern->patterns) {
-                if (item.literal_expr &&
-                    !visit_native_proto(*item.literal_expr, builder, seen,
-                                        added, error))
-                    return false;
-            }
-        }
-        return true;
-    };
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
-        for (const ski::bc::DeclFieldMeta &field : decl.fields) {
-            if (!visit_code(field.default_code))
-                return false;
-        }
-    }
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
-        for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
-            for (const ski::bc::DeclFieldMeta &field : variant.fields) {
-                if (!visit_code(field.default_code))
-                    return false;
-            }
-        }
-    }
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
-        for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
-            if (!visit_code(method.code))
-                return false;
-        }
-    }
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
-        for (const ski::bc::DeclMethodMeta &method : decl.methods) {
-            if (!visit_code(method.code))
-                return false;
-        }
-    }
-    return true;
-}
-
-/* Lower every supported function in the image and build one relocatable
- * native object.  The runtime maps and relocates it itself; no external
- * linker is invoked. */
-bool collect_native_provider(
-    const ski::bc::store::application_image &image, std::string &output,
-    std::vector<std::array<std::uint8_t, 16>> &entry_ids,
-    std::vector<std::array<std::uint8_t, 16>> &module_ids,
-    std::string &error) {
-    ski::aot::native_module_builder builder;
-    std::unordered_set<const ski::bc::Proto *> seen;
-    std::vector<std::shared_ptr<ski::bc::Proto>> roots;
-    std::size_t added = 0;
-    auto visit_payload = [&](std::string_view payload,
-                             std::array<std::uint8_t, 16> *out_id) -> bool {
-        std::shared_ptr<ski::bc::Proto> proto;
-        std::string decode_error;
-        if (!ski_vm_decode_proto_payload(std::string(payload), proto,
-                                         decode_error)) {
-            error = "cannot decode a Proto for native compilation: " +
-                    decode_error;
-            return false;
-        }
-        roots.push_back(proto);
-        if (out_id)
-            *out_id = ski::ipc::code_id_from_proto(*proto).bytes;
-        return visit_native_proto(*proto, builder, seen, added, error);
-    };
-    entry_ids.clear();
-    entry_ids.reserve(image.entry.protos.size());
-    for (std::string_view payload : image.entry.protos) {
-        std::array<std::uint8_t, 16> id{};
-        if (!visit_payload(payload, &id))
-            return false;
-        entry_ids.push_back(id);
-    }
-    module_ids.assign(image.modules.size(), {});
-    for (std::size_t i = 0; i < image.modules.size(); ++i) {
-        const ski::bc::store::image_module &module = image.modules[i];
-        if (!module.payload.empty() &&
-            !visit_payload(module.payload, &module_ids[i]))
-            return false;
-    }
-    if (added == 0) {
-        error = "no function in the image can be compiled natively";
-        return false;
-    }
-
-    const fs::path directory =
-        fs::temp_directory_path() /
-        ("ski-native-build-" + unique_suffix());
-    std::error_code ec;
-    fs::remove_all(directory, ec);
-    fs::create_directories(directory, ec);
-    if (ec) {
-        error = "cannot create the native build directory";
-        return false;
-    }
-    const fs::path ir_path = directory / "provider.ll";
-    const fs::path opt_path = directory / "provider.opt.ll";
-    const fs::path object = directory / "provider.o";
-    {
-        std::ofstream out(ir_path);
-        out << builder.text();
-    }
-    auto run = [&](const std::string &command) -> bool {
-        int status = -1;
-        if (!platform_run_command_status(command, {}, status) ||
-            status != 0) {
-            error = "native level requires the LLVM tools on PATH "
-                    "(opt, llc): " + command;
-            return false;
-        }
-        return true;
-    };
-    const bool ok =
-        run("opt -O2 -S " + shell_quote(ir_path.string()) + " -o " +
-            shell_quote(opt_path.string())) &&
-        run("llc -filetype=obj -relocation-model=pic " + shell_quote(opt_path.string()) + " -o " +
-            shell_quote(object.string())) &&
-        platform_read_file(object.string(), output, error);
-    fs::remove_all(directory, ec);
-    return ok;
-}
-
 int build_image(const std::vector<std::string> &args,
                 const std::string &program) {
     std::string entry;
@@ -1340,20 +1138,20 @@ int build_image(const std::vector<std::string> &args,
         image.entry.source = std::string_view();
     if (native) {
         std::string native_error;
-        std::vector<std::array<std::uint8_t, 16>> entry_ids;
-        std::vector<std::array<std::uint8_t, 16>> module_ids;
-        if (!collect_native_provider(image, image.native_provider, entry_ids,
-                                     module_ids, native_error)) {
+        ski::aot::native_compile_result compiled;
+        if (!ski::aot::compile_application_image_to_native(
+                image, compiled, native_error)) {
             std::fprintf(stderr, "%s: %s\n", program.c_str(),
                          native_error.c_str());
             fs::remove_all(cache, ec);
             return 1;
         }
-        image.entry.native_code_ids = std::move(entry_ids);
+        image.native_provider = std::move(compiled.object_bytes);
+        image.entry.native_code_ids = std::move(compiled.entry_ids);
         for (std::size_t i = 0; i < image.modules.size(); ++i) {
             if (image.modules[i].payload.empty())
                 continue;
-            image.modules[i].native_code_id = module_ids[i];
+            image.modules[i].native_code_id = compiled.module_ids[i];
             image.modules[i].has_native_code_id = true;
         }
     }

@@ -4362,6 +4362,35 @@ bool native_provider::load_from_bytes(const std::string &bytes,
     return true;
 }
 
+bool native_provider::attach_static(const ski_aot_entry_table *entries,
+                                    const ski_aot_manifest *manifest,
+                                    std::string &error) {
+    unload();
+    error.clear();
+    if (!entries || entries->version != kSkiAotEntryTableVersion ||
+        entries->count > 1000000 ||
+        (entries->count != 0 && !entries->entries)) {
+        error = "native provider entry table is invalid";
+        return false;
+    }
+    if (!manifest || manifest->version != kSkiAotManifestVersion ||
+        manifest->size == 0 || manifest->size > 64u * 1024u * 1024u ||
+        !manifest->data) {
+        error = "native provider manifest is invalid";
+        return false;
+    }
+    initialize_helpers(helpers_);
+    entries_ = entries;
+    if (!load_manifest_bytes(
+            std::string_view(reinterpret_cast<const char *>(manifest->data),
+                             static_cast<std::size_t>(manifest->size)),
+            error)) {
+        unload();
+        return false;
+    }
+    return true;
+}
+
 static std::string provider_metadata_key(const void *bytes) {
     return std::string(static_cast<const char *>(bytes), 16);
 }
@@ -4419,8 +4448,17 @@ bool native_provider::load_manifest_metadata(std::string &error) {
         error = "native provider manifest is invalid";
         return false;
     }
-    std::string bytes(reinterpret_cast<const char *>(manifest->data),
-                      static_cast<std::size_t>(manifest->size));
+    return load_manifest_bytes(
+        std::string_view(reinterpret_cast<const char *>(manifest->data),
+                         static_cast<std::size_t>(manifest->size)),
+        error);
+}
+
+bool native_provider::load_manifest_bytes(std::string_view raw,
+                                          std::string &error) {
+    manifest_.clear();
+    clear_manifest_metadata();
+    std::string bytes(raw);
     if (bytes.size() < 20 || bytes.compare(0, 4, "SKAM") != 0) {
         error = "native provider manifest has invalid magic";
         return false;
