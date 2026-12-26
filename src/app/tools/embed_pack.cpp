@@ -3,6 +3,7 @@
 #include "aot_compile.h"
 #include "aot_provider.h"
 #include "embed_image.h"
+#include "image_store.h"
 #include "embed_tool.h"
 #include "path.h"
 #include "platform.h"
@@ -2417,6 +2418,187 @@ int pack_impl(const std::vector<std::string> &args,
 
 } // namespace
 
+
+int run_embed_append(const std::vector<std::string> &args,
+                     const std::string &program) {
+    std::string input;
+    std::string runtime;
+    std::string output;
+    for (std::size_t i = 3; i < args.size(); ++i) {
+        const std::string &arg = args[i];
+        if (arg == "--runtime") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "%s: missing value for --runtime\n",
+                             program.c_str());
+                return 2;
+            }
+            runtime = args[++i];
+        } else if (arg == "-o" || arg == "--output") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "%s: missing value for %s\n",
+                             program.c_str(), arg.c_str());
+                return 2;
+            }
+            output = args[++i];
+        } else if (!arg.empty() && arg[0] == '-') {
+            std::fprintf(stderr, "%s: unknown embed append option: %s\n",
+                         program.c_str(), arg.c_str());
+            return 2;
+        } else if (input.empty()) {
+            input = arg;
+        } else {
+            std::fprintf(stderr, "%s: unexpected argument: %s\n",
+                         program.c_str(), arg.c_str());
+            return 2;
+        }
+    }
+    if (input.empty() || output.empty()) {
+        std::fprintf(stderr,
+                     "usage: %s embed append <image.skie|image.skim> [-o <output>] [--runtime <prebuilt-runtime>]\n",
+                     program.c_str());
+        return 2;
+    }
+
+    std::string image_bytes;
+    std::string error;
+    if (!platform_read_file(input, image_bytes, error)) {
+        std::fprintf(stderr, "%s: image: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    if (image_bytes.empty()) {
+        std::fprintf(stderr, "%s: image is empty: %s\n", program.c_str(), input.c_str());
+        return 1;
+    }
+
+    const bool is_skie = image_bytes.size() >= 6 &&
+        std::memcmp(image_bytes.data(), ski::bc::store::kEmbedImageMagic, 6) == 0;
+    const bool is_skim = image_bytes.size() >= 5 &&
+        std::memcmp(image_bytes.data(), "SKIIMG", 5) == 0;
+    if (!is_skie && !is_skim) {
+        std::fprintf(stderr,
+                     "%s: format: unsupported image (expected .skie or .skim): %s\n",
+                     program.c_str(), input.c_str());
+        return 1;
+    }
+
+    if (runtime.empty()) {
+        const std::filesystem::path exe =
+            std::filesystem::path(platform_executable_path());
+        const std::filesystem::path dir = exe.parent_path();
+        std::vector<std::filesystem::path> candidates;
+        if (is_skie) {
+            std::vector<std::string> profiles = {"app", "embed"};
+            // Prefer profile matching the image when possible.
+            ski::bc::store::embed_image probe;
+            ski::bc::store::embed_error perr;
+            if (ski::bc::store::decode_embed_image(
+                    std::string_view(image_bytes.data(), image_bytes.size()),
+                    ski::bc::store::current_embed_runtime_profile(), probe, perr,
+                    false)) {
+                profiles = {ski::bc::store::embed_profile_name(probe.profile)};
+            } else {
+                // If current profile didn't match, still try to infer by header name: try both.
+            }
+#if defined(_WIN32)
+            for (const auto &p : profiles) {
+                candidates.push_back(dir / ("libski_embed_bytecode_runtime-" + p + ".dll"));
+                candidates.push_back(dir / ("ski_embed_bytecode_runtime-" + p + ".dll"));
+                candidates.push_back(dir / ".." / "lib" / ("libski_embed_bytecode_runtime-" + p + ".dll"));
+            }
+            candidates.push_back(dir / "libski_embed_bytecode_runtime.dll");
+            candidates.push_back(dir / ".." / "lib" / "libski_embed_bytecode_runtime.dll");
+#else
+            for (const auto &p : profiles) {
+                candidates.push_back(dir / ("libski_embed_bytecode_runtime-" + p + ".so"));
+                candidates.push_back(dir / ("libski_embed_bytecode_runtime-" + p + ".dylib"));
+                candidates.push_back(dir / ".." / "lib" / ("libski_embed_bytecode_runtime-" + p + ".so"));
+                candidates.push_back(dir / ".." / "lib" / ("libski_embed_bytecode_runtime-" + p + ".dylib"));
+            }
+            candidates.push_back(dir / "libski_embed_bytecode_runtime.so");
+            candidates.push_back(dir / "libski_embed_bytecode_runtime.dylib");
+            candidates.push_back(dir / ".." / "lib" / "libski_embed_bytecode_runtime.so");
+            candidates.push_back(dir / ".." / "lib" / "libski_embed_bytecode_runtime.dylib");
+#endif
+        } else {
+#if defined(_WIN32)
+            candidates.push_back(dir / "ski_bytecode_runtime.exe");
+#else
+            candidates.push_back(dir / "ski_bytecode_runtime");
+#endif
+        }
+        for (const auto &c : candidates) {
+            std::error_code ec;
+            if (std::filesystem::exists(c, ec) && !ec) {
+                runtime = ski::path_to_utf8(c.lexically_normal());
+                break;
+            }
+        }
+        if (runtime.empty()) {
+            std::fprintf(stderr,
+                         "%s: runtime: no default prebuilt runtime found (pass --runtime)\n",
+                         program.c_str());
+            return 1;
+        }
+    }
+
+    std::string runtime_bytes;
+    if (!platform_read_file(runtime, runtime_bytes, error)) {
+        std::fprintf(stderr, "%s: runtime: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+    if (runtime_bytes.empty()) {
+        std::fprintf(stderr, "%s: runtime is empty: %s\n", program.c_str(), runtime.c_str());
+        return 1;
+    }
+
+    // Strip existing appended payload of the same kind (allows re-packing).
+    const char *magic = is_skie ? ski::bc::store::kPackedSkiEmbedMagic
+                                : ski::bc::store::kPackedMagic;
+    const std::size_t trailer_size = ski::bc::store::kPackedSkiEmbedTrailerSize;
+    if (runtime_bytes.size() >= trailer_size) {
+        const unsigned char *trailer = reinterpret_cast<const unsigned char *>(
+            runtime_bytes.data() + runtime_bytes.size() - trailer_size);
+        if (std::memcmp(trailer + 8, magic, 8) == 0) {
+            std::uint64_t old_size = 0;
+            for (int i = 0; i < 8; ++i)
+                old_size |= (std::uint64_t)trailer[i] << (8 * i);
+            if (old_size <= (std::uint64_t)(runtime_bytes.size() - trailer_size)) {
+                runtime_bytes.resize(runtime_bytes.size() - trailer_size -
+                                     (std::size_t)old_size);
+            }
+        }
+    }
+
+    std::string out_bytes;
+    out_bytes.reserve(runtime_bytes.size() + image_bytes.size() + 16);
+    out_bytes.append(runtime_bytes);
+    out_bytes.append(image_bytes);
+    // trailer: u64 size LE + 8-byte magic
+    const std::uint64_t payload_size = static_cast<std::uint64_t>(image_bytes.size());
+    for (int i = 0; i < 8; ++i)
+        out_bytes.push_back(static_cast<char>((payload_size >> (8 * i)) & 0xff));
+    out_bytes.append(magic, 8);
+
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(
+            std::filesystem::path(output).parent_path(), ec);
+    }
+    if (!platform_write_file(output, out_bytes, false, error)) {
+        std::fprintf(stderr, "%s: output: %s\n", program.c_str(), error.c_str());
+        return 1;
+    }
+#ifndef _WIN32
+    std::error_code perm_ec;
+    std::filesystem::permissions(output,
+        std::filesystem::perms::owner_exec | std::filesystem::perms::group_exec |
+            std::filesystem::perms::others_exec,
+        std::filesystem::perm_options::add, perm_ec);
+#endif
+    std::fprintf(stdout, "appended %s payload to %s (%zu bytes)\n",
+                 is_skie ? ".skie" : ".skim", output.c_str(), image_bytes.size());
+    return 0;
+}
 int run_embed_pack(const std::vector<std::string> &args,
                    const std::string &program) {
     return pack_impl(args, program);

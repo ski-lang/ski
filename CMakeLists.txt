@@ -173,12 +173,14 @@ if(SKI_FEATURE_DEFINITIONS)
 endif()
 
 if(SKI_PROFILE MATCHES "^(embed|app|full)$")
+  # .skie/runtime profile identity is only embed/app.  "full" is an app-profile
+  # runtime; it differs by packaged libraries, not by runtime/profile identity.
   if(SKI_PROFILE STREQUAL "embed")
     set(SKI_PROFILE_ID 0)
-  elseif(SKI_PROFILE STREQUAL "app")
-    set(SKI_PROFILE_ID 1)
+    set(SKI_EMBED_PROFILE "embed")
   else()
-    set(SKI_PROFILE_ID 2)
+    set(SKI_PROFILE_ID 1)
+    set(SKI_EMBED_PROFILE "app")
   endif()
   add_compile_definitions(SKI_PROFILE_ID=${SKI_PROFILE_ID})
 endif()
@@ -1454,6 +1456,40 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ski_runtime
     ${SKI_LIBUV_TARGET}
     Boost::context)
+
+  # Prebuilt bytecode embed runtime (no linked-in image).  Users can append a
+  # .skie payload (`ski embed append`) for no-LLVM/no-linker delivery.
+  set(_ski_embed_bc_exports "${CMAKE_CURRENT_BINARY_DIR}/ski_embed_bytecode_runtime.exports")
+  file(WRITE "${_ski_embed_bc_exports}" "SKI_ENGINE_1 {\n  global:\n    ski_engine_*;\n  local:\n    *;\n};\n")
+  add_library(ski_embed_bytecode_runtime SHARED
+    $<TARGET_OBJECTS:ski_embed_engine_bytecode_objects>
+    $<TARGET_OBJECTS:ski_bytecode_runtime_objects>)
+  target_link_libraries(ski_embed_bytecode_runtime PRIVATE
+    ski_builtins
+    ski_vm
+    ski_vm_support
+    ski_bytecode
+    ski_value_runtime
+    ski_runtime
+    ${SKI_LIBUV_TARGET}
+    Boost::context)
+  add_dependencies(ski_embed_bytecode_runtime
+    ski_embed_engine_bytecode_objects
+    ski_bytecode_runtime_objects)
+  set_target_properties(ski_embed_bytecode_runtime PROPERTIES
+    OUTPUT_NAME ski_embed_bytecode_runtime-${SKI_EMBED_PROFILE}
+    POSITION_INDEPENDENT_CODE ON)
+  if(WIN32)
+    target_link_options(ski_embed_bytecode_runtime PRIVATE -static)
+  elseif(APPLE)
+    target_link_options(ski_embed_bytecode_runtime PRIVATE
+      -Wl,-exported_symbols_list,${_ski_embed_bc_exports}.list)
+    file(WRITE "${_ski_embed_bc_exports}.list" "_ski_engine_*\n")
+  else()
+    target_link_options(ski_embed_bytecode_runtime PRIVATE
+      -Wl,--exclude-libs,ALL
+      -Wl,--version-script,${_ski_embed_bc_exports})
+  endif()
   add_dependencies(ski_embed_runtime_native
     ski_embed_engine_native_objects
     ski_embed_native_exec_objects)
@@ -2057,7 +2093,7 @@ target_include_directories(ski_embed_runtime_metadata PRIVATE
 )
 target_compile_definitions(ski_embed_runtime_metadata PRIVATE
   SKI_BUILD_VERSION="${SKI_VERSION}"
-  SKI_PROFILE_NAME="${SKI_PROFILE}"
+  SKI_PROFILE_NAME="${SKI_EMBED_PROFILE}"
   SKI_PROFILE_ID=${SKI_PROFILE_ID}
   ${SKI_FEATURE_DEFINITIONS}
 )
@@ -2103,11 +2139,11 @@ if(TARGET ski_embed_runtime_bytecode AND TARGET ski_embed_runtime_native)
   set(SKI_EMBED_RUNTIME_ROOT
     ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime)
   set(SKI_EMBED_RUNTIME_DIR
-    ${SKI_EMBED_RUNTIME_ROOT}/${SKI_EMBED_PLATFORM_TAG}/${SKI_PROFILE})
+    ${SKI_EMBED_RUNTIME_ROOT}/${SKI_EMBED_PLATFORM_TAG}/${SKI_EMBED_PROFILE})
   set(SKI_EMBED_RUNTIME_PLAN
-    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime-plan-${SKI_PROFILE}.txt)
+    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime-plan-${SKI_EMBED_PROFILE}.txt)
   set(SKI_EMBED_RUNTIME_METADATA
-    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime-metadata-${SKI_PROFILE}.txt)
+    ${CMAKE_CURRENT_BINARY_DIR}/embed-runtime-metadata-${SKI_EMBED_PROFILE}.txt)
   set(SKI_EMBED_RUNTIME_MANIFEST
     ${SKI_EMBED_RUNTIME_DIR}/runtime-manifest.json)
   file(GENERATE OUTPUT "${SKI_EMBED_RUNTIME_PLAN}"
@@ -3589,6 +3625,13 @@ endif()
 
 install(TARGETS ${PROJECT_NAME}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if(TARGET ski_embed_bytecode_runtime)
+  install(TARGETS ski_embed_bytecode_runtime
+          RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+          LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+          ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+endif()
 
 if(SKI_BUILD_SHARED_ENGINE)
   # Single shared library plus the one public header.

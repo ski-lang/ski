@@ -65,11 +65,17 @@ const char *embed_error_kind_name(embed_error_kind kind) {
     return "embed.format";
 }
 
+static std::uint8_t normalize_embed_profile(std::uint8_t profile) {
+    // "full" is not a separate runtime profile; it shares app runtime identity.
+    if (profile == (std::uint8_t)embed_profile::Full)
+        return (std::uint8_t)embed_profile::App;
+    return profile;
+}
+
 const char *embed_profile_name(std::uint8_t profile) {
-    switch (profile) {
+    switch (normalize_embed_profile(profile)) {
         case (std::uint8_t)embed_profile::Embed: return "embed";
         case (std::uint8_t)embed_profile::App: return "app";
-        case (std::uint8_t)embed_profile::Full: return "full";
         default: return "invalid";
     }
 }
@@ -79,12 +85,8 @@ bool parse_embed_profile(const std::string &name, std::uint8_t &profile) {
         profile = (std::uint8_t)embed_profile::Embed;
         return true;
     }
-    if (name == "app") {
+    if (name == "app" || name == "full") {
         profile = (std::uint8_t)embed_profile::App;
-        return true;
-    }
-    if (name == "full") {
-        profile = (std::uint8_t)embed_profile::Full;
         return true;
     }
     return false;
@@ -120,7 +122,8 @@ bool embed_image_fingerprint_matches(const embed_image &image,
     return image.format_version == kEmbedImageFormatVersion &&
            image.bytecode_ir_codec_version == expected.bytecode_ir_codec_version &&
            image.std_fingerprint == expected.std_fingerprint &&
-           image.profile == expected.profile;
+           normalize_embed_profile(image.profile) ==
+               normalize_embed_profile(expected.profile);
 }
 
 bool encode_embed_image(const embed_image &image, bool compress,

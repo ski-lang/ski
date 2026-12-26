@@ -23,6 +23,11 @@ inline constexpr std::size_t kEmbedMaxHeaderSize = 64u * 1024u * 1024u;
 inline constexpr std::size_t kEmbedMaxPayloadSize = 512u * 1024u * 1024u;
 inline constexpr std::uint32_t kEmbedMaxCount = 1000000u;
 
+/* Prebuilt runtime container: [skie bytes][u64 size LE][SKIPSKIE]. */
+inline constexpr char kPackedSkiEmbedMagic[] = {'S', 'K', 'I', 'P', 'S', 'K',
+                                                 'I', 'E'};
+inline constexpr std::size_t kPackedSkiEmbedTrailerSize = 16;
+
 inline constexpr std::uint32_t kEmbedFlagCompressed = 1u << 0;
 
 enum class embed_profile : std::uint8_t {

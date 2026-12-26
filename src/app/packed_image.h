@@ -7,9 +7,8 @@
 namespace ski {
 namespace app {
 
-/* Read-only mapping of the running executable.  A standalone deployment is
- * the runtime with [image][u64 size][SKIPKIMG] appended; the image is exposed
- * as a view into the mapping so startup never copies it. */
+/* Read-only mapping of a binary with an appended payload.
+ * Layout: [payload][u64 size LE][8-byte magic]. */
 class packed_image {
   public:
     packed_image() = default;
@@ -22,6 +21,9 @@ class packed_image {
     /* Map the running executable and locate the appended image.  Returns
      * false (and releases the mapping) when no image is attached. */
     bool open();
+    /* Locate an appended payload in an arbitrary file. */
+    bool open_file(const std::string &path, const char *magic,
+                   std::size_t trailer_size);
     bool valid() const { return data_ != nullptr; }
     const char *data() const { return data_; }
     std::size_t size() const { return size_; }

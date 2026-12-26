@@ -1,6 +1,7 @@
 #include "packed_image.h"
 
 #include "image_store.h"
+#include "embed_image.h"
 #include "path.h"
 #include "platform.h"
 
@@ -92,9 +93,19 @@ void packed_image::close() {
 }
 
 bool packed_image::open() {
+    if (open_file(platform_executable_path(), bc::store::kPackedMagic,
+                  bc::store::kPackedTrailerSize))
+        return true;
+    // Also accept appended .skie containers.
+    return open_file(platform_executable_path(),
+                     bc::store::kPackedSkiEmbedMagic,
+                     bc::store::kPackedSkiEmbedTrailerSize);
+}
+
+bool packed_image::open_file(const std::string &executable, const char *magic,
+                             std::size_t trailer_size) {
     close();
-    const std::string executable = platform_executable_path();
-    if (executable.empty())
+    if (executable.empty() || !magic || trailer_size < 16)
         return false;
 
 #if defined(_WIN32)
@@ -146,7 +157,6 @@ bool packed_image::open() {
     mapping_size_ = static_cast<std::size_t>(info.st_size);
 #endif
 
-    const std::size_t trailer_size = bc::store::kPackedTrailerSize;
     if (mapping_size_ < trailer_size) {
         close();
         return false;
@@ -154,7 +164,7 @@ bool packed_image::open() {
     const unsigned char *trailer =
         reinterpret_cast<const unsigned char *>(mapping_) + mapping_size_ -
         trailer_size;
-    if (std::memcmp(trailer + 8, bc::store::kPackedMagic, 8) != 0) {
+    if (std::memcmp(trailer + 8, magic, 8) != 0) {
         close();
         return false;
     }

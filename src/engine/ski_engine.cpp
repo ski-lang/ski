@@ -20,6 +20,7 @@
 #include "net.h"
 #include "package.h"
 #include "platform.h"
+#include "path.h"
 #include "process_spawn.h"
 #include "refvalue.h"
 #include "runtime_context.h"
@@ -40,6 +41,7 @@
 #include <atomic>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -48,8 +50,15 @@
 #include <unordered_map>
 #include <vector>
 
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <dlfcn.h>
+#endif
+
 struct embedded_state {
     ski_engine_embedded_image descriptor{};
+    std::string appended_payload;
     ski::bc::store::embed_image embed;
     ski::bc::store::application_image image;
     std::unique_ptr<ski::aot::native_provider> native_provider_holder;
@@ -94,6 +103,79 @@ struct embedded_registry_state {
 embedded_registry_state &embedded_registry() {
     static embedded_registry_state state;
     return state;
+}
+
+static std::string current_module_path() {
+#if defined(_WIN32)
+    HMODULE module = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCWSTR>(&current_module_path),
+                            &module)) {
+        return {};
+    }
+    std::wstring buffer(260, L'\0');
+    for (;;) {
+        const DWORD len = GetModuleFileNameW(
+            module, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (len == 0)
+            return {};
+        if (len < buffer.size() - 1) {
+            buffer.resize(len);
+            return ski::path_to_utf8(std::filesystem::path(buffer));
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+#else
+    Dl_info info;
+    if (dladdr(reinterpret_cast<void *>(&current_module_path), &info) == 0 ||
+        !info.dli_fname || !*info.dli_fname) {
+        return {};
+    }
+    return info.dli_fname;
+#endif
+}
+
+static bool load_appended_skie(std::string &out, std::string &error) {
+    out.clear();
+    const std::string path = current_module_path();
+    if (path.empty())
+        return false;
+    std::ifstream in(std::filesystem::path(ski::path_from_utf8(path)),
+                     std::ios::binary);
+    if (!in)
+        in.open(path, std::ios::binary);
+    if (!in)
+        return false;
+    in.seekg(0, std::ios::end);
+    const std::streamoff total = in.tellg();
+    const std::streamoff trailer_size = static_cast<std::streamoff>(
+        ski::bc::store::kPackedSkiEmbedTrailerSize);
+    if (total < trailer_size)
+        return false;
+    char trailer[16] = {};
+    in.seekg(total - trailer_size);
+    if (!in.read(trailer, sizeof(trailer)))
+        return false;
+    if (std::memcmp(trailer + 8, ski::bc::store::kPackedSkiEmbedMagic, 8) != 0)
+        return false;
+    std::uint64_t size = 0;
+    for (int i = 0; i < 8; ++i)
+        size |= static_cast<std::uint64_t>(static_cast<unsigned char>(trailer[i]))
+                << (8 * i);
+    if (size > static_cast<std::uint64_t>(total - trailer_size) ||
+        size > 512ull * 1024 * 1024) {
+        error = "appended .skie payload is invalid";
+        return false;
+    }
+    out.assign(static_cast<std::size_t>(size), '\0');
+    in.seekg(total - trailer_size - static_cast<std::streamoff>(size));
+    if (!in.read(out.data(), static_cast<std::streamsize>(size))) {
+        out.clear();
+        error = "failed to read appended .skie payload";
+        return false;
+    }
+    return true;
 }
 
 bool copy_registered_embedding(ski_engine_embedded_image &out) {
@@ -343,8 +425,33 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
     }
 
     ski_engine_embedded_image descriptor{};
-    if (copy_registered_embedding(descriptor)) {
+    bool has_descriptor = copy_registered_embedding(descriptor);
+    std::string appended_payload;
+    std::string appended_error;
+    if (!has_descriptor) {
+        if (load_appended_skie(appended_payload, appended_error) &&
+            !appended_payload.empty()) {
+            std::memset(&descriptor, 0, sizeof(descriptor));
+            descriptor.size = static_cast<uint32_t>(appended_payload.size());
+            descriptor.data =
+                reinterpret_cast<const unsigned char *>(appended_payload.data());
+            descriptor.level = SKI_ENGINE_LEVEL_BYTECODE;
+            has_descriptor = true;
+        } else if (!appended_error.empty()) {
+            set_error(engine, "engine.embed", appended_error);
+            ski_context_set(nullptr);
+            delete engine;
+            return nullptr;
+        }
+    }
+    if (has_descriptor) {
         auto state = std::make_unique<embedded_state>();
+        state->appended_payload = std::move(appended_payload);
+        if (!state->appended_payload.empty()) {
+            descriptor.data = reinterpret_cast<const unsigned char *>(
+                state->appended_payload.data());
+            descriptor.size = static_cast<uint32_t>(state->appended_payload.size());
+        }
         state->descriptor = descriptor;
         state->native_level =
             descriptor.level == SKI_ENGINE_LEVEL_NATIVE;

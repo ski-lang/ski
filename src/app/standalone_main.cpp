@@ -11,6 +11,7 @@
 #include "http.h"
 #include "http2.h"
 #include "image_store.h"
+#include "embed_image.h"
 #include "native_provider.h"
 #include "native_async.h"
 #include "net.h"
@@ -112,8 +113,35 @@ int main(int argc, char **argv) {
             ski::bc::store::artifact_header expected;
             ski::bc::store::apply_runtime_profile(expected);
             expected.typecheck_mode = static_cast<std::uint32_t>(mode);
-            if (!ski::bc::store::decode_image(
-                    packed.view(), expected, *worker_image, image_error)) {
+            ski::bc::store::embed_image worker_embed;
+            bool decoded = false;
+            if (packed.view().size() >= 6 && std::memcmp(packed.view().data(), ski::bc::store::kEmbedImageMagic, 6) == 0) {
+                ski::bc::store::embed_error eerr;
+                const auto eexp = ski::bc::store::current_embed_runtime_profile();
+                decoded = ski::bc::store::decode_embed_image(packed.view(), eexp, worker_embed, eerr, true);
+                if (!decoded) image_error = eerr.message;
+                else {
+                    *worker_image = ski::bc::store::application_image{};
+                    worker_image->fingerprint.format_version = static_cast<std::uint32_t>(ski::bc::store::kFormatVersion);
+                    worker_image->fingerprint.runtime_abi_hash = worker_embed.runtime_abi_hash;
+                    worker_image->fingerprint.bytecode_ir_codec_version = worker_embed.bytecode_ir_codec_version;
+                    worker_image->fingerprint.std_hash = worker_embed.std_fingerprint;
+                    worker_image->fingerprint.typecheck_mode = worker_embed.typecheck_mode;
+                    worker_image->fingerprint.build_id = worker_embed.build_id;
+                    worker_image->entry.source_name = worker_embed.source_name;
+                    worker_image->entry.line_count = worker_embed.line_count;
+                    worker_image->entry.ir_count = static_cast<std::uint32_t>(worker_embed.entry_irs.size());
+                    for (const auto &ir : worker_embed.entry_irs) worker_image->entry.irs.push_back(ir);
+                    for (const auto &m : worker_embed.modules) {
+                        ski::bc::store::image_module mod; mod.path=m.path; mod.version=m.version; mod.key=m.key; mod.source_name=m.source_name; mod.payload=m.payload; mod.stored_kind=1; mod.stored_size=(std::uint32_t)m.payload.size(); worker_image->modules.push_back(std::move(mod));
+                    }
+                    worker_image->payload_storage = std::move(worker_embed.payload_storage);
+                    worker_image->hermetic = true;
+                }
+            } else {
+                decoded = ski::bc::store::decode_image(packed.view(), expected, *worker_image, image_error);
+            }
+            if (!decoded) {
                 std::fprintf(stderr, "%s: %s\n", kRuntimeName,
                              image_error.c_str());
                 return 2;
@@ -155,8 +183,35 @@ int main(int argc, char **argv) {
             ski::bc::store::artifact_header expected;
             ski::bc::store::apply_runtime_profile(expected);
             expected.typecheck_mode = static_cast<std::uint32_t>(mode);
-            if (!ski::bc::store::decode_image(packed.view(), expected,
-                                              *worker_image, image_error)) {
+            ski::bc::store::embed_image worker_embed;
+            bool decoded = false;
+            if (packed.view().size() >= 6 && std::memcmp(packed.view().data(), ski::bc::store::kEmbedImageMagic, 6) == 0) {
+                ski::bc::store::embed_error eerr;
+                const auto eexp = ski::bc::store::current_embed_runtime_profile();
+                decoded = ski::bc::store::decode_embed_image(packed.view(), eexp, worker_embed, eerr, true);
+                if (!decoded) image_error = eerr.message;
+                else {
+                    *worker_image = ski::bc::store::application_image{};
+                    worker_image->fingerprint.format_version = static_cast<std::uint32_t>(ski::bc::store::kFormatVersion);
+                    worker_image->fingerprint.runtime_abi_hash = worker_embed.runtime_abi_hash;
+                    worker_image->fingerprint.bytecode_ir_codec_version = worker_embed.bytecode_ir_codec_version;
+                    worker_image->fingerprint.std_hash = worker_embed.std_fingerprint;
+                    worker_image->fingerprint.typecheck_mode = worker_embed.typecheck_mode;
+                    worker_image->fingerprint.build_id = worker_embed.build_id;
+                    worker_image->entry.source_name = worker_embed.source_name;
+                    worker_image->entry.line_count = worker_embed.line_count;
+                    worker_image->entry.ir_count = static_cast<std::uint32_t>(worker_embed.entry_irs.size());
+                    for (const auto &ir : worker_embed.entry_irs) worker_image->entry.irs.push_back(ir);
+                    for (const auto &m : worker_embed.modules) {
+                        ski::bc::store::image_module mod; mod.path=m.path; mod.version=m.version; mod.key=m.key; mod.source_name=m.source_name; mod.payload=m.payload; mod.stored_kind=1; mod.stored_size=(std::uint32_t)m.payload.size(); worker_image->modules.push_back(std::move(mod));
+                    }
+                    worker_image->payload_storage = std::move(worker_embed.payload_storage);
+                    worker_image->hermetic = true;
+                }
+            } else {
+                decoded = ski::bc::store::decode_image(packed.view(), expected, *worker_image, image_error);
+            }
+            if (!decoded) {
                 std::fprintf(stderr, "%s: %s\n", kRuntimeName,
                              image_error.c_str());
                 return 2;
@@ -246,7 +301,51 @@ int main(int argc, char **argv) {
     expected.typecheck_mode = (std::uint32_t)mode;
     ski::bc::store::application_image image;
     std::string error;
-    if (!ski::bc::store::decode_image(image_bytes, expected, image, error)) {
+    ski::bc::store::embed_image embedded_skie;
+    auto decode_any = [&](std::string_view bytes,
+                          const ski::bc::store::artifact_header &exp,
+                          ski::bc::store::application_image &out,
+                          std::string &err) -> bool {
+        if (bytes.size() >= 6 &&
+            std::memcmp(bytes.data(), ski::bc::store::kEmbedImageMagic, 6) == 0) {
+            ski::bc::store::embed_error eerr;
+            const ski::bc::store::embed_runtime_profile eexp =
+                ski::bc::store::current_embed_runtime_profile();
+            if (!ski::bc::store::decode_embed_image(bytes, eexp, embedded_skie, eerr, true)) {
+                err = eerr.message;
+                return false;
+            }
+            out = ski::bc::store::application_image{};
+            out.fingerprint.format_version =
+                static_cast<std::uint32_t>(ski::bc::store::kFormatVersion);
+            out.fingerprint.runtime_abi_hash = embedded_skie.runtime_abi_hash;
+            out.fingerprint.bytecode_ir_codec_version = embedded_skie.bytecode_ir_codec_version;
+            out.fingerprint.std_hash = embedded_skie.std_fingerprint;
+            out.fingerprint.typecheck_mode = embedded_skie.typecheck_mode;
+            out.fingerprint.build_id = embedded_skie.build_id;
+            out.entry.source_name = embedded_skie.source_name;
+            out.entry.line_count = embedded_skie.line_count;
+            out.entry.ir_count = static_cast<std::uint32_t>(embedded_skie.entry_irs.size());
+            out.entry.irs.clear();
+            out.entry.irs.reserve(embedded_skie.entry_irs.size());
+            for (const std::string &ir : embedded_skie.entry_irs)
+                out.entry.irs.push_back(ir);
+            out.modules.reserve(embedded_skie.modules.size());
+            for (const auto &m : embedded_skie.modules) {
+                ski::bc::store::image_module mod;
+                mod.path = m.path; mod.version = m.version; mod.key = m.key;
+                mod.source_name = m.source_name; mod.payload = m.payload;
+                mod.stored_kind = 1;
+                mod.stored_size = static_cast<std::uint32_t>(m.payload.size());
+                out.modules.push_back(std::move(mod));
+            }
+            out.payload_storage = std::move(embedded_skie.payload_storage);
+            out.hermetic = true;
+            return true;
+        }
+        return ski::bc::store::decode_image(bytes, exp, out, err);
+    };
+    if (!decode_any(image_bytes, expected, image, error)) {
         std::fprintf(stderr, "%s: %s\n", kRuntimeName, error.c_str());
         return 2;
     }

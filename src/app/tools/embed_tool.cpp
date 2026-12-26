@@ -49,6 +49,7 @@ void print_usage(const std::string &program) {
         "[--typecheck=off|loose|warn|strict] [-I <dir>|--package-path <dir>]... "
         "[--encoding <name>] <entry.ski> -o <image.skie>\n"
         "       %s embed inspect [--json] <file.skie>\n"
+        "       %s embed append <image.skie|image.skim> -o <output> [--runtime <prebuilt-runtime>]\n"
         "       %s embed pack <entry.ski|image.skie> -o <name> "
         "[--entry <name>] [--level=bytecode|native] "
         "[--profile=embed|app|full] [--target=host|<os>-<arch>] "
@@ -58,7 +59,8 @@ void print_usage(const std::string &program) {
         "[--entry <name>] [--level=bytecode|native] "
         "[--profile=embed|app|full] [--target=host|<os>-<arch>] "
         "[--runtime <embed-runtime-payload>] [--version <version>]\n",
-        program.c_str(), program.c_str(), program.c_str(), program.c_str());
+        program.c_str(), program.c_str(), program.c_str(), program.c_str(),
+        program.c_str());
 }
 
 bool parse_typecheck(const std::string &flag, ski::typecheck::Mode &mode) {
@@ -541,6 +543,8 @@ int run_embed_tool(const std::vector<std::string> &args,
         return embed_inspect(args, program);
     if (args[2] == "pack")
         return run_embed_pack(args, program);
+    if (args[2] == "append")
+        return run_embed_append(args, program);
     if (args[2] == "sdk") {
         std::vector<std::string> pack_args;
         pack_args.reserve(args.size() + 1);
