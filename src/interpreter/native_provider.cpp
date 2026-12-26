@@ -1668,17 +1668,28 @@ void *get_index_frame_values(void *frame_ptr, long long base_kind,
     if (!resolve(base_kind, base_index, base_const, container) ||
         !resolve(key_kind, key_index, key_const, key))
         return nullptr;
-    if (!is_field && container && key && container->type == T_list &&
-        key->type == T_int) {
-        long long i = ((struct int_value_t *)key)->value;
-        struct list_value_t *lv = (struct list_value_t *)container;
-        if (lv->payload) {
-            if (i < 0)
-                i += (long long)lv->payload->items.size();
-            if (i >= 0 &&
-                (unsigned long long)i < lv->payload->items.size()) {
-                struct value_t *result =
-                    dup_value_fast(lv->payload->items[(std::size_t)i]);
+    if (!is_field && container && key) {
+        if (container->type == T_list && key->type == T_int) {
+            long long i = ((struct int_value_t *)key)->value;
+            struct list_value_t *lv = (struct list_value_t *)container;
+            if (lv->payload) {
+                if (i < 0)
+                    i += (long long)lv->payload->items.size();
+                if (i >= 0 &&
+                    (unsigned long long)i < lv->payload->items.size()) {
+                    struct value_t *result =
+                        dup_value_fast(lv->payload->items[(std::size_t)i]);
+                    value_propagate_readonly_fast(container, result);
+                    return result;
+                }
+            }
+        } else if (container->type == T_dict && key->type == T_string) {
+            struct dict_value_t *dv =
+                (struct dict_value_t *)container;
+            int found = dict_find_index_string_fast(dv, key);
+            if (found >= 0 && dv->payload) {
+                struct value_t *result = dup_value_fast(
+                    dv->payload->items[(std::size_t)found].second);
                 value_propagate_readonly_fast(container, result);
                 return result;
             }

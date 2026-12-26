@@ -19,6 +19,19 @@ TIMEOUT = float(os.environ.get("SKI_TEST_TIMEOUT", "120"))
 
 PROGRAMS = [
     (
+        "scalar-direct-loop-no-alloca-growth",
+        "import std;\n"
+        "func id(x: int): int { return x; }\n"
+        "func run(n: int): int {\n"
+        "  let i: int = 0;\n"
+        "  let total: int = 0;\n"
+        "  while (i < n) { total = id(total + 1); i += 1; }\n"
+        "  return total;\n"
+        "}\n"
+        "std.console.write_line(str(run(300000)));\n",
+        "300000\n",
+    ),
+    (
         "scalar-direct-gc",
         "import std;\n"
         "func finish(n: int, acc: int): int { return acc + n; }\n"

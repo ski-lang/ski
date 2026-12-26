@@ -821,6 +821,24 @@ bool run_from_source() {
             "func first_of(n: int): int { let (a, b) = (n, 2); return a; }\n"
             "first_of\n",
             {7}, [](long long n) -> long long { return n; }, "destructure");
+        const bool slot_reuse_ok = probe_expression(
+            "func boxreuse(n: int): int {\n"
+            "  let a = n;\n"
+            "  let b = a;\n"
+            "  a += 3;\n"
+            "  return b * 1000 + a;\n"
+            "}\nboxreuse\n",
+            {7, 5000},
+            [](long long n) -> long long { return n * 1000 + (n + 3); },
+            "slot_reuse");
+        const bool interned_reuse_ok = probe_expression(
+            "func singleton_reuse(n: int): int {\n"
+            "  let a = 1;\n"
+            "  a += n;\n"
+            "  return a;\n"
+            "}\nsingleton_reuse\n",
+            {1, 200}, [](long long n) -> long long { return 1 + n; },
+            "singleton_reuse");
         const bool bitnot_ok = probe_expression(
             "func invert(n: int): int { return ~n; }\ninvert\n",
             {0}, [](long long) -> long long { return -1; });
@@ -985,7 +1003,8 @@ bool run_from_source() {
             !compound_index_ok || !incdec_index_ok || !string_ok ||
             !not_ok || !incdec_ok || !param_inc_ok ||
             !param_add_ok || !fused_ok || !iterate_list_ok ||
-            !iterate_dict_ok || !match_ok || !destructure_ok) {
+            !iterate_dict_ok || !match_ok || !destructure_ok ||
+            !slot_reuse_ok || !interned_reuse_ok) {
             std::fprintf(stderr, "extra lowering probe failed\n");
             ok = false;
         }
