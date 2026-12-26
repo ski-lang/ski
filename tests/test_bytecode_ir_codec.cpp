@@ -296,7 +296,7 @@ bool run_store_file() {
     if (module.dep_closure_hash != before || module.typecheck_mode != 1)
         return fail("module header does not carry the dependency hash");
     std::ofstream changed(directory / "dep.ski", std::ios::trunc);
-    changed << "let value = 2;\n";
+    changed << "let value = 22;\n";
     changed.close();
     std::uint32_t after = 0;
     if (!dependency_hash(directory.string(), after, error))
