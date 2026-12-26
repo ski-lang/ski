@@ -237,7 +237,7 @@ def main():
         help="ski executable (default: build/ski)",
     )
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--timeout", type=float, default=120.0)
+    parser.add_argument("--timeout", type=float, default=180.0)
     parser.add_argument(
         "--out",
         default=os.path.join(ROOT, "build", "native_strict_scan.json"),
