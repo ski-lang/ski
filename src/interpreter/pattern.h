@@ -87,13 +87,13 @@ struct simple_param_pattern_plan {
     std::vector<int> slot_indices;
 };
 
-inline bool plan_simple_param_pattern(const ski::bc::Proto &proto, std::uint32_t root,
+inline bool plan_simple_param_pattern(const ski::bc::BytecodeIr &ir, std::uint32_t root,
                                std::size_t slot_count,
                                simple_param_pattern_plan &out) {
     out = simple_param_pattern_plan{};
-    if (root >= proto.patterns.size())
+    if (root >= ir.patterns.size())
         return false;
-    const ski::bc::PatternDesc &pattern = proto.patterns[root];
+    const ski::bc::PatternDesc &pattern = ir.patterns[root];
     const auto &slots = pattern.binding_slots;
     auto find_slot = [&](const char *name) -> int {
         for (const auto &entry : slots) {
@@ -109,9 +109,9 @@ inline bool plan_simple_param_pattern(const ski::bc::Proto &proto, std::uint32_t
         out.slot_indices.assign(count, -1);
         for (size_t i = 0; i < count; ++i) {
             uint32_t item_index = pattern.items[i];
-            if (item_index >= proto.patterns.size())
+            if (item_index >= ir.patterns.size())
                 return false;
-            const ski::bc::PatternDesc &item = proto.patterns[item_index];
+            const ski::bc::PatternDesc &item = ir.patterns[item_index];
             if (item.kind != ski::bc::PatternDesc::Kind::Binding)
                 return false;
             const char *name = item.name.c_str();
@@ -119,7 +119,7 @@ inline bool plan_simple_param_pattern(const ski::bc::Proto &proto, std::uint32_t
                 return false;
             for (size_t j = 0; j < i; ++j) {
                 const ski::bc::PatternDesc &prev =
-                    proto.patterns[pattern.items[j]];
+                    ir.patterns[pattern.items[j]];
                 if (std::strcmp(prev.name.c_str(), name) == 0)
                     return false;
             }
@@ -144,9 +144,9 @@ inline bool plan_simple_param_pattern(const ski::bc::Proto &proto, std::uint32_t
         for (size_t i = 0; i < count; ++i) {
             const ski::bc::PatternFieldDesc &field = pattern.fields[i];
             if (field.rest || field.key.empty() ||
-                field.pattern >= proto.patterns.size())
+                field.pattern >= ir.patterns.size())
                 return false;
-            const ski::bc::PatternDesc &item = proto.patterns[field.pattern];
+            const ski::bc::PatternDesc &item = ir.patterns[field.pattern];
             if (item.kind != ski::bc::PatternDesc::Kind::Binding)
                 return false;
             const char *name = item.name.c_str();
@@ -154,7 +154,7 @@ inline bool plan_simple_param_pattern(const ski::bc::Proto &proto, std::uint32_t
                 return false;
             for (size_t j = 0; j < i; ++j) {
                 const ski::bc::PatternDesc &prev =
-                    proto.patterns[pattern.fields[j].pattern];
+                    ir.patterns[pattern.fields[j].pattern];
                 if (std::strcmp(prev.name.c_str(), name) == 0)
                     return false;
             }

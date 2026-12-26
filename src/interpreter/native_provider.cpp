@@ -3932,12 +3932,12 @@ void defer_run_all(void *pointer) {
 }
 
 static bool try_bind_simple_match_pattern(native_frame *frame,
-                                          const ski::bc::Proto &proto,
+                                          const ski::bc::BytecodeIr &ir,
                                           std::uint32_t index,
                                           struct value_t *subject,
                                           bool binding_const) {
     simple_param_pattern_plan plan;
-    if (!plan_simple_param_pattern(proto, index, frame->slots.size(), plan))
+    if (!plan_simple_param_pattern(ir, index, frame->slots.size(), plan))
         return false;
     if (plan.kind == simple_param_pattern_plan::Kind::List) {
         if (!subject || subject->type != T_list)
@@ -3966,7 +3966,7 @@ static bool try_bind_simple_match_pattern(native_frame *frame,
         auto *dict = (struct dict_value_t *)subject;
         if (!dict->payload || dict->payload.use_count() != 1)
             return false;
-        const ski::bc::PatternDesc &pattern = proto.patterns[index];
+        const ski::bc::PatternDesc &pattern = ir.patterns[index];
         const size_t count = pattern.fields.size();
         int found_inline[8];
         std::vector<int> found_heap;

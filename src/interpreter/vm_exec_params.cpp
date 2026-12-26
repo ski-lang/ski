@@ -60,7 +60,7 @@ bool Executor::try_bind_simple_param_pattern(uint32_t root,
         auto *dict = (struct dict_value_t *)subject;
         if (!dict->payload || dict->payload.use_count() != 1)
             return false;
-        const ski::bc::PatternDesc &pattern = proto().patterns[root];
+        const ski::bc::PatternDesc &pattern = ir().patterns[root];
         const size_t count = pattern.fields.size();
         int found_inline[8];
         std::vector<int> found_heap;
