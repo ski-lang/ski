@@ -164,28 +164,28 @@ std::string constant_brief(const Constant &c) {
 
 } // namespace
 
-bool bytecode_ir_may_suspend(const BytecodeIr &proto) {
-    if (proto.is_generator)
+bool bytecode_ir_may_suspend(const BytecodeIr &ir) {
+    if (ir.is_generator)
         return true;
-    for (const Instr &ins : proto.code) {
+    for (const Instr &ins : ir.code) {
         if (ins.op == static_cast<uint8_t>(Op::Yield))
             return true;
     }
     return false;
 }
 
-std::string disassemble(const BytecodeIr &proto) {
+std::string disassemble(const BytecodeIr &ir) {
     std::ostringstream out;
-    out << "proto " << (proto.name.empty() ? "<anonymous>" : proto.name)
-        << " params=" << proto.nparams
-        << " required=" << proto.required_params
-        << " locals=" << proto.nlocals
-        << " max_stack=" << proto.max_stack << "\n";
+    out << "ir " << (ir.name.empty() ? "<anonymous>" : ir.name)
+        << " params=" << ir.nparams
+        << " required=" << ir.required_params
+        << " locals=" << ir.nlocals
+        << " max_stack=" << ir.max_stack << "\n";
 
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const Instr &ins = ir.code[pc];
         const SourceLoc &loc =
-            pc < proto.locs.size() ? proto.locs[pc] : SourceLoc();
+            pc < ir.locs.size() ? ir.locs[pc] : SourceLoc();
         out << std::setw(5) << pc << "  "
             << std::setw(18) << std::left << op_name(static_cast<Op>(ins.op))
             << std::right;
@@ -210,68 +210,68 @@ std::string disassemble(const BytecodeIr &proto) {
             op == Op::Closure || op == Op::BindFunc ||
             op == Op::ControlBreak || op == Op::ControlContinue ||
             op == Op::RuntimeError;
-        if (const_operand && ins.b < proto.consts.size())
-            out << " (" << constant_brief(proto.consts[ins.b]) << ")";
-        if (op == Op::DefineName && ins.b < proto.decls.size())
-            out << " (" << proto.decls[ins.b].name << ")";
+        if (const_operand && ins.b < ir.consts.size())
+            out << " (" << constant_brief(ir.consts[ins.b]) << ")";
+        if (op == Op::DefineName && ins.b < ir.decls.size())
+            out << " (" << ir.decls[ins.b].name << ")";
         if ((op == Op::IterNew || op == Op::IterNext || op == Op::IterEnd) &&
-            ins.a < proto.iters.size()) {
-            out << " iter=" << ins.a << "(" << proto.iters[ins.a].key_name;
-            if (proto.iters[ins.a].two_vars)
-                out << "," << proto.iters[ins.a].value_name;
+            ins.a < ir.iters.size()) {
+            out << " iter=" << ins.a << "(" << ir.iters[ins.a].key_name;
+            if (ir.iters[ins.a].two_vars)
+                out << "," << ir.iters[ins.a].value_name;
             out << ")";
         }
         if ((op == Op::AssignIndex || op == Op::CompoundIndex ||
              op == Op::IncDecIndex || op == Op::GetIndexBaseCached) &&
-            ins.b < proto.index_ops.size()) {
+            ins.b < ir.index_ops.size()) {
             out << " index=" << ins.b << "("
-                << proto.index_ops[ins.b].base_name << ","
-                << proto.index_ops[ins.b].fields.size() << ")";
+                << ir.index_ops[ins.b].base_name << ","
+                << ir.index_ops[ins.b].fields.size() << ")";
         }
         if (op == Op::GetIndexCached)
             out << " cache=" << ins.b;
-        if (op == Op::GetIndexBaseCached && ins.b < proto.index_ops.size())
-            out << " cache=" << proto.index_ops[ins.b].read_cache
-                << " key=" << proto.index_ops[ins.b].const_key;
+        if (op == Op::GetIndexBaseCached && ins.b < ir.index_ops.size())
+            out << " cache=" << ir.index_ops[ins.b].read_cache
+                << " key=" << ir.index_ops[ins.b].const_key;
         if (op == Op::BinarySlots) {
             out << " slots=" << ins.a << "," << (ins.b & 0xffffu)
                 << "->" << (ins.b >> 16);
         }
         if (op == Op::BinarySlotConst)
             out << " slot=" << ins.a;
-        if (op == Op::Import && ins.a < proto.imports.size()) {
-            out << " import=" << proto.imports[ins.a].path;
-            if (!proto.imports[ins.a].selections.empty())
-                out << " select=" << proto.imports[ins.a].selections.size();
+        if (op == Op::Import && ins.a < ir.imports.size()) {
+            out << " import=" << ir.imports[ins.a].path;
+            if (!ir.imports[ins.a].selections.empty())
+                out << " select=" << ir.imports[ins.a].selections.size();
         }
-        if (op == Op::DeferPush && ins.b < proto.defer_protos.size())
+        if (op == Op::DeferPush && ins.b < ir.defer_protos.size())
             out << " defer=" << ins.b;
         if ((op == Op::NewStruct || op == Op::NewEnum) &&
-            ins.b < proto.constructs.size())
-            out << " construct=" << proto.constructs[ins.b].name;
-        if (op == Op::DeclareStruct && ins.b < proto.struct_decls.size())
-            out << " struct=" << proto.struct_decls[ins.b].name;
-        if (op == Op::DeclareEnum && ins.b < proto.enum_decls.size())
-            out << " enum=" << proto.enum_decls[ins.b].name;
-        if (op == Op::DeclareProtocol && ins.b < proto.protocol_decls.size())
-            out << " proto=" << proto.protocol_decls[ins.b].name;
-        if (op == Op::DeclareImpl && ins.b < proto.impl_decls.size())
-            out << " impl=" << proto.impl_decls[ins.b].type_name;
-        if (op == Op::DeclarePackage && ins.b < proto.packages.size())
-            out << " package=" << proto.packages[ins.b].name;
+            ins.b < ir.constructs.size())
+            out << " construct=" << ir.constructs[ins.b].name;
+        if (op == Op::DeclareStruct && ins.b < ir.struct_decls.size())
+            out << " struct=" << ir.struct_decls[ins.b].name;
+        if (op == Op::DeclareEnum && ins.b < ir.enum_decls.size())
+            out << " enum=" << ir.enum_decls[ins.b].name;
+        if (op == Op::DeclareProtocol && ins.b < ir.protocol_decls.size())
+            out << " ir=" << ir.protocol_decls[ins.b].name;
+        if (op == Op::DeclareImpl && ins.b < ir.impl_decls.size())
+            out << " impl=" << ir.impl_decls[ins.b].type_name;
+        if (op == Op::DeclarePackage && ins.b < ir.packages.size())
+            out << " package=" << ir.packages[ins.b].name;
         if ((op == Op::DefineSlot || op == Op::LoadSlot ||
              op == Op::StoreSlot || op == Op::CompoundSlot ||
              op == Op::IncDecSlot || op == Op::ClearSlot) &&
-            ins.b < proto.slots.size())
+            ins.b < ir.slots.size())
             out << " slot=" << ins.b << "("
-                << proto.slots[ins.b].name << ")";
+                << ir.slots[ins.b].name << ")";
         if ((op == Op::LoadUpvalue || op == Op::StoreUpvalue ||
              op == Op::CompoundUpvalue || op == Op::IncDecUpvalue) &&
-            ins.b < proto.upvalues.size())
+            ins.b < ir.upvalues.size())
             out << " upvalue=" << ins.b << "("
-                << proto.upvalues[ins.b] << ")";
-        if (op == Op::CallSpread && ins.b < proto.call_descs.size())
-            out << " args=" << proto.call_descs[ins.b].spread.size();
+                << ir.upvalues[ins.b] << ")";
+        if (op == Op::CallSpread && ins.b < ir.call_descs.size())
+            out << " args=" << ir.call_descs[ins.b].spread.size();
         if (loc.line > 0)
             out << "  @" << loc.line << ":" << loc.column;
         out << "\n";
@@ -408,30 +408,30 @@ struct plan_state {
     std::vector<uint8_t> initialized;
 };
 
-bool compute_scalar_plan(const BytecodeIr &proto,
+bool compute_scalar_plan(const BytecodeIr &ir,
                          const std::vector<ScalarSlotInfo> &hints,
                          ScalarPlan &out) {
     out = ScalarPlan{};
-    if (proto.variadic || proto.is_generator || proto.is_method ||
-        proto.inout_receiver || proto.has_closures || proto.uses_defers ||
-        proto.uses_handlers || !proto.upvalues.empty() ||
-        !proto.param_patterns.empty() || proto.fast_frame_blocked ||
-        proto.required_params != proto.nparams)
+    if (ir.variadic || ir.is_generator || ir.is_method ||
+        ir.inout_receiver || ir.has_closures || ir.uses_defers ||
+        ir.uses_handlers || !ir.upvalues.empty() ||
+        !ir.param_patterns.empty() || ir.fast_frame_blocked ||
+        ir.required_params != ir.nparams)
         return false;
-    if (!proto.checks_return_type)
+    if (!ir.checks_return_type)
         return false;
     const ScalarKind return_kind =
-        scalar_kind_from_constraint(&proto.return_type);
+        scalar_kind_from_constraint(&ir.return_type);
     if (return_kind == ScalarKind::None)
         return false;
-    if (proto.param_types.size() < proto.nparams)
+    if (ir.param_types.size() < ir.nparams)
         return false;
 
     std::vector<ScalarParamInfo> params;
-    params.reserve(proto.nparams);
-    for (uint32_t i = 0; i < proto.nparams; ++i) {
+    params.reserve(ir.nparams);
+    for (uint32_t i = 0; i < ir.nparams; ++i) {
         const ScalarKind kind =
-            scalar_kind_from_constraint(&proto.param_types[i]);
+            scalar_kind_from_constraint(&ir.param_types[i]);
         if (kind == ScalarKind::None)
             return false;
         ScalarParamInfo info;
@@ -441,23 +441,23 @@ bool compute_scalar_plan(const BytecodeIr &proto,
         params.push_back(info);
     }
 
-    const std::size_t slot_count = proto.slots.size();
+    const std::size_t slot_count = ir.slots.size();
     std::vector<ScalarKind> slot_kinds(slot_count, ScalarKind::None);
     std::vector<ScalarSlotInfo> slots;
     slots.reserve(slot_count);
     for (std::size_t i = 0; i < slot_count; ++i) {
-        ScalarKind kind = scalar_kind_from_constraint(&proto.slots[i].type);
+        ScalarKind kind = scalar_kind_from_constraint(&ir.slots[i].type);
         if (kind == ScalarKind::None && i < hints.size())
             kind = hints[i].kind;
         slot_kinds[i] = kind;
         ScalarSlotInfo info;
         info.index = static_cast<uint32_t>(i);
         info.kind = kind;
-        info.immutable = proto.slots[i].is_const;
+        info.immutable = ir.slots[i].is_const;
         slots.push_back(info);
     }
 
-    const std::size_t count = proto.code.size();
+    const std::size_t count = ir.code.size();
     if (count == 0)
         return false;
     std::vector<ScalarOpInfo> ops(count);
@@ -507,7 +507,7 @@ bool compute_scalar_plan(const BytecodeIr &proto,
         work.pop_front();
         if (pc >= count || !has_state[pc])
             return false;
-        const Instr &ins = proto.code[pc];
+        const Instr &ins = ir.code[pc];
         plan_state state = states[pc];
         ScalarOpInfo info;
         info.pc = pc;
@@ -572,9 +572,9 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                             return false;
                     result_kind = return_kind;
                 } else {
-                    if (ins.a >= proto.call_descs.size())
+                    if (ins.a >= ir.call_descs.size())
                         return false;
-                    const CallDesc &desc = proto.call_descs[ins.a];
+                    const CallDesc &desc = ir.call_descs[ins.a];
                     if (!desc.scalar_direct ||
                         argc != desc.scalar_param_kinds.size())
                         return false;
@@ -603,10 +603,10 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                 break;
             }
             case Op::LoadConst: {
-                if (ins.b >= proto.consts.size())
+                if (ins.b >= ir.consts.size())
                     return false;
                 const ScalarKind kind =
-                    constant_scalar_kind(proto.consts[ins.b]);
+                    constant_scalar_kind(ir.consts[ins.b]);
                 info.result_kind = kind;
                 push(kind);
                 break;
@@ -675,7 +675,7 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                     return false;
                 const ScalarKind slot_kind = slot_kinds[ins.b];
                 if (slot_kind == ScalarKind::None ||
-                    proto.slots[ins.b].is_const ||
+                    ir.slots[ins.b].is_const ||
                     !state.initialized[ins.b])
                     return false;
                 ScalarKind value = ScalarKind::None;
@@ -714,7 +714,7 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                     return false;
                 const ScalarKind slot_kind = slot_kinds[ins.b];
                 if (slot_kind == ScalarKind::None ||
-                    proto.slots[ins.b].is_const ||
+                    ir.slots[ins.b].is_const ||
                     !state.initialized[ins.b])
                     return false;
                 ScalarKind rhs = ScalarKind::None;
@@ -737,7 +737,7 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                 const ScalarKind kind = slot_kinds[ins.b];
                 if ((kind != ScalarKind::Int && kind != ScalarKind::Float &&
                      kind != ScalarKind::Byte) ||
-                    proto.slots[ins.b].is_const ||
+                    ir.slots[ins.b].is_const ||
                     !state.initialized[ins.b])
                     return false;
                 info.result_kind = kind;
@@ -759,7 +759,7 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                 if (left_kind == ScalarKind::None ||
                     right_kind == ScalarKind::None ||
                     dest_kind == ScalarKind::None ||
-                    proto.slots[dest_index].is_const ||
+                    ir.slots[dest_index].is_const ||
                     !state.initialized[left_index] ||
                     !state.initialized[right_index] ||
                     !state.initialized[dest_index])
@@ -776,14 +776,14 @@ bool compute_scalar_plan(const BytecodeIr &proto,
                 break;
             }
             case Op::BinarySlotConst: {
-                if (ins.a >= slot_count || ins.b >= proto.consts.size())
+                if (ins.a >= slot_count || ins.b >= ir.consts.size())
                     return false;
                 const ScalarKind slot_kind = slot_kinds[ins.a];
                 const ScalarKind rhs_kind =
-                    constant_scalar_kind(proto.consts[ins.b]);
+                    constant_scalar_kind(ir.consts[ins.b]);
                 if (slot_kind == ScalarKind::None ||
                     rhs_kind == ScalarKind::None ||
-                    proto.slots[ins.a].is_const || !state.initialized[ins.a])
+                    ir.slots[ins.a].is_const || !state.initialized[ins.a])
                     return false;
                 ScalarKind result = ScalarKind::None;
                 if (!scalar_binary_flag_result(ins.flags, slot_kind,
@@ -984,26 +984,26 @@ bool compute_scalar_plan(const BytecodeIr &proto,
 
 } // namespace
 
-void build_scalar_plan(BytecodeIr &proto) {
-    const std::vector<ScalarSlotInfo> hints = proto.scalar_plan.slots;
+void build_scalar_plan(BytecodeIr &ir) {
+    const std::vector<ScalarSlotInfo> hints = ir.scalar_plan.slots;
     ScalarPlan plan;
-    if (!compute_scalar_plan(proto, hints, plan)) {
-        proto.scalar_plan = ScalarPlan{};
-        proto.scalar_plan.slots.resize(proto.slots.size());
-        for (std::size_t i = 0; i < proto.slots.size(); ++i) {
-            proto.scalar_plan.slots[i].index =
+    if (!compute_scalar_plan(ir, hints, plan)) {
+        ir.scalar_plan = ScalarPlan{};
+        ir.scalar_plan.slots.resize(ir.slots.size());
+        for (std::size_t i = 0; i < ir.slots.size(); ++i) {
+            ir.scalar_plan.slots[i].index =
                 static_cast<std::uint32_t>(i);
         }
         return;
     }
-    proto.scalar_plan = std::move(plan);
+    ir.scalar_plan = std::move(plan);
 }
 
-bool bytecode_ir_returns_exact(const BytecodeIr &proto) {
-    if (!proto.checks_return_type)
+bool bytecode_ir_returns_exact(const BytecodeIr &ir) {
+    if (!ir.checks_return_type)
         return false;
     bool saw_return = false;
-    for (const Instr &ins : proto.code) {
+    for (const Instr &ins : ir.code) {
         const Op op = static_cast<Op>(ins.op);
         if (op == Op::TailCall)
             return false;

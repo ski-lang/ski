@@ -133,15 +133,15 @@ struct value_t *thread_error_envelope(struct value_t *error) {
     return envelope;
 }
 
-static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
+static void collect_upvalue_use(const ski::bc::BytecodeIr &ir,
                                 std::vector<bool> &used) {
-    if (proto.native_metadata_present &&
-        proto.native_upvalue_used.size() == used.size()) {
+    if (ir.native_metadata_present &&
+        ir.native_upvalue_used.size() == used.size()) {
         for (std::size_t i = 0; i < used.size(); ++i)
-            used[i] = proto.native_upvalue_used[i] != 0;
+            used[i] = ir.native_upvalue_used[i] != 0;
         return;
     }
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadUpvalue:
             case ski::bc::Op::StoreUpvalue:
@@ -155,8 +155,8 @@ static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
         }
     }
     std::unordered_map<std::string, std::size_t> by_name;
-    for (std::size_t i = 0; i < proto.upvalues.size(); ++i)
-        by_name.emplace(proto.upvalues[i], i);
+    for (std::size_t i = 0; i < ir.upvalues.size(); ++i)
+        by_name.emplace(ir.upvalues[i], i);
     auto note_name = [&](const std::string &name) {
         auto it = by_name.find(name);
         if (it != by_name.end())
@@ -166,7 +166,7 @@ static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
      * A nested closure may be the only user of an upvalue.  The enclosing
      * bytecode still has to transfer it so the closure can capture it.
      */
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind != ski::bc::ConstantKind::Function ||
             !constant.function)
             continue;
@@ -175,14 +175,14 @@ static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
         for (const std::string &name : nested_names)
             note_name(name);
     }
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadName:
             case ski::bc::Op::StoreName:
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::IncDecName:
-                if (ins.b < proto.consts.size()) {
-                    const ski::bc::Constant &constant = proto.consts[ins.b];
+                if (ins.b < ir.consts.size()) {
+                    const ski::bc::Constant &constant = ir.consts[ins.b];
                     if (constant.kind == ski::bc::ConstantKind::Name)
                         note_name(constant.name);
                 }
@@ -191,7 +191,7 @@ static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
                 break;
         }
     }
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Upvalue &&
             index.base_index < used.size())
             used[index.base_index] = true;
@@ -200,7 +200,7 @@ static void collect_upvalue_use(const ski::bc::BytecodeIr &proto,
     }
 }
 
-static void collect_global_names(const ski::bc::BytecodeIr &proto,
+static void collect_global_names(const ski::bc::BytecodeIr &ir,
                                  std::vector<std::string> &names) {
     std::unordered_set<std::string> seen;
     auto note = [&](const std::string &name) {
@@ -209,19 +209,19 @@ static void collect_global_names(const ski::bc::BytecodeIr &proto,
         if (seen.insert(name).second)
             names.push_back(name);
     };
-    if (proto.native_metadata_present) {
-        for (const std::string &name : proto.native_global_names)
+    if (ir.native_metadata_present) {
+        for (const std::string &name : ir.native_global_names)
             note(name);
         return;
     }
     auto is_upvalue_name = [&](const std::string &name) {
-        for (const std::string &upvalue : proto.upvalues) {
+        for (const std::string &upvalue : ir.upvalues) {
             if (upvalue == name)
                 return true;
         }
         return false;
     };
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::StoreGlobal:
@@ -231,8 +231,8 @@ static void collect_global_names(const ski::bc::BytecodeIr &proto,
             case ski::bc::Op::StoreName:
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::IncDecName:
-                if (ins.b < proto.consts.size()) {
-                    const ski::bc::Constant &constant = proto.consts[ins.b];
+                if (ins.b < ir.consts.size()) {
+                    const ski::bc::Constant &constant = ir.consts[ins.b];
                     if (constant.kind == ski::bc::ConstantKind::Name &&
                         !is_upvalue_name(constant.name))
                         note(constant.name);
@@ -242,7 +242,7 @@ static void collect_global_names(const ski::bc::BytecodeIr &proto,
                 break;
         }
     }
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Global)
             note(index.base_name);
     }
@@ -675,16 +675,16 @@ struct thread_payload_builder {
                 }
             }
         }
-        ski::bc::BytecodeIrPtr proto;
+        ski::bc::BytecodeIrPtr ir;
         std::string prepare_error;
-        if (!ski_vm_prepare_thread_helper(value, proto, prepare_error)) {
+        if (!ski_vm_prepare_thread_helper(value, ir, prepare_error)) {
             error = prepare_error;
             return false;
         }
         std::shared_ptr<thread_transfer_function> payload =
             std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
-        payload->proto = std::move(proto);
+        payload->ir = std::move(ir);
         payload->upvalue_slots = def->code->upvalue_slots;
         copy_pattern_metadata(payload, def->code.get());
         if (!ski_vm_prepare_function_defaults(def, payload, prepare_error)) {
@@ -705,10 +705,10 @@ struct thread_payload_builder {
     bool fill_captures(
         const std::shared_ptr<thread_transfer_function> &payload,
         const ski::intrusive_ptr<function_def> &def) {
-        const ski::bc::BytecodeIr &proto = *payload->proto;
-        std::vector<bool> used(proto.upvalues.size(), false);
-        collect_upvalue_use(proto, used);
-        payload->captures.assign(proto.upvalues.size(),
+        const ski::bc::BytecodeIr &ir = *payload->ir;
+        std::vector<bool> used(ir.upvalues.size(), false);
+        collect_upvalue_use(ir, used);
+        payload->captures.assign(ir.upvalues.size(),
                                  thread_transfer_value());
         for (std::size_t i = 0; i < used.size(); ++i) {
             if (!used[i])
@@ -720,7 +720,7 @@ struct thread_payload_builder {
                     captured = cell->slot ? *cell->slot : cell->value;
             }
             if (!captured && def->closure) {
-                std::string_view name(proto.upvalues[i]);
+                std::string_view name(ir.upvalues[i]);
                 for (scope_t *scope = def->closure.get();
                      scope && !scope->is_global; scope = scope->parent.get()) {
                     struct symbol *sym = scope->syms.find(name);
@@ -730,8 +730,8 @@ struct thread_payload_builder {
                     }
                 }
             }
-            std::string what = "captured " + proto.upvalues[i];
-            if (proto.upvalues[i] == "std")
+            std::string what = "captured " + ir.upvalues[i];
+            if (ir.upvalues[i] == "std")
                 continue;
             if (!transfer_value(captured, what.c_str(), payload->captures[i]))
                 return false;
@@ -743,7 +743,7 @@ struct thread_payload_builder {
         const std::shared_ptr<thread_transfer_function> &payload,
         const ski::intrusive_ptr<function_def> &def = nullptr) {
         std::vector<std::string> names;
-        collect_global_names(*payload->proto, names);
+        collect_global_names(*payload->ir, names);
         for (const std::string &name : names) {
             if (!global_names.insert(name).second)
                 continue;
@@ -771,7 +771,7 @@ struct thread_payload_builder {
 
     bool collect_imports(
         const std::shared_ptr<thread_transfer_function> &payload) {
-        for (const ski::bc::ImportDesc &import : payload->proto->imports) {
+        for (const ski::bc::ImportDesc &import : payload->ir->imports) {
             if (import.path.empty() || import.path == "std")
                 continue;
             std::string key;
@@ -830,14 +830,14 @@ struct thread_payload_builder {
         std::shared_ptr<thread_transfer_function> &payload,
         std::vector<std::pair<std::string, thread_transfer_value>> &out,
         std::vector<thread_transfer_module> &out_modules) {
-        ski::bc::BytecodeIrPtr proto;
-        if (!ski_vm_prepare_thread_proto(entry, proto, error))
+        ski::bc::BytecodeIrPtr ir;
+        if (!ski_vm_prepare_thread_proto(entry, ir, error))
             return false;
         const func_value_t *function = (const func_value_t *)entry;
         const ski::intrusive_ptr<function_def> &def = function->def;
         payload = std::make_shared<thread_transfer_function>();
         payload->name = def->code->name;
-        payload->proto = std::move(proto);
+        payload->ir = std::move(ir);
         payload->upvalue_slots = def->code->upvalue_slots;
         copy_pattern_metadata(payload, def->code.get());
         if (!ski_vm_prepare_function_defaults(def, payload, error))
@@ -892,7 +892,7 @@ void thread_proto_entry_main(
         std::lock_guard<std::mutex> lock(state->mutex);
         state->startup_done = true;
         if (!entry)
-            state->startup_error = "invalid thread entry proto";
+            state->startup_error = "invalid thread entry ir";
     }
     state->cv.notify_all();
     if (!entry) {

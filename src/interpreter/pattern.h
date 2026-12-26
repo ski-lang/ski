@@ -72,7 +72,7 @@ bool match_pattern(struct ast *pattern, struct value_t *value,
                    std::vector<pattern_binding> &bindings);
 /* BytecodeIr-pattern matching for the native-AOT provider without the VM
  * interpreter; literal expressions execute through native entries. */
-bool match_pattern_proto_native(const ski::bc::BytecodeIr &proto, std::uint32_t index,
+bool match_pattern_proto_native(const ski::bc::BytecodeIr &ir, std::uint32_t index,
                                 struct value_t *value,
                                 std::vector<pattern_binding> &bindings);
 

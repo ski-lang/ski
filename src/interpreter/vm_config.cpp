@@ -112,7 +112,7 @@ bool vm_strict_enabled() {
     return strict_state != 0;
 }
 
-bool aot_strict_vm_fallback(const ski::bc::BytecodeIr &proto) {
+bool aot_strict_vm_fallback(const ski::bc::BytecodeIr &ir) {
     if (!aot_provider_active)
         return false;
     if (aot_strict_state < 0) {
@@ -127,13 +127,13 @@ bool aot_strict_vm_fallback(const ski::bc::BytecodeIr &proto) {
     }
     if (aot_strict_state == 0)
         return false;
-    const std::string &name = proto.name.empty() ? std::string("<top>")
-                                                : proto.name;
+    const std::string &name = ir.name.empty() ? std::string("<top>")
+                                                : ir.name;
     if (aot_strict_state == 2) {
         std::fprintf(stderr, "[aot-strict] %s::%s@%d executed by the VM\n",
-                     proto.package.empty() ? "<entry>"
-                                           : proto.package.c_str(),
-                     name.c_str(), proto.def_line);
+                     ir.package.empty() ? "<entry>"
+                                           : ir.package.c_str(),
+                     name.c_str(), ir.def_line);
         return false;
     }
     yyerror("AOT strict mode: BytecodeIr %s executed by the VM", name.c_str());

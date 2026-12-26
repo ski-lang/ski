@@ -68,7 +68,7 @@ struct compiled_provider {
 };
 
 void collect_test_protos(
-    const ski::bc::BytecodeIr &proto,
+    const ski::bc::BytecodeIr &ir,
     std::vector<ski::bc::BytecodeIrPtr> &owners,
     std::vector<const ski::bc::BytecodeIr *> &out,
     std::unordered_set<const ski::bc::BytecodeIr *> &seen,
@@ -76,10 +76,10 @@ void collect_test_protos(
         &code_owners,
     const function_code *owner = nullptr) {
     if (owner)
-        code_owners[&proto] = owner;
-    if (!seen.insert(&proto).second)
+        code_owners[&ir] = owner;
+    if (!seen.insert(&ir).second)
         return;
-    out.push_back(&proto);
+    out.push_back(&ir);
     auto visit_code = [&](const std::shared_ptr<function_code> &code) {
         if (!code)
             return;
@@ -102,55 +102,55 @@ void collect_test_protos(
             collect_test_protos(*fallback, owners, out, seen, code_owners);
         }
     };
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&
             constant.function)
             visit_code(constant.function);
     }
-    for (const ski::bc::BytecodeIrPtr &defer : proto.defer_protos) {
+    for (const ski::bc::BytecodeIrPtr &defer : ir.defer_protos) {
         if (defer) {
             owners.push_back(defer);
             collect_test_protos(*defer, owners, out, seen, code_owners);
         }
     }
-    for (const ski::bc::PackageDesc &package : proto.packages) {
+    for (const ski::bc::PackageDesc &package : ir.packages) {
         if (package.body) {
             owners.push_back(package.body);
             collect_test_protos(*package.body, owners, out, seen,
                                 code_owners);
         }
     }
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+    for (const ski::bc::PatternDesc &pattern : ir.patterns) {
         if (pattern.literal_expr) {
             owners.push_back(pattern.literal_expr);
             collect_test_protos(*pattern.literal_expr, owners, out, seen,
                                 code_owners);
         }
     }
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+    for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
         for (const ski::bc::DeclFieldMeta &field : decl.fields)
             visit_code(field.default_code);
     }
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+    for (const ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
         for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
             for (const ski::bc::DeclFieldMeta &field : variant.fields)
                 visit_code(field.default_code);
         }
     }
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+    for (const ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
         for (const ski::bc::ProtocolMethodMeta &method : decl.methods)
             visit_code(method.code);
     }
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+    for (const ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
         for (const ski::bc::DeclMethodMeta &method : decl.methods)
             visit_code(method.code);
     }
 }
 
-bool compile_provider(const std::vector<const ski::bc::BytecodeIr *> &protos,
+bool compile_provider(const std::vector<const ski::bc::BytecodeIr *> &irs,
                       compiled_provider &out, std::string &error) {
 #if defined(_WIN32)
-    (void)protos;
+    (void)irs;
     (void)out;
     (void)error;
     return false;
@@ -161,18 +161,18 @@ bool compile_provider(const std::vector<const ski::bc::BytecodeIr *> &protos,
     std::unordered_set<const ski::bc::BytecodeIr *> seen;
     std::unordered_map<const ski::bc::BytecodeIr *, const function_code *>
         code_owners;
-    for (const ski::bc::BytecodeIr *proto : protos) {
-        if (proto)
-            collect_test_protos(*proto, owners, expanded, seen,
+    for (const ski::bc::BytecodeIr *ir : irs) {
+        if (ir)
+            collect_test_protos(*ir, owners, expanded, seen,
                                 code_owners);
     }
-    for (const ski::bc::BytecodeIr *proto : expanded) {
+    for (const ski::bc::BytecodeIr *ir : expanded) {
         std::uint64_t hash = 0;
-        auto owner = code_owners.find(proto);
+        auto owner = code_owners.find(ir);
         const bool registered =
             owner != code_owners.end() && owner->second
-                ? builder.add_function(*owner->second, *proto, hash, error)
-                : builder.add(*proto, hash, error);
+                ? builder.add_function(*owner->second, *ir, hash, error)
+                : builder.add(*ir, hash, error);
         if (!registered)
             return false;
         out.hashes.push_back(hash);
@@ -240,18 +240,18 @@ bool compile_provider(const std::vector<const ski::bc::BytecodeIr *> &protos,
 #endif
 }
 
-bool run_native(const ski::bc::BytecodeIr &proto,
+bool run_native(const ski::bc::BytecodeIr &ir,
                 const std::vector<struct value_t *> &arguments,
                 struct value_t *&result, std::string &error) {
 #if defined(_WIN32)
-    (void)proto;
+    (void)ir;
     (void)arguments;
     (void)result;
     (void)error;
     return true;
 #else
     compiled_provider compiled;
-    if (!compile_provider({&proto}, compiled, error))
+    if (!compile_provider({&ir}, compiled, error))
         return false;
     const ski_aot_entry *registered =
         compiled.provider->find(compiled.hashes[0]);
@@ -265,7 +265,7 @@ bool run_native(const ski::bc::BytecodeIr &proto,
     }
     {
         const ski::ipc::CodeId expected =
-            ski::ipc::code_id_from_proto(proto);
+            ski::ipc::code_id_from_proto(ir);
         std::uint64_t low = 0;
         std::uint64_t high = 0;
         for (int byte = 0; byte < 8; ++byte) {
@@ -291,16 +291,16 @@ bool run_native(const ski::bc::BytecodeIr &proto,
         }
         ski::aot::native_metadata_function metadata;
         if (!compiled.provider->find_metadata(expected, metadata) ||
-            !metadata.proto || !metadata.proto->has_native_code_id ||
-            metadata.proto->native_code_id != expected.bytes ||
-            !metadata.proto->code.empty()) {
+            !metadata.ir || !metadata.ir->has_native_code_id ||
+            metadata.ir->native_code_id != expected.bytes ||
+            !metadata.ir->code.empty()) {
             error = "native provider manifest metadata is invalid";
             return false;
         }
     }
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     entry_type entry = (entry_type)registered->entry;
-    ski::aot::native_call_scope scope(&proto, nullptr);
+    ski::aot::native_call_scope scope(&ir, nullptr);
     struct value_t *null_probe =
         (struct value_t *)compiled.provider->helpers()->null_value();
     if (!null_probe || null_probe->type != T_null) {
@@ -327,13 +327,13 @@ bool run_call_path(struct value_t *function,
     (void)error;
     return true;
 #else
-    ski::bc::BytecodeIrPtr proto = ski_vm_prepare_function_body(def);
-    if (!proto) {
+    ski::bc::BytecodeIrPtr ir = ski_vm_prepare_function_body(def);
+    if (!ir) {
         error = "function has no BytecodeIr";
         return false;
     }
     compiled_provider compiled;
-    if (!compile_provider({proto.get()}, compiled, error))
+    if (!compile_provider({ir.get()}, compiled, error))
         return false;
     ski::aot::set_active_native_provider(compiled.provider.get());
     const std::uint64_t before = ski::aot::native_call_count();
@@ -353,15 +353,15 @@ bool run_call_path(struct value_t *function,
 }
 
 bool run_hand_built() {
-    ski::bc::BytecodeIr proto;
-    proto.name = "native_probe";
-    proto.nparams = 1;
-    proto.param_names.push_back("x");
+    ski::bc::BytecodeIr ir;
+    ir.name = "native_probe";
+    ir.nparams = 1;
+    ir.param_names.push_back("x");
     auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
         ski::bc::Instr instruction;
         instruction.op = (uint8_t)op;
         instruction.b = b;
-        proto.code.push_back(instruction);
+        ir.code.push_back(instruction);
     };
     emit(ski::bc::Op::LoadParam, 0);
     emit(ski::bc::Op::LoadConst, 0);
@@ -371,12 +371,12 @@ bool run_hand_built() {
     constant.kind = ski::bc::ConstantKind::Value;
     constant.value = std::shared_ptr<struct value_t>(
         newintval(1), [](struct value_t *value) { freeval(value); });
-    proto.consts.push_back(std::move(constant));
+    ir.consts.push_back(std::move(constant));
 
     struct value_t *argument = newintval(41);
     struct value_t *result = nullptr;
     std::string error;
-    if (!run_native(proto, {argument}, result, error)) {
+    if (!run_native(ir, {argument}, result, error)) {
         std::fprintf(stderr, "hand-built probe failed: %s\n", error.c_str());
         freeval(argument);
         return false;
@@ -418,12 +418,12 @@ bool benchmark_paths(struct value_t *function,
                            std::chrono::steady_clock::now() - vm_start)
                            .count();
 
-    ski::bc::BytecodeIrPtr proto = ski_vm_prepare_function_body(def);
-    if (!proto)
+    ski::bc::BytecodeIrPtr ir = ski_vm_prepare_function_body(def);
+    if (!ir)
         return false;
     compiled_provider compiled;
     std::string error;
-    if (!compile_provider({proto.get()}, compiled, error)) {
+    if (!compile_provider({ir.get()}, compiled, error)) {
         std::fprintf(stderr, "benchmark provider failed: %s\n",
                      error.c_str());
         return false;
@@ -484,11 +484,11 @@ bool run_from_source() {
         std::fprintf(stderr, "source probe failed to compile: %s\n",
                      error.c_str());
     ski::intrusive_ptr<function_def> def;
-    ski::bc::BytecodeIrPtr proto;
+    ski::bc::BytecodeIrPtr ir;
     if (ok) {
         def = ((struct func_value_t *)function)->def;
-        proto = ski_vm_prepare_function_body(def);
-        ok = proto != nullptr;
+        ir = ski_vm_prepare_function_body(def);
+        ok = ir != nullptr;
     }
     for (const long long input : {-3LL, 5LL}) {
         if (!ok)
@@ -497,7 +497,7 @@ bool run_from_source() {
         struct value_t *vm_result =
             call_value_args(function, {newintval(input)});
         struct value_t *aot_result = nullptr;
-        if (!run_native(*proto, {newintval(input)}, aot_result, error)) {
+        if (!run_native(*ir, {newintval(input)}, aot_result, error)) {
             std::fprintf(stderr, "source lowering failed: %s\n",
                          error.c_str());
             ok = false;
@@ -1075,8 +1075,8 @@ bool run_from_source() {
         if (float_ok) {
             ski::intrusive_ptr<function_def> def =
                 ((struct func_value_t *)float_fn)->def;
-            ski::bc::BytecodeIrPtr proto = ski_vm_prepare_function_body(def);
-            float_ok = proto && proto->scalar_plan.eligible;
+            ski::bc::BytecodeIrPtr ir = ski_vm_prepare_function_body(def);
+            float_ok = ir && ir->scalar_plan.eligible;
             for (const long long input : {2LL, -2LL}) {
                 if (!float_ok)
                     break;
@@ -1085,7 +1085,7 @@ bool run_from_source() {
                 struct value_t *vm_result =
                     call_value_args(float_fn, {newintval(input)});
                 struct value_t *native_result = nullptr;
-                if (!run_native(*proto, {newintval(input)}, native_result,
+                if (!run_native(*ir, {newintval(input)}, native_result,
                                 float_error)) {
                     std::fprintf(stderr, "float probe lowering failed: %s\n",
                                  float_error.c_str());
@@ -1130,14 +1130,14 @@ bool run_from_source() {
             } else {
                 ski::intrusive_ptr<function_def> def =
                     ((struct func_value_t *)fn)->def;
-                ski::bc::BytecodeIrPtr proto =
+                ski::bc::BytecodeIrPtr ir =
                     ski_vm_prepare_function_body(def);
-                good = proto && proto->scalar_plan.eligible;
+                good = ir && ir->scalar_plan.eligible;
                 if (!good)
                     std::fprintf(stderr, "%s missing scalar plan\n", label);
                 for (std::size_t i = 0; good && i < 1; ++i) {
                     struct value_t *native_result = nullptr;
-                    if (!run_native(*proto, inputs, native_result,
+                    if (!run_native(*ir, inputs, native_result,
                                     probe_error)) {
                         std::fprintf(stderr,
                                      "%s lowering failed: %s\n", label,
@@ -1217,9 +1217,9 @@ bool run_from_source() {
             if (good) {
                 ski::intrusive_ptr<function_def> def =
                     ((struct func_value_t *)fn)->def;
-                ski::bc::BytecodeIrPtr proto =
+                ski::bc::BytecodeIrPtr ir =
                     ski_vm_prepare_function_body(def);
-                good = proto && !proto->scalar_plan.eligible;
+                good = ir && !ir->scalar_plan.eligible;
             }
             if (!good)
                 std::fprintf(stderr, "%s unexpectedly got scalar plan\n",
@@ -1558,11 +1558,11 @@ bool run_from_source() {
                 direct_tail_ok = false;
             }
             if (direct_tail_ok) {
-                for (const ski::bc::BytecodeIr *proto :
+                for (const ski::bc::BytecodeIr *ir :
                      {mid_proto.get(), sink_proto.get()}) {
                     const ski_aot_entry *entry =
                         compiled.provider->find(
-                            ski::aot::bytecode_ir_fingerprint(*proto));
+                            ski::aot::bytecode_ir_fingerprint(*ir));
                     if (!entry || !entry->entry || !entry->scalar_abi) {
                         std::fprintf(
                             stderr,
@@ -1914,9 +1914,9 @@ bool run_from_source() {
         }
         ski::intrusive_ptr<function_def> def =
             ((struct func_value_t *)fn)->def;
-        ski::bc::BytecodeIrPtr proto = ski_vm_prepare_function_body(def);
+        ski::bc::BytecodeIrPtr ir = ski_vm_prepare_function_body(def);
         compiled_provider compiled;
-        if (!proto || !compile_provider({proto.get()}, compiled, err)) {
+        if (!ir || !compile_provider({ir.get()}, compiled, err)) {
             std::fprintf(stderr, "gen compile failed: %s\n", err.c_str());
             freeval(fn);
             return false;
@@ -2335,14 +2335,14 @@ bool run_from_source() {
                 }
                 ski::intrusive_ptr<function_def> def =
                     ((struct func_value_t *)sym->val)->def;
-                ski::bc::BytecodeIrPtr proto =
+                ski::bc::BytecodeIrPtr ir =
                     ski_vm_prepare_function_body(def);
-                if (!proto) {
+                if (!ir) {
                     good = false;
                     break;
                 }
-                owners.push_back(proto);
-                roots.push_back(proto.get());
+                owners.push_back(ir);
+                roots.push_back(ir.get());
             }
             std::vector<const ski::bc::BytecodeIr *> expanded;
             if (good) {
@@ -2351,13 +2351,13 @@ bool run_from_source() {
                 std::unordered_map<const ski::bc::BytecodeIr *,
                                    const function_code *>
                     code_owners;
-                for (const ski::bc::BytecodeIr *proto : roots)
-                    collect_test_protos(*proto, nested_owners, expanded,
+                for (const ski::bc::BytecodeIr *ir : roots)
+                    collect_test_protos(*ir, nested_owners, expanded,
                                         seen, code_owners);
             }
             bool has_boxed_marker = false;
-            for (const ski::bc::BytecodeIr *proto : expanded) {
-                for (const ski::bc::CallDesc &desc : proto->call_descs) {
+            for (const ski::bc::BytecodeIr *ir : expanded) {
+                for (const ski::bc::CallDesc &desc : ir->call_descs) {
                     if (desc.scalar_direct &&
                         desc.scalar_return_kind == 0)
                         has_boxed_marker = true;
@@ -2523,9 +2523,9 @@ bool run_call_helper() {
 }
 
 bool run_iterator_frames() {
-    ski::bc::BytecodeIr proto;
-    proto.name = "iter_probe";
-    proto.nparams = 0;
+    ski::bc::BytecodeIr ir;
+    ir.name = "iter_probe";
+    ir.nparams = 0;
     auto emit = [&](ski::bc::Op op, std::uint32_t a = 0,
                     std::uint32_t b = 0, std::uint8_t flags = 0) {
         ski::bc::Instr instruction;
@@ -2533,29 +2533,29 @@ bool run_iterator_frames() {
         instruction.a = (std::uint16_t)a;
         instruction.b = b;
         instruction.flags = flags;
-        proto.code.push_back(instruction);
+        ir.code.push_back(instruction);
     };
     for (int i = 0; i < 4; ++i) {
         ski::bc::Constant constant;
         constant.kind = ski::bc::ConstantKind::Value;
         constant.value = std::shared_ptr<struct value_t>(
             newintval(i), [](struct value_t *value) { freeval(value); });
-        proto.consts.push_back(std::move(constant));
+        ir.consts.push_back(std::move(constant));
     }
     for (const char *name : {"x", "t"}) {
         ski::bc::SlotDesc slot;
         slot.name = name;
         type_constraint_set_any(&slot.type);
-        proto.slots.push_back(slot);
+        ir.slots.push_back(slot);
     }
-    proto.nlocals = 2;
+    ir.nlocals = 2;
     ski::bc::IterDesc desc;
     desc.key_name = "x";
     desc.value_name = "";
     desc.key_slot = 0;
     desc.value_slot = UINT32_MAX;
     desc.two_vars = false;
-    proto.iters.push_back(desc);
+    ir.iters.push_back(desc);
 
     emit(ski::bc::Op::LoadConst, 0, 0);
     emit(ski::bc::Op::StoreSlot, 0, 1);
@@ -2578,7 +2578,7 @@ bool run_iterator_frames() {
 
     struct value_t *result = nullptr;
     std::string error;
-    if (!run_native(proto, {}, result, error)) {
+    if (!run_native(ir, {}, result, error)) {
         std::fprintf(stderr, "iterator probe failed: %s\n", error.c_str());
         return false;
     }
@@ -2590,14 +2590,14 @@ bool run_iterator_frames() {
 }
 
 bool run_bind_name() {
-    ski::bc::BytecodeIr proto;
-    proto.name = "bind_probe";
-    proto.nparams = 0;
+    ski::bc::BytecodeIr ir;
+    ir.name = "bind_probe";
+    ir.nparams = 0;
     auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
         ski::bc::Instr instruction;
         instruction.op = (uint8_t)op;
         instruction.b = b;
-        proto.code.push_back(instruction);
+        ir.code.push_back(instruction);
     };
     emit(ski::bc::Op::PushScope);
     emit(ski::bc::Op::LoadConst, 1);
@@ -2607,15 +2607,15 @@ bool run_bind_name() {
     ski::bc::Constant name;
     name.kind = ski::bc::ConstantKind::Name;
     name.name = "tmp";
-    proto.consts.push_back(std::move(name));
+    ir.consts.push_back(std::move(name));
     ski::bc::Constant value;
     value.kind = ski::bc::ConstantKind::Value;
     value.value = std::shared_ptr<struct value_t>(
         newintval(7), [](struct value_t *item) { freeval(item); });
-    proto.consts.push_back(std::move(value));
+    ir.consts.push_back(std::move(value));
     struct value_t *result = nullptr;
     std::string error;
-    if (!run_native(proto, {}, result, error))
+    if (!run_native(ir, {}, result, error))
         return false;
     const bool ok = result && result->type == T_int &&
                     ((struct int_value_t *)result)->value == 7;
@@ -2624,14 +2624,14 @@ bool run_bind_name() {
 }
 
 bool run_bind_func() {
-    ski::bc::BytecodeIr proto;
-    proto.name = "bind_func_probe";
-    proto.nparams = 0;
+    ski::bc::BytecodeIr ir;
+    ir.name = "bind_func_probe";
+    ir.nparams = 0;
     auto emit = [&](ski::bc::Op op, std::uint32_t b = 0) {
         ski::bc::Instr instruction;
         instruction.op = (uint8_t)op;
         instruction.b = b;
-        proto.code.push_back(instruction);
+        ir.code.push_back(instruction);
     };
     emit(ski::bc::Op::PushScope);
     emit(ski::bc::Op::LoadConst, 1);
@@ -2642,16 +2642,16 @@ bool run_bind_func() {
     ski::bc::Constant name;
     name.kind = ski::bc::ConstantKind::Name;
     name.name = "bound";
-    proto.consts.push_back(std::move(name));
+    ir.consts.push_back(std::move(name));
     ski::bc::Constant builtin;
     builtin.kind = ski::bc::ConstantKind::Value;
     builtin.value = std::shared_ptr<struct value_t>(
         newbuiltinval(B_str),
         [](struct value_t *item) { freeval(item); });
-    proto.consts.push_back(std::move(builtin));
+    ir.consts.push_back(std::move(builtin));
     struct value_t *result = nullptr;
     std::string error;
-    if (!run_native(proto, {}, result, error))
+    if (!run_native(ir, {}, result, error))
         return false;
     const bool ok = result && result->type == T_builtin;
     freeval(result);

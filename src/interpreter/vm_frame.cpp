@@ -34,7 +34,7 @@ void recycle_frame_vectors(const VmFrameView &view) {
 void save_vm_frame(const VmFrameView &view, bool save_package,
                    bool save_source) {
     SavedVmState state;
-    state.proto = *view.proto;
+    state.ir = *view.ir;
     state.pc = *view.pc;
     state.scope_mark = *view.scope_mark;
     state.frame_stack_base = *view.frame_stack_base;
@@ -90,7 +90,7 @@ void save_vm_frame(const VmFrameView &view, bool save_package,
 
 void restore_vm_frame(const VmFrameView &view, SavedVmState state) {
     recycle_frame_vectors(view);
-    *view.proto = state.proto;
+    *view.ir = state.ir;
     *view.pc = state.pc;
     *view.scope_mark = state.scope_mark;
     *view.frame_stack_base = state.frame_stack_base;

@@ -436,13 +436,13 @@ bool parse_package_source(const std::string &source_text,
         }
         ski::ipc::CodeId id;
         id.bytes = module->native_code_id;
-        if (!provider->find_metadata(id, metadata) || !metadata.proto) {
+        if (!provider->find_metadata(id, metadata) || !metadata.ir) {
             yyerror("application image module has no native metadata");
             return false;
         }
         bool native_handled = false;
         value_t *value = ski::aot::execute_native_proto(
-            *metadata.proto, nullptr, 0, true, native_handled);
+            *metadata.ir, nullptr, 0, true, native_handled);
         if (!native_handled) {
             yyerror("native-AOT runtime cannot execute a non-native cached "
                     "package body");
@@ -863,7 +863,7 @@ bool load_package_file(const resolved_package &resolved,
         }
         if (!module->payload.empty()) {
 #ifdef SKI_NATIVE_AOT_RUNTIME
-            std::shared_ptr<const ski::bc::BytecodeIr> proto;
+            std::shared_ptr<const ski::bc::BytecodeIr> ir;
             ski::aot::native_provider *provider =
                 ski::aot::active_native_provider();
             ski::aot::native_metadata_function metadata;
@@ -874,15 +874,15 @@ bool load_package_file(const resolved_package &resolved,
             }
             ski::ipc::CodeId id;
             id.bytes = module->native_code_id;
-            if (!provider->find_metadata(id, metadata) || !metadata.proto) {
+            if (!provider->find_metadata(id, metadata) || !metadata.ir) {
                 error = "application image module has no native metadata: " +
                         resolved.package;
                 return false;
             }
-            proto = metadata.proto;
+            ir = metadata.ir;
 #else
-            std::shared_ptr<ski::bc::BytecodeIr> proto;
-            if (!ski_vm_decode_proto_payload(module->payload, proto, error))
+            std::shared_ptr<ski::bc::BytecodeIr> ir;
+            if (!ski_vm_decode_proto_payload(module->payload, ir, error))
                 return false;
 #endif
 
@@ -908,13 +908,13 @@ bool load_package_file(const resolved_package &resolved,
             eval_push_isolated_scope();
             bool native_handled = false;
             value_t *value = ski::aot::execute_native_proto(
-                *proto, nullptr, 0, true, native_handled);
+                *ir, nullptr, 0, true, native_handled);
             if (!native_handled) {
 #ifdef SKI_NATIVE_AOT_RUNTIME
                 yyerror("native-AOT runtime cannot execute a non-native image "
                         "package body");
 #else
-                value = ski_vm_execute_proto(*proto);
+                value = ski_vm_execute_proto(*ir);
 #endif
             }
             eval_popscope();

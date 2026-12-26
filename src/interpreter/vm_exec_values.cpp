@@ -32,8 +32,8 @@ Executor::OpResult Executor::run_member_read_op(Op op, const Instr &ins) {
                     return OpResult::Abort;
                 }
                 ski::bc::IndexReadCacheEntry *cache = NULL;
-                if (ins.b < proto().index_read_ic.size())
-                    cache = &proto().index_read_ic[ins.b];
+                if (ins.b < ir().index_read_ic.size())
+                    cache = &ir().index_read_ic[ins.b];
                 value_t *result = read_index_cached(container, index, cache);
                 freeval(container);
                 freeval(index);
@@ -41,12 +41,12 @@ Executor::OpResult Executor::run_member_read_op(Op op, const Instr &ins) {
             }
 
             case Op::GetIndexBaseCached: {
-                if (ins.b >= proto().index_ops.size()) {
+                if (ins.b >= ir().index_ops.size()) {
                     yyerror("invalid bytecode index descriptor");
                     return OpResult::Abort;
                 }
                 const ski::bc::IndexDesc &desc =
-                    proto().index_ops[ins.b];
+                    ir().index_ops[ins.b];
                 if (desc.fields.size() != 1) {
                     yyerror("invalid bytecode index descriptor");
                     return OpResult::Abort;
@@ -77,14 +77,14 @@ Executor::OpResult Executor::run_member_read_op(Op op, const Instr &ins) {
                 value_t *key = NULL;
                 bool owns_key = false;
                 if (desc.const_key != UINT32_MAX) {
-                    if (desc.const_key >= proto().consts.size() ||
-                        proto().consts[desc.const_key].kind !=
+                    if (desc.const_key >= ir().consts.size() ||
+                        ir().consts[desc.const_key].kind !=
                             ski::bc::ConstantKind::Value ||
-                        !proto().consts[desc.const_key].value) {
+                        !ir().consts[desc.const_key].value) {
                         yyerror("invalid bytecode constant");
                         return OpResult::Abort;
                     }
-                    key = proto().consts[desc.const_key].value.get();
+                    key = ir().consts[desc.const_key].value.get();
                 } else {
                     key = pop_checked();
                     if (!key)
@@ -92,8 +92,8 @@ Executor::OpResult Executor::run_member_read_op(Op op, const Instr &ins) {
                     owns_key = true;
                 }
                 ski::bc::IndexReadCacheEntry *cache = NULL;
-                if (desc.read_cache < proto().index_read_ic.size())
-                    cache = &proto().index_read_ic[desc.read_cache];
+                if (desc.read_cache < ir().index_read_ic.size())
+                    cache = &ir().index_read_ic[desc.read_cache];
                 value_t *result = read_index_cached(
                     base->val, key, cache, desc.fields[0],
                     desc.const_key != UINT32_MAX);
@@ -107,18 +107,18 @@ Executor::OpResult Executor::run_member_read_op(Op op, const Instr &ins) {
                 if (!container)
                     return OpResult::Abort;
                 value_t *result = read_field_cached(
-                    container, name_at(proto(), ins.b), member_cache(ins.b));
+                    container, name_at(ir(), ins.b), member_cache(ins.b));
                 freeval(container);
                 return push_result(result);
             }
 
             case Op::GetFieldOrEnum: {
-                if (ins.b >= proto().field_or_enum.size()) {
+                if (ins.b >= ir().field_or_enum.size()) {
                     yyerror("invalid field-or-enum descriptor");
                     return OpResult::Abort;
                 }
                 const ski::bc::FieldOrEnumDesc &desc =
-                    proto().field_or_enum[ins.b];
+                    ir().field_or_enum[ins.b];
                 value_t *result = NULL;
                 struct symbol *base = lookupsym(desc.base.c_str());
                 if (base) {
@@ -185,11 +185,11 @@ Executor::OpResult Executor::run_iter_op(Op op, const Instr &ins) {
         switch (op) {
             case Op::IterNew: {
                 uint32_t desc_index = ins.a;
-                if (desc_index >= proto().iters.size()) {
+                if (desc_index >= ir().iters.size()) {
                     yyerror("invalid bytecode iterator");
                     return OpResult::Abort;
                 }
-                const ski::bc::IterDesc &desc = proto().iters[desc_index];
+                const ski::bc::IterDesc &desc = ir().iters[desc_index];
                 value_t *iterable = pop_checked();
                 if (!iterable)
                     return OpResult::Abort;

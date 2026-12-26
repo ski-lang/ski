@@ -13,13 +13,13 @@ struct function_code;
 /*
  * Compiled destructuring patterns for a function's parameter list.
  *
- * `roots[i]` is the pattern index for parameter `i` in `proto->patterns`,
+ * `roots[i]` is the pattern index for parameter `i` in `ir->patterns`,
  * or UINT32_MAX when that parameter has no pattern.  The set is cached on
  * `function_code` so the source AST can be released independently of when
  * the function is first called.
  */
 struct compiled_pattern_set {
-    ski::bc::BytecodeIrPtr proto;
+    ski::bc::BytecodeIrPtr ir;
     std::vector<uint32_t> roots;
     bool failed = false;
 };

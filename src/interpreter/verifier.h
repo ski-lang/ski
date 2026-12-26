@@ -16,11 +16,11 @@ namespace bc {
  * malformed.  `max_stack` receives the maximum operand-stack depth reached by
  * the reachable control-flow graph.
  */
-bool verify(const BytecodeIr &proto, std::string &error,
+bool verify(const BytecodeIr &ir, std::string &error,
             uint32_t *max_stack = nullptr);
 
 /* Verify a BytecodeIr and all Protos reachable through packages/defer/patterns. */
-bool verify_tree(const BytecodeIr &proto, std::string &error);
+bool verify_tree(const BytecodeIr &ir, std::string &error);
 
 } // namespace bc
 } // namespace ski

@@ -19,7 +19,7 @@ file:
 
 header:
   magic[6]                 "SKIEMB"
-  u16  format_version      1
+  u16  format_version      2
   u32  header_size         从文件开头到 header 末尾的字节数
   u32  flags               bit0 = compressed；其余位为 0
   u32  runtime_abi_hash    仅诊断 / 元数据；不参与跨平台拒绝
@@ -31,8 +31,8 @@ header:
   string source_name
   string entry_name        可为空；非空时为默认 entry
   u32  line_count
-  u32  entry_proto_count
-  string entry_proto[entry_proto_count]
+  u32  entry_ir_count
+  string entry_ir[entry_ir_count]
   u32  module_count
   module[module_count]:
     string path
@@ -53,10 +53,10 @@ checksum:
 
 | 项目 | 上限 / 规则 |
 | --- | --- |
-| `format_version` | 必须等于 `1`；不匹配拒绝，无向下兼容 |
+| `format_version` | 必须等于 `2`；不匹配拒绝，无向下兼容 |
 | `flags` | 只允许 `0x1`（compressed）；未知位拒绝 |
 | `header_size` | 必须等于解析器实际 header 边界，且 `<= 64 MiB` |
-| `entry_proto_count` / `module_count` | `<= 1,000,000` |
+| `entry_ir_count` / `module_count` | `<= 1,000,000` |
 | 单个 `string` | `<= 64 MiB`（复用 `thread_transfer_codec` 限制） |
 | 解压后 payload | `<= 512 MiB`，必须刚好等于 module payload 大小总和 |
 | 模块 payload | 必须非空；解码后必须通过 `bc::verify()` |
@@ -67,7 +67,7 @@ checksum:
 `.skie` 是可跨 OS / 架构迁移的 bytecode 镜像，兼容判断只检查：
 
 ```text
-format_version == 1
+format_version == 2
 bytecode_ir_codec_version == 当前 runtime 的 Proto ABI 版本
 std_fingerprint == 当前 runtime 的 std 指纹
 profile == 当前嵌入式 runtime 构建的 profile
@@ -211,7 +211,7 @@ SKI_ENGINE_API int ski_engine_embed_info(
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "product": "ski-embed",
   "cli_version": "<version>",
   "runtime": {
@@ -236,11 +236,11 @@ SKI_ENGINE_API int ski_engine_embed_info(
     "source_name": "<name>"
   },
   "image": {
-    "format_version": 1,
+    "format_version": 2,
     "sha256": "<hex>",
     "compressed": false,
     "module_count": 0,
-    "entry_proto_count": 0
+    "entry_ir_count": 0
   },
   "library": {
     "file": "<platform library filename>",

@@ -274,7 +274,7 @@ int embed_inspect(const std::vector<std::string> &args,
                     json_escape(image.entry_name).c_str());
         std::printf("  \"line_count\": %u,\n",
                     (unsigned)image.line_count);
-        std::printf("  \"entry_proto_count\": %zu,\n",
+        std::printf("  \"entry_ir_count\": %zu,\n",
                     image.entry_protos.size());
         std::printf("  \"module_count\": %zu,\n", image.modules.size());
         std::printf("  \"modules\": [");
@@ -300,12 +300,12 @@ int embed_inspect(const std::vector<std::string> &args,
                 ski::bc::store::embed_profile_name(image.profile));
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
     std::printf("runtime abi: %u\n", (unsigned)image.runtime_abi_hash);
-    std::printf("proto codec: %u\n", (unsigned)image.bytecode_ir_codec_version);
+    std::printf("ir codec: %u\n", (unsigned)image.bytecode_ir_codec_version);
     std::printf("std fingerprint: %u\n", (unsigned)image.std_fingerprint);
     std::printf("build id: %llu\n", (unsigned long long)image.build_id);
     std::printf("source: %s\n", image.source_name.c_str());
     std::printf("entry name: %s\n", image.entry_name.c_str());
-    std::printf("entry protos: %zu\n", image.entry_protos.size());
+    std::printf("entry irs: %zu\n", image.entry_protos.size());
     std::printf("entry lines: %u\n", (unsigned)image.line_count);
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::embed_image_module &module : image.modules) {
@@ -456,7 +456,7 @@ int build_image_memory(const std::string &entry, const std::string &entry_name,
         [&](const std::string &module_path, const std::string &version,
             const std::string &source_name,
             const ski::bc::store::artifact_header &header,
-            std::string protos) {
+            std::string irs) {
             if (!collected.insert(module_path).second)
                 return;
             ski::bc::store::embed_image_module module;
@@ -464,7 +464,7 @@ int build_image_memory(const std::string &entry, const std::string &entry_name,
             module.version = version;
             module.key = ski::bc::store::artifact_key(header);
             module.source_name = source_name;
-            payload_owners.push_back(std::move(protos));
+            payload_owners.push_back(std::move(irs));
             module.payload = payload_owners.back();
             image.modules.push_back(std::move(module));
         });

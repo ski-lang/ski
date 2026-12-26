@@ -892,27 +892,27 @@ using BytecodeIrPtr = std::shared_ptr<const BytecodeIr>;
 const char *op_name(Op op);
 
 /* Human-readable disassembly, used by SKI_VM_TRACE and debugging. */
-std::string disassemble(const BytecodeIr &proto);
+std::string disassemble(const BytecodeIr &ir);
 
 /* True when every return in the verified BytecodeIr is proven to carry the
  * function's closed exact return type. */
-bool bytecode_ir_returns_exact(const BytecodeIr &proto);
+bool bytecode_ir_returns_exact(const BytecodeIr &ir);
 
-/* Rebuild `proto.scalar_plan` from current compiler hints, type constraints,
+/* Rebuild `ir.scalar_plan` from current compiler hints, type constraints,
  * bytecode and slot initialization facts.  Always conservative: any
  * unsupported opcode, control-flow merge conflict or unknown kind leaves the
  * plan ineligible. */
-void build_scalar_plan(BytecodeIr &proto);
+void build_scalar_plan(BytecodeIr &ir);
 
 /*
- * True when executing this proto contains an explicit suspension opcode
+ * True when executing this ir contains an explicit suspension opcode
  * (YIELD) or is a generator body.  JIT compilation rejects these.
  *
  * Ordinary functions may still suspend through native task.wait() calls;
  * their JIT slots are memory-backed GC roots, so those frames can be
  * suspended and resumed by the fiber runtime.
  */
-bool bytecode_ir_may_suspend(const BytecodeIr &proto);
+bool bytecode_ir_may_suspend(const BytecodeIr &ir);
 
 } // namespace bc
 } // namespace ski

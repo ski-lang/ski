@@ -273,7 +273,7 @@ int main(int argc, char **argv) {
         return 2;
     }
 #endif
-    if (image.entry.protos.empty()) {
+    if (image.entry.irs.empty()) {
         std::fprintf(stderr, "%s: image has no compiled entry\n",
                      kRuntimeName);
         return 2;
@@ -301,7 +301,7 @@ int main(int argc, char **argv) {
     int status = 0;
 #ifdef SKI_NATIVE_AOT_RUNTIME
     if (!native_holder || image.entry.native_code_ids.empty() ||
-        image.entry.native_code_ids.size() != image.entry.protos.size()) {
+        image.entry.native_code_ids.size() != image.entry.irs.size()) {
         std::fprintf(stderr,
                      "%s: image entry has no native implementation\n",
                      kRuntimeName);
@@ -317,14 +317,14 @@ int main(int argc, char **argv) {
             ski::aot::native_metadata_function metadata;
             if (!native_entry || !native_entry->entry ||
                 !native_holder->find_metadata(id, metadata) ||
-                !metadata.proto) {
+                !metadata.ir) {
                 std::fprintf(stderr,
                              "%s: image entry has no native implementation\n",
                              kRuntimeName);
                 status = 1;
                 break;
             }
-            ski::aot::native_call_scope scope(metadata.proto.get(), nullptr,
+            ski::aot::native_call_scope scope(metadata.ir.get(), nullptr,
                                               true);
             value_t *native_value =
                 ((entry_type)native_entry->entry)(native_holder->helpers(),
@@ -337,10 +337,10 @@ int main(int argc, char **argv) {
         }
     }
 #else
-    for (std::string_view payload : image.entry.protos) {
-        std::shared_ptr<ski::bc::BytecodeIr> proto;
+    for (std::string_view payload : image.entry.irs) {
+        std::shared_ptr<ski::bc::BytecodeIr> ir;
         std::string decode_error;
-        if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
+        if (!ski_vm_decode_proto_payload(payload, ir, decode_error)) {
             std::fprintf(stderr, "%s: %s\n", kRuntimeName,
                          decode_error.c_str());
             status = 1;
@@ -348,11 +348,11 @@ int main(int argc, char **argv) {
         }
         const ski_aot_entry *native_entry =
             native_holder ? native_holder->find(
-                                ski::aot::bytecode_ir_fingerprint(*proto))
+                                ski::aot::bytecode_ir_fingerprint(*ir))
                           : nullptr;
         if (native_entry) {
             using entry_type = value_t *(*)(void *, value_t **);
-            ski::aot::native_call_scope scope(proto.get(), nullptr, true);
+            ski::aot::native_call_scope scope(ir.get(), nullptr, true);
             value_t *native_value =
                 ((entry_type)native_entry->entry)(native_holder->helpers(),
                                                   nullptr);
@@ -370,7 +370,7 @@ int main(int argc, char **argv) {
             status = 1;
             break;
         }
-        value_t *value = ski_vm_execute_proto(*proto);
+        value_t *value = ski_vm_execute_proto(*ir);
         freeval(value);
         if (diag_error_count() > 0) {
             status = 1;

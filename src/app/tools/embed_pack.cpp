@@ -1648,7 +1648,7 @@ bool write_embed_manifest(const fs::path &directory,
     out += ",\n";
     out += "    \"module_count\": " +
            std::to_string(image.modules.size()) + ",\n";
-    out += "    \"entry_proto_count\": " +
+    out += "    \"entry_ir_count\": " +
            std::to_string(image.entry_protos.size()) + "\n";
     out += "  },\n";
     out += "  \"library\": {\n";

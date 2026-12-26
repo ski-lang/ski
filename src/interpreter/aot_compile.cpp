@@ -59,39 +59,39 @@ std::string shell_quote_arg(const std::string &value) {
     return quoted;
 }
 
-bool visit_native_proto(const ski::bc::BytecodeIr &proto,
+bool visit_native_proto(const ski::bc::BytecodeIr &ir,
                         ski::aot::native_module_builder &builder,
                         std::unordered_set<const ski::bc::BytecodeIr *> &seen,
                         std::size_t &added, std::string &error,
                         const function_code *owner = nullptr) {
-    if (!seen.insert(&proto).second)
+    if (!seen.insert(&ir).second)
         return true;
     std::uint64_t hash = 0;
     std::string lowering_error;
     const bool registered =
-        owner ? builder.add_function(*owner, proto, hash, lowering_error)
-              : builder.add(proto, hash, lowering_error);
+        owner ? builder.add_function(*owner, ir, hash, lowering_error)
+              : builder.add(ir, hash, lowering_error);
     if (registered) {
         ++added;
     } else {
         if (std::getenv("SKI_AOT_DEBUG"))
             std::fprintf(stderr, "[aot] skip %s::%s@%d: %s\n",
-                         proto.package.empty() ? "<entry>"
-                                               : proto.package.c_str(),
-                         proto.name.empty() ? "<top>"
-                                            : proto.name.c_str(),
-                         proto.def_line, lowering_error.c_str());
+                         ir.package.empty() ? "<entry>"
+                                               : ir.package.c_str(),
+                         ir.name.empty() ? "<top>"
+                                            : ir.name.c_str(),
+                         ir.def_line, lowering_error.c_str());
         error = "cannot lower ";
-        error += proto.package.empty() ? "<entry>" : proto.package;
+        error += ir.package.empty() ? "<entry>" : ir.package;
         error += "::";
-        error += proto.name.empty() ? "<top>" : proto.name;
+        error += ir.name.empty() ? "<top>" : ir.name;
         error += "@";
-        error += std::to_string(proto.def_line);
+        error += std::to_string(ir.def_line);
         error += " to native code: ";
         error += lowering_error;
         return false;
     }
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&
             constant.function) {
             const ski::bc::BytecodeIrPtr nested =
@@ -109,16 +109,16 @@ bool visit_native_proto(const ski::bc::BytecodeIr &proto,
         }
     }
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         proto.defer_protos) {
+         ir.defer_protos) {
         if (defer && !visit_native_proto(*defer, builder, seen, added, error))
             return false;
     }
-    for (const ski::bc::PackageDesc &package : proto.packages) {
+    for (const ski::bc::PackageDesc &package : ir.packages) {
         if (package.body &&
             !visit_native_proto(*package.body, builder, seen, added, error))
             return false;
     }
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+    for (const ski::bc::PatternDesc &pattern : ir.patterns) {
         if (pattern.literal_expr &&
             !visit_native_proto(*pattern.literal_expr, builder, seen, added,
                                 error))
@@ -151,13 +151,13 @@ bool visit_native_proto(const ski::bc::BytecodeIr &proto,
         }
         return true;
     };
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+    for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
         for (const ski::bc::DeclFieldMeta &field : decl.fields) {
             if (!visit_code(field.default_code))
                 return false;
         }
     }
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+    for (const ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
         for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
             for (const ski::bc::DeclFieldMeta &field : variant.fields) {
                 if (!visit_code(field.default_code))
@@ -165,13 +165,13 @@ bool visit_native_proto(const ski::bc::BytecodeIr &proto,
             }
         }
     }
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+    for (const ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
         for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
             if (!visit_code(method.code))
                 return false;
         }
     }
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+    for (const ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
         for (const ski::bc::DeclMethodMeta &method : decl.methods) {
             if (!visit_code(method.code))
                 return false;
@@ -191,18 +191,18 @@ bool compile_payloads_to_native(
     std::size_t added = 0;
     auto visit_payload = [&](std::string_view payload,
                              std::array<std::uint8_t, 16> *out_id) -> bool {
-        std::shared_ptr<ski::bc::BytecodeIr> proto;
+        std::shared_ptr<ski::bc::BytecodeIr> ir;
         std::string decode_error;
-        if (!ski_vm_decode_proto_payload(std::string(payload), proto,
+        if (!ski_vm_decode_proto_payload(std::string(payload), ir,
                                          decode_error)) {
             error = "cannot decode a BytecodeIr for native compilation: " +
                     decode_error;
             return false;
         }
-        roots.push_back(proto);
+        roots.push_back(ir);
         if (out_id)
-            *out_id = ski::ipc::code_id_from_proto(*proto).bytes;
-        return visit_native_proto(*proto, builder, seen, added, error);
+            *out_id = ski::ipc::code_id_from_proto(*ir).bytes;
+        return visit_native_proto(*ir, builder, seen, added, error);
     };
     out.entry_ids.reserve(entry_payloads.size());
     for (std::string_view payload : entry_payloads) {
@@ -270,8 +270,8 @@ bool compile_application_image_to_native(
     error.clear();
 #ifndef SKI_NATIVE_AOT_RUNTIME
     std::vector<std::string_view> entries;
-    entries.reserve(image.entry.protos.size());
-    for (std::string_view payload : image.entry.protos)
+    entries.reserve(image.entry.irs.size());
+    for (std::string_view payload : image.entry.irs)
         entries.push_back(payload);
     std::vector<std::string_view> modules;
     modules.reserve(image.modules.size());

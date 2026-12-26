@@ -44,17 +44,17 @@ int main() {
     using ski::bc::Op;
     using ski::bc::BytecodeIr;
 
-    BytecodeIr proto;
-    proto.max_stack = 1;
+    BytecodeIr ir;
+    ir.max_stack = 1;
     Constant constant;
     constant.value = own_value(newintval(42));
-    proto.consts.push_back(std::move(constant));
+    ir.consts.push_back(std::move(constant));
 
     Instr load;
     load.op = static_cast<uint8_t>(Op::LoadConst);
-    proto.code.push_back(load);
+    ir.code.push_back(load);
 
-    value_t *result = ski_vm_execute_proto(proto);
+    value_t *result = ski_vm_execute_proto(ir);
     bool ok = result && result->type == T_int &&
               ((int_value_t *)result)->value == 42;
     freeval(result);

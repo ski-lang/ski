@@ -63,10 +63,10 @@ void ski_vm_stats_merge_thread();
 
 /* Executor entry points used by the AST/compiler bridge. */
 struct value_t *ski_vm_execute_proto(
-    const ski::bc::BytecodeIr &proto,
+    const ski::bc::BytecodeIr &ir,
     const ski::intrusive_ptr<function_def> &def = nullptr);
 bool ski_vm_match_pattern_proto(
-    const ski::bc::BytecodeIr &proto, uint32_t index, struct value_t *value,
+    const ski::bc::BytecodeIr &ir, uint32_t index, struct value_t *value,
     std::vector<pattern_binding> &bindings);
 /* Rebuild a function_code from an inline declaration function payload. */
 std::shared_ptr<function_code> ski_vm_make_transferred_function_code(
@@ -87,7 +87,7 @@ std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_protos(
     const function_code *code);
 /* Compiled parameter-pattern metadata for a function_code, if present. */
 bool ski_vm_cached_param_pattern_proto(
-    const function_code *code, ski::bc::BytecodeIrPtr &proto,
+    const function_code *code, ski::bc::BytecodeIrPtr &ir,
     std::vector<std::uint32_t> &roots);
 int ski_vm_max_depth();
 void ski_vm_ensure_stats_flags();
@@ -103,18 +103,18 @@ void ski_vm_ensure_host();
 /* Encode/decode a standalone BytecodeIr graph, including inline function
  * payloads, for the bytecode cache.  Implemented by
  * thread_transfer_serialize.cpp. */
-bool ski_vm_encode_proto_payload(const ski::bc::BytecodeIr &proto,
+bool ski_vm_encode_proto_payload(const ski::bc::BytecodeIr &ir,
                                  std::string &bytes, std::string &error);
 bool ski_vm_decode_proto_payload(std::string_view bytes,
-                                 std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                                 std::shared_ptr<ski::bc::BytecodeIr> &ir,
                                  std::string &error);
 /* Thread-transfer codec helper; also linked in native-AOT runtimes so heap
  * comparators can be snapshotted. */
-bool ski_vm_encode_thread_proto_payload(const ski::bc::BytecodeIr &proto,
+bool ski_vm_encode_thread_proto_payload(const ski::bc::BytecodeIr &ir,
                                         std::string &bytes,
                                         std::string &error);
 bool ski_vm_decode_thread_proto_payload(std::string_view bytes,
-                                        std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                                        std::shared_ptr<ski::bc::BytecodeIr> &ir,
                                         std::string &error);
 
 #endif

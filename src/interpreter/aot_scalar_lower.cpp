@@ -32,12 +32,12 @@ bool scalar_kind_valid(std::uint8_t raw) {
 }
 
 bool analyze_scalar_direct_sites(
-    const ski::bc::BytecodeIr &proto,
+    const ski::bc::BytecodeIr &ir,
     std::vector<scalar_direct_site> &out) {
     out.clear();
     std::vector<uint32_t> loads;
-    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op == ski::bc::Op::LoadGlobal || op == ski::bc::Op::LoadName) {
             const bool self_load =
@@ -64,9 +64,9 @@ bool analyze_scalar_direct_sites(
             return false;
         if (!direct_call)
             continue;
-        if (ins.a >= proto.call_descs.size() || loads.empty())
+        if (ins.a >= ir.call_descs.size() || loads.empty())
             return false;
-        const ski::bc::CallDesc &desc = proto.call_descs[ins.a];
+        const ski::bc::CallDesc &desc = ir.call_descs[ins.a];
         if (!desc.scalar_direct ||
             !scalar_kind_valid(desc.scalar_return_kind))
             return false;
@@ -223,11 +223,11 @@ std::string scalar_llvm_string(const std::string &text) {
 
 class scalar_lowerer {
   public:
-    scalar_lowerer(const ski::bc::BytecodeIr &proto, const ski::bc::ScalarPlan &plan,
+    scalar_lowerer(const ski::bc::BytecodeIr &ir, const ski::bc::ScalarPlan &plan,
                    const std::string &symbol,
                    const std::string &generic_symbol, bool internal = false,
                    const std::vector<scalar_direct_site> *direct_sites = nullptr)
-        : proto_(proto), plan_(plan), symbol_(symbol),
+        : proto_(ir), plan_(plan), symbol_(symbol),
           generic_symbol_(generic_symbol), internal_(internal),
           direct_sites_(direct_sites) {}
 
@@ -2088,30 +2088,30 @@ class scalar_lowerer {
 
 } // namespace
 
-bool lower_scalar_function(const ski::bc::BytecodeIr &proto,
+bool lower_scalar_function(const ski::bc::BytecodeIr &ir,
                            const std::string &symbol,
                            const std::string &generic_symbol,
                            std::string &out) {
     out.clear();
-    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
     if (!plan.eligible || plan.version != 1 ||
-        plan.ops.size() != proto.code.size() ||
-        proto.stack_depth.size() < proto.code.size() ||
+        plan.ops.size() != ir.code.size() ||
+        ir.stack_depth.size() < ir.code.size() ||
         plan.return_kind == ScalarKind::None)
         return false;
-    if (plan.params.size() != proto.nparams)
+    if (plan.params.size() != ir.nparams)
         return false;
     std::vector<scalar_direct_site> direct_sites;
-    if (!analyze_scalar_direct_sites(proto, direct_sites))
+    if (!analyze_scalar_direct_sites(ir, direct_sites))
         return false;
     const std::string internal_symbol = symbol + "_scalar_abi";
     std::string wrapper;
-    scalar_lowerer wrapper_lowerer(proto, plan, symbol, generic_symbol,
+    scalar_lowerer wrapper_lowerer(ir, plan, symbol, generic_symbol,
                                    false, &direct_sites);
     if (!wrapper_lowerer.emit_recursive_wrapper(internal_symbol, wrapper))
         return false;
     std::string internal;
-    scalar_lowerer internal_lowerer(proto, plan, internal_symbol,
+    scalar_lowerer internal_lowerer(ir, plan, internal_symbol,
                                     generic_symbol, true, &direct_sites);
     if (!internal_lowerer.emit(internal))
         return false;

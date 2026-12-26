@@ -53,7 +53,7 @@ def run_cases():
         assert info["profile"] in ("embed", "app", "full"), info
         assert info["compressed"] is False, info
         assert info["entry_name"] == "main", info
-        assert info["entry_proto_count"] > 0, info
+        assert info["entry_ir_count"] > 0, info
         assert info["module_count"] >= 1, info
         assert info["modules"][0]["path"].startswith("std."), info
         assert info["source_name"] == main, info

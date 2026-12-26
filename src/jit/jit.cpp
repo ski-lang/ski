@@ -77,13 +77,13 @@ SKI_JIT_SYSV int ski_jit_scalar_negate_bits(uint64_t bits,
                                             int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
 SKI_JIT_SYSV int ski_jit_scalar_self_guard(
-    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
     uint32_t name_index);
 SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
-    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
     uint32_t name_index, uint64_t signature);
 SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
-    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
     uint32_t name_index, uint64_t signature,
     function_def **target_def_out);
 SKI_JIT_SYSV void ski_jit_scalar_tail_request(
@@ -94,61 +94,61 @@ SKI_JIT_SYSV ski::jit::scalar_tail_request *ski_jit_scalar_tail_take(
 SKI_JIT_SYSV int ski_jit_compare(int op, value_t *left, value_t *right, int *valid,
                       int line, int column);
 SKI_JIT_SYSV int ski_jit_truthy(value_t *value);
-SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::BytecodeIr *proto, uint32_t slot,
+SKI_JIT_SYSV value_t *ski_jit_load_global(const ski::bc::BytecodeIr *ir, uint32_t slot,
                                uint32_t name_index, int line, int column);
-SKI_JIT_SYSV value_t *ski_jit_store_global(const ski::bc::BytecodeIr *proto, uint32_t slot,
+SKI_JIT_SYSV value_t *ski_jit_store_global(const ski::bc::BytecodeIr *ir, uint32_t slot,
                                 uint32_t name_index, value_t *value,
                                 int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_load_global_borrowed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_global_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_global_consumed_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc);
-SKI_JIT_SYSV value_t *ski_jit_compound_global(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_compound_global(const ski::bc::BytecodeIr *ir,
                                    uint32_t slot, uint32_t name_index,
                                    value_t *value, int op, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_global_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_incdec_global(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_incdec_global(const ski::bc::BytecodeIr *ir,
                                  uint32_t slot, uint32_t name_index,
                                  int delta, int prefix, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_incdec_global_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     int delta, int prefix, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_neg(value_t *value, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_not(value_t *value, int line, int column);
@@ -156,44 +156,44 @@ SKI_JIT_SYSV value_t *ski_jit_compare_value(int op, value_t *left,
                                                 value_t *right, int line,
                                                 int column);
 SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int column);
-SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *ir,
                              uint32_t name_index, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_get_field_or_enum(
     const ski::bc::FieldOrEnumDesc *desc, int line, int column);
 SKI_JIT_SYSV void ski_jit_fail(value_t *value, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_runtime_error(const char *message,
                                             uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_store_name(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_store_name(const ski::bc::BytecodeIr *ir,
                               uint32_t name_index, value_t *value, int line,
                               int column);
-SKI_JIT_SYSV value_t *ski_jit_store_name_exact(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_store_name_exact(const ski::bc::BytecodeIr *ir,
                               uint32_t name_index, value_t *value, int line,
                               int column);
 SKI_JIT_SYSV value_t *ski_jit_store_name_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_name_exact_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column);
-SKI_JIT_SYSV value_t *ski_jit_compound_name(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_compound_name(const ski::bc::BytecodeIr *ir,
                                 uint32_t name_index, value_t *value, int op,
                                 uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int op, uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_incdec_name(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_incdec_name(const ski::bc::BytecodeIr *ir,
                               uint32_t name_index, int delta, int prefix,
                               uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_incdec_name_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, int delta, int prefix,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, int delta, int prefix,
     uint64_t loc);
-SKI_JIT_SYSV value_t *ski_jit_define_name(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_define_name(const ski::bc::BytecodeIr *ir,
                               uint32_t decl_index, value_t *value,
                               uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t decl_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t decl_index, value_t *value,
     uint64_t loc);
-SKI_JIT_SYSV int ski_jit_check_redefine(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV int ski_jit_check_redefine(const ski::bc::BytecodeIr *ir,
                             uint32_t name_index, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_iter_new(value_t **slot, uint64_t *state,
                            const ski::bc::IterDesc *desc,
@@ -243,13 +243,13 @@ SKI_JIT_SYSV int ski_jit_bind_name(
     const char *name, int is_const, uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_bind_func(ski::jit::thread_state *ts,
                                             value_t *value,
-                                            const ski::bc::BytecodeIr *proto,
+                                            const ski::bc::BytecodeIr *ir,
                                             uint32_t name_index, int exported,
                                             uint64_t loc);
 SKI_JIT_SYSV value_t *ski_jit_bind_type_args(
     value_t *value,
     const std::vector<std::shared_ptr<const struct type_constraint>> *args);
-SKI_JIT_SYSV value_t *ski_jit_import(const ski::bc::BytecodeIr *proto,
+SKI_JIT_SYSV value_t *ski_jit_import(const ski::bc::BytecodeIr *ir,
                                          uint32_t index, value_t **slots,
                                          uint32_t slot_index, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_recover(ski::jit::thread_state *ts,
@@ -265,7 +265,7 @@ SKI_JIT_SYSV void ski_jit_drop_slots(value_t **slots, uint32_t count);
 SKI_JIT_SYSV void ski_jit_clear_slot(ski::jit::thread_state *ts,
                                          value_t **slot);
 SKI_JIT_SYSV int ski_jit_defer_push(ski::jit::thread_state *ts,
-                                        const ski::bc::BytecodeIr *proto,
+                                        const ski::bc::BytecodeIr *ir,
                                         uint32_t index, value_t **frame_values,
                                         function_def *def, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_push_defer_scope(
@@ -278,7 +278,7 @@ SKI_JIT_SYSV int ski_jit_run_frame_defers(
     ski::jit::thread_state *ts);
 SKI_JIT_SYSV value_t *ski_jit_closure(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::BytecodeIr *proto, uint32_t const_index,
+    const ski::bc::BytecodeIr *ir, uint32_t const_index,
     value_t **frame_values, uint64_t loc);
 SKI_JIT_SYSV void ski_jit_push_scope();
 SKI_JIT_SYSV void ski_jit_pop_scope(ski::jit::thread_state *ts);
@@ -363,39 +363,39 @@ SKI_JIT_SYSV value_t *ski_jit_call_spread(
 SKI_JIT_SYSV int ski_jit_switch_check(value_t *subject);
 SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject, value_t *values);
 SKI_JIT_SYSV int ski_jit_match_begin(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject);
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *subject);
 SKI_JIT_SYSV value_t *ski_jit_match_test(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *subject,
     value_t **values, int flags);
 SKI_JIT_SYSV int ski_jit_match_bind(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *subject,
     value_t **values, int flags);
 SKI_JIT_SYSV value_t *ski_jit_is_type(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *value,
     int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_store_back_slot(
     const ski::bc::SlotDesc *desc, value_t **dest, uint64_t packed_loc,
     int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_back_param(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     uint64_t packed_loc, int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_back_global(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     int line, int column, int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_back_name(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, int line, int column,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, int line, int column,
     int exact);
 SKI_JIT_SYSV value_t *ski_jit_store_param(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_param_exact_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc);
 SKI_JIT_SYSV value_t *ski_jit_store_slot(const ski::bc::SlotDesc *desc,
                               value_t *value, value_t **dest, int line,
@@ -606,18 +606,18 @@ uint64_t pack_loc(const ski::bc::SourceLoc &loc) {
            static_cast<uint32_t>(loc.column);
 }
 
-uint64_t pack_write_loc(const ski::bc::BytecodeIr &proto,
+uint64_t pack_write_loc(const ski::bc::BytecodeIr &ir,
                         const ski::bc::IndexDesc &desc,
                         const ski::bc::SourceLoc &loc) {
     uint64_t packed = pack_loc(loc);
     bool base_is_const = false;
     using ski::bc::IndexBaseKind;
     if (desc.base_kind == IndexBaseKind::Slot) {
-        base_is_const = desc.base_index < proto.slots.size() &&
-                        proto.slots[desc.base_index].is_const;
+        base_is_const = desc.base_index < ir.slots.size() &&
+                        ir.slots[desc.base_index].is_const;
     } else if (desc.base_kind == IndexBaseKind::Param) {
-        base_is_const = desc.base_index == 0 && proto.is_method &&
-                        !proto.inout_receiver;
+        base_is_const = desc.base_index == 0 && ir.is_method &&
+                        !ir.inout_receiver;
     }
     if (base_is_const)
         packed |= ski::jit::internal::kJitWriteLocationConstBit;
@@ -630,7 +630,7 @@ namespace ski {
 namespace jit {
 
 struct JitCode {
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     asmjit::JitRuntime *runtime = nullptr;
     void (*entry)() = nullptr;
     /* Generic compiled entry used by the scalar JIT entry guard fallback. */
@@ -726,13 +726,13 @@ bool available() {
     return state != 0;
 }
 
-bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
+bool can_compile(const ski::bc::BytecodeIr &ir, bool top_level,
                  bool pattern_frame) {
     auto reject = [&](const char *why) {
         if (read_bool_env("SKI_JIT_DEBUG", false))
             std::fprintf(stderr, "[jit] reject %s: %s\n",
-                         proto.name.empty() ? "<anonymous>"
-                                            : proto.name.c_str(),
+                         ir.name.empty() ? "<anonymous>"
+                                            : ir.name.c_str(),
                          why);
         return false;
     };
@@ -743,37 +743,37 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
      * would route calls through the generic (non-tail) path.
      */
     const bool frame_shape_ok =
-        proto.params_direct || (top_level && proto.nparams == 0) ||
+        ir.params_direct || (top_level && ir.nparams == 0) ||
         pattern_frame;
     if (!frame_shape_ok)
         return reject("frame shape");
-    if (proto.uses_defers) {
-        if (proto.uses_handlers)
+    if (ir.uses_defers) {
+        if (ir.uses_handlers)
             return reject("handler + defer");
         if (top_level)
             return reject("top-level defer");
     }
     /* Top-level statements execute in the global scope; keep handler
      * statements on the VM path. */
-    if (top_level && proto.uses_handlers)
+    if (top_level && ir.uses_handlers)
         return reject("top-level handler");
-    if (bytecode_ir_may_suspend(proto))
+    if (bytecode_ir_may_suspend(ir))
         return reject("suspend");
-    if (proto.variadic)
+    if (ir.variadic)
         return reject("variadic");
-    if (proto.nparams != proto.required_params)
+    if (ir.nparams != ir.required_params)
         return reject("default parameters");
-    if (proto.stack_depth.size() < proto.code.size())
+    if (ir.stack_depth.size() < ir.code.size())
         return reject("stack depth");
 
     const uint64_t value_count =
-        static_cast<uint64_t>(proto.nparams) + proto.slots.size() +
-        proto.max_stack + proto.iters.size();
+        static_cast<uint64_t>(ir.nparams) + ir.slots.size() +
+        ir.max_stack + ir.iters.size();
     if (value_count > 512)
         return reject("frame too large");
 
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
             case ski::bc::Op::Nop:
             case ski::bc::Op::LoadNull:
@@ -804,19 +804,19 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
             case ski::bc::Op::LoadParam:
             case ski::bc::Op::StoreParam:
-                if (ins.b >= proto.nparams)
+                if (ins.b >= ir.nparams)
                     return reject("parameter index");
                 break;
             case ski::bc::Op::CompoundParam:
-                if (ins.b >= proto.nparams || !is_binary_op_char(ins.flags))
+                if (ins.b >= ir.nparams || !is_binary_op_char(ins.flags))
                     return reject("compound parameter");
                 break;
             case ski::bc::Op::IncDecParam:
-                if (ins.b >= proto.nparams)
+                if (ins.b >= ir.nparams)
                     return reject("incdec parameter");
                 break;
             case ski::bc::Op::CallSpread:
-                if (ins.b >= proto.call_descs.size())
+                if (ins.b >= ir.call_descs.size())
                     return reject("call descriptor");
                 if (ins.flags & 1)
                     return reject("fiber launch call");
@@ -832,8 +832,8 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                     return reject("fiber launch call");
                 break;
             case ski::bc::Op::CallMethod:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("call-method constant");
                 break;
@@ -853,21 +853,21 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::StoreResultBack:
                 switch (ins.flags) {
                     case 0:
-                        if (ins.b >= proto.slots.size())
+                        if (ins.b >= ir.slots.size())
                             return reject("store back slot");
                         break;
                     case 1:
-                        if (ins.b >= proto.nparams)
+                        if (ins.b >= ir.nparams)
                             return reject("store back parameter");
                         break;
                     case 2:
-                        if (ins.b >= proto.upvalues.size())
+                        if (ins.b >= ir.upvalues.size())
                             return reject("store back upvalue");
                         break;
                     case 3:
                     case 4:
-                        if (ins.b >= proto.consts.size() ||
-                            proto.consts[ins.b].kind !=
+                        if (ins.b >= ir.consts.size() ||
+                            ir.consts[ins.b].kind !=
                                 ski::bc::ConstantKind::Name)
                             return reject("store back name");
                         break;
@@ -877,32 +877,32 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
             case ski::bc::Op::StoreBackPlace:
             case ski::bc::Op::StoreResultBackPlace: {
-                if (ins.b >= proto.store_back_descs.size())
+                if (ins.b >= ir.store_back_descs.size())
                     return reject("store back place");
                 const ski::bc::StoreBackDesc &place =
-                    proto.store_back_descs[ins.b];
-                if (place.index_desc >= proto.index_ops.size())
+                    ir.store_back_descs[ins.b];
+                if (place.index_desc >= ir.index_ops.size())
                     return reject("store back place descriptor");
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[place.index_desc];
+                    ir.index_ops[place.index_desc];
                 if (desc.fields.empty())
                     return reject("store back place fields");
                 if (desc.fields.size() + 1 > 16)
                     return reject("store back place scratch");
                 for (uint32_t slot : place.index_slots)
-                    if (slot >= proto.slots.size())
+                    if (slot >= ir.slots.size())
                         return reject("store back place slot");
                 using ski::bc::IndexBaseKind;
                 if (desc.base_kind == IndexBaseKind::Slot ||
                     desc.base_kind == IndexBaseKind::Param) {
                     const size_t limit =
                         desc.base_kind == IndexBaseKind::Slot
-                            ? proto.slots.size()
-                            : proto.nparams;
+                            ? ir.slots.size()
+                            : ir.nparams;
                     if (desc.base_index >= limit)
                         return reject("store back place base");
                 } else if (desc.base_kind == IndexBaseKind::Upvalue) {
-                    if (desc.base_index >= proto.upvalues.size())
+                    if (desc.base_index >= ir.upvalues.size())
                         return reject("store back place upvalue");
                 } else if (desc.base_kind != IndexBaseKind::Global &&
                            desc.base_kind != IndexBaseKind::Name) {
@@ -916,17 +916,17 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::CaseMatch:
                 break;
             case ski::bc::Op::MatchBegin:
-                if (ins.b >= proto.match_arms.size())
+                if (ins.b >= ir.match_arms.size())
                     return reject("match arm index");
                 break;
             case ski::bc::Op::MatchTest:
             case ski::bc::Op::MatchBind:
-                if (ins.b >= proto.patterns.size())
+                if (ins.b >= ir.patterns.size())
                     return reject("pattern index");
                 break;
             case ski::bc::Op::IsType:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Type)
                     return reject("is-type constant");
                 break;
@@ -950,153 +950,153 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
             case ski::bc::Op::PushFailHandler:
             case ski::bc::Op::PushRecoverHandler:
-                if (ins.b >= proto.code.size())
+                if (ins.b >= ir.code.size())
                     return reject("handler target");
                 break;
             case ski::bc::Op::BindName:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("bind name constant");
-                if (ins.a != UINT16_MAX && ins.a >= proto.slots.size())
+                if (ins.a != UINT16_MAX && ins.a >= ir.slots.size())
                     return reject("bind name slot");
                 break;
             case ski::bc::Op::BindFunc:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("bind func name");
                 break;
             case ski::bc::Op::Import:
-                if (ins.a >= proto.imports.size())
+                if (ins.a >= ir.imports.size())
                     return reject("import descriptor");
-                if (ins.b != UINT32_MAX && ins.b >= proto.slots.size())
+                if (ins.b != UINT32_MAX && ins.b >= ir.slots.size())
                     return reject("import slot");
                 for (const ski::bc::ImportSelectionDesc &sel :
-                     proto.imports[ins.a].selections)
+                     ir.imports[ins.a].selections)
                     if (sel.slot != UINT32_MAX &&
-                        sel.slot >= proto.slots.size())
+                        sel.slot >= ir.slots.size())
                         return reject("import selection slot");
                 break;
             case ski::bc::Op::RuntimeError:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("runtime-error message");
                 break;
             case ski::bc::Op::DeferPush:
-                if (ins.b >= proto.defer_protos.size())
+                if (ins.b >= ir.defer_protos.size())
                     return reject("defer descriptor");
                 break;
             case ski::bc::Op::LoadConst:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Value ||
-                    !proto.consts[ins.b].value)
+                    !ir.consts[ins.b].value)
                     return reject("load-const");
                 break;
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::StoreGlobal:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("global constant");
                 break;
             case ski::bc::Op::CompoundGlobal:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name ||
                     !is_binary_op_char(
                         ins.flags & ~ski::bc::kInstrFlagBinaryAssign))
                     return false;
                 break;
             case ski::bc::Op::IncDecGlobal:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return false;
                 break;
             case ski::bc::Op::LoadUpvalue:
             case ski::bc::Op::StoreUpvalue:
-                if (ins.b >= proto.upvalues.size())
+                if (ins.b >= ir.upvalues.size())
                     return false;
                 break;
             case ski::bc::Op::CompoundUpvalue:
-                if (ins.b >= proto.upvalues.size() ||
+                if (ins.b >= ir.upvalues.size() ||
                     !is_binary_op_char(ins.flags))
                     return false;
                 break;
             case ski::bc::Op::IncDecUpvalue:
-                if (ins.b >= proto.upvalues.size())
+                if (ins.b >= ir.upvalues.size())
                     return false;
                 break;
             case ski::bc::Op::Closure:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Function ||
-                    !proto.consts[ins.b].function)
+                    !ir.consts[ins.b].function)
                     return reject("closure constant");
                 break;
             case ski::bc::Op::BindTypeArgs:
-                if (ins.b >= proto.call_descs.size())
+                if (ins.b >= ir.call_descs.size())
                     return reject("bind type args descriptor");
                 break;
             case ski::bc::Op::LoadSlot:
             case ski::bc::Op::StoreSlot:
             case ski::bc::Op::ClearSlot:
-                if (ins.b >= proto.slots.size())
+                if (ins.b >= ir.slots.size())
                     return reject("slot index");
                 break;
             case ski::bc::Op::CompoundSlot:
-                if (ins.b >= proto.slots.size() ||
+                if (ins.b >= ir.slots.size() ||
                     !is_binary_op_char(
                         ins.flags & ~ski::bc::kInstrFlagBinaryAssign))
                     return false;
                 break;
             case ski::bc::Op::IncDecSlot:
-                if (ins.b >= proto.slots.size())
+                if (ins.b >= ir.slots.size())
                     return false;
                 break;
             case ski::bc::Op::DefineSlot:
-                if (ins.b >= proto.slots.size() || (ins.flags & 1) == 0)
+                if (ins.b >= ir.slots.size() || (ins.flags & 1) == 0)
                     return reject("define slot");
                 break;
             case ski::bc::Op::BinarySlots: {
                 const uint32_t left = ins.a;
                 const uint32_t right = ins.b & 0xffffu;
                 const uint32_t dest = ins.b >> 16;
-                if (left >= proto.slots.size() ||
-                    right >= proto.slots.size() ||
-                    dest >= proto.slots.size() ||
+                if (left >= ir.slots.size() ||
+                    right >= ir.slots.size() ||
+                    dest >= ir.slots.size() ||
                     slot_op_char(ins.flags) == 0)
                     return false;
                 break;
             }
             case ski::bc::Op::BinarySlotConst:
-                if (ins.a >= proto.slots.size() ||
-                    ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.a >= ir.slots.size() ||
+                    ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Value ||
-                    !proto.consts[ins.b].value ||
+                    !ir.consts[ins.b].value ||
                     slot_op_char(ins.flags) == 0)
                     return false;
                 break;
             case ski::bc::Op::NewList:
-                if (proto.stack_depth[pc] < static_cast<int>(ins.b))
+                if (ir.stack_depth[pc] < static_cast<int>(ins.b))
                     return false;
                 break;
             case ski::bc::Op::NewDict:
-                if (proto.stack_depth[pc] <
+                if (ir.stack_depth[pc] <
                     static_cast<int>(ins.b) * 2)
                     return false;
                 break;
             case ski::bc::Op::NewStruct:
             case ski::bc::Op::NewEnum: {
-                if (ins.b >= proto.constructs.size())
+                if (ins.b >= ir.constructs.size())
                     return false;
                 const ski::bc::ConstructDesc &desc =
-                    proto.constructs[ins.b];
-                const int depth = proto.stack_depth[pc];
+                    ir.constructs[ins.b];
+                const int depth = ir.stack_depth[pc];
                 if (depth < static_cast<int>(desc.fields.size()))
                     return false;
                 for (bool spread : desc.spread)
@@ -1108,24 +1108,24 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::GetField:
                 break;
             case ski::bc::Op::GetFieldName:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("field-name constant");
                 break;
             case ski::bc::Op::GetFieldOrEnum:
-                if (ins.b >= proto.field_or_enum.size())
+                if (ins.b >= ir.field_or_enum.size())
                     return reject("field-or-enum descriptor");
                 break;
             case ski::bc::Op::GetIndexCached:
-                if (ins.b >= proto.index_read_ic.size())
+                if (ins.b >= ir.index_read_ic.size())
                     return reject("index-read descriptor");
                 break;
             case ski::bc::Op::GetIndexBaseCached: {
-                if (ins.b >= proto.index_ops.size())
+                if (ins.b >= ir.index_ops.size())
                     return reject("index-read-base descriptor");
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[ins.b];
+                    ir.index_ops[ins.b];
                 if (desc.fields.size() != 1)
                     return reject("index-read-base fields");
                 using ski::bc::IndexBaseKind;
@@ -1133,21 +1133,21 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                     desc.base_kind == IndexBaseKind::Param) {
                     const size_t limit =
                         desc.base_kind == IndexBaseKind::Slot
-                            ? proto.slots.size()
-                            : proto.param_names.size();
+                            ? ir.slots.size()
+                            : ir.param_names.size();
                     if (desc.base_index >= limit)
                         return reject("index-read-base slot");
                 } else if (desc.base_kind != IndexBaseKind::Global) {
                     return reject("index-read-base kind");
                 }
                 if (desc.read_cache != UINT32_MAX &&
-                    desc.read_cache >= proto.index_read_ic.size())
+                    desc.read_cache >= ir.index_read_ic.size())
                     return reject("index-read-base cache");
                 if (desc.const_key != UINT32_MAX) {
-                    if (desc.const_key >= proto.consts.size() ||
-                        proto.consts[desc.const_key].kind !=
+                    if (desc.const_key >= ir.consts.size() ||
+                        ir.consts[desc.const_key].kind !=
                             ski::bc::ConstantKind::Value ||
-                        !proto.consts[desc.const_key].value)
+                        !ir.consts[desc.const_key].value)
                         return reject("index-read-base key");
                 }
                 break;
@@ -1155,24 +1155,24 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::AssignIndex:
             case ski::bc::Op::CompoundIndex:
             case ski::bc::Op::IncDecIndex: {
-                if (ins.b >= proto.index_ops.size())
+                if (ins.b >= ir.index_ops.size())
                     return reject("index-write descriptor");
                 if (static_cast<ski::bc::Op>(ins.op) ==
                         ski::bc::Op::CompoundIndex &&
                     !is_binary_op_char(ins.flags))
                     return reject("compound index operator");
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[ins.b];
+                    ir.index_ops[ins.b];
                 if (desc.fields.empty())
                     return reject("index-write fields");
                 if (desc.const_key != UINT32_MAX) {
                     if (desc.fields.size() != 1 ||
                         (!desc.slices.empty() && desc.slices[0]))
                         return reject("index-write constant key");
-                    if (desc.const_key >= proto.consts.size() ||
-                        proto.consts[desc.const_key].kind !=
+                    if (desc.const_key >= ir.consts.size() ||
+                        ir.consts[desc.const_key].kind !=
                             ski::bc::ConstantKind::Value ||
-                        !proto.consts[desc.const_key].value)
+                        !ir.consts[desc.const_key].value)
                         return reject("index-write key constant");
                 }
                 using ski::bc::IndexBaseKind;
@@ -1180,12 +1180,12 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                     desc.base_kind == IndexBaseKind::Param) {
                     const size_t limit =
                         desc.base_kind == IndexBaseKind::Slot
-                            ? proto.slots.size()
-                            : proto.nparams;
+                            ? ir.slots.size()
+                            : ir.nparams;
                     if (desc.base_index >= limit)
                         return reject("index-write base slot");
                 } else if (desc.base_kind == IndexBaseKind::Upvalue) {
-                    if (desc.base_index >= proto.upvalues.size())
+                    if (desc.base_index >= ir.upvalues.size())
                         return reject("index-write upvalue");
                 } else if (desc.base_kind != IndexBaseKind::Global &&
                            desc.base_kind != IndexBaseKind::Name) {
@@ -1195,14 +1195,14 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
             }
             case ski::bc::Op::LoadName:
             case ski::bc::Op::StoreName:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return reject("name constant");
                 break;
             case ski::bc::Op::CompoundName:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name ||
                     !is_binary_op_char(
                         ins.flags & ~ski::bc::kInstrFlagBinaryAssign))
@@ -1210,34 +1210,34 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
             case ski::bc::Op::IncDecName:
             case ski::bc::Op::CheckRedefine:
-                if (ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                if (ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return false;
                 break;
             case ski::bc::Op::DefineName:
-                if (ins.b >= proto.decls.size() || (ins.flags & 1) == 0)
+                if (ins.b >= ir.decls.size() || (ins.flags & 1) == 0)
                     return false;
                 break;
             case ski::bc::Op::IterNew:
             case ski::bc::Op::IterEnd: {
-                if (ins.a >= proto.iters.size())
+                if (ins.a >= ir.iters.size())
                     return reject("iterator index");
-                const ski::bc::IterDesc &desc = proto.iters[ins.a];
-                if (desc.key_slot >= proto.slots.size())
+                const ski::bc::IterDesc &desc = ir.iters[ins.a];
+                if (desc.key_slot >= ir.slots.size())
                     return reject("iterator key slot");
-                if (desc.two_vars && desc.value_slot >= proto.slots.size())
+                if (desc.two_vars && desc.value_slot >= ir.slots.size())
                     return reject("iterator value slot");
                 break;
             }
             case ski::bc::Op::IterNext: {
-                if (ins.a >= proto.iters.size() ||
-                    ins.b > proto.code.size())
+                if (ins.a >= ir.iters.size() ||
+                    ins.b > ir.code.size())
                     return reject("iterator target");
-                const ski::bc::IterDesc &desc = proto.iters[ins.a];
-                if (desc.key_slot >= proto.slots.size())
+                const ski::bc::IterDesc &desc = ir.iters[ins.a];
+                if (desc.key_slot >= ir.slots.size())
                     return reject("iterator key slot");
-                if (desc.two_vars && desc.value_slot >= proto.slots.size())
+                if (desc.two_vars && desc.value_slot >= ir.slots.size())
                     return reject("iterator value slot");
                 break;
             }
@@ -1246,8 +1246,8 @@ bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level,
                     std::fprintf(stderr, "[jit] unsupported op %s in %s\n",
                                  ski::bc::op_name(
                                      static_cast<ski::bc::Op>(ins.op)),
-                                 proto.name.empty() ? "<anonymous>"
-                                                    : proto.name.c_str());
+                                 ir.name.empty() ? "<anonymous>"
+                                                    : ir.name.c_str());
                 return false;
         }
     }
@@ -1279,9 +1279,9 @@ struct JitFusedCmp {
     JitCmpOperand right;
 };
 
-std::vector<uint8_t> jit_collect_branch_targets(const ski::bc::BytecodeIr &proto) {
-    std::vector<uint8_t> targets(proto.code.size(), 0);
-    for (const ski::bc::Instr &ins : proto.code) {
+std::vector<uint8_t> jit_collect_branch_targets(const ski::bc::BytecodeIr &ir) {
+    std::vector<uint8_t> targets(ir.code.size(), 0);
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         switch (op) {
             case ski::bc::Op::Jump:
@@ -1301,26 +1301,26 @@ std::vector<uint8_t> jit_collect_branch_targets(const ski::bc::BytecodeIr &proto
     return targets;
 }
 
-bool jit_decode_cmp_operand(const ski::bc::BytecodeIr &proto,
+bool jit_decode_cmp_operand(const ski::bc::BytecodeIr &ir,
                             const ski::bc::Instr &ins,
                             JitCmpOperand &out) {
     switch (static_cast<ski::bc::Op>(ins.op)) {
         case ski::bc::Op::LoadSlot:
-            if (ins.b >= proto.slots.size())
+            if (ins.b >= ir.slots.size())
                 return false;
             out.kind = JitCmpOperand::Slot;
             out.index = ins.b;
             return true;
         case ski::bc::Op::LoadParam:
-            if (ins.b >= proto.nparams)
+            if (ins.b >= ir.nparams)
                 return false;
             out.kind = JitCmpOperand::Param;
             out.index = ins.b;
             return true;
         case ski::bc::Op::LoadConst: {
-            if (ins.b >= proto.consts.size())
+            if (ins.b >= ir.consts.size())
                 return false;
-            const ski::bc::Constant &constant = proto.consts[ins.b];
+            const ski::bc::Constant &constant = ir.consts[ins.b];
             if (constant.kind != ski::bc::ConstantKind::Value ||
                 !constant.value || constant.value->type != T_int)
                 return false;
@@ -1334,24 +1334,24 @@ bool jit_decode_cmp_operand(const ski::bc::BytecodeIr &proto,
     }
 }
 
-JitFusedCmp jit_detect_fused_cmp(const ski::bc::BytecodeIr &proto, size_t pc,
+JitFusedCmp jit_detect_fused_cmp(const ski::bc::BytecodeIr &ir, size_t pc,
                                  const std::vector<uint8_t> &targets) {
     JitFusedCmp result;
-    if (pc + 2 >= proto.code.size() ||
-        proto.stack_depth.size() <= pc + 2)
+    if (pc + 2 >= ir.code.size() ||
+        ir.stack_depth.size() <= pc + 2)
         return result;
     if ((pc + 1 < targets.size() && targets[pc + 1]) ||
         (pc + 2 < targets.size() && targets[pc + 2]))
         return result;
-    const int depth = proto.stack_depth[pc];
-    if (depth < 0 || proto.stack_depth[pc + 1] != depth + 1 ||
-        proto.stack_depth[pc + 2] != depth + 2)
+    const int depth = ir.stack_depth[pc];
+    if (depth < 0 || ir.stack_depth[pc + 1] != depth + 1 ||
+        ir.stack_depth[pc + 2] != depth + 2)
         return result;
-    const ski::bc::Instr &cmp = proto.code[pc + 2];
+    const ski::bc::Instr &cmp = ir.code[pc + 2];
     if (static_cast<ski::bc::Op>(cmp.op) != ski::bc::Op::CmpJump)
         return result;
-    if (!jit_decode_cmp_operand(proto, proto.code[pc], result.left) ||
-        !jit_decode_cmp_operand(proto, proto.code[pc + 1], result.right))
+    if (!jit_decode_cmp_operand(ir, ir.code[pc], result.left) ||
+        !jit_decode_cmp_operand(ir, ir.code[pc + 1], result.right))
         return result;
     const int op = cmp.flags & 0x7f;
     if (op < 1 || op > 6)
@@ -1373,32 +1373,32 @@ struct JitFusedTruthy {
 };
 
 JitFusedTruthy jit_detect_fused_truthy(
-    const ski::bc::BytecodeIr &proto, size_t pc,
+    const ski::bc::BytecodeIr &ir, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedTruthy result;
-    if (pc + 1 >= proto.code.size() ||
-        proto.stack_depth.size() <= pc + 1)
+    if (pc + 1 >= ir.code.size() ||
+        ir.stack_depth.size() <= pc + 1)
         return result;
     if (pc + 1 < targets.size() && targets[pc + 1])
         return result;
-    const int depth = proto.stack_depth[pc];
-    if (depth < 0 || proto.stack_depth[pc + 1] != depth + 1)
+    const int depth = ir.stack_depth[pc];
+    if (depth < 0 || ir.stack_depth[pc + 1] != depth + 1)
         return result;
     const ski::bc::Op jump =
-        static_cast<ski::bc::Op>(proto.code[pc + 1].op);
+        static_cast<ski::bc::Op>(ir.code[pc + 1].op);
     if (jump != ski::bc::Op::JumpIfFalse &&
         jump != ski::bc::Op::JumpIfTrue)
         return result;
-    const ski::bc::Instr &load = proto.code[pc];
+    const ski::bc::Instr &load = ir.code[pc];
     switch (static_cast<ski::bc::Op>(load.op)) {
         case ski::bc::Op::LoadSlot:
-            if (load.b >= proto.slots.size())
+            if (load.b >= ir.slots.size())
                 return result;
             result.operand.kind = JitCmpOperand::Slot;
             result.operand.index = load.b;
             break;
         case ski::bc::Op::LoadParam:
-            if (load.b >= proto.nparams)
+            if (load.b >= ir.nparams)
                 return result;
             result.operand.kind = JitCmpOperand::Param;
             result.operand.index = load.b;
@@ -1408,7 +1408,7 @@ JitFusedTruthy jit_detect_fused_truthy(
     }
     result.valid = true;
     result.jump_true = jump == ski::bc::Op::JumpIfTrue;
-    result.target = proto.code[pc + 1].b;
+    result.target = ir.code[pc + 1].b;
     result.stack_depth = depth;
     return result;
 }
@@ -1425,20 +1425,20 @@ struct JitFusedLiteralCall {
 };
 
 JitFusedLiteralCall jit_detect_fused_literal_call(
-    const ski::bc::BytecodeIr &proto, size_t pc,
+    const ski::bc::BytecodeIr &ir, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedLiteralCall result;
-    if (pc + 1 >= proto.code.size() ||
-        proto.stack_depth.size() <= pc + 1)
+    if (pc + 1 >= ir.code.size() ||
+        ir.stack_depth.size() <= pc + 1)
         return result;
     if (pc + 1 < targets.size() && targets[pc + 1])
         return result;
-    const ski::bc::Instr &literal = proto.code[pc];
+    const ski::bc::Instr &literal = ir.code[pc];
     const ski::bc::Op literal_op = static_cast<ski::bc::Op>(literal.op);
     if (literal_op != ski::bc::Op::NewList &&
         literal_op != ski::bc::Op::NewDict)
         return result;
-    const ski::bc::Instr &call = proto.code[pc + 1];
+    const ski::bc::Instr &call = ir.code[pc + 1];
     if (static_cast<ski::bc::Op>(call.op) != ski::bc::Op::Call ||
         call.b != 1 || call.flags != 0)
         return result;
@@ -1449,16 +1449,16 @@ JitFusedLiteralCall jit_detect_fused_literal_call(
     const uint32_t raw_count = is_dict ? count * 2 : count;
     if (raw_count > static_cast<uint32_t>(INT32_MAX))
         return result;
-    const int depth = proto.stack_depth[pc];
+    const int depth = ir.stack_depth[pc];
     if (depth < 0 ||
         depth < static_cast<int>(raw_count) + 1)
         return result;
     const int after_literal = depth - static_cast<int>(raw_count) + 1;
-    if (proto.stack_depth[pc + 1] != after_literal)
+    if (ir.stack_depth[pc + 1] != after_literal)
         return result;
-    if (pc + 2 < proto.code.size() &&
-        proto.stack_depth.size() > pc + 2 &&
-        proto.stack_depth[pc + 2] !=
+    if (pc + 2 < ir.code.size() &&
+        ir.stack_depth.size() > pc + 2 &&
+        ir.stack_depth[pc + 2] !=
             depth - static_cast<int>(raw_count))
         return result;
     result.valid = true;
@@ -1489,26 +1489,26 @@ struct JitFusedGlobalCall {
 };
 
 JitFusedGlobalCall jit_detect_fused_global_call(
-    const ski::bc::BytecodeIr &proto, size_t pc,
+    const ski::bc::BytecodeIr &ir, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedGlobalCall result;
-    if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
+    if (pc >= ir.code.size() || ir.stack_depth.size() <= pc)
         return result;
-    const ski::bc::Instr &load = proto.code[pc];
+    const ski::bc::Instr &load = ir.code[pc];
     if (static_cast<ski::bc::Op>(load.op) != ski::bc::Op::LoadGlobal ||
         load.flags != 0)
         return result;
-    const int depth = proto.stack_depth[pc];
+    const int depth = ir.stack_depth[pc];
     if (depth < 0)
         return result;
-    for (size_t q = pc + 1; q < proto.code.size(); ++q) {
+    for (size_t q = pc + 1; q < ir.code.size(); ++q) {
         if (q < targets.size() && targets[q])
             return result;
-        if (proto.stack_depth.size() <= q)
+        if (ir.stack_depth.size() <= q)
             return result;
-        const ski::bc::Instr &ins = proto.code[q];
+        const ski::bc::Instr &ins = ir.code[q];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
-        const int stack_at_q = proto.stack_depth[q];
+        const int stack_at_q = ir.stack_depth[q];
         if (stack_at_q < depth + 1)
             return result;
         if (op == ski::bc::Op::Call) {
@@ -1520,17 +1520,17 @@ JitFusedGlobalCall jit_detect_fused_global_call(
                 return result;
             uint64_t static_args = 0;
             if (ins.flags == 16) {
-                if (ins.a >= proto.call_descs.size())
+                if (ins.a >= ir.call_descs.size())
                     return result;
-                const ski::bc::CallDesc &desc = proto.call_descs[ins.a];
+                const ski::bc::CallDesc &desc = ir.call_descs[ins.a];
                 if (!desc.spread.empty() || !desc.type_args.empty() ||
                     !desc.method_name.empty())
                     return result;
                 static_args = desc.static_args;
             }
-            if (q + 1 < proto.code.size() &&
-                proto.stack_depth.size() > q + 1 &&
-                proto.stack_depth[q + 1] != depth + 1)
+            if (q + 1 < ir.code.size() &&
+                ir.stack_depth.size() > q + 1 &&
+                ir.stack_depth[q + 1] != depth + 1)
                 return result;
             result.valid = true;
             result.call_pc = static_cast<uint32_t>(q);
@@ -1568,39 +1568,39 @@ struct JitFusedMethodCall {
 };
 
 JitFusedMethodCall jit_detect_fused_method_call(
-    const ski::bc::BytecodeIr &proto, size_t pc,
+    const ski::bc::BytecodeIr &ir, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedMethodCall result;
-    if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
+    if (pc >= ir.code.size() || ir.stack_depth.size() <= pc)
         return result;
-    const ski::bc::Instr &load = proto.code[pc];
+    const ski::bc::Instr &load = ir.code[pc];
     if (static_cast<ski::bc::Op>(load.op) != ski::bc::Op::LoadSlot ||
-        load.flags != 0 || load.b >= proto.slots.size())
+        load.flags != 0 || load.b >= ir.slots.size())
         return result;
-    const int depth = proto.stack_depth[pc];
+    const int depth = ir.stack_depth[pc];
     if (depth < 0)
         return result;
     uint32_t argc = 0;
-    for (size_t q = pc + 1; q < proto.code.size(); ++q) {
+    for (size_t q = pc + 1; q < ir.code.size(); ++q) {
         if (q < targets.size() && targets[q])
             return result;
-        if (proto.stack_depth.size() <= q)
+        if (ir.stack_depth.size() <= q)
             return result;
-        const ski::bc::Instr &ins = proto.code[q];
+        const ski::bc::Instr &ins = ir.code[q];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op == ski::bc::Op::CallMethod) {
-            if (proto.stack_depth[q] != depth + 1 + (int)argc ||
+            if (ir.stack_depth[q] != depth + 1 + (int)argc ||
                 ins.a != argc)
                 return result;
             if ((ins.flags & ~1u) != 0)
                 return result;
-            if (ins.b >= proto.consts.size() ||
-                proto.consts[ins.b].kind !=
+            if (ins.b >= ir.consts.size() ||
+                ir.consts[ins.b].kind !=
                     ski::bc::ConstantKind::Name)
                 return result;
-            if (q + 1 < proto.code.size() &&
-                proto.stack_depth.size() > q + 1 &&
-                proto.stack_depth[q + 1] != depth + 1)
+            if (q + 1 < ir.code.size() &&
+                ir.stack_depth.size() > q + 1 &&
+                ir.stack_depth[q + 1] != depth + 1)
                 return result;
             result.valid = true;
             result.call_pc = static_cast<uint32_t>(q);
@@ -1613,7 +1613,7 @@ JitFusedMethodCall jit_detect_fused_method_call(
             op != ski::bc::Op::LoadConst &&
             op != ski::bc::Op::LoadNull)
             return result;
-        if (proto.stack_depth[q] != depth + 1 + (int)argc)
+        if (ir.stack_depth[q] != depth + 1 + (int)argc)
             return result;
         ++argc;
     }
@@ -1643,33 +1643,33 @@ struct JitFusedGlobalLiteralCall {
 };
 
 JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
-    const ski::bc::BytecodeIr &proto, size_t pc,
+    const ski::bc::BytecodeIr &ir, size_t pc,
     const std::vector<uint8_t> &targets) {
     JitFusedGlobalLiteralCall result;
-    if (pc >= proto.code.size() || proto.stack_depth.size() <= pc)
+    if (pc >= ir.code.size() || ir.stack_depth.size() <= pc)
         return result;
-    const ski::bc::Instr &load = proto.code[pc];
+    const ski::bc::Instr &load = ir.code[pc];
     if (static_cast<ski::bc::Op>(load.op) != ski::bc::Op::LoadGlobal ||
         load.flags != 0)
         return result;
-    const int depth = proto.stack_depth[pc];
+    const int depth = ir.stack_depth[pc];
     if (depth < 0)
         return result;
     uint32_t raw_items = 0;
-    for (size_t q = pc + 1; q < proto.code.size(); ++q) {
+    for (size_t q = pc + 1; q < ir.code.size(); ++q) {
         if (q < targets.size() && targets[q])
             return result;
-        if (proto.stack_depth.size() <= q)
+        if (ir.stack_depth.size() <= q)
             return result;
-        const ski::bc::Instr &ins = proto.code[q];
+        const ski::bc::Instr &ins = ir.code[q];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op == ski::bc::Op::NewList || op == ski::bc::Op::NewDict) {
-            if (q + 1 >= proto.code.size() ||
-                proto.stack_depth.size() <= q + 1)
+            if (q + 1 >= ir.code.size() ||
+                ir.stack_depth.size() <= q + 1)
                 return result;
             if (q + 1 < targets.size() && targets[q + 1])
                 return result;
-            const ski::bc::Instr &call = proto.code[q + 1];
+            const ski::bc::Instr &call = ir.code[q + 1];
             if (static_cast<ski::bc::Op>(call.op) != ski::bc::Op::Call ||
                 call.b != 1 || call.flags != 0)
                 return result;
@@ -1681,27 +1681,27 @@ JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
             if (raw_count > static_cast<uint32_t>(INT32_MAX) ||
                 raw_count != raw_items)
                 return result;
-            if (proto.stack_depth[q] !=
+            if (ir.stack_depth[q] !=
                     depth + 1 + static_cast<int>(raw_count) ||
-                proto.stack_depth[q + 1] != depth + 2)
+                ir.stack_depth[q + 1] != depth + 2)
                 return result;
-            if (q + 2 < proto.code.size() &&
-                proto.stack_depth.size() > q + 2 &&
-                proto.stack_depth[q + 2] != depth + 1)
+            if (q + 2 < ir.code.size() &&
+                ir.stack_depth.size() > q + 2 &&
+                ir.stack_depth[q + 2] != depth + 1)
                 return result;
             bool borrow_dict_keys = false;
             if (is_dict) {
                 borrow_dict_keys = true;
                 for (uint32_t i = 0; i < raw_count; i += 2) {
                     const ski::bc::Instr &item =
-                        proto.code[pc + 1 + i];
+                        ir.code[pc + 1 + i];
                     if (static_cast<ski::bc::Op>(item.op) !=
                             ski::bc::Op::LoadConst ||
-                        item.b >= proto.consts.size() ||
-                        proto.consts[item.b].kind !=
+                        item.b >= ir.consts.size() ||
+                        ir.consts[item.b].kind !=
                             ski::bc::ConstantKind::Value ||
-                        !proto.consts[item.b].value ||
-                        proto.consts[item.b].value->type != T_string) {
+                        !ir.consts[item.b].value ||
+                        ir.consts[item.b].value->type != T_string) {
                         borrow_dict_keys = false;
                         break;
                     }
@@ -1725,7 +1725,7 @@ JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
             op != ski::bc::Op::LoadConst &&
             op != ski::bc::Op::LoadNull)
             return result;
-        if (proto.stack_depth[q] !=
+        if (ir.stack_depth[q] !=
             depth + 1 + static_cast<int>(raw_items))
             return result;
         ++raw_items;
@@ -1740,17 +1740,17 @@ JitFusedGlobalLiteralCall jit_detect_fused_global_literal_call(
  * without emitting the Pop helper call.
  */
 std::vector<uint8_t> jit_collect_discard_results(
-    const ski::bc::BytecodeIr &proto, const std::vector<uint8_t> &targets) {
-    std::vector<uint8_t> discard(proto.code.size(), 0);
+    const ski::bc::BytecodeIr &ir, const std::vector<uint8_t> &targets) {
+    std::vector<uint8_t> discard(ir.code.size(), 0);
     const bool scope_ops_noop =
-        !proto.uses_names && !proto.uses_handlers && !proto.uses_defers;
-    for (size_t pc = 0; pc + 1 < proto.code.size(); ++pc) {
-        if (proto.stack_depth.size() <= pc ||
-            proto.stack_depth[pc] < 0)
+        !ir.uses_names && !ir.uses_handlers && !ir.uses_defers;
+    for (size_t pc = 0; pc + 1 < ir.code.size(); ++pc) {
+        if (ir.stack_depth.size() <= pc ||
+            ir.stack_depth[pc] < 0)
             continue;
-        const int depth = proto.stack_depth[pc];
+        const int depth = ir.stack_depth[pc];
         int after_depth = -1;
-        switch (static_cast<ski::bc::Op>(proto.code[pc].op)) {
+        switch (static_cast<ski::bc::Op>(ir.code[pc].op)) {
             case ski::bc::Op::BinarySlots:
             case ski::bc::Op::BinarySlotConst:
             case ski::bc::Op::IncDecSlot:
@@ -1773,15 +1773,15 @@ std::vector<uint8_t> jit_collect_discard_results(
             case ski::bc::Op::AssignIndex:
             case ski::bc::Op::CompoundIndex:
             case ski::bc::Op::IncDecIndex: {
-                if (proto.code[pc].b >= proto.index_ops.size())
+                if (ir.code[pc].b >= ir.index_ops.size())
                     continue;
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[proto.code[pc].b];
+                    ir.index_ops[ir.code[pc].b];
                 const int count = static_cast<int>(desc.fields.size());
                 if (count <= 0)
                     continue;
                 const ski::bc::Op index_op =
-                    static_cast<ski::bc::Op>(proto.code[pc].op);
+                    static_cast<ski::bc::Op>(ir.code[pc].op);
                 if (desc.const_key != UINT32_MAX) {
                     if (index_op == ski::bc::Op::IncDecIndex)
                         after_depth = depth + 1;
@@ -1799,11 +1799,11 @@ std::vector<uint8_t> jit_collect_discard_results(
         }
         size_t next = pc + 1;
         int skipped = 0;
-        while (next < proto.code.size() && skipped < 4) {
+        while (next < ir.code.size() && skipped < 4) {
             if (next < targets.size() && targets[next])
                 break;
             const ski::bc::Op op =
-                static_cast<ski::bc::Op>(proto.code[next].op);
+                static_cast<ski::bc::Op>(ir.code[next].op);
             if (op == ski::bc::Op::Jump || op == ski::bc::Op::JumpIfFalse ||
                 op == ski::bc::Op::JumpIfTrue ||
                 op == ski::bc::Op::CmpJump ||
@@ -1813,10 +1813,10 @@ std::vector<uint8_t> jit_collect_discard_results(
                 op == ski::bc::Op::Return || op == ski::bc::Op::TailCall)
                 break;
             if (op == ski::bc::Op::Pop) {
-                if (proto.stack_depth.size() <= next ||
-                    proto.stack_depth[next] <= 0)
+                if (ir.stack_depth.size() <= next ||
+                    ir.stack_depth[next] <= 0)
                     break;
-                if (proto.stack_depth[next] == after_depth)
+                if (ir.stack_depth[next] == after_depth)
                     discard[pc] = static_cast<uint8_t>(next - pc);
                 break;
             }
@@ -1847,23 +1847,23 @@ struct JitSlotCopyElision {
  * other values and diagnostics.
  */
 std::vector<JitSlotCopyElision> jit_detect_slot_copy_elisions(
-    const ski::bc::BytecodeIr &proto, const std::vector<uint8_t> &targets) {
-    std::vector<JitSlotCopyElision> result(proto.code.size());
-    if (proto.has_closures || proto.uses_defers || proto.uses_handlers ||
-        !proto.iters.empty() || !proto.store_back_descs.empty() ||
-        !proto.patterns.empty() || !proto.index_ops.empty() ||
-        !proto.defer_protos.empty() || !proto.match_arms.empty())
+    const ski::bc::BytecodeIr &ir, const std::vector<uint8_t> &targets) {
+    std::vector<JitSlotCopyElision> result(ir.code.size());
+    if (ir.has_closures || ir.uses_defers || ir.uses_handlers ||
+        !ir.iters.empty() || !ir.store_back_descs.empty() ||
+        !ir.patterns.empty() || !ir.index_ops.empty() ||
+        !ir.defer_protos.empty() || !ir.match_arms.empty())
         return result;
-    const size_t count = proto.code.size();
+    const size_t count = ir.code.size();
     for (size_t i = 0; i + 3 < count; ++i) {
         if ((i + 1 < targets.size() && targets[i + 1]) ||
             (i + 2 < targets.size() && targets[i + 2]) ||
             (i + 3 < targets.size() && targets[i + 3]))
             continue;
-        const ski::bc::Instr &load_src = proto.code[i];
-        const ski::bc::Instr &def_tmp = proto.code[i + 1];
-        const ski::bc::Instr &pop = proto.code[i + 2];
-        const ski::bc::Instr &load_tmp = proto.code[i + 3];
+        const ski::bc::Instr &load_src = ir.code[i];
+        const ski::bc::Instr &def_tmp = ir.code[i + 1];
+        const ski::bc::Instr &pop = ir.code[i + 2];
+        const ski::bc::Instr &load_tmp = ir.code[i + 3];
         constexpr uint8_t kDefineFlags = static_cast<uint8_t>(
             1u | ski::bc::kInstrFlagStoreExact);
         if (static_cast<ski::bc::Op>(load_src.op) !=
@@ -1881,23 +1881,23 @@ std::vector<JitSlotCopyElision> jit_detect_slot_copy_elisions(
             continue;
         const uint32_t src_slot = load_src.b;
         const uint32_t tmp_slot = def_tmp.b;
-        if (src_slot >= proto.slots.size() ||
-            tmp_slot >= proto.slots.size() || src_slot == tmp_slot)
+        if (src_slot >= ir.slots.size() ||
+            tmp_slot >= ir.slots.size() || src_slot == tmp_slot)
             continue;
-        const ski::bc::SlotDesc &tmp_desc = proto.slots[tmp_slot];
+        const ski::bc::SlotDesc &tmp_desc = ir.slots[tmp_slot];
         if (tmp_desc.is_const || tmp_desc.type.kind != TYPE_ANY)
             continue;
-        const int depth = proto.stack_depth.size() > i
-                              ? proto.stack_depth[i]
+        const int depth = ir.stack_depth.size() > i
+                              ? ir.stack_depth[i]
                               : -1;
-        if (depth < 0 || proto.stack_depth.size() <= i + 3 ||
-            proto.stack_depth[i + 1] != depth + 1 ||
-            proto.stack_depth[i + 2] != depth + 1 ||
-            proto.stack_depth[i + 3] != depth)
+        if (depth < 0 || ir.stack_depth.size() <= i + 3 ||
+            ir.stack_depth[i + 1] != depth + 1 ||
+            ir.stack_depth[i + 2] != depth + 1 ||
+            ir.stack_depth[i + 3] != depth)
             continue;
         bool tmp_ok = true;
         for (size_t pc = 0; pc < count && tmp_ok; ++pc) {
-            const ski::bc::Instr &ins = proto.code[pc];
+            const ski::bc::Instr &ins = ir.code[pc];
             const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
             switch (op) {
                 case ski::bc::Op::DefineSlot:
@@ -2016,12 +2016,12 @@ bool jit_scalar_direct_kind_valid(uint8_t raw) {
 }
 
 bool analyze_jit_scalar_direct_sites(
-    const ski::bc::BytecodeIr &proto,
+    const ski::bc::BytecodeIr &ir,
     std::vector<jit_scalar_direct_site> &out) {
     out.clear();
     std::vector<uint32_t> loads;
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op == ski::bc::Op::LoadGlobal ||
             op == ski::bc::Op::LoadName) {
@@ -2032,8 +2032,8 @@ bool analyze_jit_scalar_direct_sites(
             if (!self_load && !direct_load)
                 continue;
             if (self_load == direct_load ||
-                ins.b >= proto.consts.size() ||
-                proto.consts[ins.b].kind !=
+                ins.b >= ir.consts.size() ||
+                ir.consts[ins.b].kind !=
                     ski::bc::ConstantKind::Name)
                 return false;
             if (direct_load)
@@ -2052,9 +2052,9 @@ bool analyze_jit_scalar_direct_sites(
             return false;
         if (!direct_call)
             continue;
-        if (loads.empty() || ins.a >= proto.call_descs.size())
+        if (loads.empty() || ins.a >= ir.call_descs.size())
             return false;
-        const ski::bc::CallDesc &desc = proto.call_descs[ins.a];
+        const ski::bc::CallDesc &desc = ir.call_descs[ins.a];
         if (!desc.scalar_direct ||
             !jit_scalar_direct_kind_valid(desc.scalar_return_kind) ||
             static_cast<size_t>(ins.b) !=
@@ -2071,11 +2071,11 @@ bool analyze_jit_scalar_direct_sites(
             return false;
         const uint32_t load_pc = loads.back();
         loads.pop_back();
-        const ski::bc::Instr &load_ins = proto.code[load_pc];
+        const ski::bc::Instr &load_ins = ir.code[load_pc];
         const ski::bc::Op load_op = static_cast<ski::bc::Op>(load_ins.op);
         if ((load_op != ski::bc::Op::LoadGlobal &&
              load_op != ski::bc::Op::LoadName) ||
-            load_ins.b >= proto.consts.size())
+            load_ins.b >= ir.consts.size())
             return false;
         jit_scalar_direct_site site;
         site.load_pc = load_pc;
@@ -2093,22 +2093,22 @@ bool analyze_jit_scalar_direct_sites(
 
 } // namespace
 
-bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
+bool can_compile_scalar(const ski::bc::BytecodeIr &ir, bool top_level,
                         bool pattern_frame) {
-    if (top_level || pattern_frame || !proto.scalar_plan.eligible)
+    if (top_level || pattern_frame || !ir.scalar_plan.eligible)
         return false;
-    if (proto.variadic || proto.is_generator || proto.is_method ||
-        proto.inout_receiver || proto.has_closures || proto.uses_defers ||
-        proto.uses_handlers || proto.uses_names || proto.may_need_type_env ||
-        !proto.checks_return_type || proto.nparams != proto.required_params ||
-        !proto.upvalues.empty() || !proto.param_patterns.empty() ||
-        proto.fast_frame_blocked)
+    if (ir.variadic || ir.is_generator || ir.is_method ||
+        ir.inout_receiver || ir.has_closures || ir.uses_defers ||
+        ir.uses_handlers || ir.uses_names || ir.may_need_type_env ||
+        !ir.checks_return_type || ir.nparams != ir.required_params ||
+        !ir.upvalues.empty() || !ir.param_patterns.empty() ||
+        ir.fast_frame_blocked)
         return false;
-    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
-    if (plan.version != 1 || plan.ops.size() != proto.code.size() ||
-        plan.params.size() != proto.nparams ||
-        plan.slots.size() != proto.slots.size() ||
-        proto.stack_depth.size() < proto.code.size())
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
+    if (plan.version != 1 || plan.ops.size() != ir.code.size() ||
+        plan.params.size() != ir.nparams ||
+        plan.slots.size() != ir.slots.size() ||
+        ir.stack_depth.size() < ir.code.size())
         return false;
     if (plan.return_kind == ski::bc::ScalarKind::None)
         return false;
@@ -2116,8 +2116,8 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
         if (param.kind == ski::bc::ScalarKind::None)
             return false;
     }
-    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::ScalarOpInfo &info = plan.ops[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         switch (op) {
@@ -2162,8 +2162,8 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool direct_load =
                     (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
                 if (self_load == direct_load ||
-                    ins.b >= proto.consts.size() ||
-                    proto.consts[ins.b].kind !=
+                    ins.b >= ir.consts.size() ||
+                    ir.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name)
                     return false;
                 break;
@@ -2178,20 +2178,20 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
                     (ins.flags & (1u | 2u | 4u | 8u)) != 0)
                     return false;
                 if (self_call) {
-                    if (ins.b != proto.nparams)
+                    if (ins.b != ir.nparams)
                         return false;
                 } else {
-                    if (ins.a >= proto.call_descs.size() ||
-                        !proto.call_descs[ins.a].scalar_direct)
+                    if (ins.a >= ir.call_descs.size() ||
+                        !ir.call_descs[ins.a].scalar_direct)
                         return false;
                 }
                 break;
             }
             case ski::bc::Op::LoadConst: {
-                if (ins.b >= proto.consts.size())
+                if (ins.b >= ir.consts.size())
                     return false;
                 uint64_t bits = 0;
-                if (!scalar_constant_bits(proto.consts[ins.b],
+                if (!scalar_constant_bits(ir.consts[ins.b],
                                           info.result_kind, bits))
                     return false;
                 break;
@@ -2200,7 +2200,7 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::StoreParam:
             case ski::bc::Op::CompoundParam:
             case ski::bc::Op::IncDecParam:
-                if (ins.b >= proto.nparams)
+                if (ins.b >= ir.nparams)
                     return false;
                 break;
             case ski::bc::Op::LoadSlot:
@@ -2208,25 +2208,25 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::DefineSlot:
             case ski::bc::Op::CompoundSlot:
             case ski::bc::Op::IncDecSlot:
-                if (ins.b >= proto.slots.size())
+                if (ins.b >= ir.slots.size())
                     return false;
                 break;
             case ski::bc::Op::BinarySlots: {
                 const uint32_t left = ins.a;
                 const uint32_t right = ins.b & 0xffffu;
                 const uint32_t dest = ins.b >> 16;
-                if (left >= proto.slots.size() ||
-                    right >= proto.slots.size() ||
-                    dest >= proto.slots.size())
+                if (left >= ir.slots.size() ||
+                    right >= ir.slots.size() ||
+                    dest >= ir.slots.size())
                     return false;
                 break;
             }
             case ski::bc::Op::BinarySlotConst: {
-                if (ins.a >= proto.slots.size() ||
-                    ins.b >= proto.consts.size())
+                if (ins.a >= ir.slots.size() ||
+                    ins.b >= ir.consts.size())
                     return false;
                 uint64_t bits = 0;
-                if (!scalar_constant_bits(proto.consts[ins.b],
+                if (!scalar_constant_bits(ir.consts[ins.b],
                                           info.rhs_kind, bits))
                     return false;
                 break;
@@ -2234,56 +2234,56 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &proto, bool top_level,
             default:
                 return false;
         }
-        if (proto.stack_depth[pc] < 0)
+        if (ir.stack_depth[pc] < 0)
             return false;
     }
     std::vector<jit_scalar_direct_site> direct_sites;
-    if (!analyze_jit_scalar_direct_sites(proto, direct_sites))
+    if (!analyze_jit_scalar_direct_sites(ir, direct_sites))
         return false;
     return true;
 }
 
-bool can_compile_scalar_proto(const ski::bc::BytecodeIr &proto) {
+bool can_compile_scalar_proto(const ski::bc::BytecodeIr &ir) {
     return jit_scalar_fastpath_enabled() &&
-           can_compile_scalar(proto, false, false);
+           can_compile_scalar(ir, false, false);
 }
 
 constexpr int kScalarScratchSlots = 1;
 
 #if defined(__x86_64__) || defined(_M_X64)
 
-JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
+JitCode *compile_generic(const ski::bc::BytecodeIr &ir, bool top_level,
                          bool pattern_frame) {
-    if (!available() || !can_compile(proto, top_level, pattern_frame))
+    if (!available() || !can_compile(ir, top_level, pattern_frame))
         return nullptr;
-    for (const ski::bc::CallDesc &desc : proto.call_descs) {
+    for (const ski::bc::CallDesc &desc : ir.call_descs) {
         if (!desc.method_name.empty())
             return nullptr; /* method spread calls stay on the VM path */
     }
-    if (proto.call_method_ic.size() < proto.code.size())
-        proto.call_method_ic.resize(proto.code.size());
-    if (proto.call_ic.size() < proto.code.size())
-        proto.call_ic.resize(proto.code.size());
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Op op = static_cast<ski::bc::Op>(proto.code[pc].op);
+    if (ir.call_method_ic.size() < ir.code.size())
+        ir.call_method_ic.resize(ir.code.size());
+    if (ir.call_ic.size() < ir.code.size())
+        ir.call_ic.resize(ir.code.size());
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ir.code[pc].op);
         if (op != ski::bc::Op::Call && op != ski::bc::Op::CallMethod)
             continue;
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc();
+            pc < ir.locs.size() ? ir.locs[pc] : ski::bc::SourceLoc();
         if (op == ski::bc::Op::Call) {
-            proto.call_ic[pc].line = loc.line;
-            proto.call_ic[pc].column = loc.column;
+            ir.call_ic[pc].line = loc.line;
+            ir.call_ic[pc].column = loc.column;
         } else {
-            proto.call_method_ic[pc].line = loc.line;
-            proto.call_method_ic[pc].column = loc.column;
+            ir.call_method_ic[pc].line = loc.line;
+            ir.call_method_ic[pc].column = loc.column;
         }
     }
-    if (proto.member_ic.size() < proto.consts.size())
-        proto.member_ic.resize(proto.consts.size());
-    if (proto.index_write_ic.size() < proto.index_ops.size())
-        proto.index_write_ic.resize(proto.index_ops.size());
-    if (proto.global_ic.size() < proto.code.size())
-        proto.global_ic.resize(proto.code.size());
+    if (ir.member_ic.size() < ir.consts.size())
+        ir.member_ic.resize(ir.consts.size());
+    if (ir.index_write_ic.size() < ir.index_ops.size())
+        ir.index_write_ic.resize(ir.index_ops.size());
+    if (ir.global_ic.size() < ir.code.size())
+        ir.global_ic.resize(ir.code.size());
 
     asmjit::JitRuntime &rt = runtime_state().runtime;
     asmjit::CodeHolder code;
@@ -2297,7 +2297,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
     asmjit::x86::Assembler a(&code);
 
-    std::vector<asmjit::Label> labels(proto.code.size());
+    std::vector<asmjit::Label> labels(ir.code.size());
     for (asmjit::Label &label : labels)
         label = a.new_label();
     const asmjit::Label end_label = a.new_label();
@@ -2308,8 +2308,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     std::vector<uint32_t> handler_targets;
     std::vector<int> handler_depths;
     std::vector<asmjit::Label> handler_dispatch;
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::PushFailHandler &&
             op != ski::bc::Op::PushRecoverHandler)
@@ -2322,7 +2322,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
          * verifier does not model that edge, so derive the depth from the
          * push site instead of stack_depth[target]. */
         handler_depths.push_back(
-            pc < proto.stack_depth.size() ? proto.stack_depth[pc] + 1 : 0);
+            pc < ir.stack_depth.size() ? ir.stack_depth[pc] + 1 : 0);
         handler_dispatch.push_back(a.new_label());
     }
 
@@ -2335,8 +2335,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
      * without a bytecode branch, so mark that header as well.
      */
     std::vector<bool> poll_at(labels.size(), false);
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
             case ski::bc::Op::Jump:
             case ski::bc::Op::CmpJump:
@@ -2346,7 +2346,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     poll_at[ins.b] = true;
                 break;
             case ski::bc::Op::TailCall:
-                if (!proto.code.empty())
+                if (!ir.code.empty())
                     poll_at[0] = true;
                 break;
             default:
@@ -2355,7 +2355,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     }
 
     const uint32_t iter_count =
-        static_cast<uint32_t>(proto.iters.size());
+        static_cast<uint32_t>(ir.iters.size());
     /* 32 bytes per iterator: index, count, flags, padding. */
     const int iter_stride = 32;
     const int iter_bytes = static_cast<int>(iter_count) * iter_stride;
@@ -2363,33 +2363,33 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
      * the verifier-computed stack depth.  Reserve only the scratch actually
      * needed so simple frames stay small. */
     uint32_t store_back_scratch = 0;
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::StoreBackPlace &&
             op != ski::bc::Op::StoreResultBackPlace)
             continue;
-        if (ins.b >= proto.store_back_descs.size())
+        if (ins.b >= ir.store_back_descs.size())
             continue;
-        uint32_t index_desc = proto.store_back_descs[ins.b].index_desc;
-        if (index_desc >= proto.index_ops.size())
+        uint32_t index_desc = ir.store_back_descs[ins.b].index_desc;
+        if (index_desc >= ir.index_ops.size())
             continue;
         uint32_t needed = static_cast<uint32_t>(
-            proto.index_ops[index_desc].fields.size()) + 1;
+            ir.index_ops[index_desc].fields.size()) + 1;
         if (needed > store_back_scratch)
             store_back_scratch = needed;
     }
     const uint32_t value_count =
-        proto.nparams + static_cast<uint32_t>(proto.slots.size()) +
-        proto.max_stack + iter_count + store_back_scratch;
+        ir.nparams + static_cast<uint32_t>(ir.slots.size()) +
+        ir.max_stack + iter_count + store_back_scratch;
     const int values_low =
         kHeaderSize + iter_bytes + static_cast<int>(value_count) * 8;
     const int frame_size = (values_low + 15) & ~15;
     const bool simple_prologue =
-        !proto.may_need_type_env && !proto.has_closures &&
-        !proto.uses_names && !proto.uses_handlers && !proto.uses_defers;
+        !ir.may_need_type_env && !ir.has_closures &&
+        !ir.uses_names && !ir.uses_handlers && !ir.uses_defers;
     const bool simple_epilogue =
-        !proto.uses_defers && !proto.has_closures &&
-        !proto.uses_handlers && !proto.may_need_type_env;
+        !ir.uses_defers && !ir.has_closures &&
+        !ir.uses_handlers && !ir.may_need_type_env;
 #if defined(_WIN32)
     /* Windows stack probing is only needed for large frames; fall back to VM. */
     if (frame_size > 3072)
@@ -2403,11 +2403,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         return value_off(index);
     };
     auto slot_off = [&](uint32_t index) -> int {
-        return value_off(proto.nparams + index);
+        return value_off(ir.nparams + index);
     };
     auto stack_off = [&](int depth) -> int {
-        return value_off(proto.nparams +
-                         static_cast<uint32_t>(proto.slots.size()) +
+        return value_off(ir.nparams +
+                         static_cast<uint32_t>(ir.slots.size()) +
                          static_cast<uint32_t>(depth));
     };
     /*
@@ -2454,9 +2454,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         clear_slot(depth);
     };
     auto slot_accepts_int_fast_path = [&](uint32_t index) {
-        if (index >= proto.slots.size())
+        if (index >= ir.slots.size())
             return false;
-        const ski::bc::SlotDesc &slot = proto.slots[index];
+        const ski::bc::SlotDesc &slot = ir.slots[index];
         if (slot.is_const)
             return false;
         if (slot.type.kind == TYPE_ANY)
@@ -2494,7 +2494,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
           asmjit::imm(static_cast<int64_t>(-1)));
     a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff),
           asmjit::imm(static_cast<int64_t>(-1)));
-    if (proto.may_need_type_env) {
+    if (ir.may_need_type_env) {
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTypeEnvMarkOff),
               asmjit::imm(static_cast<int64_t>(-1)));
     }
@@ -2507,7 +2507,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         a.mov(asmjit::x86::qword_ptr(
                   asmjit::x86::rbp, -(kHeaderSize + 8 + (int)i * 8)),
               asmjit::x86::rax);
-    for (uint32_t i = 0; i < proto.nparams; ++i) {
+    for (uint32_t i = 0; i < ir.nparams; ++i) {
 #if defined(_WIN32)
         a.mov(asmjit::x86::rax,
               asmjit::x86::ptr(asmjit::x86::r8, i * 8));
@@ -2535,7 +2535,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         a.mov(asmjit::x86::r9d, asmjit::imm(value_count));
         call_addr(fn_address(&ski_jit_enter_frame));
     } else {
-        if (proto.may_need_type_env)
+        if (ir.may_need_type_env)
             a.lea(asmjit::x86::r8,
                   asmjit::x86::ptr(asmjit::x86::rbp, -kTypeEnvMarkOff));
         else
@@ -2549,15 +2549,15 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
         a.lea(asmjit::x86::rsi,
               asmjit::x86::ptr(asmjit::x86::rbp, -values_low));
-        a.mov(asmjit::x86::edx, asmjit::imm(proto.nparams));
+        a.mov(asmjit::x86::edx, asmjit::imm(ir.nparams));
         call_addr(fn_address(&ski_jit_bind_patterns));
         a.test(asmjit::x86::eax, asmjit::x86::eax);
         a.jz(abort_label);
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         call_addr(fn_address(&ski_jit_frame_scope_pushed));
-    } else if ((proto.has_closures || proto.uses_names ||
-                proto.uses_handlers) &&
+    } else if ((ir.has_closures || ir.uses_names ||
+                ir.uses_handlers) &&
                !top_level) {
         /* Name-based locals and closure creation both resolve through the
          * live scope chain, so such frames need their own scope.  Top-level
@@ -2569,21 +2569,21 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         call_addr(fn_address(&ski_jit_frame_scope_pushed));
     }
-    if (proto.has_closures || proto.uses_defers) {
+    if (ir.has_closures || ir.uses_defers) {
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         call_addr(fn_address(&ski_jit_push_cell_mark));
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff),
               asmjit::x86::rax);
     }
-    if (proto.uses_handlers) {
+    if (ir.uses_handlers) {
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         call_addr(fn_address(&ski_jit_push_handler_mark));
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kHandlerMarkOff),
               asmjit::x86::rax);
     }
-    if (proto.uses_defers) {
+    if (ir.uses_defers) {
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         call_addr(fn_address(&ski_jit_enter_defer_frame));
@@ -2608,13 +2608,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp, -kRootMarkOff),
               asmjit::x86::rax);
     }
-    a.jmp(proto.code.empty() ? end_label : labels[0]);
+    a.jmp(ir.code.empty() ? end_label : labels[0]);
     const std::vector<uint8_t> cmp_targets =
-        jit_collect_branch_targets(proto);
+        jit_collect_branch_targets(ir);
     const std::vector<uint8_t> discard_results =
-        jit_collect_discard_results(proto, cmp_targets);
+        jit_collect_discard_results(ir, cmp_targets);
     const std::vector<JitSlotCopyElision> slot_copy_elisions =
-        jit_detect_slot_copy_elisions(proto, cmp_targets);
+        jit_detect_slot_copy_elisions(ir, cmp_targets);
     JitFusedGlobalCall active_fused_global;
     JitFusedMethodCall active_fused_method;
     JitFusedGlobalLiteralCall active_fused_global_literal;
@@ -2639,7 +2639,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
 
             case ski::bc::Op::LoadConst: {
-                const ski::bc::Constant &constant = proto.consts[ins.b];
+                const ski::bc::Constant &constant = ir.consts[ins.b];
                 const value_t *value = constant.value.get();
                 bool shared_singleton = false;
                 if (value) {
@@ -2718,7 +2718,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.lea(asmjit::x86::rdx,
                       asmjit::x86::ptr(asmjit::x86::rbp,
@@ -2727,8 +2727,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::r8d,
-                      asmjit::imm((ins.b == 0 && proto.is_method &&
-                                   !proto.inout_receiver)
+                      asmjit::imm((ins.b == 0 && ir.is_method &&
+                                   !ir.inout_receiver)
                                       ? 1
                                       : 0));
                 a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
@@ -2756,7 +2756,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::LoadGlobal: {
                 const ski::bc::GlobalAccessCacheEntry &cache =
-                    proto.global_ic[pc];
+                    ir.global_ic[pc];
                 const uint64_t cache_addr = fn_address(&cache);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label hit = a.new_label();
@@ -2843,7 +2843,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.jmp(hit);
                 a.bind(slow);
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
                 a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rcx, asmjit::imm(cache_addr));
@@ -2873,7 +2873,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         switch (op) {
             case ski::bc::Op::LoadName:
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::edx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.column));
@@ -2888,7 +2888,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -2921,7 +2921,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -2944,7 +2944,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::edx, asmjit::imm(ins.a ? 1 : -1));
                 a.mov(asmjit::x86::ecx,
@@ -2965,7 +2965,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::CheckRedefine:
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx, asmjit::imm(pack_loc(loc)));
                 call_addr(fn_address(&ski_jit_check_redefine));
@@ -2976,7 +2976,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::DefineName: {
                 const int value_depth = depth - 1;
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -2998,13 +2998,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.lea(asmjit::x86::rdi,
                       asmjit::x86::ptr(
                           asmjit::x86::rbp,
-                          stack_off(static_cast<int>(proto.max_stack) +
+                          stack_off(static_cast<int>(ir.max_stack) +
                                     static_cast<int>(desc_index))));
                 a.lea(asmjit::x86::rsi,
                       asmjit::x86::ptr(asmjit::x86::rbp,
                                        iter_state_off(desc_index)));
                 a.mov(asmjit::x86::rdx,
-                      asmjit::imm(fn_address(&proto.iters[desc_index])));
+                      asmjit::imm(fn_address(&ir.iters[desc_index])));
                 a.mov(asmjit::x86::rcx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)));
@@ -3018,11 +3018,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::IterNext: {
                 const uint32_t desc_index = ins.a;
-                const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                const ski::bc::IterDesc &desc = ir.iters[desc_index];
                 a.lea(asmjit::x86::rdi,
                       asmjit::x86::ptr(
                           asmjit::x86::rbp,
-                          stack_off(static_cast<int>(proto.max_stack) +
+                          stack_off(static_cast<int>(ir.max_stack) +
                                     static_cast<int>(desc_index))));
                 a.lea(asmjit::x86::rsi,
                       asmjit::x86::ptr(asmjit::x86::rbp,
@@ -3050,7 +3050,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.lea(asmjit::x86::rdi,
                       asmjit::x86::ptr(
                           asmjit::x86::rbp,
-                          stack_off(static_cast<int>(proto.max_stack) +
+                          stack_off(static_cast<int>(ir.max_stack) +
                                     static_cast<int>(ins.a))));
                 a.lea(asmjit::x86::rsi,
                       asmjit::x86::ptr(asmjit::x86::rbp,
@@ -3063,7 +3063,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const ski::bc::GlobalAccessCacheEntry &cache =
-                    proto.global_ic[pc];
+                    ir.global_ic[pc];
                 const uint64_t cache_addr = fn_address(&cache);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label result = a.new_label();
@@ -3188,7 +3188,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 }
                 a.bind(slow);
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
                 a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rcx,
@@ -3245,7 +3245,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const char op = static_cast<char>(
                     ins.flags & ~ski::bc::kInstrFlagBinaryAssign);
                 const ski::bc::GlobalAccessCacheEntry &cache =
-                    proto.global_ic[pc];
+                    ir.global_ic[pc];
                 const uint64_t cache_addr = fn_address(&cache);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label result = a.new_label();
@@ -3440,7 +3440,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 }
                 a.bind(slow);
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi,
                       asmjit::imm(static_cast<uint32_t>(ins.a) |
                                   (static_cast<uint32_t>(ins.flags)
@@ -3484,7 +3484,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
                 a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::ecx,
@@ -3511,7 +3511,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.mov(asmjit::x86::rsi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
                 a.mov(asmjit::x86::rdx,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(ins.b));
                 a.lea(asmjit::x86::r8,
                       asmjit::x86::ptr(asmjit::x86::rbp, -values_low));
@@ -3715,7 +3715,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
                     (ins.flags & ski::bc::kInstrFlagStoreExact) == 0 &&
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 asmjit::Label slow = a.new_label();
                 asmjit::Label done = a.new_label();
@@ -3747,7 +3747,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 }
                 a.bind(slow);
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto.slots[ins.b])));
+                      asmjit::imm(fn_address(&ir.slots[ins.b])));
                 a.mov(asmjit::x86::rsi,
                       asmjit::x86::qword_ptr(
                           asmjit::x86::rbp, stack_off(value_depth)));
@@ -3774,7 +3774,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 asmjit::Label slow = a.new_label();
                 asmjit::Label old_done = a.new_label();
@@ -3883,7 +3883,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
                     a.bind(slow);
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto.slots[ins.b])));
+                          asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(
                               asmjit::x86::rbp,
@@ -3912,7 +3912,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                 } else {
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto.slots[ins.b])));
+                          asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(
                               asmjit::x86::rbp,
@@ -3963,7 +3963,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b) &&
                     (op == '+' || op == '-');
                 asmjit::Label slow = a.new_label();
@@ -4079,7 +4079,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
                     a.bind(slow);
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto.slots[ins.b])));
+                          asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(
                               asmjit::x86::rbp,
@@ -4105,7 +4105,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                 } else {
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto.slots[ins.b])));
+                          asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.mov(asmjit::x86::rsi,
                           asmjit::x86::qword_ptr(
                               asmjit::x86::rbp,
@@ -4137,7 +4137,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 asmjit::Label slow = a.new_label();
                 asmjit::Label same_result = a.new_label();
@@ -4248,7 +4248,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                     a.bind(slow);
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto.slots[ins.b])));
+                          asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.lea(asmjit::x86::rsi,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(ins.b)));
@@ -4273,7 +4273,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                 } else {
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto.slots[ins.b])));
+                          asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.lea(asmjit::x86::rsi,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(ins.b)));
@@ -4369,8 +4369,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::ClearSlot: {
                 const bool plain_clear =
-                    !proto.has_closures && !proto.uses_defers &&
-                    !proto.uses_handlers;
+                    !ir.has_closures && !ir.uses_defers &&
+                    !ir.uses_handlers;
                 if (!plain_clear) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
@@ -4413,8 +4413,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    left < proto.slots.size() &&
-                    right < proto.slots.size() &&
+                    left < ir.slots.size() &&
+                    right < ir.slots.size() &&
                     slot_accepts_int_fast_path(dest) &&
                     (op == '+' || op == '-');
                 asmjit::Label slow = a.new_label();
@@ -4526,7 +4526,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(dest)));
                     a.mov(asmjit::x86::rcx,
-                          asmjit::imm(fn_address(&proto.slots[dest])));
+                          asmjit::imm(fn_address(&ir.slots[dest])));
                     a.mov(asmjit::x86::r8d, asmjit::imm(op));
                     a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary));
@@ -4554,7 +4554,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(dest)));
                     a.mov(asmjit::x86::rcx,
-                          asmjit::imm(fn_address(&proto.slots[dest])));
+                          asmjit::imm(fn_address(&ir.slots[dest])));
                     a.mov(asmjit::x86::r8d, asmjit::imm(op));
                     a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary));
@@ -4591,12 +4591,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::BinarySlotConst: {
                 const uint32_t dest = ins.a;
                 const char op = slot_op_char(ins.flags);
-                const ski::bc::Constant &constant = proto.consts[ins.b];
+                const ski::bc::Constant &constant = ir.consts[ins.b];
                 const value_t *constant_value = constant.value.get();
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    dest < proto.slots.size() &&
+                    dest < ir.slots.size() &&
                     slot_accepts_int_fast_path(dest) &&
                     (op == '+' || op == '-') && constant_value &&
                     constant_value->type == T_int;
@@ -4682,12 +4682,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                                  slot_off(dest)));
                     a.mov(asmjit::x86::rsi,
                           asmjit::imm(fn_address(
-                              proto.consts[ins.b].value.get())));
+                              ir.consts[ins.b].value.get())));
                     a.lea(asmjit::x86::rdx,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(dest)));
                     a.mov(asmjit::x86::rcx,
-                          asmjit::imm(fn_address(&proto.slots[dest])));
+                          asmjit::imm(fn_address(&ir.slots[dest])));
                     a.mov(asmjit::x86::r8d, asmjit::imm(op));
                     a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary_const));
@@ -4710,12 +4710,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                                  slot_off(dest)));
                     a.mov(asmjit::x86::rsi,
                           asmjit::imm(fn_address(
-                              proto.consts[ins.b].value.get())));
+                              ir.consts[ins.b].value.get())));
                     a.lea(asmjit::x86::rdx,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(dest)));
                     a.mov(asmjit::x86::rcx,
-                          asmjit::imm(fn_address(&proto.slots[dest])));
+                          asmjit::imm(fn_address(&ir.slots[dest])));
                     a.mov(asmjit::x86::r8d, asmjit::imm(op));
                     a.mov(asmjit::x86::r9, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary_const));
@@ -4776,7 +4776,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::NewStruct:
             case ski::bc::Op::NewEnum: {
                 const ski::bc::ConstructDesc &desc =
-                    proto.constructs[ins.b];
+                    ir.constructs[ins.b];
                 const int count = static_cast<int>(desc.fields.size());
                 const int first = depth - count;
                 a.mov(asmjit::x86::rdi,
@@ -4842,16 +4842,16 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         switch (op) {
             case ski::bc::Op::GetFieldName: {
                 const int value_depth = depth - 1;
-                const std::string &name = proto.consts[ins.b].name;
+                const std::string &name = ir.consts[ins.b].name;
                 a.mov(asmjit::x86::rdi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::rsi,
                       asmjit::imm(fn_address(name.c_str())));
-                if (ins.b < proto.member_ic.size()) {
+                if (ins.b < ir.member_ic.size()) {
                     a.mov(asmjit::x86::rdx,
                           asmjit::imm(fn_address(
-                              &proto.member_ic[ins.b])));
+                              &ir.member_ic[ins.b])));
                 } else {
                     a.xor_(asmjit::x86::edx, asmjit::x86::edx);
                 }
@@ -4867,7 +4867,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::GetFieldOrEnum: {
                 const ski::bc::FieldOrEnumDesc &desc =
-                    proto.field_or_enum[ins.b];
+                    ir.field_or_enum[ins.b];
                 a.mov(asmjit::x86::rdi,
                       asmjit::imm(fn_address(&desc)));
                 a.mov(asmjit::x86::esi, asmjit::imm(loc.line));
@@ -4881,7 +4881,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::GetIndexBaseCached: {
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[ins.b];
+                    ir.index_ops[ins.b];
                 const bool const_key = desc.const_key != UINT32_MAX;
                 const int key_depth = depth - 1;
                 const int result_depth = const_key ? depth : key_depth;
@@ -4890,12 +4890,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     desc.fields[0] &&
                     (desc.base_kind == ski::bc::IndexBaseKind::Slot ||
                      desc.base_kind == ski::bc::IndexBaseKind::Param) &&
-                    desc.read_cache < proto.index_read_ic.size();
+                    desc.read_cache < ir.index_read_ic.size();
                 if (inline_field) {
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label hit = a.new_label();
                     const ski::bc::IndexReadCacheEntry &cache =
-                        proto.index_read_ic[desc.read_cache];
+                        ir.index_read_ic[desc.read_cache];
                     a.lea(asmjit::x86::r9,
                           asmjit::x86::ptr(
                               asmjit::x86::rbp,
@@ -4994,7 +4994,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                   : param_off(desc.base_index)));
                     a.mov(asmjit::x86::rdx,
                           asmjit::imm(fn_address(
-                              proto.consts[desc.const_key].value.get())));
+                              ir.consts[desc.const_key].value.get())));
                     a.mov(asmjit::x86::rcx,
                           asmjit::imm(fn_address(&cache)));
                     a.mov(asmjit::x86::r8,
@@ -5016,18 +5016,18 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     (desc.base_kind == ski::bc::IndexBaseKind::Slot ||
                      desc.base_kind == ski::bc::IndexBaseKind::Param ||
                      desc.base_kind == ski::bc::IndexBaseKind::Global) &&
-                    desc.read_cache < proto.index_read_ic.size() &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].value;
+                    desc.read_cache < ir.index_read_ic.size() &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].value;
                 if (inline_dict) {
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label hit = a.new_label();
                     const asmjit::Label interned = a.new_label();
                     const ski::bc::IndexReadCacheEntry &cache =
-                        proto.index_read_ic[desc.read_cache];
+                        ir.index_read_ic[desc.read_cache];
                     const uint64_t cache_addr = fn_address(&cache);
                     const bool inline_list =
-                        proto.consts[desc.const_key].value->type == T_int;
+                        ir.consts[desc.const_key].value->type == T_int;
                     const asmjit::Label list_path = a.new_label();
                     if (desc.base_kind ==
                         ski::bc::IndexBaseKind::Global) {
@@ -5268,7 +5268,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                     a.mov(asmjit::x86::rdx,
                           asmjit::imm(fn_address(
-                              proto.consts[desc.const_key].value.get())));
+                              ir.consts[desc.const_key].value.get())));
                     a.mov(asmjit::x86::rcx,
                           asmjit::imm(cache_addr));
                     a.mov(asmjit::x86::r8,
@@ -5304,16 +5304,16 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 if (const_key) {
                     a.mov(asmjit::x86::rdx,
                           asmjit::imm(fn_address(
-                              proto.consts[desc.const_key].value.get())));
+                              ir.consts[desc.const_key].value.get())));
                 } else {
                     a.mov(asmjit::x86::rdx,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  stack_off(key_depth)));
                 }
-                if (desc.read_cache < proto.index_read_ic.size()) {
+                if (desc.read_cache < ir.index_read_ic.size()) {
                     a.mov(asmjit::x86::rcx,
                           asmjit::imm(fn_address(
-                              &proto.index_read_ic[desc.read_cache])));
+                              &ir.index_read_ic[desc.read_cache])));
                 } else {
                     a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                 }
@@ -5354,7 +5354,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                              stack_off(index_depth)));
                 a.mov(asmjit::x86::rdx,
                       asmjit::imm(fn_address(
-                          &proto.index_read_ic[ins.b])));
+                          &ir.index_read_ic[ins.b])));
                 a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
                 a.mov(asmjit::x86::r8d, asmjit::imm(loc.column));
                 call_addr(fn_address(&ski_jit_get_index_cached));
@@ -5370,24 +5370,24 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::AssignIndex: {
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[ins.b];
+                    ir.index_ops[ins.b];
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 if (desc.const_key != UINT32_MAX) {
                     const int value_depth = depth - 1;
                     const char *const_key_name =
-                        desc.const_key < proto.consts.size() &&
-                                proto.consts[desc.const_key].value &&
-                                proto.consts[desc.const_key].value->type ==
+                        desc.const_key < ir.consts.size() &&
+                                ir.consts[desc.const_key].value &&
+                                ir.consts[desc.const_key].value->type ==
                                     T_string
                             ? ((const struct string_value_t *)
-                                   proto.consts[desc.const_key].value.get())
+                                   ir.consts[desc.const_key].value.get())
                                   ->value
                             : nullptr;
                     const uint64_t write_loc =
-                        pack_write_loc(proto, desc, loc);
+                        pack_write_loc(ir, desc, loc);
                     const bool inline_struct_write =
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -5402,7 +5402,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     asmjit::Label result = a.new_label();
                     if (inline_struct_write) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const int base_off =
                             desc.base_kind ==
                                     ski::bc::IndexBaseKind::Slot
@@ -5524,7 +5524,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         a.jmp(result);
                     } else if (
                         discard_result &&
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && !desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -5537,7 +5537,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                          ski::jit::internal::
                              kJitWriteLocationConstBit) == 0) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr =
                             fn_address(&cache);
                         const asmjit::Label store_done =
@@ -5550,9 +5550,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         const asmjit::Label list_free_old =
                             a.new_label();
                         const bool key_is_int =
-                            desc.const_key < proto.consts.size() &&
-                            proto.consts[desc.const_key].value &&
-                            proto.consts[desc.const_key].value->type ==
+                            desc.const_key < ir.consts.size() &&
+                            ir.consts[desc.const_key].value &&
+                            ir.consts[desc.const_key].value->type ==
                                 T_int;
                         a.mov(asmjit::x86::rdx,
                               asmjit::x86::qword_ptr(
@@ -5862,7 +5862,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                           asmjit::imm(fn_address(&desc)));
                     a.mov(asmjit::x86::rsi,
                           asmjit::imm(fn_address(
-                              proto.consts[desc.const_key].value.get())));
+                              ir.consts[desc.const_key].value.get())));
                     a.mov(asmjit::x86::rdx,
                           asmjit::x86::qword_ptr(
                               asmjit::x86::rbp, stack_off(value_depth)));
@@ -5884,10 +5884,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                    asmjit::x86::ecx);
                             break;
                     }
-                    if (ins.b < proto.index_write_ic.size()) {
+                    if (ins.b < ir.index_write_ic.size()) {
                         a.mov(asmjit::x86::r8,
                               asmjit::imm(fn_address(
-                                  &proto.index_write_ic[ins.b])));
+                                  &ir.index_write_ic[ins.b])));
                     } else {
                         a.xor_(asmjit::x86::r8d, asmjit::x86::r8d);
                     }
@@ -5952,7 +5952,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         break;
                 }
                 a.mov(asmjit::x86::r8,
-                      asmjit::imm(pack_write_loc(proto, desc, loc)));
+                      asmjit::imm(pack_write_loc(ir, desc, loc)));
                 const bool exact_index =
                     (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
                 call_addr(discard_result
@@ -5996,11 +5996,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         switch (op) {
             case ski::bc::Op::CompoundIndex: {
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[ins.b];
+                    ir.index_ops[ins.b];
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const uint64_t write_loc =
-                    pack_write_loc(proto, desc, loc);
+                    pack_write_loc(ir, desc, loc);
                 if (desc.const_key != UINT32_MAX) {
                     const int value_depth = depth - 1;
                     const bool base_is_const =
@@ -6015,16 +6015,16 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const uint64_t read_loc =
                         desc.has_read_loc ? pack_loc(desc.read_loc) : 0;
                     const value_t *key_ptr =
-                        desc.const_key < proto.consts.size() &&
-                                proto.consts[desc.const_key].value
-                            ? proto.consts[desc.const_key].value.get()
+                        desc.const_key < ir.consts.size() &&
+                                ir.consts[desc.const_key].value
+                            ? ir.consts[desc.const_key].value.get()
                             : nullptr;
                     const char *key_name =
                         key_ptr && key_ptr->type == T_string
                             ? ((const struct string_value_t *)key_ptr)->value
                             : nullptr;
                     const bool inline_field =
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -6035,7 +6035,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         (ins.flags & 0x7f) != 'P' && !base_is_const;
                     const bool inline_index_compound =
                         discard_result &&
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && !desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -6051,7 +6051,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const asmjit::Label result = a.new_label();
                     if (inline_field) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr =
                             fn_address(&cache);
                         const int base_off =
@@ -6172,7 +6172,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         a.jmp(result);
                     } else if (inline_index_compound) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr =
                             fn_address(&cache);
                         const asmjit::Label done = a.new_label();
@@ -6526,10 +6526,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                    asmjit::x86::ecx);
                             break;
                     }
-                    if (ins.b < proto.index_write_ic.size()) {
+                    if (ins.b < ir.index_write_ic.size()) {
                         a.mov(asmjit::x86::r8,
                               asmjit::imm(fn_address(
-                                  &proto.index_write_ic[ins.b])));
+                                  &ir.index_write_ic[ins.b])));
                     } else {
                         a.xor_(asmjit::x86::r8d, asmjit::x86::r8d);
                     }
@@ -6621,11 +6621,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         switch (op) {
             case ski::bc::Op::IncDecIndex: {
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[ins.b];
+                    ir.index_ops[ins.b];
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const uint64_t write_loc =
-                    pack_write_loc(proto, desc, loc);
+                    pack_write_loc(ir, desc, loc);
                 if (desc.const_key != UINT32_MAX) {
                     const int base_depth = depth;
                     const bool base_is_const =
@@ -6639,16 +6639,16 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const uint64_t meta = ski::jit::internal::pack_index_meta_loc(
                         loc.line, loc.column, meta_flags);
                     const value_t *key_ptr =
-                        desc.const_key < proto.consts.size() &&
-                                proto.consts[desc.const_key].value
-                            ? proto.consts[desc.const_key].value.get()
+                        desc.const_key < ir.consts.size() &&
+                                ir.consts[desc.const_key].value
+                            ? ir.consts[desc.const_key].value.get()
                             : nullptr;
                     const char *key_name =
                         key_ptr && key_ptr->type == T_string
                             ? ((const struct string_value_t *)key_ptr)->value
                             : nullptr;
                     const bool inline_field =
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -6660,7 +6660,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const asmjit::Label result = a.new_label();
                     if (inline_field) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr =
                             fn_address(&cache);
                         const int base_off =
@@ -6797,10 +6797,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                    asmjit::x86::edx);
                             break;
                     }
-                    if (ins.b < proto.index_write_ic.size()) {
+                    if (ins.b < ir.index_write_ic.size()) {
                         a.mov(asmjit::x86::rcx,
                               asmjit::imm(fn_address(
-                                  &proto.index_write_ic[ins.b])));
+                                  &ir.index_write_ic[ins.b])));
                     } else {
                         a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                     }
@@ -6975,9 +6975,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int right_depth = depth - 1;
                 const int op = slot_op_char(ins.op);
                 const ski::bc::ScalarOpInfo *scalar_info =
-                    proto.scalar_plan.eligible &&
-                            pc < proto.scalar_plan.ops.size()
-                        ? &proto.scalar_plan.ops[pc]
+                    ir.scalar_plan.eligible &&
+                            pc < ir.scalar_plan.ops.size()
+                        ? &ir.scalar_plan.ops[pc]
                         : nullptr;
                 const int binary_arg =
                     scalar_info
@@ -7372,7 +7372,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::IsType: {
                 const int value_depth = depth - 1;
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -7427,7 +7427,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::CallSpread: {
-                const ski::bc::CallDesc &desc = proto.call_descs[ins.b];
+                const ski::bc::CallDesc &desc = ir.call_descs[ins.b];
                 const int count = static_cast<int>(desc.spread.size());
                 const int args_start = depth - count;
                 const int callee_depth = args_start - 1;
@@ -7456,8 +7456,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                  * in a call descriptor indexed by ins.a. */
                 const ski::bc::CallDesc *call_desc =
                     (ins.flags & (8 | 16)) &&
-                            ins.a < proto.call_descs.size()
-                        ? &proto.call_descs[ins.a]
+                            ins.a < ir.call_descs.size()
+                        ? &ir.call_descs[ins.a]
                         : nullptr;
                 const ski::bc::CallDesc *type_arg_desc =
                     (ins.flags & 8) ? call_desc : nullptr;
@@ -7499,7 +7499,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.mov(asmjit::x86::r10,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                 a.mov(asmjit::x86::r11,
-                      asmjit::imm(fn_address(&proto.call_ic[pc])));
+                      asmjit::imm(fn_address(&ir.call_ic[pc])));
                 a.mov(asmjit::x86::qword_ptr(
                           asmjit::x86::r10,
                           static_cast<int>(offsetof(
@@ -7577,7 +7577,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::CallMethod: {
                 const int argc = static_cast<int>(ins.a);
                 const int receiver_depth = depth - argc - 1;
-                const std::string &method_name = proto.consts[ins.b].name;
+                const std::string &method_name = ir.consts[ins.b].name;
                 const asmjit::Label slow_method = a.new_label();
                 const asmjit::Label method_done = a.new_label();
                 a.mov(asmjit::x86::rdi,
@@ -7590,7 +7590,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                        stack_off(depth - argc)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(argc));
                 a.mov(asmjit::x86::r8,
-                      asmjit::imm(fn_address(&proto.call_method_ic[pc])));
+                      asmjit::imm(fn_address(&ir.call_method_ic[pc])));
                 a.mov(asmjit::x86::r9,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                 a.mov(asmjit::x86::byte_ptr(
@@ -7738,7 +7738,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                  * A tail request exits this frame first, so use a regular
                  * call and then leave when the function has defers.
                  */
-                if (proto.uses_defers) {
+                if (ir.uses_defers) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  stack_off(callee_depth)));
@@ -7763,7 +7763,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 /* Reuse the current frame when tail-calling this same code.
                  * An active iterator holds per-frame state, so skip the
                  * reuse then; the slow path keeps the VM's behaviour. */
-                if (proto.iters.empty()) {
+                if (ir.iters.empty()) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                     a.mov(asmjit::x86::rsi,
@@ -7782,7 +7782,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.jz(slow_tail);
                     for (int i = callee_depth; i < depth; ++i)
                         clear_slot(i);
-                    a.jmp(proto.code.empty() ? end_label : labels[0]);
+                    a.jmp(ir.code.empty() ? end_label : labels[0]);
                 }
 
                 a.bind(slow_tail);
@@ -7925,7 +7925,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::BindName: {
                 const int value_depth = depth - 1;
-                const std::string &name = proto.consts[ins.b].name;
+                const std::string &name = ir.consts[ins.b].name;
                 a.mov(asmjit::x86::rdi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                 a.mov(asmjit::x86::rsi,
@@ -7953,7 +7953,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.mov(asmjit::x86::rdi,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                 a.mov(asmjit::x86::rsi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
                 a.lea(asmjit::x86::rcx,
                       asmjit::x86::ptr(asmjit::x86::rbp, -values_low));
@@ -7974,7 +7974,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::rdx,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::ecx, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::r8d,
                       asmjit::imm((ins.flags & 1) ? 1 : 0));
@@ -7994,7 +7994,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                              stack_off(value_depth)));
                 a.mov(asmjit::x86::rsi,
                       asmjit::imm(fn_address(
-                          &proto.call_descs[ins.b].type_args)));
+                          &ir.call_descs[ins.b].type_args)));
                 call_addr(fn_address(&ski_jit_bind_type_args));
                 a.mov(asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(value_depth)),
@@ -8006,9 +8006,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::Import: {
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
-                if (!proto.slots.empty())
+                if (!ir.slots.empty())
                     a.lea(asmjit::x86::rdx,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(0)));
@@ -8024,7 +8024,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::RuntimeError: {
-                const std::string &message = proto.consts[ins.b].name;
+                const std::string &message = ir.consts[ins.b].name;
                 a.mov(asmjit::x86::rdi,
                       asmjit::imm(fn_address(message.c_str())));
                 a.mov(asmjit::x86::rsi, asmjit::imm(pack_loc(loc)));
@@ -8062,7 +8062,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::MatchBegin: {
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -8080,13 +8080,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     ski::bc::Op::MatchTest;
                 const int subject_depth = depth - 1;
                 a.mov(asmjit::x86::rdi,
-                      asmjit::imm(fn_address(&proto)));
+                      asmjit::imm(fn_address(&ir)));
                 a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                 a.mov(asmjit::x86::rdx,
                       asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                              stack_off(subject_depth)));
                 a.lea(asmjit::x86::rcx,
-                      asmjit::x86::ptr(asmjit::x86::rbp, value_off(proto.nparams)));
+                      asmjit::x86::ptr(asmjit::x86::rbp, value_off(ir.nparams)));
                 a.mov(asmjit::x86::r8d, asmjit::imm(ins.flags));
                 if (is_test) {
                     call_addr(fn_address(&ski_jit_match_test));
@@ -8126,11 +8126,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                              -kResultOff),
                       asmjit::x86::rax);
                 clear_slot(value_depth);
-                if (proto.inout_receiver &&
-                    !proto.suppress_inout_capture) {
+                if (ir.inout_receiver &&
+                    !ir.suppress_inout_capture) {
                     const bool can_move_self =
-                        !proto.has_closures && !proto.uses_defers &&
-                        !proto.uses_handlers;
+                        !ir.has_closures && !ir.uses_defers &&
+                        !ir.uses_handlers;
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                     a.mov(asmjit::x86::rsi,
@@ -8166,7 +8166,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             : 0;
                     if (ins.flags == 1) {
                         a.mov(asmjit::x86::rdi,
-                              asmjit::imm(fn_address(&proto)));
+                              asmjit::imm(fn_address(&ir)));
                         a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                         a.lea(asmjit::x86::rdx,
                               asmjit::x86::ptr(asmjit::x86::rbp,
@@ -8179,7 +8179,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     } else if (ins.flags == 0) {
                         a.mov(asmjit::x86::rdi,
                               asmjit::imm(fn_address(
-                                  &proto.slots[ins.b])));
+                                  &ir.slots[ins.b])));
                         a.lea(asmjit::x86::rsi,
                               asmjit::x86::ptr(asmjit::x86::rbp,
                                                slot_off(ins.b)));
@@ -8190,7 +8190,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             fn_address(&ski_jit_store_back_slot));
                     } else if (ins.flags == 3) {
                         a.mov(asmjit::x86::rdi,
-                              asmjit::imm(fn_address(&proto)));
+                              asmjit::imm(fn_address(&ir)));
                         a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
                         a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
                         a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
@@ -8201,7 +8201,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             fn_address(&ski_jit_store_back_global));
                     } else {
                         a.mov(asmjit::x86::rdi,
-                              asmjit::imm(fn_address(&proto)));
+                              asmjit::imm(fn_address(&ir)));
                         a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                         a.mov(asmjit::x86::edx, asmjit::imm(loc.line));
                         a.mov(asmjit::x86::ecx,
@@ -8228,7 +8228,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 }
                 if (ins.flags == 1) {
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto)));
+                          asmjit::imm(fn_address(&ir)));
                     a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                     a.lea(asmjit::x86::rdx,
                           asmjit::x86::ptr(asmjit::x86::rbp,
@@ -8243,7 +8243,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.mov(asmjit::x86::rsi, asmjit::x86::rax);
                     a.mov(asmjit::x86::rdi,
                           asmjit::imm(
-                              fn_address(&proto.slots[ins.b])));
+                              fn_address(&ir.slots[ins.b])));
                     a.lea(asmjit::x86::rdx,
                           asmjit::x86::ptr(asmjit::x86::rbp,
                                            slot_off(ins.b)));
@@ -8265,7 +8265,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                  : fn_address(&ski_jit_store_upvalue));
                 } else if (ins.flags == 3) {
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto)));
+                          asmjit::imm(fn_address(&ir)));
                     a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
                     a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
                     a.mov(asmjit::x86::rcx, asmjit::x86::rax);
@@ -8276,7 +8276,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                 : fn_address(&ski_jit_store_global));
                 } else {
                     a.mov(asmjit::x86::rdi,
-                          asmjit::imm(fn_address(&proto)));
+                          asmjit::imm(fn_address(&ir)));
                     a.mov(asmjit::x86::esi, asmjit::imm(ins.b));
                     a.mov(asmjit::x86::rdx, asmjit::x86::rax);
                     a.mov(asmjit::x86::ecx, asmjit::imm(loc.line));
@@ -8295,9 +8295,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::StoreBackPlace: {
                 const ski::bc::StoreBackDesc &place =
-                    proto.store_back_descs[ins.b];
+                    ir.store_back_descs[ins.b];
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[place.index_desc];
+                    ir.index_ops[place.index_desc];
                 const int count = static_cast<int>(desc.fields.size());
                 const int saved_depth = depth;
                 const int value_depth = saved_depth;
@@ -8306,13 +8306,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool inline_const_place =
                     place.index_slots.empty() &&
                     desc.const_key != UINT32_MAX &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].value &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].value &&
                     desc.fields.size() == 1;
                 if (inline_const_place) {
                     asmjit::Label skip = a.new_label();
                     const value_t *key =
-                        proto.consts[desc.const_key].value.get();
+                        ir.consts[desc.const_key].value.get();
                     call_addr(fn_address(&ski_jit_take_inout_self));
                     a.test(asmjit::x86::rax, asmjit::x86::rax);
                     a.jz(skip);
@@ -8346,15 +8346,15 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                             break;
                     }
-                    if (place.index_desc < proto.index_write_ic.size())
+                    if (place.index_desc < ir.index_write_ic.size())
                         a.mov(asmjit::x86::r8,
                               asmjit::imm(fn_address(
-                                  &proto.index_write_ic[
+                                  &ir.index_write_ic[
                                       place.index_desc])));
                     else
                         a.xor_(asmjit::x86::r8d, asmjit::x86::r8d);
                     a.mov(asmjit::x86::r9,
-                          asmjit::imm(pack_write_loc(proto, desc, loc)));
+                          asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(fn_address(
                         &ski_jit_assign_index_const_consumed));
                     for (int i = value_depth; i < call_depth; ++i)
@@ -8406,7 +8406,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         break;
                 }
                 a.mov(asmjit::x86::r8,
-                      asmjit::imm(pack_write_loc(proto, desc, loc)));
+                      asmjit::imm(pack_write_loc(ir, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -8438,9 +8438,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         switch (op) {
             case ski::bc::Op::StoreResultBackPlace: {
                 const ski::bc::StoreBackDesc &place =
-                    proto.store_back_descs[ins.b];
+                    ir.store_back_descs[ins.b];
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[place.index_desc];
+                    ir.index_ops[place.index_desc];
                 const int count = static_cast<int>(desc.fields.size());
                 const int saved_depth = depth;
                 const int value_depth = saved_depth;
@@ -8449,12 +8449,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool inline_const_place =
                     place.index_slots.empty() &&
                     desc.const_key != UINT32_MAX &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].value &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].value &&
                     desc.fields.size() == 1;
                 if (inline_const_place) {
                     const value_t *key =
-                        proto.consts[desc.const_key].value.get();
+                        ir.consts[desc.const_key].value.get();
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(
                               asmjit::x86::rbp,
@@ -8490,15 +8490,15 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             a.xor_(asmjit::x86::ecx, asmjit::x86::ecx);
                             break;
                     }
-                    if (place.index_desc < proto.index_write_ic.size())
+                    if (place.index_desc < ir.index_write_ic.size())
                         a.mov(asmjit::x86::r8,
                               asmjit::imm(fn_address(
-                                  &proto.index_write_ic[
+                                  &ir.index_write_ic[
                                       place.index_desc])));
                     else
                         a.xor_(asmjit::x86::r8d, asmjit::x86::r8d);
                     a.mov(asmjit::x86::r9,
-                          asmjit::imm(pack_write_loc(proto, desc, loc)));
+                          asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(fn_address(
                         &ski_jit_assign_index_const_consumed));
                     for (int i = value_depth; i < call_depth; ++i)
@@ -8549,7 +8549,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         break;
                 }
                 a.mov(asmjit::x86::r8,
-                      asmjit::imm(pack_write_loc(proto, desc, loc)));
+                      asmjit::imm(pack_write_loc(ir, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -8574,9 +8574,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::PushScope:
-                if (proto.uses_names || proto.uses_handlers)
+                if (ir.uses_names || ir.uses_handlers)
                     call_addr(fn_address(&ski_jit_push_scope));
-                if (proto.uses_defers) {
+                if (ir.uses_defers) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                     call_addr(fn_address(&ski_jit_push_defer_scope));
@@ -8584,12 +8584,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
 
             case ski::bc::Op::PopScope:
-                if (proto.uses_defers) {
+                if (ir.uses_defers) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
                     call_addr(fn_address(&ski_jit_pop_defer_scope));
                 }
-                if (proto.uses_names || proto.uses_handlers) {
+                if (ir.uses_names || ir.uses_handlers) {
                     a.mov(asmjit::x86::rdi,
                           asmjit::x86::qword_ptr(asmjit::x86::rbp,
                                                  -kTsOff));
@@ -8835,18 +8835,18 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         (void)pc;
             const JitSlotCopyElision &elision = slot_copy_elisions[pc];
             const ski::bc::SourceLoc loc_src =
-                pc < proto.locs.size() ? proto.locs[pc]
+                pc < ir.locs.size() ? ir.locs[pc]
                                        : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc_def =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc_load =
-                pc + 3 < proto.locs.size() ? proto.locs[pc + 3]
+                pc + 3 < ir.locs.size() ? ir.locs[pc + 3]
                                            : ski::bc::SourceLoc();
             const bool exact =
-                (proto.code[pc + 1].flags &
+                (ir.code[pc + 1].flags &
                  ski::bc::kInstrFlagStoreExact) != 0;
-            const int slot_depth = proto.stack_depth[pc];
+            const int slot_depth = ir.stack_depth[pc];
             const asmjit::Label slow = a.new_label();
             const asmjit::Label interned = a.new_label();
             const asmjit::Label done = a.new_label();
@@ -8899,7 +8899,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             a.test(asmjit::x86::rax, asmjit::x86::rax);
             a.jz(abort_label);
             a.mov(asmjit::x86::rdi,
-                  asmjit::imm(fn_address(&proto.slots[elision.tmp_slot])));
+                  asmjit::imm(fn_address(&ir.slots[elision.tmp_slot])));
             a.mov(asmjit::x86::rsi,
                   asmjit::x86::qword_ptr(
                       asmjit::x86::rbp, stack_off(slot_depth)));
@@ -8934,7 +8934,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     };
     auto run_generic_x86_prelude_1 = [&](const ski::bc::Instr &ins, int depth) {
         (void)ins; (void)depth;
-            const value_t *value = proto.consts[ins.b].value.get();
+            const value_t *value = ir.consts[ins.b].value.get();
             a.mov(asmjit::x86::rax,
                   asmjit::imm(fn_address(value)));
             push_reg(depth, asmjit::x86::rax);
@@ -8942,7 +8942,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_x86_prelude_2 = [&](std::size_t &pc, int depth) {
         (void)pc; (void)depth;
             const ski::bc::SourceLoc call_loc =
-                pc < proto.locs.size() ? proto.locs[pc]
+                pc < ir.locs.size() ? ir.locs[pc]
                                        : ski::bc::SourceLoc();
             const int argc = static_cast<int>(active_fused_global.argc);
             const int callee_depth = active_fused_global.stack_depth;
@@ -8954,7 +8954,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             a.mov(asmjit::x86::r10,
                   asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
             a.mov(asmjit::x86::r11,
-                  asmjit::imm(fn_address(&proto.call_ic[pc])));
+                  asmjit::imm(fn_address(&ir.call_ic[pc])));
             a.mov(asmjit::x86::qword_ptr(
                       asmjit::x86::r10,
                       static_cast<int>(offsetof(
@@ -9059,7 +9059,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     };
     auto run_generic_x86_prelude_3 = [&](std::size_t &pc, const ski::bc::Instr &ins, const ski::bc::SourceLoc &loc, int depth) {
         (void)pc; (void)ins; (void)loc; (void)depth;
-            const std::string &method_name = proto.consts[ins.b].name;
+            const std::string &method_name = ir.consts[ins.b].name;
             const int argc = static_cast<int>(active_fused_method.argc);
             const int receiver_depth = active_fused_method.stack_depth;
             const int args_depth = receiver_depth + 1;
@@ -9084,7 +9084,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                    stack_off(args_depth)));
             a.mov(asmjit::x86::ecx, asmjit::imm(argc));
             a.mov(asmjit::x86::r8,
-                  asmjit::imm(fn_address(&proto.call_method_ic[pc])));
+                  asmjit::imm(fn_address(&ir.call_method_ic[pc])));
             {
                 /*
                  * Registered runtime callbacks use the platform's native
@@ -9169,13 +9169,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 active_fused_global_literal.stack_depth;
             const int items_depth = callee_depth + 1;
             const ski::bc::SourceLoc call_loc =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             a.mov(asmjit::x86::r10,
                   asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
             a.mov(asmjit::x86::r11,
                   asmjit::imm(fn_address(
-                      &proto.call_ic[active_fused_global_literal.call_pc])));
+                      &ir.call_ic[active_fused_global_literal.call_pc])));
             a.mov(asmjit::x86::qword_ptr(
                       asmjit::x86::r10,
                       static_cast<int>(offsetof(
@@ -9210,13 +9210,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         (void)pc; (void)fused_cmp;
             const int d = fused_cmp.stack_depth;
             const ski::bc::SourceLoc loc0 =
-                pc < proto.locs.size() ? proto.locs[pc]
+                pc < ir.locs.size() ? ir.locs[pc]
                                        : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc1 =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc2 =
-                pc + 2 < proto.locs.size() ? proto.locs[pc + 2]
+                pc + 2 < ir.locs.size() ? ir.locs[pc + 2]
                                            : ski::bc::SourceLoc();
             asmjit::Label slow = a.new_label();
             asmjit::Label done = a.new_label();
@@ -9441,7 +9441,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_x86_prelude_7 = [&](std::size_t &pc, const ski::bc::SourceLoc &loc, const JitFusedLiteralCall &fused_literal) {
         (void)pc; (void)loc; (void)fused_literal;
             const ski::bc::SourceLoc call_loc =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             const uint32_t count_flags =
                 (fused_literal.count << 2) |
@@ -9451,7 +9451,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                   asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
             a.mov(asmjit::x86::r11,
                   asmjit::imm(fn_address(
-                      &proto.call_ic[fused_literal.call_pc])));
+                      &ir.call_ic[fused_literal.call_pc])));
             a.mov(asmjit::x86::qword_ptr(
                       asmjit::x86::r10,
                       static_cast<int>(offsetof(
@@ -9487,7 +9487,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_x86_prelude_8 = [&](std::size_t &pc, const ski::bc::Instr &ins, const ski::bc::SourceLoc &loc, int depth, const JitFusedGlobalCall &fused_global) {
         (void)pc; (void)ins; (void)loc; (void)depth; (void)fused_global;
             const ski::bc::GlobalAccessCacheEntry &cache =
-                proto.global_ic[pc];
+                ir.global_ic[pc];
             const uint64_t cache_addr = fn_address(&cache);
             const asmjit::Label slow = a.new_label();
             const asmjit::Label hit = a.new_label();
@@ -9549,7 +9549,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             a.jmp(hit);
             a.bind(slow);
             a.mov(asmjit::x86::rdi,
-                  asmjit::imm(fn_address(&proto)));
+                  asmjit::imm(fn_address(&ir)));
             a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
             a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
             a.mov(asmjit::x86::rcx, asmjit::imm(cache_addr));
@@ -9571,7 +9571,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_x86_prelude_9 = [&](std::size_t &pc, const ski::bc::Instr &ins, const ski::bc::SourceLoc &loc, const JitFusedGlobalLiteralCall &fused_global_literal) {
         (void)pc; (void)ins; (void)loc; (void)fused_global_literal;
             const ski::bc::GlobalAccessCacheEntry &cache =
-                proto.global_ic[pc];
+                ir.global_ic[pc];
             const uint64_t cache_addr = fn_address(&cache);
             const asmjit::Label slow = a.new_label();
             const asmjit::Label hit = a.new_label();
@@ -9633,7 +9633,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             a.jmp(hit);
             a.bind(slow);
             a.mov(asmjit::x86::rdi,
-                  asmjit::imm(fn_address(&proto)));
+                  asmjit::imm(fn_address(&ir)));
             a.mov(asmjit::x86::esi, asmjit::imm(ins.a));
             a.mov(asmjit::x86::edx, asmjit::imm(ins.b));
             a.mov(asmjit::x86::rcx, asmjit::imm(cache_addr));
@@ -9675,7 +9675,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             active_fused_method = fused_method;
     };
 
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
         a.bind(labels[pc]);
         if (poll_at[pc]) {
             const asmjit::Label poll_ok = a.new_label();
@@ -9712,13 +9712,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             run_generic_x86_prelude_0(pc);
             continue;
         }
-        const int depth = proto.stack_depth[pc];
+        const int depth = ir.stack_depth[pc];
         if (depth < 0)
             continue;
 
-        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc]
+            pc < ir.locs.size() ? ir.locs[pc]
                                    : ski::bc::SourceLoc();
         if (active_fused_global_literal.valid &&
             active_fused_global_literal.borrow_dict_keys &&
@@ -9744,37 +9744,37 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             continue;
         }
         const JitFusedCmp fused_cmp =
-            jit_detect_fused_cmp(proto, pc, cmp_targets);
+            jit_detect_fused_cmp(ir, pc, cmp_targets);
         if (fused_cmp.valid) {
             run_generic_x86_prelude_5(pc, fused_cmp);
             continue;
         }
         const JitFusedTruthy fused_truthy =
-            jit_detect_fused_truthy(proto, pc, cmp_targets);
+            jit_detect_fused_truthy(ir, pc, cmp_targets);
         if (fused_truthy.valid) {
             run_generic_x86_prelude_6(pc, loc, fused_truthy);
             continue;
         }
         const JitFusedLiteralCall fused_literal =
-            jit_detect_fused_literal_call(proto, pc, cmp_targets);
+            jit_detect_fused_literal_call(ir, pc, cmp_targets);
         if (fused_literal.valid) {
             run_generic_x86_prelude_7(pc, loc, fused_literal);
             continue;
         }
         const JitFusedGlobalCall fused_global =
-            jit_detect_fused_global_call(proto, pc, cmp_targets);
+            jit_detect_fused_global_call(ir, pc, cmp_targets);
         if (fused_global.valid) {
             run_generic_x86_prelude_8(pc, ins, loc, depth, fused_global);
             continue;
         }
         const JitFusedGlobalLiteralCall fused_global_literal =
-            jit_detect_fused_global_literal_call(proto, pc, cmp_targets);
+            jit_detect_fused_global_literal_call(ir, pc, cmp_targets);
         if (fused_global_literal.valid) {
             run_generic_x86_prelude_9(pc, ins, loc, fused_global_literal);
             continue;
         }
         const JitFusedMethodCall fused_method =
-            jit_detect_fused_method_call(proto, pc, cmp_targets);
+            jit_detect_fused_method_call(ir, pc, cmp_targets);
         if (fused_method.valid) {
             run_generic_x86_prelude_10(ins, loc, depth, fused_method);
             continue;
@@ -9852,8 +9852,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     a.bind(end_label);
     if (top_level) {
         const int final_depth =
-            proto.stack_depth.size() > proto.code.size()
-                ? proto.stack_depth[proto.code.size()]
+            ir.stack_depth.size() > ir.code.size()
+                ? ir.stack_depth[ir.code.size()]
                 : -1;
         if (final_depth > 0) {
             const int value_depth = final_depth - 1;
@@ -9878,7 +9878,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     a.jmp(epilogue_label);
 
     a.bind(abort_label);
-    if (proto.uses_handlers) {
+    if (ir.uses_handlers) {
         const asmjit::Label no_handler = a.new_label();
         a.mov(asmjit::x86::rax,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
@@ -9904,9 +9904,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             const int target_depth = handler_depths[i];
             const int start = target_depth - 1;
             if (target < labels.size() && start >= 0 &&
-                start < static_cast<int>(proto.max_stack)) {
+                start < static_cast<int>(ir.max_stack)) {
                 const uint32_t count =
-                    proto.max_stack - static_cast<uint32_t>(start);
+                    ir.max_stack - static_cast<uint32_t>(start);
                 a.lea(asmjit::x86::rdi,
                       asmjit::x86::ptr(asmjit::x86::rbp,
                                        stack_off(start)));
@@ -9933,7 +9933,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
           asmjit::imm(0));
 
     a.bind(epilogue_label);
-    if (proto.uses_defers) {
+    if (ir.uses_defers) {
         const asmjit::Label defer_done = a.new_label();
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
@@ -9944,7 +9944,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
               asmjit::imm(0));
         a.bind(defer_done);
     }
-    if (proto.checks_return_type && !proto.returns_exact) {
+    if (ir.checks_return_type && !ir.returns_exact) {
         const asmjit::Label ret_done = a.new_label();
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kDefOff));
@@ -9955,7 +9955,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         call_addr(fn_address(&ski_jit_coerce_return));
         a.bind(ret_done);
     }
-    if (proto.may_need_type_env) {
+    if (ir.may_need_type_env) {
         const asmjit::Label env_done = a.new_label();
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp,
@@ -9972,14 +9972,14 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kRootMarkOff));
         call_addr(fn_address(&ski_jit_pop_roots));
     }
-    if (proto.has_closures || proto.uses_defers) {
+    if (ir.has_closures || ir.uses_defers) {
         a.mov(asmjit::x86::rdi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         a.mov(asmjit::x86::rsi,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kCellMarkOff));
         call_addr(fn_address(&ski_jit_close_cells));
     }
-    if (proto.uses_handlers) {
+    if (ir.uses_handlers) {
         a.mov(asmjit::x86::rax,
               asmjit::x86::qword_ptr(asmjit::x86::rbp, -kTsOff));
         a.mov(asmjit::x86::rdi, asmjit::x86::rax);
@@ -10021,7 +10021,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
     if (dump) {
         std::fprintf(stderr, "[jit] compile %s\n%s\n",
-                     proto.name.empty() ? "<anonymous>" : proto.name.c_str(),
+                     ir.name.empty() ? "<anonymous>" : ir.name.c_str(),
                      logger.data());
     }
 
@@ -10038,7 +10038,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     }
 
     JitCode *result = new JitCode;
-    result->proto = &proto;
+    result->ir = &ir;
     result->runtime = &rt;
     result->entry = entry;
     result->size = code.code_size();
@@ -10050,13 +10050,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
  * The generic JIT entry is still compiled and used as the entry-guard
  * fallback whenever an argument does not have the statically expected scalar
  * kind. */
-JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
+JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                         void (*fallback_entry)()) {
     using namespace asmjit::x86;
     using SK = ski::bc::ScalarKind;
-    if (!can_compile_scalar(proto, false, false))
+    if (!can_compile_scalar(ir, false, false))
         return nullptr;
-    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
 
     asmjit::JitRuntime &rt = runtime_state().runtime;
     asmjit::CodeHolder code;
@@ -10068,7 +10068,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         code.set_logger(&logger);
     Assembler a(&code);
 
-    const std::size_t code_size = proto.code.size();
+    const std::size_t code_size = ir.code.size();
     std::vector<asmjit::Label> labels(code_size);
     for (asmjit::Label &label : labels)
         label = a.new_label();
@@ -10079,7 +10079,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
 
     std::vector<bool> poll_at(code_size, false);
     for (std::size_t pc = 0; pc < code_size; ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
             case ski::bc::Op::Jump:
             case ski::bc::Op::CmpJump:
@@ -10089,7 +10089,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
                     poll_at[ins.b] = true;
                 break;
             case ski::bc::Op::TailCall:
-                if (!proto.code.empty())
+                if (!ir.code.empty())
                     poll_at[0] = true;
                 break;
             default:
@@ -10098,10 +10098,10 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
     }
 
     std::vector<jit_scalar_direct_site> direct_sites;
-    if (!analyze_jit_scalar_direct_sites(proto, direct_sites))
+    if (!analyze_jit_scalar_direct_sites(ir, direct_sites))
         return nullptr;
     bool has_self_calls = false;
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::LoadGlobal && op != ski::bc::Op::LoadName &&
             op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
@@ -10116,10 +10116,10 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
     const bool recursive = true;
     const asmjit::Label internal_entry = a.new_label();
 
-    const uint32_t nparams = proto.nparams;
+    const uint32_t nparams = ir.nparams;
     const uint32_t nslots =
-        static_cast<uint32_t>(proto.slots.size());
-    const uint32_t max_stack = proto.max_stack;
+        static_cast<uint32_t>(ir.slots.size());
+    const uint32_t max_stack = ir.max_stack;
     const uint32_t raw_arg_count = nparams > 0 ? nparams : 1;
     uint32_t max_call_args = nparams;
     for (const jit_scalar_direct_site &site : direct_sites) {
@@ -10198,14 +10198,14 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             uint32_t name = 0;
         };
         std::vector<guard_site> guards;
-        for (const ski::bc::Instr &ins : proto.code) {
+        for (const ski::bc::Instr &ins : ir.code) {
             const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
             if (op != ski::bc::Op::LoadGlobal &&
                 op != ski::bc::Op::LoadName)
                 continue;
             if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
                 continue;
-            if (ins.b >= proto.consts.size())
+            if (ins.b >= ir.consts.size())
                 return nullptr;
             bool duplicate = false;
             for (const guard_site &existing : guards) {
@@ -10283,7 +10283,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         for (const guard_site &guard : guards) {
             a.mov(rdi, qword_ptr(rbp, w_def));
             a.mov(rsi, asmjit::imm(static_cast<uint64_t>(
-                            reinterpret_cast<uintptr_t>(&proto))));
+                            reinterpret_cast<uintptr_t>(&ir))));
             a.mov(edx, asmjit::imm(guard.slot));
             a.mov(ecx, asmjit::imm(guard.name));
             call_addr(fn_address(&ski_jit_scalar_self_guard));
@@ -10293,7 +10293,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         for (const jit_scalar_direct_site &site : direct_sites) {
             a.mov(rdi, qword_ptr(rbp, w_def));
             a.mov(rsi, asmjit::imm(static_cast<uint64_t>(
-                            reinterpret_cast<uintptr_t>(&proto))));
+                            reinterpret_cast<uintptr_t>(&ir))));
             a.mov(edx, asmjit::imm(site.load_slot));
             a.mov(ecx, asmjit::imm(site.name_index));
             a.mov(r8, asmjit::imm(site.signature));
@@ -10371,7 +10371,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         a.test(rax, rax);
         a.jz(wrapper_epilogue);
         frame_store(w_out, rax);
-        if (proto.checks_return_type && !proto.returns_exact) {
+        if (ir.checks_return_type && !ir.returns_exact) {
             const asmjit::Label ret_done = a.new_label();
             a.mov(rdi, qword_ptr(rbp, w_def));
             a.test(rdi, rdi);
@@ -10454,7 +10454,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             const jit_scalar_direct_site &site = direct_sites[i];
             a.mov(rdi, qword_ptr(rbp, -kDefOff));
             a.mov(rsi, asmjit::imm(static_cast<uint64_t>(
-                            reinterpret_cast<uintptr_t>(&proto))));
+                            reinterpret_cast<uintptr_t>(&ir))));
             a.mov(edx, asmjit::imm(site.load_slot));
             a.mov(ecx, asmjit::imm(site.name_index));
             a.mov(r8, asmjit::imm(site.signature));
@@ -11144,7 +11144,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             case ski::bc::Op::LoadConst: {
                 uint64_t bits = 0;
                 if (info.result_kind != SK::None &&
-                    !scalar_constant_bits(proto.consts[ins.b],
+                    !scalar_constant_bits(ir.consts[ins.b],
                                           info.result_kind, bits))
                     return -1;
                 a.mov(rax, asmjit::imm(bits));
@@ -11261,7 +11261,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::BinarySlotConst: {
                 uint64_t bits = 0;
-                if (!scalar_constant_bits(proto.consts[ins.b],
+                if (!scalar_constant_bits(ir.consts[ins.b],
                                           info.rhs_kind, bits))
                     return -1;
                 const char binop = slot_op_char(
@@ -11540,12 +11540,12 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             a.jnz(abort_label);
             a.bind(poll_ok);
         }
-        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::ScalarOpInfo &info = plan.ops[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc{};
-        const int depth = proto.stack_depth[pc];
+            pc < ir.locs.size() ? ir.locs[pc] : ski::bc::SourceLoc{};
+        const int depth = ir.stack_depth[pc];
 
         switch (scalar_x86_emit_group(op)) {
             case 0: {
@@ -11589,7 +11589,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         a.pop(rbp);
         a.ret();
     } else {
-        if (proto.checks_return_type && !proto.returns_exact) {
+        if (ir.checks_return_type && !ir.returns_exact) {
             const asmjit::Label ret_done = a.new_label();
             a.mov(rdi, qword_ptr(rbp, -kDefOff));
             a.test(rdi, rdi);
@@ -11632,7 +11632,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
 
     if (dump) {
         std::fprintf(stderr, "[jit] scalar compile %s\n%s\n",
-                     proto.name.empty() ? "<anonymous>" : proto.name.c_str(),
+                     ir.name.empty() ? "<anonymous>" : ir.name.c_str(),
                      logger.data());
     }
 
@@ -11646,7 +11646,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
     const uint64_t internal_offset =
         code.label_offset_from_base(internal_entry);
     JitCode *result = new JitCode;
-    result->proto = &proto;
+    result->ir = &ir;
     result->runtime = &rt;
     result->entry = entry;
     result->scalar_internal = static_cast<void *>(
@@ -11663,9 +11663,9 @@ namespace {
 /* The A64 backend starts with the helper-call lowering of the common
  * instruction set; calls keep the generic invoke path and the remaining
  * opcodes fall back to the VM until they are ported. */
-bool can_compile_a64(const ski::bc::BytecodeIr &proto) {
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+bool can_compile_a64(const ski::bc::BytecodeIr &ir) {
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
             case ski::bc::Op::Nop:
             case ski::bc::Op::LoadNull:
@@ -11788,40 +11788,40 @@ bool can_compile_a64(const ski::bc::BytecodeIr &proto) {
 
 } // namespace
 
-JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
+JitCode *compile_generic(const ski::bc::BytecodeIr &ir, bool top_level,
                          bool pattern_frame) {
-    if (!available() || !can_compile(proto, top_level, pattern_frame))
+    if (!available() || !can_compile(ir, top_level, pattern_frame))
         return nullptr;
-    for (const ski::bc::CallDesc &desc : proto.call_descs) {
+    for (const ski::bc::CallDesc &desc : ir.call_descs) {
         if (!desc.method_name.empty())
             return nullptr; /* method spread calls stay on the VM path */
     }
-    if (pattern_frame || !can_compile_a64(proto))
+    if (pattern_frame || !can_compile_a64(ir))
         return nullptr;
-    if (proto.call_method_ic.size() < proto.code.size())
-        proto.call_method_ic.resize(proto.code.size());
-    if (proto.call_ic.size() < proto.code.size())
-        proto.call_ic.resize(proto.code.size());
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Op op = static_cast<ski::bc::Op>(proto.code[pc].op);
+    if (ir.call_method_ic.size() < ir.code.size())
+        ir.call_method_ic.resize(ir.code.size());
+    if (ir.call_ic.size() < ir.code.size())
+        ir.call_ic.resize(ir.code.size());
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ir.code[pc].op);
         if (op != ski::bc::Op::Call && op != ski::bc::Op::CallMethod)
             continue;
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc();
+            pc < ir.locs.size() ? ir.locs[pc] : ski::bc::SourceLoc();
         if (op == ski::bc::Op::Call) {
-            proto.call_ic[pc].line = loc.line;
-            proto.call_ic[pc].column = loc.column;
+            ir.call_ic[pc].line = loc.line;
+            ir.call_ic[pc].column = loc.column;
         } else {
-            proto.call_method_ic[pc].line = loc.line;
-            proto.call_method_ic[pc].column = loc.column;
+            ir.call_method_ic[pc].line = loc.line;
+            ir.call_method_ic[pc].column = loc.column;
         }
     }
-    if (proto.member_ic.size() < proto.consts.size())
-        proto.member_ic.resize(proto.consts.size());
-    if (proto.index_write_ic.size() < proto.index_ops.size())
-        proto.index_write_ic.resize(proto.index_ops.size());
-    if (proto.global_ic.size() < proto.code.size())
-        proto.global_ic.resize(proto.code.size());
+    if (ir.member_ic.size() < ir.consts.size())
+        ir.member_ic.resize(ir.consts.size());
+    if (ir.index_write_ic.size() < ir.index_ops.size())
+        ir.index_write_ic.resize(ir.index_ops.size());
+    if (ir.global_ic.size() < ir.code.size())
+        ir.global_ic.resize(ir.code.size());
 
     using namespace asmjit::a64;
 
@@ -11837,7 +11837,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
     Assembler a(&code);
 
-    std::vector<asmjit::Label> labels(proto.code.size());
+    std::vector<asmjit::Label> labels(ir.code.size());
     for (asmjit::Label &label : labels)
         label = a.new_label();
     const asmjit::Label end_label = a.new_label();
@@ -11848,8 +11848,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     std::vector<uint32_t> handler_targets;
     std::vector<int> handler_depths;
     std::vector<asmjit::Label> handler_dispatch;
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::PushFailHandler &&
             op != ski::bc::Op::PushRecoverHandler)
@@ -11859,13 +11859,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             continue;
         handler_targets.push_back(ins.b);
         handler_depths.push_back(
-            pc < proto.stack_depth.size() ? proto.stack_depth[pc] + 1 : 0);
+            pc < ir.stack_depth.size() ? ir.stack_depth[pc] + 1 : 0);
         handler_dispatch.push_back(a.new_label());
     }
 
     std::vector<bool> poll_at(labels.size(), false);
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
             case ski::bc::Op::Jump:
             case ski::bc::Op::CmpJump:
@@ -11875,7 +11875,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     poll_at[ins.b] = true;
                 break;
             case ski::bc::Op::TailCall:
-                if (!proto.code.empty())
+                if (!ir.code.empty())
                     poll_at[0] = true;
                 break;
             default:
@@ -11883,37 +11883,37 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         }
     }
 
-    const uint32_t iter_count = static_cast<uint32_t>(proto.iters.size());
+    const uint32_t iter_count = static_cast<uint32_t>(ir.iters.size());
     const int iter_stride = 32;
     const int iter_bytes = static_cast<int>(iter_count) * iter_stride;
     uint32_t store_back_scratch = 0;
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::StoreBackPlace &&
             op != ski::bc::Op::StoreResultBackPlace)
             continue;
-        if (ins.b >= proto.store_back_descs.size())
+        if (ins.b >= ir.store_back_descs.size())
             continue;
-        uint32_t index_desc = proto.store_back_descs[ins.b].index_desc;
-        if (index_desc >= proto.index_ops.size())
+        uint32_t index_desc = ir.store_back_descs[ins.b].index_desc;
+        if (index_desc >= ir.index_ops.size())
             continue;
         uint32_t needed = static_cast<uint32_t>(
-            proto.index_ops[index_desc].fields.size()) + 1;
+            ir.index_ops[index_desc].fields.size()) + 1;
         if (needed > store_back_scratch)
             store_back_scratch = needed;
     }
     const uint32_t value_count =
-        proto.nparams + static_cast<uint32_t>(proto.slots.size()) +
-        proto.max_stack + iter_count + store_back_scratch;
+        ir.nparams + static_cast<uint32_t>(ir.slots.size()) +
+        ir.max_stack + iter_count + store_back_scratch;
     const int values_low =
         kHeaderSize + iter_bytes + static_cast<int>(value_count) * 8;
     const int frame_size = (values_low + 15) & ~15;
     const bool simple_prologue =
-        !proto.may_need_type_env && !proto.has_closures &&
-        !proto.uses_names && !proto.uses_handlers && !proto.uses_defers;
+        !ir.may_need_type_env && !ir.has_closures &&
+        !ir.uses_names && !ir.uses_handlers && !ir.uses_defers;
     const bool simple_epilogue =
-        !proto.uses_defers && !proto.has_closures &&
-        !proto.uses_handlers && !proto.may_need_type_env;
+        !ir.uses_defers && !ir.has_closures &&
+        !ir.uses_handlers && !ir.may_need_type_env;
 
     auto value_off = [&](uint32_t index) -> int {
         return -values_low + static_cast<int>(index) * 8;
@@ -11922,11 +11922,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         return value_off(index);
     };
     auto slot_off = [&](uint32_t index) -> int {
-        return value_off(proto.nparams + index);
+        return value_off(ir.nparams + index);
     };
     auto stack_off = [&](int depth) -> int {
-        return value_off(proto.nparams +
-                         static_cast<uint32_t>(proto.slots.size()) +
+        return value_off(ir.nparams +
+                         static_cast<uint32_t>(ir.slots.size()) +
                          static_cast<uint32_t>(depth));
     };
     auto iter_state_off = [&](uint32_t index) -> int {
@@ -11980,9 +11980,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     };
     auto check_abort = [&](const Gp &reg) { a.cbz(reg, abort_label); };
     auto slot_accepts_int_fast_path = [&](uint32_t index) {
-        if (index >= proto.slots.size())
+        if (index >= ir.slots.size())
             return false;
-        const ski::bc::SlotDesc &slot = proto.slots[index];
+        const ski::bc::SlotDesc &slot = ir.slots[index];
         if (slot.is_const)
             return false;
         if (slot.type.kind == TYPE_ANY)
@@ -12011,14 +12011,14 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     frame_store(-kRootMarkOff, x9);
     frame_store(-kCellMarkOff, x9);
     frame_store(-kHandlerMarkOff, x9);
-    if (proto.may_need_type_env)
+    if (ir.may_need_type_env)
         frame_store(-kTypeEnvMarkOff, x9);
 
     for (uint32_t i = 0; i < value_count; ++i)
         frame_store(value_off(i), xzr);
     for (uint32_t i = 0; i < iter_count * 4; ++i)
         frame_store(-(kHeaderSize + 8 + static_cast<int>(i) * 8), xzr);
-    for (uint32_t i = 0; i < proto.nparams; ++i) {
+    for (uint32_t i = 0; i < ir.nparams; ++i) {
         a.ldr(x9, ptr(x2, static_cast<int>(i) * 8));
         frame_store(param_off(i), x9);
     }
@@ -12032,32 +12032,32 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         a.mov(x5, asmjit::imm(value_count));
         call_addr(fn_address(&ski_jit_enter_frame));
     } else {
-        if (proto.may_need_type_env)
+        if (ir.may_need_type_env)
             a.sub(x4, x29, kTypeEnvMarkOff);
         else
             a.mov(x4, xzr);
         call_addr(fn_address(&ski_jit_enter));
     }
     a.cbz(w0, abort_label);
-    if ((proto.has_closures || proto.uses_names ||
-         proto.uses_handlers) &&
+    if ((ir.has_closures || ir.uses_names ||
+         ir.uses_handlers) &&
         !top_level) {
         frame_load(x0, -kDefOff);
         call_addr(fn_address(&ski_jit_push_frame_scope));
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_frame_scope_pushed));
     }
-    if (proto.has_closures || proto.uses_defers) {
+    if (ir.has_closures || ir.uses_defers) {
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_push_cell_mark));
         frame_store(-kCellMarkOff, x0);
     }
-    if (proto.uses_handlers) {
+    if (ir.uses_handlers) {
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_push_handler_mark));
         frame_store(-kHandlerMarkOff, x0);
     }
-    if (proto.uses_defers) {
+    if (ir.uses_defers) {
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_enter_defer_frame));
     }
@@ -12074,13 +12074,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         call_addr(fn_address(&ski_jit_push_roots));
         frame_store(-kRootMarkOff, x0);
     }
-    a.b(proto.code.empty() ? end_label : labels[0]);
+    a.b(ir.code.empty() ? end_label : labels[0]);
     const std::vector<uint8_t> cmp_targets =
-        jit_collect_branch_targets(proto);
+        jit_collect_branch_targets(ir);
     const std::vector<uint8_t> discard_results =
-        jit_collect_discard_results(proto, cmp_targets);
+        jit_collect_discard_results(ir, cmp_targets);
     const std::vector<JitSlotCopyElision> slot_copy_elisions =
-        jit_detect_slot_copy_elisions(proto, cmp_targets);
+        jit_detect_slot_copy_elisions(ir, cmp_targets);
     JitFusedGlobalCall active_fused_global;
     JitFusedMethodCall active_fused_method;
     JitFusedGlobalLiteralCall active_fused_global_literal;
@@ -12105,7 +12105,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
 
             case ski::bc::Op::LoadConst: {
-                const ski::bc::Constant &constant = proto.consts[ins.b];
+                const ski::bc::Constant &constant = ir.consts[ins.b];
                 const value_t *value = constant.value.get();
                 bool shared_singleton = false;
                 if (value) {
@@ -12167,12 +12167,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int value_depth = depth - 1;
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 address_of(x2, param_off(ins.b));
                 value_load(x3, value_depth);
-                a.mov(x4, asmjit::imm((ins.b == 0 && proto.is_method &&
-                                      !proto.inout_receiver)
+                a.mov(x4, asmjit::imm((ins.b == 0 && ir.is_method &&
+                                      !ir.inout_receiver)
                                          ? 1
                                          : 0));
                 a.mov(x5, asmjit::imm(pack_loc(loc)));
@@ -12198,7 +12198,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::LoadGlobal: {
                 const ski::bc::GlobalAccessCacheEntry &cache =
-                    proto.global_ic[pc];
+                    ir.global_ic[pc];
                 const uint64_t cache_addr = fn_address(&cache);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label hit = a.new_label();
@@ -12255,7 +12255,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 a.mov(x0, x11);
                 a.b(hit);
                 a.bind(slow);
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.a));
                 a.mov(x2, asmjit::imm(ins.b));
                 a.mov(x3, asmjit::imm(cache_addr));
@@ -12269,7 +12269,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::LoadName:
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 a.mov(x2, asmjit::imm(loc.line));
                 a.mov(x3, asmjit::imm(loc.column));
@@ -12282,7 +12282,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int value_depth = depth - 1;
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(loc.line));
@@ -12310,7 +12310,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int value_depth = depth - 1;
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(ins.flags));
@@ -12343,7 +12343,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::IncDecName: {
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 a.mov(x2, asmjit::imm(ins.a ? 1 : -1));
                 a.mov(x3, asmjit::imm((ins.flags & 1) ? 1 : 0));
@@ -12361,7 +12361,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::CheckRedefine:
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 a.mov(x2, asmjit::imm(pack_loc(loc)));
                 call_addr(fn_address(&ski_jit_check_redefine));
@@ -12370,7 +12370,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::DefineName: {
                 const int value_depth = depth - 1;
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(pack_loc(loc)));
@@ -12387,11 +12387,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int value_depth = depth - 1;
                 const uint32_t desc_index = ins.a;
                 address_of(
-                    x0, stack_off(static_cast<int>(proto.max_stack) +
+                    x0, stack_off(static_cast<int>(ir.max_stack) +
                                   static_cast<int>(desc_index)));
                 address_of(x1, iter_state_off(desc_index));
                 a.mov(x2, asmjit::imm(
-                              fn_address(&proto.iters[desc_index])));
+                              fn_address(&ir.iters[desc_index])));
                 value_load(x3, value_depth);
                 a.mov(x4, asmjit::imm(pack_loc(loc)));
                 call_addr(fn_address(&ski_jit_iter_new));
@@ -12402,9 +12402,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::IterNext: {
                 const uint32_t desc_index = ins.a;
-                const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                const ski::bc::IterDesc &desc = ir.iters[desc_index];
                 address_of(
-                    x0, stack_off(static_cast<int>(proto.max_stack) +
+                    x0, stack_off(static_cast<int>(ir.max_stack) +
                                   static_cast<int>(desc_index)));
                 address_of(x1, iter_state_off(desc_index));
                 address_of(x2, slot_off(desc.key_slot));
@@ -12422,7 +12422,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::IterEnd:
                 address_of(
-                    x0, stack_off(static_cast<int>(proto.max_stack) +
+                    x0, stack_off(static_cast<int>(ir.max_stack) +
                                   static_cast<int>(ins.a)));
                 address_of(x1, iter_state_off(ins.a));
                 call_addr(fn_address(&ski_jit_iter_end));
@@ -12433,7 +12433,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const ski::bc::GlobalAccessCacheEntry &cache =
-                    proto.global_ic[pc];
+                    ir.global_ic[pc];
                 const uint64_t cache_addr = fn_address(&cache);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label result = a.new_label();
@@ -12513,7 +12513,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.b(result);
                 }
                 a.bind(slow);
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.a));
                 a.mov(x2, asmjit::imm(ins.b));
                 value_load(x3, value_depth);
@@ -12551,7 +12551,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const char op = static_cast<char>(
                     ins.flags & ~ski::bc::kInstrFlagBinaryAssign);
                 const ski::bc::GlobalAccessCacheEntry &cache =
-                    proto.global_ic[pc];
+                    ir.global_ic[pc];
                 const uint64_t cache_addr = fn_address(&cache);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label result = a.new_label();
@@ -12678,7 +12678,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.b(result);
                 }
                 a.bind(slow);
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(static_cast<uint32_t>(ins.a) |
                                       (static_cast<uint32_t>(ins.flags)
                                        << 16)));
@@ -12717,7 +12717,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::IncDecGlobal: {
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.a));
                 a.mov(x2, asmjit::imm(ins.b));
                 a.mov(x3, asmjit::imm((ins.flags & 2) ? 1 : -1));
@@ -12863,7 +12863,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
                     (ins.flags & ski::bc::kInstrFlagStoreExact) == 0 &&
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 const asmjit::Label slow = a.new_label();
                 const asmjit::Label done = a.new_label();
@@ -12885,7 +12885,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.b(done);
                 }
                 a.bind(slow);
-                a.mov(x0, asmjit::imm(fn_address(&proto.slots[ins.b])));
+                a.mov(x0, asmjit::imm(fn_address(&ir.slots[ins.b])));
                 value_load(x1, value_depth);
                 address_of(x2, slot_off(ins.b));
                 a.mov(x3, asmjit::imm(loc.line));
@@ -12907,7 +12907,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 if (int_fast) {
                     const asmjit::Label slow = a.new_label();
@@ -12973,7 +12973,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                     a.bind(slow);
                     a.mov(x0, asmjit::imm(
-                                  fn_address(&proto.slots[ins.b])));
+                                  fn_address(&ir.slots[ins.b])));
                     value_load(x1, value_depth);
                     address_of(x2, slot_off(ins.b));
                     a.mov(x3, asmjit::imm(loc.line));
@@ -12995,7 +12995,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                 } else {
                     a.mov(x0, asmjit::imm(
-                                  fn_address(&proto.slots[ins.b])));
+                                  fn_address(&ir.slots[ins.b])));
                     value_load(x1, value_depth);
                     address_of(x2, slot_off(ins.b));
                     a.mov(x3, asmjit::imm(loc.line));
@@ -13039,7 +13039,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b) &&
                     (op == '+' || op == '-');
                 if (int_fast) {
@@ -13117,7 +13117,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                     a.bind(slow);
                     a.mov(x0, asmjit::imm(
-                                  fn_address(&proto.slots[ins.b])));
+                                  fn_address(&ir.slots[ins.b])));
                     value_load(x1, value_depth);
                     address_of(x2, slot_off(ins.b));
                     a.mov(x3, asmjit::imm(ins.flags));
@@ -13135,7 +13135,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                 } else {
                     a.mov(x0, asmjit::imm(
-                                  fn_address(&proto.slots[ins.b])));
+                                  fn_address(&ir.slots[ins.b])));
                     value_load(x1, value_depth);
                     address_of(x2, slot_off(ins.b));
                     a.mov(x3, asmjit::imm(ins.flags));
@@ -13159,7 +13159,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    ins.b < proto.slots.size() &&
+                    ins.b < ir.slots.size() &&
                     slot_accepts_int_fast_path(ins.b);
                 if (int_fast) {
                     const asmjit::Label slow = a.new_label();
@@ -13241,7 +13241,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                     a.bind(slow);
                     a.mov(x0, asmjit::imm(
-                                  fn_address(&proto.slots[ins.b])));
+                                  fn_address(&ir.slots[ins.b])));
                     address_of(x1, slot_off(ins.b));
                     a.mov(x2, asmjit::imm(ins.a ? 1 : -1));
                     a.mov(x3, asmjit::imm(prefix ? 1 : 0));
@@ -13259,7 +13259,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     }
                 } else {
                     a.mov(x0, asmjit::imm(
-                                  fn_address(&proto.slots[ins.b])));
+                                  fn_address(&ir.slots[ins.b])));
                     address_of(x1, slot_off(ins.b));
                     a.mov(x2, asmjit::imm(ins.a ? 1 : -1));
                     a.mov(x3, asmjit::imm(prefix ? 1 : 0));
@@ -13336,8 +13336,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::ClearSlot: {
                 const bool plain_clear =
-                    !proto.has_closures && !proto.uses_defers &&
-                    !proto.uses_handlers;
+                    !ir.has_closures && !ir.uses_defers &&
+                    !ir.uses_handlers;
                 if (!plain_clear) {
                     frame_load(x0, -kTsOff);
                     address_of(x1, slot_off(ins.b));
@@ -13370,8 +13370,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    left < proto.slots.size() &&
-                    right < proto.slots.size() &&
+                    left < ir.slots.size() &&
+                    right < ir.slots.size() &&
                     slot_accepts_int_fast_path(dest) &&
                     (op == '+' || op == '-');
                 if (int_fast) {
@@ -13439,7 +13439,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     frame_load(x1, slot_off(right));
                     address_of(x2, slot_off(dest));
                     a.mov(x3, asmjit::imm(
-                                  fn_address(&proto.slots[dest])));
+                                  fn_address(&ir.slots[dest])));
                     a.mov(x4, asmjit::imm(op));
                     a.mov(x5, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary));
@@ -13458,7 +13458,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     frame_load(x1, slot_off(right));
                     address_of(x2, slot_off(dest));
                     a.mov(x3, asmjit::imm(
-                                  fn_address(&proto.slots[dest])));
+                                  fn_address(&ir.slots[dest])));
                     a.mov(x4, asmjit::imm(op));
                     a.mov(x5, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary));
@@ -13478,12 +13478,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::BinarySlotConst: {
                 const uint32_t dest = ins.a;
                 const char op = slot_op_char(ins.flags);
-                const ski::bc::Constant &constant = proto.consts[ins.b];
+                const ski::bc::Constant &constant = ir.consts[ins.b];
                 const value_t *constant_value = constant.value.get();
                 const bool discard_result =
                     pc < discard_results.size() && discard_results[pc];
                 const bool int_fast =
-                    dest < proto.slots.size() &&
+                    dest < ir.slots.size() &&
                     slot_accepts_int_fast_path(dest) &&
                     (op == '+' || op == '-') && constant_value &&
                     constant_value->type == T_int;
@@ -13547,10 +13547,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.bind(slow);
                     frame_load(x0, slot_off(dest));
                     a.mov(x1, asmjit::imm(fn_address(
-                                  proto.consts[ins.b].value.get())));
+                                  ir.consts[ins.b].value.get())));
                     address_of(x2, slot_off(dest));
                     a.mov(x3, asmjit::imm(
-                                  fn_address(&proto.slots[dest])));
+                                  fn_address(&ir.slots[dest])));
                     a.mov(x4, asmjit::imm(op));
                     a.mov(x5, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary_const));
@@ -13567,10 +13567,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 } else {
                     frame_load(x0, slot_off(dest));
                     a.mov(x1, asmjit::imm(fn_address(
-                                  proto.consts[ins.b].value.get())));
+                                  ir.consts[ins.b].value.get())));
                     address_of(x2, slot_off(dest));
                     a.mov(x3, asmjit::imm(
-                                  fn_address(&proto.slots[dest])));
+                                  fn_address(&ir.slots[dest])));
                     a.mov(x4, asmjit::imm(op));
                     a.mov(x5, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(&ski_jit_slot_binary_const));
@@ -13636,7 +13636,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::NewStruct:
             case ski::bc::Op::NewEnum: {
                 const ski::bc::ConstructDesc &desc =
-                    proto.constructs[ins.b];
+                    ir.constructs[ins.b];
                 const int count = static_cast<int>(desc.fields.size());
                 const int first = depth - count;
                 a.mov(x0, asmjit::imm(fn_address(&desc)));
@@ -13677,12 +13677,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::GetFieldName: {
                 const int value_depth = depth - 1;
-                const std::string &name = proto.consts[ins.b].name;
+                const std::string &name = ir.consts[ins.b].name;
                 value_load(x0, value_depth);
                 a.mov(x1, asmjit::imm(fn_address(name.c_str())));
-                if (ins.b < proto.member_ic.size()) {
+                if (ins.b < ir.member_ic.size()) {
                     a.mov(x2, asmjit::imm(fn_address(
-                                  &proto.member_ic[ins.b])));
+                                  &ir.member_ic[ins.b])));
                 } else {
                     a.mov(x2, xzr);
                 }
@@ -13697,7 +13697,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::GetFieldOrEnum: {
                 const ski::bc::FieldOrEnumDesc &desc =
-                    proto.field_or_enum[ins.b];
+                    ir.field_or_enum[ins.b];
                 a.mov(x0, asmjit::imm(fn_address(&desc)));
                 a.mov(x1, asmjit::imm(loc.line));
                 a.mov(x2, asmjit::imm(loc.column));
@@ -13708,7 +13708,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::GetIndexBaseCached: {
-                const ski::bc::IndexDesc &desc = proto.index_ops[ins.b];
+                const ski::bc::IndexDesc &desc = ir.index_ops[ins.b];
                 const bool const_key = desc.const_key != UINT32_MAX;
                 const int key_depth = depth - 1;
                 const int result_depth = const_key ? depth : key_depth;
@@ -13717,12 +13717,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     desc.fields[0] &&
                     (desc.base_kind == ski::bc::IndexBaseKind::Slot ||
                      desc.base_kind == ski::bc::IndexBaseKind::Param) &&
-                    desc.read_cache < proto.index_read_ic.size();
+                    desc.read_cache < ir.index_read_ic.size();
                 if (inline_field) {
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label hit = a.new_label();
                     const ski::bc::IndexReadCacheEntry &cache =
-                        proto.index_read_ic[desc.read_cache];
+                        ir.index_read_ic[desc.read_cache];
                     address_of(x9,
                                desc.base_kind ==
                                        ski::bc::IndexBaseKind::Slot
@@ -13787,7 +13787,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                    ? slot_off(desc.base_index)
                                    : param_off(desc.base_index));
                     a.mov(x2, asmjit::imm(fn_address(
-                                  proto.consts[desc.const_key].value.get())));
+                                  ir.consts[desc.const_key].value.get())));
                     a.mov(x3, asmjit::imm(fn_address(&cache)));
                     a.mov(x4, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(
@@ -13803,18 +13803,18 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     (desc.base_kind == ski::bc::IndexBaseKind::Slot ||
                      desc.base_kind == ski::bc::IndexBaseKind::Param ||
                      desc.base_kind == ski::bc::IndexBaseKind::Global) &&
-                    desc.read_cache < proto.index_read_ic.size() &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].value;
+                    desc.read_cache < ir.index_read_ic.size() &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].value;
                 if (inline_dict) {
                     const bool inline_list =
-                        proto.consts[desc.const_key].value->type == T_int;
+                        ir.consts[desc.const_key].value->type == T_int;
                     const asmjit::Label slow = a.new_label();
                     const asmjit::Label hit = a.new_label();
                     const asmjit::Label interned = a.new_label();
                     const asmjit::Label list_path = a.new_label();
                     const ski::bc::IndexReadCacheEntry &cache =
-                        proto.index_read_ic[desc.read_cache];
+                        ir.index_read_ic[desc.read_cache];
                     const uint64_t cache_addr = fn_address(&cache);
                     if (desc.base_kind ==
                         ski::bc::IndexBaseKind::Global) {
@@ -13980,7 +13980,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                        : param_off(desc.base_index));
                     }
                     a.mov(x2, asmjit::imm(fn_address(
-                                  proto.consts[desc.const_key].value.get())));
+                                  ir.consts[desc.const_key].value.get())));
                     a.mov(x3, asmjit::imm(cache_addr));
                     a.mov(x4, asmjit::imm(pack_loc(loc)));
                     call_addr(fn_address(
@@ -14004,12 +14004,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 }
                 if (const_key)
                     a.mov(x2, asmjit::imm(fn_address(
-                                  proto.consts[desc.const_key].value.get())));
+                                  ir.consts[desc.const_key].value.get())));
                 else
                     value_load(x2, key_depth);
-                if (desc.read_cache < proto.index_read_ic.size())
+                if (desc.read_cache < ir.index_read_ic.size())
                     a.mov(x3, asmjit::imm(fn_address(
-                                  &proto.index_read_ic[desc.read_cache])));
+                                  &ir.index_read_ic[desc.read_cache])));
                 else
                     a.mov(x3, xzr);
                 a.mov(x4, asmjit::imm(pack_loc(loc)));
@@ -14041,7 +14041,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 value_load(x0, container_depth);
                 value_load(x1, index_depth);
                 a.mov(x2, asmjit::imm(
-                              fn_address(&proto.index_read_ic[ins.b])));
+                              fn_address(&ir.index_read_ic[ins.b])));
                 a.mov(x3, asmjit::imm(loc.line));
                 a.mov(x4, asmjit::imm(loc.column));
                 call_addr(fn_address(&ski_jit_get_index_cached));
@@ -14055,7 +14055,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::AssignIndex:
             case ski::bc::Op::CompoundIndex:
             case ski::bc::Op::IncDecIndex: {
-                const ski::bc::IndexDesc &desc = proto.index_ops[ins.b];
+                const ski::bc::IndexDesc &desc = ir.index_ops[ins.b];
                 const bool assign =
                     static_cast<ski::bc::Op>(ins.op) ==
                     ski::bc::Op::AssignIndex;
@@ -14064,18 +14064,18 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 if (assign && desc.const_key != UINT32_MAX) {
                     const int value_depth = depth - 1;
                     const char *const_key_name =
-                        desc.const_key < proto.consts.size() &&
-                                proto.consts[desc.const_key].value &&
-                                proto.consts[desc.const_key].value->type ==
+                        desc.const_key < ir.consts.size() &&
+                                ir.consts[desc.const_key].value &&
+                                ir.consts[desc.const_key].value->type ==
                                     T_string
                             ? ((const struct string_value_t *)
-                                   proto.consts[desc.const_key].value.get())
+                                   ir.consts[desc.const_key].value.get())
                                   ->value
                             : nullptr;
                     const uint64_t write_loc =
-                        pack_write_loc(proto, desc, loc);
+                        pack_write_loc(ir, desc, loc);
                     const bool inline_struct_write =
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -14090,7 +14090,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const asmjit::Label result = a.new_label();
                     if (inline_struct_write) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const int base_off =
                             desc.base_kind ==
                                     ski::bc::IndexBaseKind::Slot
@@ -14173,7 +14173,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         a.b(result);
                     } else if (
                         discard_result &&
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && !desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -14186,7 +14186,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                          ski::jit::internal::
                              kJitWriteLocationConstBit) == 0) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr = fn_address(&cache);
                         const asmjit::Label store_done =
                             a.new_label();
@@ -14198,9 +14198,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         const asmjit::Label list_free_old =
                             a.new_label();
                         const bool key_is_int =
-                            desc.const_key < proto.consts.size() &&
-                            proto.consts[desc.const_key].value &&
-                            proto.consts[desc.const_key].value->type ==
+                            desc.const_key < ir.consts.size() &&
+                            ir.consts[desc.const_key].value &&
+                            ir.consts[desc.const_key].value->type ==
                                 T_int;
                         value_load(x2, value_depth);
                         a.cbz(x2, slow);
@@ -14430,7 +14430,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.bind(slow);
                     a.mov(x0, asmjit::imm(fn_address(&desc)));
                     a.mov(x1, asmjit::imm(
-                                  proto.consts[desc.const_key].value.get()));
+                                  ir.consts[desc.const_key].value.get()));
                     value_load(x2, value_depth);
                     switch (desc.base_kind) {
                         case ski::bc::IndexBaseKind::Slot:
@@ -14444,9 +14444,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             break;
                     }
                     a.mov(x3, x9);
-                    if (ins.b < proto.index_write_ic.size())
+                    if (ins.b < ir.index_write_ic.size())
                         a.mov(x4, asmjit::imm(fn_address(
-                                      &proto.index_write_ic[ins.b])));
+                                      &ir.index_write_ic[ins.b])));
                     else
                         a.mov(x4, xzr);
                     a.mov(x5, asmjit::imm(write_loc));
@@ -14480,7 +14480,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const int value_depth =
                         compound ? depth - 1 : depth;
                     const uint64_t write_loc =
-                        pack_write_loc(proto, desc, loc);
+                        pack_write_loc(ir, desc, loc);
                     const bool base_is_const =
                         (write_loc &
                          ski::jit::internal::kJitWriteLocationConstBit) != 0;
@@ -14501,16 +14501,16 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const uint64_t read_loc =
                         desc.has_read_loc ? pack_loc(desc.read_loc) : 0;
                     const value_t *key_ptr =
-                        desc.const_key < proto.consts.size() &&
-                                proto.consts[desc.const_key].value
-                            ? proto.consts[desc.const_key].value.get()
+                        desc.const_key < ir.consts.size() &&
+                                ir.consts[desc.const_key].value
+                            ? ir.consts[desc.const_key].value.get()
                             : nullptr;
                     const char *key_name =
                         key_ptr && key_ptr->type == T_string
                             ? ((const struct string_value_t *)key_ptr)->value
                             : nullptr;
                     const bool inline_field =
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -14522,7 +14522,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         !base_is_const;
                     const bool inline_index_compound =
                         compound && discard_result &&
-                        ins.b < proto.index_write_ic.size() &&
+                        ins.b < ir.index_write_ic.size() &&
                         desc.fields.size() == 1 && !desc.fields[0] &&
                         (desc.slices.empty() || !desc.slices[0]) &&
                         (desc.base_kind ==
@@ -14538,7 +14538,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const asmjit::Label result = a.new_label();
                     if (inline_field) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr =
                             fn_address(&cache);
                         const int base_off =
@@ -14637,7 +14637,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         a.b(result);
                     } else if (inline_index_compound) {
                         const ski::bc::IndexWriteCacheEntry &cache =
-                            proto.index_write_ic[ins.b];
+                            ir.index_write_ic[ins.b];
                         const uint64_t cache_addr =
                             fn_address(&cache);
                         const asmjit::Label done = a.new_label();
@@ -14905,9 +14905,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                 a.mov(x3, xzr);
                                 break;
                         }
-                        if (ins.b < proto.index_write_ic.size())
+                        if (ins.b < ir.index_write_ic.size())
                             a.mov(x4, asmjit::imm(fn_address(
-                                          &proto.index_write_ic[ins.b])));
+                                          &ir.index_write_ic[ins.b])));
                         else
                             a.mov(x4, xzr);
                         a.mov(x5, asmjit::imm(meta));
@@ -14928,9 +14928,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                 a.mov(x2, xzr);
                                 break;
                         }
-                        if (ins.b < proto.index_write_ic.size())
+                        if (ins.b < ir.index_write_ic.size())
                             a.mov(x3, asmjit::imm(fn_address(
-                                          &proto.index_write_ic[ins.b])));
+                                          &ir.index_write_ic[ins.b])));
                         else
                             a.mov(x3, xzr);
                         a.mov(x4, asmjit::imm(meta));
@@ -14986,7 +14986,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     const bool exact =
                         (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
                     a.mov(x3, x9);
-                    a.mov(x4, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                    a.mov(x4, asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(discard_result
                                   ? fn_address(
                                         exact
@@ -15000,12 +15000,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                            ski::bc::Op::CompoundIndex) {
                     a.mov(x3, x9);
                     a.mov(x4, asmjit::imm(ins.flags));
-                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(fn_address(&ski_jit_compound_index));
                 } else {
                     a.mov(x3, asmjit::imm((ins.flags & 1) ? 1 : 0));
                     a.mov(x4, x9);
-                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(fn_address(&ski_jit_incdec_index));
                 }
                 for (int i = value_depth; i < depth; ++i)
@@ -15114,9 +15114,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int right_depth = depth - 1;
                 const char op = slot_op_char(ins.op);
                 const ski::bc::ScalarOpInfo *scalar_info =
-                    proto.scalar_plan.eligible &&
-                            pc < proto.scalar_plan.ops.size()
-                        ? &proto.scalar_plan.ops[pc]
+                    ir.scalar_plan.eligible &&
+                            pc < ir.scalar_plan.ops.size()
+                        ? &ir.scalar_plan.ops[pc]
                         : nullptr;
                 const int binary_arg =
                     scalar_info
@@ -15440,7 +15440,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::IsType: {
                 const int value_depth = depth - 1;
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, value_depth);
                 a.mov(x3, asmjit::imm(loc.line));
@@ -15477,8 +15477,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int callee_depth = depth - argc - 1;
                 const ski::bc::CallDesc *call_desc =
                     (ins.flags & (8 | 16)) &&
-                            ins.a < proto.call_descs.size()
-                        ? &proto.call_descs[ins.a]
+                            ins.a < ir.call_descs.size()
+                        ? &ir.call_descs[ins.a]
                         : nullptr;
                 const ski::bc::CallDesc *type_arg_desc =
                     (ins.flags & 8) ? call_desc : nullptr;
@@ -15504,7 +15504,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const asmjit::Label call_done = a.new_label();
 
                 frame_load(x10, -kTsOff);
-                a.mov(x11, asmjit::imm(fn_address(&proto.call_ic[pc])));
+                a.mov(x11, asmjit::imm(fn_address(&ir.call_ic[pc])));
                 a.str(x11, ptr(x10, static_cast<int>(offsetof(
                                        ski::jit::thread_state,
                                        pending_direct_cache))));
@@ -15572,7 +15572,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::Closure: {
                 frame_load(x0, -kTsOff);
                 frame_load(x1, -kDefOff);
-                a.mov(x2, asmjit::imm(fn_address(&proto)));
+                a.mov(x2, asmjit::imm(fn_address(&ir)));
                 a.mov(x3, asmjit::imm(ins.b));
                 address_of(x4, -values_low);
                 a.mov(x5, asmjit::imm(pack_loc(loc)));
@@ -15586,7 +15586,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int value_depth = depth - 1;
                 frame_load(x0, -kTsOff);
                 value_load(x1, value_depth);
-                a.mov(x2, asmjit::imm(fn_address(&proto)));
+                a.mov(x2, asmjit::imm(fn_address(&ir)));
                 a.mov(x3, asmjit::imm(ins.b));
                 a.mov(x4, asmjit::imm((ins.flags & 1) ? 1 : 0));
                 a.mov(x5, asmjit::imm(pack_loc(loc)));
@@ -15599,7 +15599,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::BindName: {
                 const int value_depth = depth - 1;
-                const std::string &name = proto.consts[ins.b].name;
+                const std::string &name = ir.consts[ins.b].name;
                 frame_load(x0, -kTsOff);
                 value_load(x1, value_depth);
                 if (ins.a != UINT16_MAX)
@@ -15619,7 +15619,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const int value_depth = depth - 1;
                 value_load(x0, value_depth);
                 a.mov(x1, asmjit::imm(
-                              fn_address(&proto.call_descs[ins.b].type_args)));
+                              fn_address(&ir.call_descs[ins.b].type_args)));
                 call_addr(fn_address(&ski_jit_bind_type_args));
                 value_store(value_depth, x0);
                 check_abort(x0);
@@ -15672,9 +15672,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::Import:
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.a));
-                if (!proto.slots.empty())
+                if (!ir.slots.empty())
                     address_of(x2, slot_off(0));
                 else
                     a.mov(x2, xzr);
@@ -15686,7 +15686,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
 
             case ski::bc::Op::RuntimeError: {
-                const std::string &message = proto.consts[ins.b].name;
+                const std::string &message = ir.consts[ins.b].name;
                 a.mov(x0, asmjit::imm(fn_address(message.c_str())));
                 a.mov(x1, asmjit::imm(pack_loc(loc)));
                 call_addr(fn_address(&ski_jit_runtime_error));
@@ -15713,7 +15713,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::MatchBegin:
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, depth - 1);
                 call_addr(fn_address(&ski_jit_match_begin));
@@ -15727,10 +15727,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     static_cast<ski::bc::Op>(ins.op) ==
                     ski::bc::Op::MatchTest;
                 const int subject_depth = depth - 1;
-                a.mov(x0, asmjit::imm(fn_address(&proto)));
+                a.mov(x0, asmjit::imm(fn_address(&ir)));
                 a.mov(x1, asmjit::imm(ins.b));
                 value_load(x2, subject_depth);
-                address_of(x3, value_off(proto.nparams));
+                address_of(x3, value_off(ir.nparams));
                 a.mov(x4, asmjit::imm(ins.flags));
                 if (is_test) {
                     call_addr(fn_address(&ski_jit_match_test));
@@ -15747,7 +15747,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::DeferPush:
                 frame_load(x0, -kTsOff);
-                a.mov(x1, asmjit::imm(fn_address(&proto)));
+                a.mov(x1, asmjit::imm(fn_address(&ir)));
                 a.mov(x2, asmjit::imm(ins.b));
                 address_of(x3, -values_low);
                 frame_load(x4, -kDefOff);
@@ -15757,7 +15757,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 break;
 
             case ski::bc::Op::CallSpread: {
-                const ski::bc::CallDesc &desc = proto.call_descs[ins.b];
+                const ski::bc::CallDesc &desc = ir.call_descs[ins.b];
                 const int count = static_cast<int>(desc.spread.size());
                 const int args_start = depth - count;
                 const int callee_depth = args_start - 1;
@@ -15790,14 +15790,14 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             case ski::bc::Op::CallMethod: {
                 const int argc = static_cast<int>(ins.a);
                 const int receiver_depth = depth - argc - 1;
-                const std::string &method_name = proto.consts[ins.b].name;
+                const std::string &method_name = ir.consts[ins.b].name;
                 const asmjit::Label slow_method = a.new_label();
                 const asmjit::Label method_done = a.new_label();
                 value_load(x0, receiver_depth);
                 a.mov(x1, asmjit::imm(fn_address(method_name.c_str())));
                 address_of(x2, stack_off(depth - argc));
                 a.mov(x3, asmjit::imm(argc));
-                a.mov(x4, asmjit::imm(fn_address(&proto.call_method_ic[pc])));
+                a.mov(x4, asmjit::imm(fn_address(&ir.call_method_ic[pc])));
                 frame_load(x5, -kTsOff);
                 frame_load(x9, -kTsOff);
                 a.mov(w10, asmjit::imm((ins.flags & 1) ? 1 : 0));
@@ -15844,7 +15844,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
                 /* Defers must run after the callee returns; leave the frame
                  * first via a regular call plus epilogue. */
-                if (proto.uses_defers) {
+                if (ir.uses_defers) {
                     value_load(x0, callee_depth);
                     address_of(x1, stack_off(depth - argc));
                     a.mov(x2, asmjit::imm(argc));
@@ -15861,7 +15861,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
                 /* Reuse the frame for self tail calls without active
                  * iterators. */
-                if (proto.iters.empty()) {
+                if (ir.iters.empty()) {
                     frame_load(x0, -kTsOff);
                     frame_load(x1, -kDefOff);
                     value_load(x2, callee_depth);
@@ -15872,7 +15872,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                     a.cbz(w0, slow_tail);
                     for (int i = callee_depth; i < depth; ++i)
                         clear_slot(i);
-                    a.b(proto.code.empty() ? end_label : labels[0]);
+                    a.b(ir.code.empty() ? end_label : labels[0]);
                 }
 
                 a.bind(slow_tail);
@@ -15899,7 +15899,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             ? 1
                             : 0;
                     if (ins.flags == 1) {
-                        a.mov(x0, asmjit::imm(fn_address(&proto)));
+                        a.mov(x0, asmjit::imm(fn_address(&ir)));
                         a.mov(x1, asmjit::imm(ins.b));
                         address_of(x2, param_off(ins.b));
                         a.mov(x3, asmjit::imm(pack_loc(loc)));
@@ -15908,14 +15908,14 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             fn_address(&ski_jit_store_back_param));
                     } else if (ins.flags == 0) {
                         a.mov(x0, asmjit::imm(
-                                      fn_address(&proto.slots[ins.b])));
+                                      fn_address(&ir.slots[ins.b])));
                         address_of(x1, slot_off(ins.b));
                         a.mov(x2, asmjit::imm(pack_loc(loc)));
                         a.mov(x3, asmjit::imm(exact));
                         call_addr(
                             fn_address(&ski_jit_store_back_slot));
                     } else if (ins.flags == 3) {
-                        a.mov(x0, asmjit::imm(fn_address(&proto)));
+                        a.mov(x0, asmjit::imm(fn_address(&ir)));
                         a.mov(x1, asmjit::imm(ins.a));
                         a.mov(x2, asmjit::imm(ins.b));
                         a.mov(x3, asmjit::imm(loc.line));
@@ -15924,7 +15924,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         call_addr(
                             fn_address(&ski_jit_store_back_global));
                     } else {
-                        a.mov(x0, asmjit::imm(fn_address(&proto)));
+                        a.mov(x0, asmjit::imm(fn_address(&ir)));
                         a.mov(x1, asmjit::imm(ins.b));
                         a.mov(x2, asmjit::imm(loc.line));
                         a.mov(x3, asmjit::imm(loc.column));
@@ -15945,7 +15945,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 }
                 a.mov(x9, x0);
                 if (ins.flags == 1) {
-                    a.mov(x0, asmjit::imm(fn_address(&proto)));
+                    a.mov(x0, asmjit::imm(fn_address(&ir)));
                     a.mov(x1, asmjit::imm(ins.b));
                     address_of(x2, param_off(ins.b));
                     a.mov(x3, x9);
@@ -15955,7 +15955,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                ? fn_address(&ski_jit_store_param_exact)
                                : fn_address(&ski_jit_store_param_consumed));
                 } else if (ins.flags == 0) {
-                    a.mov(x0, asmjit::imm(fn_address(&proto.slots[ins.b])));
+                    a.mov(x0, asmjit::imm(fn_address(&ir.slots[ins.b])));
                     a.mov(x1, x9);
                     address_of(x2, slot_off(ins.b));
                     a.mov(x3, asmjit::imm(loc.line));
@@ -15973,7 +15973,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                  ? fn_address(&ski_jit_store_upvalue_exact)
                                  : fn_address(&ski_jit_store_upvalue));
                 } else if (ins.flags == 3) {
-                    a.mov(x0, asmjit::imm(fn_address(&proto)));
+                    a.mov(x0, asmjit::imm(fn_address(&ir)));
                     a.mov(x1, asmjit::imm(ins.a));
                     a.mov(x2, asmjit::imm(ins.b));
                     a.mov(x3, x9);
@@ -15983,7 +15983,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                                 ? fn_address(&ski_jit_store_global_exact)
                                 : fn_address(&ski_jit_store_global));
                 } else {
-                    a.mov(x0, asmjit::imm(fn_address(&proto)));
+                    a.mov(x0, asmjit::imm(fn_address(&ir)));
                     a.mov(x1, asmjit::imm(ins.b));
                     a.mov(x2, x9);
                     a.mov(x3, asmjit::imm(loc.line));
@@ -16000,9 +16000,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
             case ski::bc::Op::StoreBackPlace: {
                 const ski::bc::StoreBackDesc &place =
-                    proto.store_back_descs[ins.b];
+                    ir.store_back_descs[ins.b];
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[place.index_desc];
+                    ir.index_ops[place.index_desc];
                 const int count = static_cast<int>(desc.fields.size());
                 const int saved_depth = depth;
                 const int value_depth = saved_depth;
@@ -16011,13 +16011,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool inline_const_place =
                     place.index_slots.empty() &&
                     desc.const_key != UINT32_MAX &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].value &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].value &&
                     desc.fields.size() == 1;
                 if (inline_const_place) {
                     asmjit::Label skip = a.new_label();
                     const value_t *key =
-                        proto.consts[desc.const_key].value.get();
+                        ir.consts[desc.const_key].value.get();
                     call_addr(fn_address(&ski_jit_take_inout_self));
                     a.cbz(x0, skip);
                     frame_store(stack_off(value_depth), x0);
@@ -16038,13 +16038,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             a.mov(x3, xzr);
                             break;
                     }
-                    if (place.index_desc < proto.index_write_ic.size())
+                    if (place.index_desc < ir.index_write_ic.size())
                         a.mov(x4, asmjit::imm(fn_address(
-                                      &proto.index_write_ic[
+                                      &ir.index_write_ic[
                                           place.index_desc])));
                     else
                         a.mov(x4, xzr);
-                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(fn_address(
                         &ski_jit_assign_index_const_consumed));
                     for (int i = value_depth; i < call_depth; ++i)
@@ -16080,7 +16080,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         a.mov(x3, xzr);
                         break;
                 }
-                a.mov(x4, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                a.mov(x4, asmjit::imm(pack_write_loc(ir, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -16108,9 +16108,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         switch (op) {
             case ski::bc::Op::StoreResultBackPlace: {
                 const ski::bc::StoreBackDesc &place =
-                    proto.store_back_descs[ins.b];
+                    ir.store_back_descs[ins.b];
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[place.index_desc];
+                    ir.index_ops[place.index_desc];
                 const int count = static_cast<int>(desc.fields.size());
                 const int saved_depth = depth;
                 const int value_depth = saved_depth;
@@ -16119,12 +16119,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 const bool inline_const_place =
                     place.index_slots.empty() &&
                     desc.const_key != UINT32_MAX &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].value &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].value &&
                     desc.fields.size() == 1;
                 if (inline_const_place) {
                     const value_t *key =
-                        proto.consts[desc.const_key].value.get();
+                        ir.consts[desc.const_key].value.get();
                     value_load(x0, saved_depth - 1);
                     call_addr(fn_address(&ski_jit_dup));
                     frame_store(stack_off(value_depth), x0);
@@ -16145,13 +16145,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                             a.mov(x3, xzr);
                             break;
                     }
-                    if (place.index_desc < proto.index_write_ic.size())
+                    if (place.index_desc < ir.index_write_ic.size())
                         a.mov(x4, asmjit::imm(fn_address(
-                                      &proto.index_write_ic[
+                                      &ir.index_write_ic[
                                           place.index_desc])));
                     else
                         a.mov(x4, xzr);
-                    a.mov(x5, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                    a.mov(x5, asmjit::imm(pack_write_loc(ir, desc, loc)));
                     call_addr(fn_address(
                         &ski_jit_assign_index_const_consumed));
                     for (int i = value_depth; i < call_depth; ++i)
@@ -16185,7 +16185,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                         a.mov(x3, xzr);
                         break;
                 }
-                a.mov(x4, asmjit::imm(pack_write_loc(proto, desc, loc)));
+                a.mov(x4, asmjit::imm(pack_write_loc(ir, desc, loc)));
                 call_addr(fn_address(&ski_jit_assign_index));
                 for (int i = value_depth; i < call_depth; ++i)
                     clear_slot(i);
@@ -16290,10 +16290,10 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 frame_load(x9, stack_off(value_depth));
                 frame_store(-kResultOff, x9);
                 clear_slot(value_depth);
-                if (proto.inout_receiver && !proto.suppress_inout_capture) {
+                if (ir.inout_receiver && !ir.suppress_inout_capture) {
                     const bool can_move_self =
-                        !proto.has_closures && !proto.uses_defers &&
-                        !proto.uses_handlers;
+                        !ir.has_closures && !ir.uses_defers &&
+                        !ir.uses_handlers;
                     frame_load(x0, -kTsOff);
                     frame_load(x1, -kDefOff);
                     if (can_move_self)
@@ -16312,9 +16312,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             }
 
             case ski::bc::Op::PushScope:
-                if (proto.uses_names || proto.uses_handlers)
+                if (ir.uses_names || ir.uses_handlers)
                     call_addr(fn_address(&ski_jit_push_scope));
-                if (proto.uses_defers) {
+                if (ir.uses_defers) {
                     frame_load(x0, -kTsOff);
                     call_addr(fn_address(&ski_jit_push_defer_scope));
                 }
@@ -16335,11 +16335,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         (void)skip_next_pc;
         switch (op) {
             case ski::bc::Op::PopScope:
-                if (proto.uses_defers) {
+                if (ir.uses_defers) {
                     frame_load(x0, -kTsOff);
                     call_addr(fn_address(&ski_jit_pop_defer_scope));
                 }
-                if (proto.uses_names || proto.uses_handlers) {
+                if (ir.uses_names || ir.uses_handlers) {
                     frame_load(x0, -kTsOff);
                     call_addr(fn_address(&ski_jit_pop_scope));
                 }
@@ -16583,18 +16583,18 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         (void)pc;
             const JitSlotCopyElision &elision = slot_copy_elisions[pc];
             const ski::bc::SourceLoc loc_src =
-                pc < proto.locs.size() ? proto.locs[pc]
+                pc < ir.locs.size() ? ir.locs[pc]
                                        : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc_def =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc_load =
-                pc + 3 < proto.locs.size() ? proto.locs[pc + 3]
+                pc + 3 < ir.locs.size() ? ir.locs[pc + 3]
                                            : ski::bc::SourceLoc();
             const bool exact =
-                (proto.code[pc + 1].flags &
+                (ir.code[pc + 1].flags &
                  ski::bc::kInstrFlagStoreExact) != 0;
-            const int slot_depth = proto.stack_depth[pc];
+            const int slot_depth = ir.stack_depth[pc];
             const asmjit::Label slow = a.new_label();
             const asmjit::Label interned = a.new_label();
             const asmjit::Label done = a.new_label();
@@ -16625,7 +16625,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             value_store(slot_depth, x0);
             check_abort(x0);
             a.mov(x0, asmjit::imm(
-                          fn_address(&proto.slots[elision.tmp_slot])));
+                          fn_address(&ir.slots[elision.tmp_slot])));
             value_load(x1, slot_depth);
             address_of(x2, slot_off(elision.tmp_slot));
             a.mov(x3, asmjit::imm(loc_def.line));
@@ -16646,14 +16646,14 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     };
     auto run_generic_a64_prelude_1 = [&](const ski::bc::Instr &ins, int depth) {
         (void)ins; (void)depth;
-            const value_t *value = proto.consts[ins.b].value.get();
+            const value_t *value = ir.consts[ins.b].value.get();
             a.mov(x0, asmjit::imm(fn_address(value)));
             value_store(depth, x0);
     };
     auto run_generic_a64_prelude_2 = [&](std::size_t &pc, int depth) {
         (void)pc; (void)depth;
             const ski::bc::SourceLoc call_loc =
-                pc < proto.locs.size() ? proto.locs[pc]
+                pc < ir.locs.size() ? ir.locs[pc]
                                        : ski::bc::SourceLoc();
             const int argc = static_cast<int>(active_fused_global.argc);
             const int callee_depth = active_fused_global.stack_depth;
@@ -16663,7 +16663,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             const asmjit::Label call_done = a.new_label();
             const asmjit::Label owned_call = a.new_label();
             frame_load(x10, -kTsOff);
-            a.mov(x11, asmjit::imm(fn_address(&proto.call_ic[pc])));
+            a.mov(x11, asmjit::imm(fn_address(&ir.call_ic[pc])));
             a.str(x11, ptr(x10, static_cast<int>(offsetof(
                                           ski::jit::thread_state,
                                           pending_direct_cache))));
@@ -16725,7 +16725,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     };
     auto run_generic_a64_prelude_3 = [&](std::size_t &pc, const ski::bc::Instr &ins, const ski::bc::SourceLoc &loc, int depth) {
         (void)pc; (void)ins; (void)loc; (void)depth;
-            const std::string &method_name = proto.consts[ins.b].name;
+            const std::string &method_name = ir.consts[ins.b].name;
             const int argc = static_cast<int>(active_fused_method.argc);
             const int receiver_depth = active_fused_method.stack_depth;
             const int args_depth = receiver_depth + 1;
@@ -16742,7 +16742,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             address_of(x2, stack_off(args_depth));
             a.mov(x3, asmjit::imm(argc));
             a.mov(x4, asmjit::imm(fn_address(
-                              &proto.call_method_ic[pc])));
+                              &ir.call_method_ic[pc])));
             frame_load(x5, -kTsOff);
             {
                 /* Registered callbacks use the native ABI; call them via the
@@ -16807,11 +16807,11 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 active_fused_global_literal.stack_depth;
             const int items_depth = callee_depth + 1;
             const ski::bc::SourceLoc call_loc =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             frame_load(x10, -kTsOff);
             a.mov(x11, asmjit::imm(fn_address(
-                              &proto.call_ic[
+                              &ir.call_ic[
                                   active_fused_global_literal.call_pc])));
             a.str(x11, ptr(x10, static_cast<int>(offsetof(
                                           ski::jit::thread_state,
@@ -16835,13 +16835,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         (void)pc; (void)fused_cmp;
             const int d = fused_cmp.stack_depth;
             const ski::bc::SourceLoc loc0 =
-                pc < proto.locs.size() ? proto.locs[pc]
+                pc < ir.locs.size() ? ir.locs[pc]
                                        : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc1 =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             const ski::bc::SourceLoc loc2 =
-                pc + 2 < proto.locs.size() ? proto.locs[pc + 2]
+                pc + 2 < ir.locs.size() ? ir.locs[pc + 2]
                                            : ski::bc::SourceLoc();
             const asmjit::Label slow = a.new_label();
             const asmjit::Label done = a.new_label();
@@ -17020,7 +17020,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_a64_prelude_7 = [&](std::size_t &pc, const ski::bc::SourceLoc &loc, const JitFusedLiteralCall &fused_literal) {
         (void)pc; (void)loc; (void)fused_literal;
             const ski::bc::SourceLoc call_loc =
-                pc + 1 < proto.locs.size() ? proto.locs[pc + 1]
+                pc + 1 < ir.locs.size() ? ir.locs[pc + 1]
                                            : ski::bc::SourceLoc();
             const uint32_t count_flags =
                 (fused_literal.count << 2) |
@@ -17028,7 +17028,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
                 (fused_literal.frozen ? 1u : 0u);
             frame_load(x10, -kTsOff);
             a.mov(x11, asmjit::imm(fn_address(
-                              &proto.call_ic[fused_literal.call_pc])));
+                              &ir.call_ic[fused_literal.call_pc])));
             a.str(x11, ptr(x10, static_cast<int>(offsetof(
                                           ski::jit::thread_state,
                                           pending_direct_cache))));
@@ -17051,7 +17051,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_a64_prelude_8 = [&](std::size_t &pc, const ski::bc::Instr &ins, const ski::bc::SourceLoc &loc, int depth, const JitFusedGlobalCall &fused_global) {
         (void)pc; (void)ins; (void)loc; (void)depth; (void)fused_global;
             const ski::bc::GlobalAccessCacheEntry &cache =
-                proto.global_ic[pc];
+                ir.global_ic[pc];
             const uint64_t cache_addr = fn_address(&cache);
             const asmjit::Label slow = a.new_label();
             const asmjit::Label hit = a.new_label();
@@ -17090,7 +17090,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             frame_store(-kBorrowedCalleeOff, x11);
             a.b(hit);
             a.bind(slow);
-            a.mov(x0, asmjit::imm(fn_address(&proto)));
+            a.mov(x0, asmjit::imm(fn_address(&ir)));
             a.mov(x1, asmjit::imm(ins.a));
             a.mov(x2, asmjit::imm(ins.b));
             a.mov(x3, asmjit::imm(cache_addr));
@@ -17107,7 +17107,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     auto run_generic_a64_prelude_9 = [&](std::size_t &pc, const ski::bc::Instr &ins, const ski::bc::SourceLoc &loc, const JitFusedGlobalLiteralCall &fused_global_literal) {
         (void)pc; (void)ins; (void)loc; (void)fused_global_literal;
             const ski::bc::GlobalAccessCacheEntry &cache =
-                proto.global_ic[pc];
+                ir.global_ic[pc];
             const uint64_t cache_addr = fn_address(&cache);
             const asmjit::Label slow = a.new_label();
             const asmjit::Label hit = a.new_label();
@@ -17146,7 +17146,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             frame_store(-kBorrowedCalleeOff, x11);
             a.b(hit);
             a.bind(slow);
-            a.mov(x0, asmjit::imm(fn_address(&proto)));
+            a.mov(x0, asmjit::imm(fn_address(&ir)));
             a.mov(x1, asmjit::imm(ins.a));
             a.mov(x2, asmjit::imm(ins.b));
             a.mov(x3, asmjit::imm(cache_addr));
@@ -17178,7 +17178,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             active_fused_method = fused_method;
     };
 
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
         a.bind(labels[pc]);
         if (poll_at[pc]) {
             const asmjit::Label poll_ok = a.new_label();
@@ -17205,13 +17205,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             run_generic_a64_prelude_0(pc);
             continue;
         }
-        const int depth = proto.stack_depth[pc];
+        const int depth = ir.stack_depth[pc];
         if (depth < 0)
             continue;
 
-        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc();
+            pc < ir.locs.size() ? ir.locs[pc] : ski::bc::SourceLoc();
         if (active_fused_global_literal.valid &&
             active_fused_global_literal.borrow_dict_keys &&
             pc >= active_fused_global_literal.item_start_pc &&
@@ -17236,37 +17236,37 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             continue;
         }
         const JitFusedCmp fused_cmp =
-            jit_detect_fused_cmp(proto, pc, cmp_targets);
+            jit_detect_fused_cmp(ir, pc, cmp_targets);
         if (fused_cmp.valid) {
             run_generic_a64_prelude_5(pc, fused_cmp);
             continue;
         }
         const JitFusedTruthy fused_truthy =
-            jit_detect_fused_truthy(proto, pc, cmp_targets);
+            jit_detect_fused_truthy(ir, pc, cmp_targets);
         if (fused_truthy.valid) {
             run_generic_a64_prelude_6(pc, loc, fused_truthy);
             continue;
         }
         const JitFusedLiteralCall fused_literal =
-            jit_detect_fused_literal_call(proto, pc, cmp_targets);
+            jit_detect_fused_literal_call(ir, pc, cmp_targets);
         if (fused_literal.valid) {
             run_generic_a64_prelude_7(pc, loc, fused_literal);
             continue;
         }
         const JitFusedGlobalCall fused_global =
-            jit_detect_fused_global_call(proto, pc, cmp_targets);
+            jit_detect_fused_global_call(ir, pc, cmp_targets);
         if (fused_global.valid) {
             run_generic_a64_prelude_8(pc, ins, loc, depth, fused_global);
             continue;
         }
         const JitFusedGlobalLiteralCall fused_global_literal =
-            jit_detect_fused_global_literal_call(proto, pc, cmp_targets);
+            jit_detect_fused_global_literal_call(ir, pc, cmp_targets);
         if (fused_global_literal.valid) {
             run_generic_a64_prelude_9(pc, ins, loc, fused_global_literal);
             continue;
         }
         const JitFusedMethodCall fused_method =
-            jit_detect_fused_method_call(proto, pc, cmp_targets);
+            jit_detect_fused_method_call(ir, pc, cmp_targets);
         if (fused_method.valid) {
             run_generic_a64_prelude_10(ins, loc, depth, fused_method);
             continue;
@@ -17326,8 +17326,8 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     a.bind(end_label);
     if (top_level) {
         const int final_depth =
-            proto.stack_depth.size() > proto.code.size()
-                ? proto.stack_depth[proto.code.size()]
+            ir.stack_depth.size() > ir.code.size()
+                ? ir.stack_depth[ir.code.size()]
                 : -1;
         if (final_depth > 0) {
             const int value_depth = final_depth - 1;
@@ -17345,7 +17345,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     a.b(epilogue_label);
 
     a.bind(abort_label);
-    if (proto.uses_handlers) {
+    if (ir.uses_handlers) {
         const asmjit::Label no_handler = a.new_label();
         frame_load(x0, -kTsOff);
         a.ldr(x1, ptr(x0, static_cast<int>(offsetof(
@@ -17368,9 +17368,9 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
             const int target_depth = handler_depths[i];
             const int start = target_depth - 1;
             if (target < labels.size() && start >= 0 &&
-                start < static_cast<int>(proto.max_stack)) {
+                start < static_cast<int>(ir.max_stack)) {
                 const uint32_t count =
-                    proto.max_stack - static_cast<uint32_t>(start);
+                    ir.max_stack - static_cast<uint32_t>(start);
                 address_of(x0, stack_off(start));
                 a.mov(x1, asmjit::imm(count));
                 call_addr(fn_address(&ski_jit_drop_slots));
@@ -17389,7 +17389,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     a.str(xzr, ptr(x29, -kResultOff));
 
     a.bind(epilogue_label);
-    if (proto.uses_defers) {
+    if (ir.uses_defers) {
         const asmjit::Label defer_done = a.new_label();
         frame_load(x0, -kTsOff);
         call_addr(fn_address(&ski_jit_run_frame_defers));
@@ -17397,7 +17397,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         a.str(xzr, ptr(x29, -kResultOff));
         a.bind(defer_done);
     }
-    if (proto.checks_return_type && !proto.returns_exact) {
+    if (ir.checks_return_type && !ir.returns_exact) {
         const asmjit::Label ret_done = a.new_label();
         frame_load(x0, -kDefOff);
         a.cbz(x0, ret_done);
@@ -17405,7 +17405,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         call_addr(fn_address(&ski_jit_coerce_return));
         a.bind(ret_done);
     }
-    if (proto.may_need_type_env) {
+    if (ir.may_need_type_env) {
         const asmjit::Label env_done = a.new_label();
         frame_load(x0, -kTypeEnvMarkOff);
         a.mov(x9, asmjit::imm(static_cast<int64_t>(-1)));
@@ -17419,12 +17419,12 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
         frame_load(x1, -kRootMarkOff);
         call_addr(fn_address(&ski_jit_pop_roots));
     }
-    if (proto.has_closures || proto.uses_defers) {
+    if (ir.has_closures || ir.uses_defers) {
         frame_load(x0, -kTsOff);
         frame_load(x1, -kCellMarkOff);
         call_addr(fn_address(&ski_jit_close_cells));
     }
-    if (proto.uses_handlers) {
+    if (ir.uses_handlers) {
         frame_load(x0, -kTsOff);
         a.ldr(x1, ptr(x0, static_cast<int>(offsetof(
                                ski::jit::thread_state, frame_handler_mark))));
@@ -17450,7 +17450,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 
     if (dump) {
         std::fprintf(stderr, "[jit] compile %s\n%s\n",
-                     proto.name.empty() ? "<anonymous>" : proto.name.c_str(),
+                     ir.name.empty() ? "<anonymous>" : ir.name.c_str(),
                      logger.data());
     }
 
@@ -17467,7 +17467,7 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
     }
 
     JitCode *result = new JitCode;
-    result->proto = &proto;
+    result->ir = &ir;
     result->runtime = &rt;
     result->entry = entry;
     result->size = code.code_size();
@@ -17476,13 +17476,13 @@ JitCode *compile_generic(const ski::bc::BytecodeIr &proto, bool top_level,
 }
 
 /* AArch64 counterpart of the dedicated unboxed scalar JIT entry. */
-JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
+JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                         void (*fallback_entry)()) {
     using namespace asmjit::a64;
     using SK = ski::bc::ScalarKind;
-    if (!can_compile_scalar(proto, false, false))
+    if (!can_compile_scalar(ir, false, false))
         return nullptr;
-    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
 
     asmjit::JitRuntime &rt = runtime_state().runtime;
     asmjit::CodeHolder code;
@@ -17494,7 +17494,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         code.set_logger(&logger);
     Assembler a(&code);
 
-    const std::size_t code_size = proto.code.size();
+    const std::size_t code_size = ir.code.size();
     std::vector<asmjit::Label> labels(code_size);
     for (asmjit::Label &label : labels)
         label = a.new_label();
@@ -17505,7 +17505,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
 
     std::vector<bool> poll_at(code_size, false);
     for (std::size_t pc = 0; pc < code_size; ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
             case ski::bc::Op::Jump:
             case ski::bc::Op::CmpJump:
@@ -17515,7 +17515,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
                     poll_at[ins.b] = true;
                 break;
             case ski::bc::Op::TailCall:
-                if (!proto.code.empty())
+                if (!ir.code.empty())
                     poll_at[0] = true;
                 break;
             default:
@@ -17524,10 +17524,10 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
     }
 
     std::vector<jit_scalar_direct_site> direct_sites;
-    if (!analyze_jit_scalar_direct_sites(proto, direct_sites))
+    if (!analyze_jit_scalar_direct_sites(ir, direct_sites))
         return nullptr;
     bool has_self_calls = false;
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::LoadGlobal && op != ski::bc::Op::LoadName &&
             op != ski::bc::Op::Call && op != ski::bc::Op::TailCall)
@@ -17542,10 +17542,10 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
     const bool recursive = true;
     const asmjit::Label internal_entry = a.new_label();
 
-    const uint32_t nparams = proto.nparams;
+    const uint32_t nparams = ir.nparams;
     const uint32_t nslots =
-        static_cast<uint32_t>(proto.slots.size());
-    const uint32_t max_stack = proto.max_stack;
+        static_cast<uint32_t>(ir.slots.size());
+    const uint32_t max_stack = ir.max_stack;
     const uint32_t raw_arg_count = nparams > 0 ? nparams : 1;
     uint32_t max_call_args = nparams;
     for (const jit_scalar_direct_site &site : direct_sites) {
@@ -17666,14 +17666,14 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             uint32_t name = 0;
         };
         std::vector<guard_site> guards;
-        for (const ski::bc::Instr &ins : proto.code) {
+        for (const ski::bc::Instr &ins : ir.code) {
             const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
             if (op != ski::bc::Op::LoadGlobal &&
                 op != ski::bc::Op::LoadName)
                 continue;
             if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0)
                 continue;
-            if (ins.b >= proto.consts.size())
+            if (ins.b >= ir.consts.size())
                 return nullptr;
             bool duplicate = false;
             for (const guard_site &existing : guards) {
@@ -17741,7 +17741,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         for (const guard_site &guard : guards) {
             w_load(x0, w_def);
             a.mov(x1, asmjit::imm(static_cast<uint64_t>(
-                            reinterpret_cast<uintptr_t>(&proto))));
+                            reinterpret_cast<uintptr_t>(&ir))));
             a.mov(x2, asmjit::imm(guard.slot));
             a.mov(x3, asmjit::imm(guard.name));
             call_addr(fn_address(&ski_jit_scalar_self_guard));
@@ -17750,7 +17750,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         for (const jit_scalar_direct_site &site : direct_sites) {
             w_load(x0, w_def);
             a.mov(x1, asmjit::imm(static_cast<uint64_t>(
-                            reinterpret_cast<uintptr_t>(&proto))));
+                            reinterpret_cast<uintptr_t>(&ir))));
             a.mov(x2, asmjit::imm(site.load_slot));
             a.mov(x3, asmjit::imm(site.name_index));
             a.mov(x4, asmjit::imm(site.signature));
@@ -17819,7 +17819,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         call_addr(fn_address(&ski_jit_scalar_box));
         a.cbz(x0, wrapper_epilogue);
         w_store(w_out, x0);
-        if (proto.checks_return_type && !proto.returns_exact) {
+        if (ir.checks_return_type && !ir.returns_exact) {
             const asmjit::Label ret_done = a.new_label();
             w_load(x0, w_def);
             a.cbz(x0, ret_done);
@@ -17890,7 +17890,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             const jit_scalar_direct_site &site = direct_sites[i];
             frame_load(x0, -kDefOff);
             a.mov(x1, asmjit::imm(static_cast<uint64_t>(
-                            reinterpret_cast<uintptr_t>(&proto))));
+                            reinterpret_cast<uintptr_t>(&ir))));
             a.mov(x2, asmjit::imm(site.load_slot));
             a.mov(x3, asmjit::imm(site.name_index));
             a.mov(x4, asmjit::imm(site.signature));
@@ -18505,7 +18505,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             case ski::bc::Op::LoadConst: {
                 uint64_t bits = 0;
                 if (info.result_kind != SK::None &&
-                    !scalar_constant_bits(proto.consts[ins.b],
+                    !scalar_constant_bits(ir.consts[ins.b],
                                           info.result_kind, bits))
                     return -1;
                 a.mov(x9, asmjit::imm(bits));
@@ -18620,7 +18620,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::BinarySlotConst: {
                 uint64_t bits = 0;
-                if (!scalar_constant_bits(proto.consts[ins.b],
+                if (!scalar_constant_bits(ir.consts[ins.b],
                                           info.rhs_kind, bits))
                     return -1;
                 const char binop = slot_op_char(
@@ -18891,12 +18891,12 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
             a.cbnz(w0, abort_label);
             a.bind(poll_ok);
         }
-        const ski::bc::Instr &ins = proto.code[pc];
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::ScalarOpInfo &info = plan.ops[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc] : ski::bc::SourceLoc{};
-        const int depth = proto.stack_depth[pc];
+            pc < ir.locs.size() ? ir.locs[pc] : ski::bc::SourceLoc{};
+        const int depth = ir.stack_depth[pc];
 
         switch (scalar_a64_emit_group(op)) {
             case 0: {
@@ -18941,7 +18941,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
         a.add(sp, sp, 16);
         a.ret(x30);
     } else {
-        if (proto.checks_return_type && !proto.returns_exact) {
+        if (ir.checks_return_type && !ir.returns_exact) {
             const asmjit::Label ret_done = a.new_label();
             frame_load(x0, -kDefOff);
             a.cbz(x0, ret_done);
@@ -18980,7 +18980,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
 
     if (dump) {
         std::fprintf(stderr, "[jit] scalar compile %s\n%s\n",
-                     proto.name.empty() ? "<anonymous>" : proto.name.c_str(),
+                     ir.name.empty() ? "<anonymous>" : ir.name.c_str(),
                      logger.data());
     }
 
@@ -18994,7 +18994,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
     const uint64_t internal_offset =
         code.label_offset_from_base(internal_entry);
     JitCode *result = new JitCode;
-    result->proto = &proto;
+    result->ir = &ir;
     result->runtime = &rt;
     result->entry = entry;
     result->scalar_internal = static_cast<void *>(
@@ -19006,15 +19006,15 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &proto,
 
 #endif // __aarch64__
 
-JitCode *compile(const ski::bc::BytecodeIr &proto, bool top_level,
+JitCode *compile(const ski::bc::BytecodeIr &ir, bool top_level,
                  bool pattern_frame) {
     if (jit_scalar_fastpath_enabled() &&
-        can_compile_scalar(proto, top_level, pattern_frame) &&
-        can_compile(proto, top_level, pattern_frame)) {
-        JitCode *generic = compile_generic(proto, top_level, pattern_frame);
+        can_compile_scalar(ir, top_level, pattern_frame) &&
+        can_compile(ir, top_level, pattern_frame)) {
+        JitCode *generic = compile_generic(ir, top_level, pattern_frame);
         if (!generic)
             return nullptr;
-        JitCode *scalar = compile_scalar(proto, generic->entry);
+        JitCode *scalar = compile_scalar(ir, generic->entry);
         if (scalar) {
             scalar->fallback_entry = generic->entry;
             scalar->size += generic->size;
@@ -19023,7 +19023,7 @@ JitCode *compile(const ski::bc::BytecodeIr &proto, bool top_level,
         }
         return generic;
     }
-    return compile_generic(proto, top_level, pattern_frame);
+    return compile_generic(ir, top_level, pattern_frame);
 }
 
 value_t *enter(JitCode *code, thread_state *ts, function_def *def,

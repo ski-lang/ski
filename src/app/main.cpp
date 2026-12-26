@@ -699,7 +699,7 @@ int main(int argc, char **argv) {
                     ski::aot::set_active_native_provider(
                         native_holder.get());
                 }
-                if (image_holder.entry.protos.empty() &&
+                if (image_holder.entry.irs.empty() &&
                     image_holder.entry.source.empty()) {
                     std::fprintf(stderr,
                                  "%s: image has no entry payload\n",
@@ -734,12 +734,12 @@ int main(int argc, char **argv) {
     ski::startup_profile::mark("eval_init");
 
     int status = 0;
-    if (image_installed && !image_holder.entry.protos.empty()) {
+    if (image_installed && !image_holder.entry.irs.empty()) {
         /* Entry statements recorded at image build time run in order. */
-        for (std::string_view payload : image_holder.entry.protos) {
-            std::shared_ptr<ski::bc::BytecodeIr> proto;
+        for (std::string_view payload : image_holder.entry.irs) {
+            std::shared_ptr<ski::bc::BytecodeIr> ir;
             std::string decode_error;
-            if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
+            if (!ski_vm_decode_proto_payload(payload, ir, decode_error)) {
                 std::fprintf(stderr, "%s: %s\n", script_path.c_str(),
                              decode_error.c_str());
                 status = 1;
@@ -747,13 +747,13 @@ int main(int argc, char **argv) {
             }
             if (native_holder) {
                 const std::uint64_t entry_hash =
-                    ski::aot::bytecode_ir_fingerprint(*proto);
+                    ski::aot::bytecode_ir_fingerprint(*ir);
                 if (const ski_aot_entry *entry =
                         native_holder->find(entry_hash)) {
                     using entry_type = value_t *(*)(void *, value_t **);
                     if (std::getenv("SKI_AOT_DEBUG"))
                         std::fprintf(stderr, "[aot] entry native\n");
-                    ski::aot::native_call_scope scope(proto.get(), nullptr, true);
+                    ski::aot::native_call_scope scope(ir.get(), nullptr, true);
                     value_t *native_value =
                         ((entry_type)entry->entry)(
                             native_holder->helpers(), nullptr);
@@ -773,7 +773,7 @@ int main(int argc, char **argv) {
                 status = 1;
                 break;
             }
-            value_t *value = ski_vm_execute_proto(*proto);
+            value_t *value = ski_vm_execute_proto(*ir);
             freeval(value);
             if (eval_control_pending())
                 eval_finish_statement_control();

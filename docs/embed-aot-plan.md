@@ -162,8 +162,8 @@ header:
   string source_name
   string entry_name（可空；非空时为默认 entry）
   u32 line_count
-  u32 entry_proto_count
-  string entry_proto[entry_proto_count]
+  u32 entry_ir_count
+  string entry_proto[entry_ir_count]
   u32 module_count
   module: path, version, key, source_name, u32 payload_size（>0，全为 Proto）
 payload:

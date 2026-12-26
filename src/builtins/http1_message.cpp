@@ -194,7 +194,7 @@ void fill_request_context(value_t *request, const std::string &target,
         dict_set(request, "forwarded_for",
                  newstrval(forwarded_for.c_str()));
     std::string forwarded_proto =
-        first_header_value(header_values, "x-forwarded-proto");
+        first_header_value(header_values, "x-forwarded-ir");
     if (!forwarded_proto.empty())
         dict_set(request, "forwarded_proto",
                  newstrval(forwarded_proto.c_str()));

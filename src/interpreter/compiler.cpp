@@ -97,26 +97,26 @@ bool type_constraint_mentions_var(const struct type_constraint *type) {
 /* A JIT frame only needs a TypeEnv entry when its own types can mention a
  * type parameter; methods always do (the receiver supplies them). */
 bool bytecode_ir_may_need_type_env(const function_code *code,
-                             const BytecodeIr &proto) {
+                             const BytecodeIr &ir) {
     if (!code)
         return true;
     if (code->is_method || !code->generic_params.empty())
         return true;
     if (type_constraint_mentions_var(code->ret_type.get()))
         return true;
-    for (const struct type_constraint &type : proto.param_types) {
+    for (const struct type_constraint &type : ir.param_types) {
         if (type_constraint_mentions_var(&type))
             return true;
     }
-    for (const struct type_constraint &type : proto.upvalue_types) {
+    for (const struct type_constraint &type : ir.upvalue_types) {
         if (type_constraint_mentions_var(&type))
             return true;
     }
-    for (const ski::bc::SlotDesc &slot : proto.slots) {
+    for (const ski::bc::SlotDesc &slot : ir.slots) {
         if (type_constraint_mentions_var(&slot.type))
             return true;
     }
-    for (const ski::bc::DeclDesc &decl : proto.decls) {
+    for (const ski::bc::DeclDesc &decl : ir.decls) {
         if (type_constraint_mentions_var(&decl.type))
             return true;
     }
@@ -161,7 +161,7 @@ struct StmtListContext {
 };
 
 struct Compiler {
-    BytecodeIr proto;
+    BytecodeIr ir;
     std::string error;
     std::vector<LoopContext> loops;
     std::vector<StmtListContext> stmt_lists;
@@ -207,12 +207,12 @@ struct Compiler {
     bool ok = true;
 
     explicit Compiler(const std::string &package) {
-        proto.package = package;
+        ir.package = package;
     }
 
     std::string lookup_package() const {
-        return proto.package.empty() ? diag_current_package_name()
-                                     : proto.package;
+        return ir.package.empty() ? diag_current_package_name()
+                                     : ir.package;
     }
 
     /* Resolve a qualified name with the current diagnostic source first (the
@@ -263,39 +263,39 @@ struct Compiler {
             /* A name-based definition also lives in the current scope, so
              * the frame still needs one. */
             case Op::DefineName:
-                proto.uses_names = true;
+                ir.uses_names = true;
                 if (scope_depth > 0)
-                    proto.uses_block_scope_names = true;
+                    ir.uses_block_scope_names = true;
                 break;
             case Op::LoadParam:
             case Op::StoreParam:
             case Op::CompoundParam:
             case Op::IncDecParam:
-                proto.uses_params = true;
+                ir.uses_params = true;
                 break;
             case Op::DeferPush:
-                proto.uses_defers = true;
+                ir.uses_defers = true;
                 break;
             case Op::Closure:
-                proto.has_closures = true;
+                ir.has_closures = true;
                 if (scope_depth > 0)
-                    proto.uses_block_scope_names = true;
+                    ir.uses_block_scope_names = true;
                 break;
             case Op::PushFailHandler:
             case Op::PushRecoverHandler:
-                proto.uses_handlers = true;
+                ir.uses_handlers = true;
                 break;
             case Op::Yield:
             case Op::ControlBreak:
             case Op::ControlContinue:
-                proto.fast_frame_blocked = true;
+                ir.fast_frame_blocked = true;
                 break;
             /* These resolve a base name through the live scope chain. */
             case Op::GetFieldOrEnum:
             case Op::Import:
-                proto.uses_names = true;
+                ir.uses_names = true;
                 if (scope_depth > 0)
-                    proto.uses_block_scope_names = true;
+                    ir.uses_block_scope_names = true;
                 break;
             /* These define or capture symbols in the current block scope. */
             case Op::BindFunc:
@@ -304,9 +304,9 @@ struct Compiler {
             case Op::DeclareEnum:
             case Op::DeclareProtocol:
             case Op::DeclareImpl:
-                proto.uses_names = true;
+                ir.uses_names = true;
                 if (scope_depth > 0)
-                    proto.uses_block_scope_names = true;
+                    ir.uses_block_scope_names = true;
                 break;
             case Op::DefineSlot:
             case Op::LoadSlot:
@@ -314,7 +314,7 @@ struct Compiler {
             case Op::CompoundSlot:
             case Op::IncDecSlot:
             case Op::ClearSlot:
-                proto.uses_slots = true;
+                ir.uses_slots = true;
                 break;
             default:
                 break;
@@ -324,9 +324,9 @@ struct Compiler {
         ins.flags = flags;
         ins.a = a;
         ins.b = b;
-        proto.code.push_back(ins);
-        proto.locs.push_back(loc);
-        return proto.code.size() - 1;
+        ir.code.push_back(ins);
+        ir.locs.push_back(loc);
+        return ir.code.size() - 1;
     }
 
     size_t emit_jump(Op op, SourceLoc loc) {
@@ -366,8 +366,8 @@ struct Compiler {
     }
 
     void patch(size_t at, size_t target) {
-        if (at < proto.code.size())
-            proto.code[at].b = static_cast<uint32_t>(target);
+        if (at < ir.code.size())
+            ir.code[at].b = static_cast<uint32_t>(target);
     }
 
     uint32_t add_value(value_t *value) {
@@ -375,8 +375,8 @@ struct Compiler {
         c.kind = ConstantKind::Value;
         if (value)
             c.value = own_value(dupval(value));
-        proto.consts.push_back(std::move(c));
-        return static_cast<uint32_t>(proto.consts.size() - 1);
+        ir.consts.push_back(std::move(c));
+        return static_cast<uint32_t>(ir.consts.size() - 1);
     }
 
     uint32_t add_builtin_value(int functype) {
@@ -390,8 +390,8 @@ struct Compiler {
         Constant c;
         c.kind = ConstantKind::Name;
         c.name = name;
-        proto.consts.push_back(std::move(c));
-        return static_cast<uint32_t>(proto.consts.size() - 1);
+        ir.consts.push_back(std::move(c));
+        return static_cast<uint32_t>(ir.consts.size() - 1);
     }
 
 
@@ -607,8 +607,8 @@ struct Compiler {
                                : any_type_constraint());
         desc.exported = decl && decl->exported != 0;
         desc.is_const = decl && decl->is_const != 0;
-        proto.decls.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.decls.size() - 1);
+        ir.decls.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.decls.size() - 1);
     }
 
     uint32_t add_type(const struct type_constraint *type) {
@@ -618,8 +618,8 @@ struct Compiler {
             std::make_shared<type_constraint>(
                 type ? *type : any_type_constraint());
         c.type = c.type_storage.get();
-        proto.consts.push_back(std::move(c));
-        return static_cast<uint32_t>(proto.consts.size() - 1);
+        ir.consts.push_back(std::move(c));
+        return static_cast<uint32_t>(ir.consts.size() - 1);
     }
 
     uint32_t add_iter(const char *key_name, const char *value_name,
@@ -630,8 +630,8 @@ struct Compiler {
         desc.two_vars = value_name != NULL;
         desc.key_slot = key_slot;
         desc.value_slot = value_slot;
-        proto.iters.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.iters.size() - 1);
+        ir.iters.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.iters.size() - 1);
     }
 
     uint32_t add_index(const char *base_name,
@@ -645,8 +645,8 @@ struct Compiler {
         desc.slices = slices;
         desc.base_kind = base_kind;
         desc.base_index = base_index;
-        proto.index_ops.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.index_ops.size() - 1);
+        ir.index_ops.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.index_ops.size() - 1);
     }
 
     ski::bc::IndexBaseKind classify_index_base(const char *base_name,
@@ -658,13 +658,13 @@ struct Compiler {
         if (slot >= 0) {
             kind = IndexBaseKind::Slot;
             index = static_cast<uint32_t>(slot);
-            proto.uses_slots = true;
+            ir.uses_slots = true;
         } else {
             slot = param_fast_path ? param_index(base_name) : -1;
             if (slot >= 0) {
                 kind = IndexBaseKind::Param;
                 index = static_cast<uint32_t>(slot);
-                proto.uses_params = true;
+                ir.uses_params = true;
             } else {
                 int upvalue = upvalue_index(base_name);
                 if (upvalue >= 0) {
@@ -680,9 +680,9 @@ struct Compiler {
             }
         }
         if (kind == ski::bc::IndexBaseKind::Name) {
-            proto.uses_names = true;
+            ir.uses_names = true;
             if (scope_depth > 0)
-                proto.uses_block_scope_names = true;
+                ir.uses_block_scope_names = true;
         }
         return kind;
     }
@@ -697,8 +697,8 @@ struct Compiler {
     }
 
     uint32_t add_index_read_cache() {
-        proto.index_read_ic.emplace_back();
-        return static_cast<uint32_t>(proto.index_read_ic.size() - 1);
+        ir.index_read_ic.emplace_back();
+        return static_cast<uint32_t>(ir.index_read_ic.size() - 1);
     }
 
     void fill_generic_meta(struct generic_param *params,
@@ -768,8 +768,8 @@ struct Compiler {
                 return 0;
             }
         }
-        proto.struct_decls.push_back(std::move(meta));
-        return static_cast<uint32_t>(proto.struct_decls.size() - 1);
+        ir.struct_decls.push_back(std::move(meta));
+        return static_cast<uint32_t>(ir.struct_decls.size() - 1);
     }
 
     uint32_t add_enum_decl(struct enum_node *node) {
@@ -826,13 +826,13 @@ struct Compiler {
             }
             meta.variants.push_back(std::move(variant_meta));
         }
-        proto.enum_decls.push_back(std::move(meta));
-        return static_cast<uint32_t>(proto.enum_decls.size() - 1);
+        ir.enum_decls.push_back(std::move(meta));
+        return static_cast<uint32_t>(ir.enum_decls.size() - 1);
     }
 
     uint32_t add_package(struct package_node *node) {
-        Compiler child(proto.package);
-        child.proto.name = node->name
+        Compiler child(ir.package);
+        child.ir.name = node->name
                                ? std::string("package ") + node->name
                                : std::string("package");
         child.compile(node->body);
@@ -841,16 +841,16 @@ struct Compiler {
                                      : child.error.c_str());
             return 0;
         }
-        if (!finalize_proto(child.proto, child.error)) {
+        if (!finalize_proto(child.ir, child.error)) {
             fail(child.error.c_str());
             return 0;
         }
         ski::bc::PackageDesc desc;
         desc.name = node->name ? node->name : "";
         desc.body =
-            std::make_shared<const BytecodeIr>(std::move(child.proto));
-        proto.packages.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.packages.size() - 1);
+            std::make_shared<const BytecodeIr>(std::move(child.ir));
+        ir.packages.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.packages.size() - 1);
     }
 
     uint32_t add_protocol_decl(struct protocol_node *node) {
@@ -901,12 +901,12 @@ struct Compiler {
                     add_function((struct funcdef *)method->func);
                 if (!ok)
                     return 0;
-                method_meta.code = proto.consts[function].function;
+                method_meta.code = ir.consts[function].function;
             }
             meta.methods.push_back(std::move(method_meta));
         }
-        proto.protocol_decls.push_back(std::move(meta));
-        return static_cast<uint32_t>(proto.protocol_decls.size() - 1);
+        ir.protocol_decls.push_back(std::move(meta));
+        return static_cast<uint32_t>(ir.protocol_decls.size() - 1);
     }
 
     uint32_t add_impl_decl(struct impl_node *node) {
@@ -922,11 +922,11 @@ struct Compiler {
             uint32_t function =
                 add_function((struct funcdef *)member->func);
             if (!ok) return 0;
-            method.code = proto.consts[function].function;
+            method.code = ir.consts[function].function;
             meta.methods.push_back(std::move(method));
         }
-        proto.impl_decls.push_back(std::move(meta));
-        return static_cast<uint32_t>(proto.impl_decls.size() - 1);
+        ir.impl_decls.push_back(std::move(meta));
+        return static_cast<uint32_t>(ir.impl_decls.size() - 1);
     }
 
     bool check_field_default(
@@ -939,10 +939,10 @@ struct Compiler {
         code.nparams = 0;
         code.required_params = 0;
         code.name = std::string("<default ") + (field ? field : "?") + ">";
-        code.package = proto.package;
+        code.package = ir.package;
         std::string error;
         if (!ski_check_default_references(&code, expr, forbidden,
-                                            proto.package, error)) {
+                                            ir.package, error)) {
             std::string message = "field ";
             message += field ? field : "?";
             message += " default: ";
@@ -971,7 +971,7 @@ struct Compiler {
         code->is_generator = false;
         code->def_line = expr->line;
         code->def_column = expr->column;
-        code->package = proto.package;
+        code->package = ir.package;
         set_function_body_ast(code.get(), newret(expr));
         return code;
     }
@@ -979,7 +979,7 @@ struct Compiler {
     uint32_t add_function(struct funcdef *node) {
         std::shared_ptr<function_code> code = get_function_code(node);
         if (code) {
-            code->package = proto.package;
+            code->package = ir.package;
             if (inside_function || !slot_scopes.empty()) {
                 /* Slot layouts can change between an early compile and the
                  * checked recompile (hidden call slots come and go), so
@@ -1037,8 +1037,8 @@ struct Compiler {
         Constant c;
         c.kind = ConstantKind::Function;
         c.function = std::move(code);
-        proto.consts.push_back(std::move(c));
-        return static_cast<uint32_t>(proto.consts.size() - 1);
+        ir.consts.push_back(std::move(c));
+        return static_cast<uint32_t>(ir.consts.size() - 1);
     }
 
     uint32_t add_call_desc(
@@ -1054,8 +1054,8 @@ struct Compiler {
         desc.method_name = std::move(method_name);
         desc.method_write_back = method_write_back;
         desc.static_args = static_args;
-        proto.call_descs.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.call_descs.size() - 1);
+        ir.call_descs.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.call_descs.size() - 1);
     }
 
     std::vector<std::shared_ptr<const struct type_constraint>>
@@ -1088,8 +1088,8 @@ struct Compiler {
                 std::make_shared<const struct type_constraint>(
                     arg->type ? *arg->type : any_type_constraint()));
         }
-        proto.constructs.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.constructs.size() - 1);
+        ir.constructs.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.constructs.size() - 1);
     }
 
     uint32_t add_field_or_enum(const char *source, const char *base,
@@ -1098,8 +1098,8 @@ struct Compiler {
         desc.source = source ? source : "";
         desc.base = base ? base : "";
         desc.field = field ? field : "";
-        proto.field_or_enum.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.field_or_enum.size() - 1);
+        ir.field_or_enum.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.field_or_enum.size() - 1);
     }
 
     std::vector<ski::bc::DeferCapture> collect_defer_captures(
@@ -1145,17 +1145,17 @@ struct Compiler {
         struct ast *expression, const std::string &suffix,
         const std::vector<ski::bc::DeferCapture> *captures = nullptr,
         bool forbid_control_exit = false) {
-        Compiler child(proto.package);
+        Compiler child(ir.package);
         child.inside_function = captures ? true : inside_function;
         child.handler_body_depth = handler_body_depth;
         child.forbid_control_exit = forbid_control_exit;
-        child.proto.name =
-            (proto.name.empty() ? std::string("<anonymous>") : proto.name) +
+        child.ir.name =
+            (ir.name.empty() ? std::string("<anonymous>") : ir.name) +
             suffix;
         if (captures) {
             for (const ski::bc::DeferCapture &capture : *captures) {
                 child.upvalue_names.push_back(capture.name);
-                child.proto.upvalues.push_back(capture.name);
+                child.ir.upvalues.push_back(capture.name);
             }
         }
         child.compile(expression);
@@ -1164,16 +1164,16 @@ struct Compiler {
                                      : child.error.c_str());
             return 0;
         }
-        if (!finalize_proto(child.proto, child.error)) {
+        if (!finalize_proto(child.ir, child.error)) {
             fail(child.error.c_str());
             return 0;
         }
-        proto.defer_protos.push_back(
-            std::make_shared<const BytecodeIr>(std::move(child.proto)));
-        proto.defer_captures.push_back(
+        ir.defer_protos.push_back(
+            std::make_shared<const BytecodeIr>(std::move(child.ir)));
+        ir.defer_captures.push_back(
             captures ? *captures
                      : std::vector<ski::bc::DeferCapture>());
-        return static_cast<uint32_t>(proto.defer_protos.size() - 1);
+        return static_cast<uint32_t>(ir.defer_protos.size() - 1);
     }
 
     uint32_t add_defer_proto(struct ast *expression) {
@@ -1201,8 +1201,8 @@ struct Compiler {
                             : UINT32_MAX;
             desc.selections.push_back(std::move(item));
         }
-        proto.imports.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.imports.size() - 1);
+        ir.imports.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.imports.size() - 1);
     }
 
     static bool collect_index_chain(ast *target,
@@ -1232,8 +1232,8 @@ struct Compiler {
         Constant c;
         c.kind = ConstantKind::Value;
         c.value = std::shared_ptr<value_t>(newboolval(value), value_deleter());
-        proto.consts.push_back(std::move(c));
-        return static_cast<uint32_t>(proto.consts.size() - 1);
+        ir.consts.push_back(std::move(c));
+        return static_cast<uint32_t>(ir.consts.size() - 1);
     }
 
     void fail(const char *message) {
@@ -1422,7 +1422,7 @@ struct Compiler {
                               const std::vector<std::string> &names,
                               bool is_const) {
         if (!slot_fast_path || slot_scopes.empty() ||
-            pattern_index >= proto.patterns.size())
+            pattern_index >= ir.patterns.size())
             return;
         for (const std::string &name : names) {
             uint32_t slot = add_slot(name.c_str(), NULL, is_const);
@@ -1432,7 +1432,7 @@ struct Compiler {
             ski::bc::PatternSlotDesc binding;
             binding.name = name;
             binding.slot = slot;
-            proto.patterns[pattern_index].binding_slots.push_back(
+            ir.patterns[pattern_index].binding_slots.push_back(
                 std::move(binding));
         }
     }
@@ -1444,15 +1444,15 @@ struct Compiler {
         slot.type = type ? copy_type_constraint(type)
                          : any_type_constraint();
         slot.is_const = is_const;
-        proto.slots.push_back(std::move(slot));
+        ir.slots.push_back(std::move(slot));
         ski::bc::ScalarSlotInfo scalar_info;
-        scalar_info.index = static_cast<uint32_t>(proto.slots.size() - 1);
+        scalar_info.index = static_cast<uint32_t>(ir.slots.size() - 1);
         scalar_info.kind = ski::bc::scalar_kind_from_constraint(
-            &proto.slots.back().type);
+            &ir.slots.back().type);
         scalar_info.immutable = is_const;
-        proto.scalar_plan.slots.push_back(scalar_info);
-        proto.uses_slots = true;
-        return static_cast<uint32_t>(proto.slots.size() - 1);
+        ir.scalar_plan.slots.push_back(scalar_info);
+        ir.uses_slots = true;
+        return static_cast<uint32_t>(ir.slots.size() - 1);
     }
 
     void emit_null(SourceLoc loc) {
@@ -1841,8 +1841,8 @@ struct Compiler {
                         const ski::bc::ScalarKind kind =
                             ski::bc::scalar_kind_from_constraint(&inferred);
                         if (kind != ski::bc::ScalarKind::None &&
-                            slot < proto.scalar_plan.slots.size())
-                            proto.scalar_plan.slots[slot].kind = kind;
+                            slot < ir.scalar_plan.slots.size())
+                            ir.scalar_plan.slots[slot].kind = kind;
                     }
                     scope.names[def->name] = static_cast<int>(slot);
                     scope.declared.push_back(static_cast<int>(slot));
@@ -2054,11 +2054,11 @@ struct Compiler {
                                     uint32_t desc = add_index(
                                         base_name, fused_fields, kind,
                                         base_index, fused_slices);
-                                    proto.index_ops[desc].const_key =
+                                    ir.index_ops[desc].const_key =
                                         add_value(key);
-                                    proto.index_ops[desc].read_loc =
+                                    ir.index_ops[desc].read_loc =
                                         loc_of(asgn->v);
-                                    proto.index_ops[desc].has_read_loc =
+                                    ir.index_ops[desc].has_read_loc =
                                         true;
                                     freeval(key);
                                     compile(asgn->v->r);
@@ -2087,7 +2087,7 @@ struct Compiler {
                                 slices.push_back(false);
                                 desc = add_index(base_name, fields, kind,
                                                  base_index);
-                                proto.index_ops[desc].const_key =
+                                ir.index_ops[desc].const_key =
                                     add_value(key);
                                 freeval(key);
                                 fused_key = true;
@@ -2205,7 +2205,7 @@ struct Compiler {
                             if (value_t *key = fold_node(indices[0])) {
                                 desc = add_index(base_name, fields, kind,
                                                  base_index);
-                                proto.index_ops[desc].const_key =
+                                ir.index_ops[desc].const_key =
                                     add_value(key);
                                 freeval(key);
                                 fused_key = true;
@@ -2302,7 +2302,7 @@ struct Compiler {
                             if (value_t *key = fold_node(indices[0])) {
                                 desc = add_index(base_name, fields, kind,
                                                  base_index);
-                                proto.index_ops[desc].const_key =
+                                ir.index_ops[desc].const_key =
                                     add_value(key);
                                 freeval(key);
                                 fused_key = true;
@@ -2415,10 +2415,10 @@ struct Compiler {
                 compile(f->tl);
                 if (!ok) return;
                 size_t jend = emit_jump(Op::Jump, here);
-                patch(jf, proto.code.size());
+                patch(jf, ir.code.size());
                 compile(f->el);
                 if (!ok) return;
-                patch(jend, proto.code.size());
+                patch(jend, ir.code.size());
                 return;
             }
 
@@ -2429,13 +2429,13 @@ struct Compiler {
                 compile(f->tl);
                 if (!ok) return;
                 size_t jend = emit_jump(Op::Jump, here);
-                patch(jf, proto.code.size());
+                patch(jf, ir.code.size());
                 if (f->el)
                     compile(f->el);
                 else
                     emit_null(here);
                 if (!ok) return;
-                patch(jend, proto.code.size());
+                patch(jend, ir.code.size());
                 return;
             }
 
@@ -2515,7 +2515,7 @@ struct Compiler {
                     ok = false;
                 } else {
                     used_function_labels.insert(name);
-                    if (proto.is_generator) {
+                    if (ir.is_generator) {
                         yyerror("goto is not allowed in generator functions");
                         ok = false;
                     }
@@ -2587,9 +2587,9 @@ struct Compiler {
                                 uint32_t desc =
                                     add_index(base_name, fields, kind,
                                               base_index);
-                                proto.index_ops[desc].read_cache =
+                                ir.index_ops[desc].read_cache =
                                     add_index_read_cache();
-                                proto.index_ops[desc].const_key =
+                                ir.index_ops[desc].const_key =
                                     add_value(key);
                                 freeval(key);
                                 emit(Op::GetIndexBaseCached, 0, 0, desc,
@@ -2636,10 +2636,10 @@ struct Compiler {
                 emit(Op::GetFieldName, 0, static_cast<uint16_t>(hint),
                      name, here);
                 size_t jump_end = emit_jump(Op::Jump, here);
-                patch(jump_null, proto.code.size());
+                patch(jump_null, ir.code.size());
                 emit(Op::Pop, 0, 0, 0, here);
                 emit_null(here);
-                patch(jump_end, proto.code.size());
+                patch(jump_end, ir.code.size());
                 return;
             }
 
@@ -2713,13 +2713,13 @@ struct Compiler {
                             std::vector<bool> fields(1, true);
                             uint32_t desc =
                                 add_index(base, fields, kind, base_index);
-                            proto.index_ops[desc].read_cache =
+                            ir.index_ops[desc].read_cache =
                                 add_index_read_cache();
-                            proto.index_ops[desc].field_hint =
+                            ir.index_ops[desc].field_hint =
                                 static_cast<uint16_t>(
                                     field_index_hint(node->l, field));
                             value_t *key = newstrval(field);
-                            proto.index_ops[desc].const_key =
+                            ir.index_ops[desc].const_key =
                                 add_value(key);
                             freeval(key);
                             emit(Op::GetIndexBaseCached, 0, 0, desc, here);
@@ -3098,11 +3098,11 @@ struct Compiler {
         emit(Op::Not, 0, 0, 0, here);
         emit(Op::Not, 0, 0, 0, here); // normalize to bool
         size_t jend = emit_jump(Op::Jump, here);
-        patch(branch, proto.code.size());
+        patch(branch, ir.code.size());
         emit(Op::Pop, 0, 0, 0, here);
         uint32_t bool_index = add_bool(!is_and);
         emit(Op::LoadConst, 0, 0, bool_index, here);
-        patch(jend, proto.code.size());
+        patch(jend, ir.code.size());
     }
 
     /* Subject is on the stack; leaves one bool.  Union / intersection
@@ -3125,10 +3125,10 @@ struct Compiler {
             emit(Op::LoadConst, 0, 0, add_bool(false), here);
             size_t end = emit_jump(Op::Jump, here);
             for (size_t jump : true_jumps)
-                patch(jump, proto.code.size());
+                patch(jump, ir.code.size());
             emit(Op::Pop, 0, 0, 0, here);
             emit(Op::LoadConst, 0, 0, add_bool(true), here);
-            patch(end, proto.code.size());
+            patch(end, ir.code.size());
             return;
         }
         if (type->kind == TYPE_INTERSECTION && type->args.size() > 1) {
@@ -3143,10 +3143,10 @@ struct Compiler {
             emit(Op::LoadConst, 0, 0, add_bool(true), here);
             size_t end = emit_jump(Op::Jump, here);
             for (size_t jump : false_jumps)
-                patch(jump, proto.code.size());
+                patch(jump, ir.code.size());
             emit(Op::Pop, 0, 0, 0, here);
             emit(Op::LoadConst, 0, 0, add_bool(false), here);
-            patch(end, proto.code.size());
+            patch(end, ir.code.size());
             return;
         }
         struct type_constraint *leaf =
@@ -3252,7 +3252,7 @@ struct Compiler {
             if (item->nodetype == 'g') {
                 struct label_node *lab = (struct label_node *)item;
                 std::string name = lab->name ? lab->name : "";
-                stmt_lists[ctx_index].labels[name].pc = proto.code.size();
+                stmt_lists[ctx_index].labels[name].pc = ir.code.size();
                 ast *child = lab->stmt;
                 if (child && (child->nodetype == 'W' ||
                               child->nodetype == 'E' ||
@@ -3294,7 +3294,7 @@ struct Compiler {
                     ok = false;
                 } else if (ok) {
                     used_function_labels.insert(name);
-                    if (proto.is_generator) {
+                    if (ir.is_generator) {
                         yyerror("goto is not allowed in generator functions");
                         ok = false;
                     }
@@ -3340,7 +3340,7 @@ struct Compiler {
     void compile_while(ast *node) {
         struct flow *f = (struct flow *)node;
         SourceLoc here = loc_of(node);
-        size_t start = proto.code.size();
+        size_t start = ir.code.size();
 
         LoopContext ctx;
         ctx.label = take_pending_label();
@@ -3367,7 +3367,7 @@ struct Compiler {
 
         emit(Op::Jump, 0, 0, static_cast<uint32_t>(start), here);
 
-        size_t end = proto.code.size();
+        size_t end = ir.code.size();
         for (size_t p : loops[ctx_index].break_patches)
             patch(p, end);
         if (jf != static_cast<size_t>(-1))
@@ -3379,7 +3379,7 @@ struct Compiler {
     void compile_do(ast *node) {
         struct flow *f = (struct flow *)node;
         SourceLoc here = loc_of(node);
-        size_t start = proto.code.size();
+        size_t start = ir.code.size();
 
         LoopContext ctx;
         ctx.label = take_pending_label();
@@ -3395,7 +3395,7 @@ struct Compiler {
         if (!ok) return;
         emit(Op::Pop, 0, 0, 0, here);
 
-        size_t cond_start = proto.code.size();
+        size_t cond_start = ir.code.size();
         for (size_t p : loops[ctx_index].continue_patches)
             patch(p, cond_start);
 
@@ -3403,7 +3403,7 @@ struct Compiler {
         if (!ok) return;
         patch(jt, start);
 
-        size_t end = proto.code.size();
+        size_t end = ir.code.size();
         for (size_t p : loops[ctx_index].break_patches)
             patch(p, end);
         loops.pop_back();
@@ -3423,7 +3423,7 @@ struct Compiler {
             emit(Op::Pop, 0, 0, 0, here);
         }
 
-        size_t start = proto.code.size();
+        size_t start = ir.code.size();
         size_t jf = static_cast<size_t>(-1);
         if (f->cond) {
             jf = compile_condition(f->cond, false, here);
@@ -3444,7 +3444,7 @@ struct Compiler {
         if (!ok) return;
         emit(Op::Pop, 0, 0, 0, here);
 
-        size_t step_start = proto.code.size();
+        size_t step_start = ir.code.size();
         for (size_t p : loops[ctx_index].continue_patches)
             patch(p, step_start);
 
@@ -3456,7 +3456,7 @@ struct Compiler {
 
         emit(Op::Jump, 0, 0, static_cast<uint32_t>(start), here);
 
-        size_t end = proto.code.size();
+        size_t end = ir.code.size();
         for (size_t p : loops[ctx_index].break_patches)
             patch(p, end);
         loops.pop_back();
@@ -3577,7 +3577,7 @@ struct Compiler {
                                  value_slot);
         emit(Op::IterNew, 0, static_cast<uint16_t>(desc), 0, here);
 
-        size_t next_pc = proto.code.size();
+        size_t next_pc = ir.code.size();
         size_t jend = emit(Op::IterNext, 0, static_cast<uint16_t>(desc),
                            0, here);
 
@@ -3598,7 +3598,7 @@ struct Compiler {
 
         emit(Op::Jump, 0, 0, static_cast<uint32_t>(next_pc), here);
 
-        size_t end = proto.code.size();
+        size_t end = ir.code.size();
         patch(jend, end);
         for (size_t p : loops[ctx_index].continue_patches)
             patch(p, next_pc);
@@ -3667,7 +3667,7 @@ struct Compiler {
             --scope_depth;
             emit(Op::Pop, 0, 0, 0, case_loc);
             end_jumps.push_back(emit_jump(Op::Jump, case_loc));
-            patch(jf, proto.code.size());
+            patch(jf, ir.code.size());
         }
 
         if (default_case) {
@@ -3683,7 +3683,7 @@ struct Compiler {
             emit(Op::Pop, 0, 0, 0, case_loc);
         }
 
-        size_t end_cleanup = proto.code.size();
+        size_t end_cleanup = ir.code.size();
         for (size_t patch_at : end_jumps)
             patch(patch_at, end_cleanup);
         for (size_t patch_at : loops[ctx_index].break_patches)
@@ -3716,8 +3716,8 @@ struct Compiler {
                 desc.type = any_type_constraint();
             }
         }
-        proto.patterns.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.patterns.size() - 1);
+        ir.patterns.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.patterns.size() - 1);
     }
 
     uint32_t add_pattern(struct ast *node) {
@@ -3755,7 +3755,7 @@ struct Compiler {
                         add_expression_proto(literal, "$pattern");
                     if (!ok)
                         return UINT32_MAX;
-                    desc.literal_expr = proto.defer_protos[proto_index];
+                    desc.literal_expr = ir.defer_protos[proto_index];
                 }
                 break;
             }
@@ -3858,8 +3858,8 @@ struct Compiler {
                 return UINT32_MAX;
         }
 
-        proto.patterns.push_back(std::move(desc));
-        return static_cast<uint32_t>(proto.patterns.size() - 1);
+        ir.patterns.push_back(std::move(desc));
+        return static_cast<uint32_t>(ir.patterns.size() - 1);
     }
 
     void compile_match(ast *node) {
@@ -3886,8 +3886,8 @@ struct Compiler {
             arm_bindings.push_back(std::move(bindings));
             arm_descs.push_back(desc);
         }
-        uint32_t arms = static_cast<uint32_t>(proto.match_arms.size());
-        proto.match_arms.push_back(std::move(arm_descs));
+        uint32_t arms = static_cast<uint32_t>(ir.match_arms.size());
+        ir.match_arms.push_back(std::move(arm_descs));
         emit(Op::MatchBegin, 0, 0, arms, here);
 
         LoopContext ctx;
@@ -3948,7 +3948,7 @@ struct Compiler {
                 break;
             }
 
-            size_t fail_target = proto.code.size();
+            size_t fail_target = ir.code.size();
             if (fail_jump != static_cast<size_t>(-1))
                 patch(fail_jump, fail_target);
             if (guard_jump != static_cast<size_t>(-1))
@@ -3963,7 +3963,7 @@ struct Compiler {
         uint32_t message = add_name("match: no arm matched");
         emit(Op::RuntimeError, 0, 0, message, here);
 
-        size_t end = proto.code.size();
+        size_t end = ir.code.size();
         for (size_t patch_at : end_jumps)
             patch(patch_at, end);
         loops.pop_back();
@@ -3984,7 +3984,7 @@ struct Compiler {
         --handler_stack_depth;
         size_t done_jump = emit_jump(Op::Jump, here);
 
-        size_t handler_entry = proto.code.size();
+        size_t handler_entry = ir.code.size();
         patch(fail_handler, handler_entry);
 
         emit(Op::PushScope, 0, 0, 0, here);
@@ -4029,7 +4029,7 @@ struct Compiler {
             "error handler must end with recover, pass, or fail");
         emit(Op::RuntimeError, 0, 0, message, here);
 
-        size_t recover_entry = proto.code.size();
+        size_t recover_entry = ir.code.size();
         patch(recover_handler, recover_entry);
         patch(done_jump, recover_entry);
     }
@@ -4248,13 +4248,13 @@ struct Compiler {
                 if (inferred != slot_static_types.end())
                     type = &inferred->second;
             }
-            if (!type && slot >= 0 && (size_t)slot < proto.slots.size())
-                type = &proto.slots[(size_t)slot].type;
+            if (!type && slot >= 0 && (size_t)slot < ir.slots.size())
+                type = &ir.slots[(size_t)slot].type;
             if (!type) {
                 int upvalue = upvalue_index(name);
                 if (upvalue >= 0 &&
-                    (size_t)upvalue < proto.upvalue_types.size())
-                    type = &proto.upvalue_types[(size_t)upvalue];
+                    (size_t)upvalue < ir.upvalue_types.size())
+                    type = &ir.upvalue_types[(size_t)upvalue];
             }
             if (!type) {
                 slot = param_fast_path ? param_index(name) : -1;
@@ -4265,7 +4265,7 @@ struct Compiler {
                     if (inferred != decl_static_types.end())
                         type = &inferred->second;
                     if (!type) {
-                        for (const ski::bc::DeclDesc &decl : proto.decls)
+                        for (const ski::bc::DeclDesc &decl : ir.decls)
                             if (decl.name == name) {
                                 type = &decl.type;
                                 break;
@@ -4476,7 +4476,7 @@ struct Compiler {
         emit(Op::IsType, 0, 0, null_constant, here);
         const size_t skip = emit_jump(Op::JumpIfTrue, here);
         compile_store_result_back(ref, here);
-        patch(skip, proto.code.size());
+        patch(skip, ir.code.size());
         /* Keep the merge target a real instruction. */
         emit(Op::Dup, 0, 0, 0, here);
         emit(Op::Pop, 0, 0, 0, here);
@@ -4491,7 +4491,7 @@ struct Compiler {
         emit(Op::IsType, 0, 0, null_constant, here);
         const size_t skip = emit_jump(Op::JumpIfTrue, here);
         emit(Op::StoreResultBackPlace, 0, 0, descriptor, here);
-        patch(skip, proto.code.size());
+        patch(skip, ir.code.size());
         emit(Op::Dup, 0, 0, 0, here);
         emit(Op::Pop, 0, 0, 0, here);
     }
@@ -4648,11 +4648,11 @@ struct Compiler {
         desc.index_desc = add_index_for_base(
             ((struct symref *)base)->name, fields, slices);
         if (const_single)
-            proto.index_ops[desc.index_desc].const_key = const_key;
+            ir.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;
-        proto.store_back_descs.push_back(std::move(desc));
+        ir.store_back_descs.push_back(std::move(desc));
         const uint32_t descriptor =
-            static_cast<uint32_t>(proto.store_back_descs.size() - 1);
+            static_cast<uint32_t>(ir.store_back_descs.size() - 1);
         emit(Op::StoreBackPlace, 0, 0, descriptor, here);
         if (inplace_method_name(method_name))
             compile_guarded_store_result_back_place(descriptor, here);
@@ -4773,11 +4773,11 @@ struct Compiler {
         desc.index_desc = add_index_for_base(
             ((struct symref *)base)->name, fields, slices);
         if (const_single)
-            proto.index_ops[desc.index_desc].const_key = const_key;
+            ir.index_ops[desc.index_desc].const_key = const_key;
         desc.index_slots = index_slots;
-        proto.store_back_descs.push_back(std::move(desc));
+        ir.store_back_descs.push_back(std::move(desc));
         emit(Op::StoreResultBackPlace, 0, 0,
-             static_cast<uint32_t>(proto.store_back_descs.size() - 1),
+             static_cast<uint32_t>(ir.store_back_descs.size() - 1),
              here);
     }
 
@@ -4821,10 +4821,10 @@ struct Compiler {
                 emit(Op::CallSpread, chain_flags, 0, descriptor,
                      loc_of(node));
                 size_t jump_end = emit_jump(Op::Jump, loc_of(node));
-                patch(jump_null, proto.code.size());
+                patch(jump_null, ir.code.size());
                 emit(Op::Pop, 0, 0, 0, loc_of(node));
                 emit_null(loc_of(node));
-                patch(jump_end, proto.code.size());
+                patch(jump_end, ir.code.size());
                 if (chain_return)
                     emit(Op::Return, 0, 0, 0, loc_of(node));
                 return;
@@ -5109,7 +5109,7 @@ struct Compiler {
                 emit(Op::LoadSlot, 0, 0, ref_result_slot, loc_of(node));
                 emit(Op::Call, 0, 2, 2, loc_of(node));
                 emit(Op::Pop, 0, 0, 0, loc_of(node));
-                patch(skip, proto.code.size());
+                patch(skip, ir.code.size());
                 /* Keep the merge target a real instruction even when the
                  * call ends the BytecodeIr. */
                 emit(Op::Dup, 0, 0, 0, loc_of(node));
@@ -5251,7 +5251,7 @@ struct Compiler {
                     (flags & 16) ? exact_args : 0);
                 call_desc = static_cast<uint16_t>(desc_index);
                 if (boxed_direct_call_ok) {
-                    ski::bc::CallDesc &desc = proto.call_descs[desc_index];
+                    ski::bc::CallDesc &desc = ir.call_descs[desc_index];
                     /* Marker for a statically resolved boxed direct call:
                      * scalar_return_kind == 0 keeps scalar backends out of
                      * the unboxed ABI while generic AOT uses the guarded
@@ -5261,7 +5261,7 @@ struct Compiler {
                     desc.scalar_param_kinds.clear();
                     flags |= ski::bc::kInstrFlagScalarDirectCall;
                 } else if (scalar_direct_call_ok) {
-                    ski::bc::CallDesc &desc = proto.call_descs[desc_index];
+                    ski::bc::CallDesc &desc = ir.call_descs[desc_index];
                     desc.scalar_direct = true;
                     desc.scalar_return_kind = direct_return_kind;
                     desc.scalar_param_kinds = direct_param_kinds;
@@ -5319,7 +5319,7 @@ BytecodeIrPtr ski_compile_statement(struct ast *statement,
                                  const std::string &package,
                                  std::string &error) {
     Compiler compiler(package);
-    compiler.proto.name = "<top>";
+    compiler.ir.name = "<top>";
     compiler.slot_fast_path = ski::compiler_analysis::can_use_slots(statement);
     compiler.compile(statement);
     if (!compiler.ok) {
@@ -5327,9 +5327,9 @@ BytecodeIrPtr ski_compile_statement(struct ast *statement,
                                        : compiler.error;
         return nullptr;
     }
-    if (!finalize_proto(compiler.proto, error))
+    if (!finalize_proto(compiler.ir, error))
         return nullptr;
-    return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
+    return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
 
 BytecodeIrPtr ski_compile_default_expression(
@@ -5341,7 +5341,7 @@ BytecodeIrPtr ski_compile_default_expression(
     }
 
     Compiler compiler(package);
-    compiler.proto.name =
+    compiler.ir.name =
         (code->name.empty() ? std::string("<anonymous>") : code->name) +
         "$default" + std::to_string(index);
     for (struct symlist *param = code->sl; param; param = param->next) {
@@ -5350,34 +5350,34 @@ BytecodeIrPtr ski_compile_default_expression(
     }
     compiler.param_fast_path =
         !ski::compiler_analysis::has_local_declarations(expression);
-    compiler.proto.param_names = compiler.param_names;
+    compiler.ir.param_names = compiler.param_names;
     /* Only parameters before this default are visible; the default BytecodeIr is
      * evaluated with the earlier argument values as its parameter frame. */
-    compiler.proto.nparams = static_cast<std::uint32_t>(index);
+    compiler.ir.nparams = static_cast<std::uint32_t>(index);
     compiler.compile(expression);
     if (!compiler.ok) {
         error = compiler.error.empty() ? "cannot compile default expression"
                                        : compiler.error;
         return nullptr;
     }
-    if (!finalize_proto(compiler.proto, error))
+    if (!finalize_proto(compiler.ir, error))
         return nullptr;
-    return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
+    return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
 
 static bool check_bytecode_ir_default_references(
-    const ski::bc::BytecodeIr &proto,
+    const ski::bc::BytecodeIr &ir,
     const std::vector<std::string> &forbidden,
     std::unordered_set<const struct function_code *> &visited,
     std::string &error) {
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op != ski::bc::Op::LoadName &&
             op != ski::bc::Op::LoadGlobal)
             continue;
-        if (ins.b >= proto.consts.size())
+        if (ins.b >= ir.consts.size())
             continue;
-        const ski::bc::Constant &constant = proto.consts[ins.b];
+        const ski::bc::Constant &constant = ir.consts[ins.b];
         if (constant.kind != ski::bc::ConstantKind::Name)
             continue;
         for (const std::string &name : forbidden) {
@@ -5388,7 +5388,7 @@ static bool check_bytecode_ir_default_references(
         }
     }
 
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind != ski::bc::ConstantKind::Function ||
             !constant.function)
             continue;
@@ -5416,7 +5416,7 @@ bool ski_check_default_references(
         return true;
 
     Compiler compiler(package);
-    compiler.proto.name =
+    compiler.ir.name =
         (code->name.empty() ? std::string("<anonymous>") : code->name) +
         "$defaultcheck";
     for (struct symlist *param = code->sl; param; param = param->next) {
@@ -5425,7 +5425,7 @@ bool ski_check_default_references(
     }
     compiler.param_fast_path =
         !ski::compiler_analysis::has_local_declarations(expression);
-    compiler.proto.param_names = compiler.param_names;
+    compiler.ir.param_names = compiler.param_names;
     compiler.inside_function = true;
     compiler.slot_fast_path = ski::compiler_analysis::can_use_slots(expression);
     if (compiler.slot_fast_path)
@@ -5435,7 +5435,7 @@ bool ski_check_default_references(
         return true;
 
     std::unordered_set<const struct function_code *> visited;
-    return check_bytecode_ir_default_references(compiler.proto, forbidden, visited,
+    return check_bytecode_ir_default_references(compiler.ir, forbidden, visited,
                                           error);
 }
 
@@ -5451,7 +5451,7 @@ ski_compile_parameter_patterns(struct function_code *code,
     Compiler compiler(package);
     compiler.inside_function = true;
     compiler.source = code->source;
-    compiler.proto.name =
+    compiler.ir.name =
         (code->name.empty() ? std::string("<anonymous>") : code->name) +
         "$patterns";
 
@@ -5472,20 +5472,20 @@ ski_compile_parameter_patterns(struct function_code *code,
         compiled->roots.push_back(index);
     }
 
-    if (!finalize_proto(compiler.proto, error))
+    if (!finalize_proto(compiler.ir, error))
         return nullptr;
-    compiled->proto =
-        std::make_shared<const BytecodeIr>(std::move(compiler.proto));
+    compiled->ir =
+        std::make_shared<const BytecodeIr>(std::move(compiler.ir));
     return compiled;
 }
 
 namespace {
 
 /*
- * Compile a function body into a VM proto.
+ * Compile a function body into a VM ir.
  *
  * When `bind_param_patterns` is set, destructuring parameters are compiled
- * into the proto and their bindings get slots that the VM fills at frame
+ * into the ir and their bindings get slots that the VM fills at frame
  * entry.  That keeps the call in the VM fast path instead of falling back to
  * the AST call sequence.  Returns NULL with `pattern_abort` set when the
  * parameter patterns cannot be represented, so the caller can retry without
@@ -5505,7 +5505,7 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
     Compiler compiler(package);
     compiler.inside_function = true;
     compiler.source = code->source;
-    compiler.proto.name = code->name;
+    compiler.ir.name = code->name;
     compiler.inout_receiver =
         code->sl && code->sl->inout_receiver;
     compiler.receiver_param_types.reserve(
@@ -5513,7 +5513,7 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
     for (struct symlist *param = code->sl; param; param = param->next) {
         compiler.param_names.push_back(
             param->sym && param->sym->name ? param->sym->name : "");
-        compiler.proto.param_types.push_back(
+        compiler.ir.param_types.push_back(
             param->type ? copy_type_constraint(param->type)
                         : any_type_constraint());
         if (param->inout_receiver && param->receiver_type_name) {
@@ -5529,39 +5529,39 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
         }
     }
     compiler.upvalue_names = code->upvalues;
-    compiler.proto.upvalues = code->upvalues;
-    compiler.proto.upvalue_types = code->upvalue_types;
+    compiler.ir.upvalues = code->upvalues;
+    compiler.ir.upvalue_types = code->upvalue_types;
     ski::compiler_analysis::collect_local_declared_names(body,
                                             compiler.declared_names);
     compiler.param_fast_path = true;
     compiler.slot_fast_path = ski::compiler_analysis::can_use_slots(body);
     if (compiler.slot_fast_path)
         compiler.slot_scopes.emplace_back();
-    compiler.proto.inout_receiver =
+    compiler.ir.inout_receiver =
         code->sl && code->sl->inout_receiver;
-    compiler.proto.suppress_inout_capture =
+    compiler.ir.suppress_inout_capture =
         code->suppress_inout_capture;
-    compiler.proto.params_direct = compiler.slot_fast_path;
+    compiler.ir.params_direct = compiler.slot_fast_path;
     for (const std::string &name : compiler.param_names) {
         if (compiler.declared_names.contains(name)) {
-            compiler.proto.params_direct = false;
+            compiler.ir.params_direct = false;
             break;
         }
     }
-    compiler.proto.nparams = static_cast<uint32_t>(code->nparams);
-    compiler.proto.required_params =
+    compiler.ir.nparams = static_cast<uint32_t>(code->nparams);
+    compiler.ir.required_params =
         static_cast<uint32_t>(code->required_params);
-    compiler.proto.variadic = code->variadic;
-    compiler.proto.is_generator = code->is_generator;
-    compiler.proto.is_method = code->is_method;
-    compiler.proto.def_line = body->line;
-    compiler.proto.def_column = body->column;
-    compiler.proto.param_names = compiler.param_names;
-    compiler.proto.generic_params = code->generic_params;
-    compiler.proto.generic_constraints = code->generic_constraints;
-    compiler.proto.checks_return_type = code->ret_type != nullptr;
+    compiler.ir.variadic = code->variadic;
+    compiler.ir.is_generator = code->is_generator;
+    compiler.ir.is_method = code->is_method;
+    compiler.ir.def_line = body->line;
+    compiler.ir.def_column = body->column;
+    compiler.ir.param_names = compiler.param_names;
+    compiler.ir.generic_params = code->generic_params;
+    compiler.ir.generic_constraints = code->generic_constraints;
+    compiler.ir.checks_return_type = code->ret_type != nullptr;
     if (code->ret_type)
-        compiler.proto.return_type = *code->ret_type;
+        compiler.ir.return_type = *code->ret_type;
 
     if (bind_param_patterns) {
         bool any_pattern = false;
@@ -5600,8 +5600,8 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
                 if ((size_t)index < roots.size())
                     roots[(size_t)index] = root;
             }
-            compiler.proto.param_patterns = std::move(roots);
-            compiler.proto.param_patterns_bound = true;
+            compiler.ir.param_patterns = std::move(roots);
+            compiler.ir.param_patterns_bound = true;
         }
     }
 
@@ -5611,11 +5611,11 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
                                        : compiler.error;
         return nullptr;
     }
-    compiler.proto.may_need_type_env =
-        bytecode_ir_may_need_type_env(code, compiler.proto);
+    compiler.ir.may_need_type_env =
+        bytecode_ir_may_need_type_env(code, compiler.ir);
     if (compiler.inout_receiver &&
-        (compiler.proto.code.empty() ||
-         static_cast<Op>(compiler.proto.code.back().op) != Op::Return)) {
+        (compiler.ir.code.empty() ||
+         static_cast<Op>(compiler.ir.code.back().op) != Op::Return)) {
         const SourceLoc here{body->line, body->column};
         compiler.emit_null(here);
         compiler.emit(Op::Return, 0, 0, 0, here);
@@ -5627,9 +5627,9 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
         diag_report_warning(entry.second.line, entry.second.column,
                             "warning", message.c_str());
     }
-    if (!finalize_proto(compiler.proto, error))
+    if (!finalize_proto(compiler.ir, error))
         return nullptr;
-    return std::make_shared<const BytecodeIr>(std::move(compiler.proto));
+    return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
 
 } // namespace
@@ -5639,10 +5639,10 @@ BytecodeIrPtr ski_compile_function_body(struct function_code *code,
                                      std::string &error) {
     bool pattern_abort = false;
     std::string pattern_error;
-    BytecodeIrPtr proto = compile_function_body_impl(
+    BytecodeIrPtr ir = compile_function_body_impl(
         code, package, true, pattern_abort, pattern_error);
-    if (proto)
-        return proto;
+    if (ir)
+        return ir;
     if (!pattern_abort) {
         error = pattern_error;
         return nullptr;

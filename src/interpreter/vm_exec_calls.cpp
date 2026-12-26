@@ -15,11 +15,11 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                     *type_args = nullptr;
                 uint64_t static_args = 0;
                 if ((ins.flags & (8 | 16)) &&
-                    ins.a < proto().call_descs.size()) {
+                    ins.a < ir().call_descs.size()) {
                     if (ins.flags & 8)
-                        type_args = &proto().call_descs[ins.a].type_args;
+                        type_args = &ir().call_descs[ins.a].type_args;
                     if (ins.flags & 16)
-                        static_args = proto().call_descs[ins.a].static_args;
+                        static_args = ir().call_descs[ins.a].static_args;
                 }
                 std::array<value_t *, 8> inline_args;
                 std::vector<value_t *> heap_args;
@@ -139,7 +139,7 @@ Executor::OpResult Executor::run_call_op(Op op, const Instr &ins, value_t *&cont
                 if (vm_stats_enabled)
                     ++vm_stats.calls;
                 const uint32_t argc = ins.a;
-                const char *name = name_at(proto(), ins.b);
+                const char *name = name_at(ir(), ins.b);
                 std::array<value_t *, 8> inline_args;
                 std::vector<value_t *> heap_args;
                 value_t **args = inline_args.data();
@@ -463,9 +463,9 @@ Executor::OpResult Executor::run_store_back_op(const Instr &ins,
 
 Executor::OpResult Executor::run_store_back_place_op(
     const Instr &ins, value_t *&control_out, bool from_result) {
-    if (ins.b >= proto().store_back_descs.size())
+    if (ins.b >= ir().store_back_descs.size())
         return OpResult::Abort;
-    const ski::bc::StoreBackDesc &desc = proto().store_back_descs[ins.b];
+    const ski::bc::StoreBackDesc &desc = ir().store_back_descs[ins.b];
     value_t *self_value = nullptr;
     if (from_result) {
         if (stack_.empty())
@@ -477,20 +477,20 @@ Executor::OpResult Executor::run_store_back_place_op(
             return OpResult::Continue;
     }
     if (desc.index_slots.empty() &&
-        desc.index_desc < proto().index_ops.size()) {
+        desc.index_desc < ir().index_ops.size()) {
         const ski::bc::IndexDesc &index =
-            proto().index_ops[desc.index_desc];
+            ir().index_ops[desc.index_desc];
         if (index.const_key != UINT32_MAX && index.fields.size() == 1 &&
-            index.const_key < proto().consts.size() &&
-            proto().consts[index.const_key].kind ==
+            index.const_key < ir().consts.size() &&
+            ir().consts[index.const_key].kind ==
                 ski::bc::ConstantKind::Value &&
-            proto().consts[index.const_key].value) {
-            if (proto().index_write_ic.size() < proto().index_ops.size())
-                proto().index_write_ic.resize(proto().index_ops.size());
+            ir().consts[index.const_key].value) {
+            if (ir().index_write_ic.size() < ir().index_ops.size())
+                ir().index_write_ic.resize(ir().index_ops.size());
             ski::bc::IndexWriteCacheEntry *cache =
-                &proto().index_write_ic[desc.index_desc];
+                &ir().index_write_ic[desc.index_desc];
             const value_t *key =
-                proto().consts[index.const_key].value.get();
+                ir().consts[index.const_key].value.get();
             value_t *result = assign_index_const_symbol(
                 index_base_symbol(index), index.base_name.c_str(), key,
                 index.fields[0],

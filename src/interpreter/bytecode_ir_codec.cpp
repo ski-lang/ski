@@ -48,41 +48,41 @@ struct codec_scope {
 
 const bytecode_ir_codec_hooks &active_hooks() { return *g_state->hooks; }
 
-bool write_proto_body(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_body(writer &out, const ski::bc::BytecodeIr &ir,
                       std::string &error);
-bool read_proto_body(reader &in, const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+bool read_proto_body(reader &in, const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error);
 
 /* Write one BytecodeIr reference through the object table: a back-reference for
  * an already emitted node, otherwise a new-object marker and its body. */
-bool write_proto_ref(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_ref(writer &out, const ski::bc::BytecodeIr &ir,
                      std::string &error) {
     if (g_state->metadata_only) {
         if (!active_hooks().write_proto_ref) {
             error = "metadata codec requires a BytecodeIr reference hook";
             return false;
         }
-        return active_hooks().write_proto_ref(out, proto, error);
+        return active_hooks().write_proto_ref(out, ir, error);
     }
-    auto found = g_state->write_ids.find(&proto);
+    auto found = g_state->write_ids.find(&ir);
     if (found != g_state->write_ids.end()) {
         out.u8(1);
         out.u32(found->second);
         return true;
     }
-    g_state->write_ids.emplace(&proto, g_state->next_id++);
+    g_state->write_ids.emplace(&ir, g_state->next_id++);
     out.u8(0);
-    return write_proto_body(out, proto, error);
+    return write_proto_body(out, ir, error);
 }
 
-bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &proto,
+bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &ir,
                     std::string &error) {
     if (g_state->metadata_only) {
         if (!active_hooks().read_proto_ref) {
             error = "metadata codec requires a BytecodeIr reference hook";
             return false;
         }
-        return active_hooks().read_proto_ref(in, proto, error);
+        return active_hooks().read_proto_ref(in, ir, error);
     }
     uint8_t marker = 0;
     if (!in.u8(marker)) {
@@ -95,7 +95,7 @@ bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &proto,
             error = "invalid BytecodeIr back-reference";
             return false;
         }
-        proto = g_state->read_objects[id];
+        ir = g_state->read_objects[id];
         return true;
     }
     if (marker != 0) {
@@ -106,7 +106,7 @@ bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &proto,
     g_state->read_objects.push_back(object);
     if (!read_proto_body(in, object, error))
         return false;
-    proto = std::move(object);
+    ir = std::move(object);
     return true;
 }
 
@@ -268,20 +268,20 @@ bool read_pattern(reader &in, ski::bc::PatternDesc &pattern,
     return true;
 }
 
-bool write_proto_core(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_core(writer &out, const ski::bc::BytecodeIr &ir,
                       std::string &error) {
 
-    out.str(proto.name);
-    out.str(proto.package);
-    out.u32((uint32_t)proto.def_line);
-    out.u32((uint32_t)proto.def_column);
-    out.u32(proto.version);
+    out.str(ir.name);
+    out.str(ir.package);
+    out.u32((uint32_t)ir.def_line);
+    out.u32((uint32_t)ir.def_column);
+    out.u32(ir.version);
 
     const uint32_t code_count =
-        g_state->metadata_only ? 0u : (uint32_t)proto.code.size();
+        g_state->metadata_only ? 0u : (uint32_t)ir.code.size();
     out.u32(code_count);
     if (!g_state->metadata_only) {
-        for (const ski::bc::Instr &ins : proto.code) {
+        for (const ski::bc::Instr &ins : ir.code) {
             out.u8(ins.op);
             out.u8(ins.flags);
             out.u16(ins.a);
@@ -289,8 +289,8 @@ bool write_proto_core(writer &out, const ski::bc::BytecodeIr &proto,
         }
     }
 
-    out.u32((uint32_t)proto.consts.size());
-    for (const ski::bc::Constant &constant : proto.consts) {
+    out.u32((uint32_t)ir.consts.size());
+    for (const ski::bc::Constant &constant : ir.consts) {
         out.u8((uint8_t)constant.kind);
         switch (constant.kind) {
             case ski::bc::ConstantKind::Value:
@@ -305,7 +305,7 @@ bool write_proto_core(writer &out, const ski::bc::BytecodeIr &proto,
                     return false;
                 break;
             case ski::bc::ConstantKind::Function:
-                if (active_hooks().is_declaration_function(proto, constant.function.get())) {
+                if (active_hooks().is_declaration_function(ir, constant.function.get())) {
                     /* Declaration functions are serialized through the
                      * struct/enum/impl metadata below; keep a placeholder in
                      * the constant table so indices stay stable. */
@@ -323,10 +323,10 @@ bool write_proto_core(writer &out, const ski::bc::BytecodeIr &proto,
     }
 
     const uint32_t loc_count =
-        g_state->metadata_only ? 0u : (uint32_t)proto.locs.size();
+        g_state->metadata_only ? 0u : (uint32_t)ir.locs.size();
     out.u32(loc_count);
     if (!g_state->metadata_only) {
-        for (const ski::bc::SourceLoc &loc : proto.locs) {
+        for (const ski::bc::SourceLoc &loc : ir.locs) {
             out.u32((uint32_t)loc.line);
             out.u32((uint32_t)loc.column);
         }
@@ -335,10 +335,10 @@ bool write_proto_core(writer &out, const ski::bc::BytecodeIr &proto,
     return true;
 }
 
-bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &ir,
                       std::string &error) {
-    out.u32((uint32_t)proto.iters.size());
-    for (const ski::bc::IterDesc &iter : proto.iters) {
+    out.u32((uint32_t)ir.iters.size());
+    for (const ski::bc::IterDesc &iter : ir.iters) {
         out.str(iter.key_name);
         out.str(iter.value_name);
         out.u8(iter.two_vars ? 1 : 0);
@@ -346,8 +346,8 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
         out.u32(iter.value_slot);
     }
 
-    out.u32((uint32_t)proto.index_ops.size());
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    out.u32((uint32_t)ir.index_ops.size());
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         out.str(index.base_name);
         out.u32((uint32_t)index.fields.size());
         for (bool field : index.fields)
@@ -362,16 +362,16 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
         out.u16(index.field_hint);
     }
 
-    out.u32((uint32_t)proto.store_back_descs.size());
-    for (const ski::bc::StoreBackDesc &place : proto.store_back_descs) {
+    out.u32((uint32_t)ir.store_back_descs.size());
+    for (const ski::bc::StoreBackDesc &place : ir.store_back_descs) {
         out.u32(place.index_desc);
         out.u32((uint32_t)place.index_slots.size());
         for (uint32_t slot : place.index_slots)
             out.u32(slot);
     }
 
-    out.u32((uint32_t)proto.imports.size());
-    for (const ski::bc::ImportDesc &import : proto.imports) {
+    out.u32((uint32_t)ir.imports.size());
+    for (const ski::bc::ImportDesc &import : ir.imports) {
         out.str(import.path);
         out.str(import.alias);
         out.str(import.base);
@@ -383,8 +383,8 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
         }
     }
 
-    out.u32((uint32_t)proto.constructs.size());
-    for (const ski::bc::ConstructDesc &construct : proto.constructs) {
+    out.u32((uint32_t)ir.constructs.size());
+    for (const ski::bc::ConstructDesc &construct : ir.constructs) {
         out.str(construct.source);
         out.str(construct.name);
         out.str(construct.variant);
@@ -403,15 +403,15 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
                 return false;
         }
     }
-    out.u32((uint32_t)proto.field_or_enum.size());
-    for (const ski::bc::FieldOrEnumDesc &field : proto.field_or_enum) {
+    out.u32((uint32_t)ir.field_or_enum.size());
+    for (const ski::bc::FieldOrEnumDesc &field : ir.field_or_enum) {
         out.str(field.source);
         out.str(field.base);
         out.str(field.field);
     }
 
-    out.u32((uint32_t)proto.call_descs.size());
-    for (const ski::bc::CallDesc &call : proto.call_descs) {
+    out.u32((uint32_t)ir.call_descs.size());
+    for (const ski::bc::CallDesc &call : ir.call_descs) {
         out.u32((uint32_t)call.spread.size());
         for (bool spread : call.spread)
             out.u8(spread ? 1 : 0);
@@ -429,13 +429,13 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
             out.u8(kind);
     }
 
-    out.u32((uint32_t)proto.patterns.size());
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+    out.u32((uint32_t)ir.patterns.size());
+    for (const ski::bc::PatternDesc &pattern : ir.patterns) {
         if (!write_pattern(out, pattern, error))
             return false;
     }
-    out.u32((uint32_t)proto.match_arms.size());
-    for (const auto &arms : proto.match_arms) {
+    out.u32((uint32_t)ir.match_arms.size());
+    for (const auto &arms : ir.match_arms) {
         out.u32((uint32_t)arms.size());
         for (const ski::bc::MatchArmDesc &arm : arms) {
             out.u32(arm.pattern);
@@ -446,80 +446,80 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &proto,
     return true;
 }
 
-bool write_proto_symbols(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_symbols(writer &out, const ski::bc::BytecodeIr &ir,
                          std::string &error) {
     (void)error;
-    out.u32((uint32_t)proto.param_names.size());
-    for (const std::string &name : proto.param_names)
+    out.u32((uint32_t)ir.param_names.size());
+    for (const std::string &name : ir.param_names)
         out.str(name);
     /* Static parameter types are needed to infer generic arguments when a
      * function is loaded from an image. */
-    out.u32((uint32_t)proto.param_types.size());
-    for (const struct type_constraint &type : proto.param_types) {
+    out.u32((uint32_t)ir.param_types.size());
+    for (const struct type_constraint &type : ir.param_types) {
         if (!active_hooks().write_type(out, &type))
             return false;
     }
     if (active_hooks().write_type &&
-        !active_hooks().write_type(out, &proto.return_type))
+        !active_hooks().write_type(out, &ir.return_type))
         return false;
-    out.u32((uint32_t)proto.generic_params.size());
-    for (const std::string &name : proto.generic_params)
+    out.u32((uint32_t)ir.generic_params.size());
+    for (const std::string &name : ir.generic_params)
         out.str(name);
-    out.u32((uint32_t)proto.generic_constraints.size());
-    for (const std::string &constraint : proto.generic_constraints)
+    out.u32((uint32_t)ir.generic_constraints.size());
+    for (const std::string &constraint : ir.generic_constraints)
         out.str(constraint);
-    out.u32((uint32_t)proto.upvalues.size());
-    for (const std::string &name : proto.upvalues)
+    out.u32((uint32_t)ir.upvalues.size());
+    for (const std::string &name : ir.upvalues)
         out.str(name);
 
-    out.u8(proto.param_patterns_bound ? 1 : 0);
-    out.u32((uint32_t)proto.param_patterns.size());
-    for (uint32_t root : proto.param_patterns)
+    out.u8(ir.param_patterns_bound ? 1 : 0);
+    out.u32((uint32_t)ir.param_patterns.size());
+    for (uint32_t root : ir.param_patterns)
         out.u32(root);
 
-    out.u32((uint32_t)proto.slots.size());
-    for (const ski::bc::SlotDesc &slot : proto.slots) {
+    out.u32((uint32_t)ir.slots.size());
+    for (const ski::bc::SlotDesc &slot : ir.slots) {
         out.str(slot.name);
         active_hooks().write_type(out, &slot.type);
         out.u8(slot.is_const ? 1 : 0);
     }
 
-    out.u32((uint32_t)proto.decls.size());
-    for (const ski::bc::DeclDesc &decl : proto.decls) {
+    out.u32((uint32_t)ir.decls.size());
+    for (const ski::bc::DeclDesc &decl : ir.decls) {
         out.str(decl.name);
         active_hooks().write_type(out, &decl.type);
         out.u8(decl.exported ? 1 : 0);
         out.u8(decl.is_const ? 1 : 0);
     }
 
-    out.u8(proto.uses_names ? 1 : 0);
-    out.u8(proto.uses_params ? 1 : 0);
-    out.u8(proto.uses_defers ? 1 : 0);
-    out.u8(proto.uses_slots ? 1 : 0);
-    out.u8(proto.slots_direct_safe ? 1 : 0);
-    out.u8(proto.params_direct ? 1 : 0);
-    out.u8(proto.has_closures ? 1 : 0);
-    out.u8(proto.uses_handlers ? 1 : 0);
-    out.u8(proto.variadic ? 1 : 0);
-    out.u8(proto.is_generator ? 1 : 0);
-    out.u8(proto.is_method ? 1 : 0);
-    out.u8(proto.fast_frame_blocked ? 1 : 0);
-    out.u8(proto.inout_receiver ? 1 : 0);
-    out.u8(proto.suppress_inout_capture ? 1 : 0);
-    out.u8(proto.checks_return_type ? 1 : 0);
-    out.u8(proto.may_need_type_env ? 1 : 0);
-    out.u8(proto.inout_self_unchanged ? 1 : 0);
-    out.u8(proto.uses_block_scope_names ? 1 : 0);
-    out.u32(proto.nparams);
-    out.u32(proto.required_params);
-    out.u32(proto.nlocals);
-    out.u32(proto.max_stack);
+    out.u8(ir.uses_names ? 1 : 0);
+    out.u8(ir.uses_params ? 1 : 0);
+    out.u8(ir.uses_defers ? 1 : 0);
+    out.u8(ir.uses_slots ? 1 : 0);
+    out.u8(ir.slots_direct_safe ? 1 : 0);
+    out.u8(ir.params_direct ? 1 : 0);
+    out.u8(ir.has_closures ? 1 : 0);
+    out.u8(ir.uses_handlers ? 1 : 0);
+    out.u8(ir.variadic ? 1 : 0);
+    out.u8(ir.is_generator ? 1 : 0);
+    out.u8(ir.is_method ? 1 : 0);
+    out.u8(ir.fast_frame_blocked ? 1 : 0);
+    out.u8(ir.inout_receiver ? 1 : 0);
+    out.u8(ir.suppress_inout_capture ? 1 : 0);
+    out.u8(ir.checks_return_type ? 1 : 0);
+    out.u8(ir.may_need_type_env ? 1 : 0);
+    out.u8(ir.inout_self_unchanged ? 1 : 0);
+    out.u8(ir.uses_block_scope_names ? 1 : 0);
+    out.u32(ir.nparams);
+    out.u32(ir.required_params);
+    out.u32(ir.nlocals);
+    out.u32(ir.max_stack);
 
-    out.u32((uint32_t)proto.stack_depth.size());
-    for (int depth : proto.stack_depth)
+    out.u32((uint32_t)ir.stack_depth.size());
+    for (int depth : ir.stack_depth)
         out.u32((uint32_t)depth);
 
-    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
     out.u32(plan.version);
     out.u8(plan.eligible ? 1 : 0);
     out.u8((uint8_t)plan.return_kind);
@@ -546,10 +546,10 @@ bool write_proto_symbols(writer &out, const ski::bc::BytecodeIr &proto,
     return true;
 }
 
-bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &ir,
                            std::string &error) {
-    out.u32((uint32_t)proto.struct_decls.size());
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+    out.u32((uint32_t)ir.struct_decls.size());
+    for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
         out.str(decl.source);
         out.str(decl.module);
         out.str(decl.name);
@@ -574,8 +574,8 @@ bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &proto,
                 return false;
         }
     }
-    out.u32((uint32_t)proto.enum_decls.size());
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+    out.u32((uint32_t)ir.enum_decls.size());
+    for (const ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
         out.str(decl.source);
         out.str(decl.module);
         out.str(decl.name);
@@ -604,8 +604,8 @@ bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &proto,
             }
         }
     }
-    out.u32((uint32_t)proto.protocol_decls.size());
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+    out.u32((uint32_t)ir.protocol_decls.size());
+    for (const ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
         out.str(decl.source);
         out.str(decl.module);
         out.str(decl.name);
@@ -630,12 +630,12 @@ bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &proto,
             }
             if (!active_hooks().write_type(out, method.return_type.get()))
                 return false;
-            if (!active_hooks().write_function(out, method.code, "proto default method", error))
+            if (!active_hooks().write_function(out, method.code, "ir default method", error))
                 return false;
         }
     }
-    out.u32((uint32_t)proto.impl_decls.size());
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+    out.u32((uint32_t)ir.impl_decls.size());
+    for (const ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
         out.str(decl.source);
         out.str(decl.type_name);
         out.str(decl.protocol_name);
@@ -651,18 +651,18 @@ bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &proto,
     return true;
 }
 
-bool write_proto_defers(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_defers(writer &out, const ski::bc::BytecodeIr &ir,
                         std::string &error) {
-    out.u32((uint32_t)proto.defer_protos.size());
+    out.u32((uint32_t)ir.defer_protos.size());
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         proto.defer_protos) {
+         ir.defer_protos) {
         out.u8(defer ? 1 : 0);
         if (defer && !write_proto_ref(out, *defer, error))
             return false;
     }
-    out.u32((uint32_t)proto.defer_captures.size());
+    out.u32((uint32_t)ir.defer_captures.size());
     for (const std::vector<ski::bc::DeferCapture> &captures :
-         proto.defer_captures) {
+         ir.defer_captures) {
         out.u32((uint32_t)captures.size());
         for (const ski::bc::DeferCapture &capture : captures) {
             out.str(capture.name);
@@ -673,10 +673,10 @@ bool write_proto_defers(writer &out, const ski::bc::BytecodeIr &proto,
     return true;
 }
 
-bool write_proto_packages(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_packages(writer &out, const ski::bc::BytecodeIr &ir,
                           std::string &error) {
-    out.u32((uint32_t)proto.packages.size());
-    for (const ski::bc::PackageDesc &package : proto.packages) {
+    out.u32((uint32_t)ir.packages.size());
+    for (const ski::bc::PackageDesc &package : ir.packages) {
         out.str(package.name);
         out.u8(package.body ? 1 : 0);
         if (package.body && !write_proto_ref(out, *package.body, error))
@@ -685,37 +685,37 @@ bool write_proto_packages(writer &out, const ski::bc::BytecodeIr &proto,
     return true;
 }
 
-bool write_proto_body(writer &out, const ski::bc::BytecodeIr &proto,
+bool write_proto_body(writer &out, const ski::bc::BytecodeIr &ir,
                  std::string &error) {
-    return write_proto_core(out, proto, error) &&
-           write_proto_meta(out, proto, error) &&
-           write_proto_packages(out, proto, error) &&
-           write_proto_symbols(out, proto, error) &&
-           write_proto_decl_meta(out, proto, error) &&
-           write_proto_defers(out, proto, error);
+    return write_proto_core(out, ir, error) &&
+           write_proto_meta(out, ir, error) &&
+           write_proto_packages(out, ir, error) &&
+           write_proto_symbols(out, ir, error) &&
+           write_proto_decl_meta(out, ir, error) &&
+           write_proto_defers(out, ir, error);
 }
 
 bool read_proto_core(reader &in,
-                     const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                     const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error) {
 
-    if (!in.str(proto->name) || !in.str(proto->package))
+    if (!in.str(ir->name) || !in.str(ir->package))
         return false;
     uint32_t line = 0;
     uint32_t column = 0;
-    if (!in.u32(line) || !in.u32(column) || !in.u32(proto->version)) {
+    if (!in.u32(line) || !in.u32(column) || !in.u32(ir->version)) {
         error = in.error;
         return false;
     }
-    proto->def_line = (int)(int32_t)line;
-    proto->def_column = (int)(int32_t)column;
+    ir->def_line = (int)(int32_t)line;
+    ir->def_column = (int)(int32_t)column;
 
     uint32_t code_count = 0;
     if (!in.count(code_count)) {
         error = in.error;
         return false;
     }
-    proto->code.reserve(code_count);
+    ir->code.reserve(code_count);
     for (uint32_t i = 0; i < code_count; ++i) {
         ski::bc::Instr ins;
         if (!in.u8(ins.op) || !in.u8(ins.flags) || !in.u16(ins.a) ||
@@ -723,14 +723,14 @@ bool read_proto_core(reader &in,
             error = in.error;
             return false;
         }
-        proto->code.push_back(ins);
+        ir->code.push_back(ins);
     }
     uint32_t const_count = 0;
     if (!in.count(const_count)) {
         error = in.error;
         return false;
     }
-    proto->consts.reserve(const_count);
+    ir->consts.reserve(const_count);
     for (uint32_t i = 0; i < const_count; ++i) {
         uint8_t kind = 0;
         if (!in.u8(kind)) {
@@ -773,7 +773,7 @@ bool read_proto_core(reader &in,
                 constant.type = type.get();
             }
         }
-        proto->consts.push_back(std::move(constant));
+        ir->consts.push_back(std::move(constant));
     }
 
     uint32_t loc_count = 0;
@@ -781,7 +781,7 @@ bool read_proto_core(reader &in,
         error = in.error;
         return false;
     }
-    proto->locs.reserve(loc_count);
+    ir->locs.reserve(loc_count);
     for (uint32_t i = 0; i < loc_count; ++i) {
         uint32_t line = 0;
         uint32_t column = 0;
@@ -789,21 +789,21 @@ bool read_proto_core(reader &in,
             error = in.error;
             return false;
         }
-        proto->locs.push_back({(int)(int32_t)line, (int)(int32_t)column});
+        ir->locs.push_back({(int)(int32_t)line, (int)(int32_t)column});
     }
 
     return true;
 }
 
 bool read_proto_meta(reader &in,
-                     const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                     const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error) {
     uint32_t iter_count = 0;
     if (!in.count(iter_count)) {
         error = in.error;
         return false;
     }
-    proto->iters.reserve(iter_count);
+    ir->iters.reserve(iter_count);
     for (uint32_t i = 0; i < iter_count; ++i) {
         ski::bc::IterDesc iter;
         uint8_t two = 0;
@@ -814,7 +814,7 @@ bool read_proto_meta(reader &in,
             return false;
         }
         iter.two_vars = two != 0;
-        proto->iters.push_back(std::move(iter));
+        ir->iters.push_back(std::move(iter));
     }
 
     uint32_t index_count = 0;
@@ -822,7 +822,7 @@ bool read_proto_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->index_ops.reserve(index_count);
+    ir->index_ops.reserve(index_count);
     for (uint32_t i = 0; i < index_count; ++i) {
         ski::bc::IndexDesc index;
         uint32_t field_count = 0;
@@ -863,7 +863,7 @@ bool read_proto_meta(reader &in,
         }
         index.base_kind = (ski::bc::IndexBaseKind)kind;
         index.field_hint = field_hint;
-        proto->index_ops.push_back(std::move(index));
+        ir->index_ops.push_back(std::move(index));
     }
 
     uint32_t store_back_count = 0;
@@ -871,7 +871,7 @@ bool read_proto_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->store_back_descs.reserve(store_back_count);
+    ir->store_back_descs.reserve(store_back_count);
     for (uint32_t i = 0; i < store_back_count; ++i) {
         ski::bc::StoreBackDesc place;
         uint32_t slot_count = 0;
@@ -888,7 +888,7 @@ bool read_proto_meta(reader &in,
             }
             place.index_slots.push_back(slot);
         }
-        proto->store_back_descs.push_back(std::move(place));
+        ir->store_back_descs.push_back(std::move(place));
     }
 
     /*
@@ -896,17 +896,17 @@ bool read_proto_meta(reader &in,
      * descriptors; the payload never carries the mutable caches themselves.
      */
     uint32_t index_cache_slots = 0;
-    for (const ski::bc::Instr &ins : proto->code) {
+    for (const ski::bc::Instr &ins : ir->code) {
         const ski::bc::Op op = (ski::bc::Op)ins.op;
         uint32_t slot = UINT32_MAX;
         if (op == ski::bc::Op::GetIndexCached) {
             slot = ins.b;
         } else if (op == ski::bc::Op::GetIndexBaseCached) {
-            if (ins.b >= proto->index_ops.size()) {
+            if (ins.b >= ir->index_ops.size()) {
                 error = "thread payload index descriptor is invalid";
                 return false;
             }
-            slot = proto->index_ops[ins.b].read_cache;
+            slot = ir->index_ops[ins.b].read_cache;
             if (slot == UINT32_MAX)
                 continue;
         } else {
@@ -918,20 +918,20 @@ bool read_proto_meta(reader &in,
         }
         index_cache_slots = std::max(index_cache_slots, slot + 1);
     }
-    proto->index_read_ic.assign(index_cache_slots, {});
+    ir->index_read_ic.assign(index_cache_slots, {});
 
     return true;
 }
 
 bool read_proto_symbols(reader &in,
-                        const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                        const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                         std::string &error) {
     uint32_t import_count = 0;
     if (!in.count(import_count)) {
         error = in.error;
         return false;
     }
-    proto->imports.reserve(import_count);
+    ir->imports.reserve(import_count);
     for (uint32_t i = 0; i < import_count; ++i) {
         ski::bc::ImportDesc import;
         if (!in.str(import.path) || !in.str(import.alias) ||
@@ -953,7 +953,7 @@ bool read_proto_symbols(reader &in,
             }
             import.selections.push_back(std::move(sel));
         }
-        proto->imports.push_back(std::move(import));
+        ir->imports.push_back(std::move(import));
     }
 
     uint32_t construct_count = 0;
@@ -961,7 +961,7 @@ bool read_proto_symbols(reader &in,
         error = in.error;
         return false;
     }
-    proto->constructs.reserve(construct_count);
+    ir->constructs.reserve(construct_count);
     for (uint32_t i = 0; i < construct_count; ++i) {
         ski::bc::ConstructDesc construct;
         uint32_t field_count = 0;
@@ -1018,14 +1018,14 @@ bool read_proto_symbols(reader &in,
                 std::shared_ptr<const struct type_constraint>(
                     std::move(arg)));
         }
-        proto->constructs.push_back(std::move(construct));
+        ir->constructs.push_back(std::move(construct));
     }
     uint32_t field_or_enum_count = 0;
     if (!in.count(field_or_enum_count)) {
         error = in.error;
         return false;
     }
-    proto->field_or_enum.reserve(field_or_enum_count);
+    ir->field_or_enum.reserve(field_or_enum_count);
     for (uint32_t i = 0; i < field_or_enum_count; ++i) {
         ski::bc::FieldOrEnumDesc field;
         if (!in.str(field.source) || !in.str(field.base) ||
@@ -1033,7 +1033,7 @@ bool read_proto_symbols(reader &in,
             error = in.error;
             return false;
         }
-        proto->field_or_enum.push_back(std::move(field));
+        ir->field_or_enum.push_back(std::move(field));
     }
 
     uint32_t call_count = 0;
@@ -1041,7 +1041,7 @@ bool read_proto_symbols(reader &in,
         error = in.error;
         return false;
     }
-    proto->call_descs.reserve(call_count);
+    ir->call_descs.reserve(call_count);
     for (uint32_t i = 0; i < call_count; ++i) {
         uint32_t spread_count = 0;
         if (!in.count(spread_count)) {
@@ -1100,7 +1100,7 @@ bool read_proto_symbols(reader &in,
             }
             call.scalar_param_kinds.push_back(kind);
         }
-        proto->call_descs.push_back(std::move(call));
+        ir->call_descs.push_back(std::move(call));
     }
 
     uint32_t pattern_count = 0;
@@ -1108,12 +1108,12 @@ bool read_proto_symbols(reader &in,
         error = in.error;
         return false;
     }
-    proto->patterns.reserve(pattern_count);
+    ir->patterns.reserve(pattern_count);
     for (uint32_t i = 0; i < pattern_count; ++i) {
         ski::bc::PatternDesc pattern;
         if (!read_pattern(in, pattern, error))
             return false;
-        proto->patterns.push_back(std::move(pattern));
+        ir->patterns.push_back(std::move(pattern));
     }
 
     uint32_t match_count = 0;
@@ -1121,7 +1121,7 @@ bool read_proto_symbols(reader &in,
         error = in.error;
         return false;
     }
-    proto->match_arms.reserve(match_count);
+    ir->match_arms.reserve(match_count);
     for (uint32_t i = 0; i < match_count; ++i) {
         uint32_t arm_count = 0;
         if (!in.count(arm_count)) {
@@ -1140,28 +1140,28 @@ bool read_proto_symbols(reader &in,
             arm.has_guard = guard != 0;
             arms.push_back(arm);
         }
-        proto->match_arms.push_back(std::move(arms));
+        ir->match_arms.push_back(std::move(arms));
     }
 
     return true;
 }
 
 bool read_proto_decl_meta(reader &in,
-                          const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                          const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                           std::string &error) {
     uint32_t param_count = 0;
     if (!in.count(param_count)) {
         error = in.error;
         return false;
     }
-    proto->param_names.reserve(param_count);
+    ir->param_names.reserve(param_count);
     for (uint32_t i = 0; i < param_count; ++i) {
         std::string name;
         if (!in.str(name)) {
             error = in.error;
             return false;
         }
-        proto->param_names.push_back(std::move(name));
+        ir->param_names.push_back(std::move(name));
     }
 
     uint32_t param_type_count = 0;
@@ -1169,14 +1169,14 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->param_types.resize(param_type_count);
+    ir->param_types.resize(param_type_count);
     for (uint32_t i = 0; i < param_type_count; ++i) {
-        if (!active_hooks().read_type_value(in, proto->param_types[i],
+        if (!active_hooks().read_type_value(in, ir->param_types[i],
                                             error))
             return false;
     }
     if (active_hooks().read_type_value &&
-        !active_hooks().read_type_value(in, proto->return_type, error))
+        !active_hooks().read_type_value(in, ir->return_type, error))
         return false;
 
     uint32_t generic_param_count = 0;
@@ -1184,14 +1184,14 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->generic_params.reserve(generic_param_count);
+    ir->generic_params.reserve(generic_param_count);
     for (uint32_t i = 0; i < generic_param_count; ++i) {
         std::string name;
         if (!in.str(name)) {
             error = in.error;
             return false;
         }
-        proto->generic_params.push_back(std::move(name));
+        ir->generic_params.push_back(std::move(name));
     }
 
     uint32_t generic_constraint_count = 0;
@@ -1199,14 +1199,14 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->generic_constraints.reserve(generic_constraint_count);
+    ir->generic_constraints.reserve(generic_constraint_count);
     for (uint32_t i = 0; i < generic_constraint_count; ++i) {
         std::string constraint;
         if (!in.str(constraint)) {
             error = in.error;
             return false;
         }
-        proto->generic_constraints.push_back(std::move(constraint));
+        ir->generic_constraints.push_back(std::move(constraint));
     }
 
     uint32_t upvalue_count = 0;
@@ -1214,14 +1214,14 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->upvalues.reserve(upvalue_count);
+    ir->upvalues.reserve(upvalue_count);
     for (uint32_t i = 0; i < upvalue_count; ++i) {
         std::string name;
         if (!in.str(name)) {
             error = in.error;
             return false;
         }
-        proto->upvalues.push_back(std::move(name));
+        ir->upvalues.push_back(std::move(name));
     }
 
     uint8_t param_patterns_bound = 0;
@@ -1230,15 +1230,15 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->param_patterns_bound = param_patterns_bound != 0;
-    proto->param_patterns.reserve(param_pattern_count);
+    ir->param_patterns_bound = param_patterns_bound != 0;
+    ir->param_patterns.reserve(param_pattern_count);
     for (uint32_t i = 0; i < param_pattern_count; ++i) {
         uint32_t root = 0;
         if (!in.u32(root)) {
             error = in.error;
             return false;
         }
-        proto->param_patterns.push_back(root);
+        ir->param_patterns.push_back(root);
     }
 
     uint32_t slot_count = 0;
@@ -1246,7 +1246,7 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->slots.reserve(slot_count);
+    ir->slots.reserve(slot_count);
     for (uint32_t i = 0; i < slot_count; ++i) {
         ski::bc::SlotDesc slot;
         uint8_t is_const = 0;
@@ -1256,7 +1256,7 @@ bool read_proto_decl_meta(reader &in,
             return false;
         }
         slot.is_const = is_const != 0;
-        proto->slots.push_back(std::move(slot));
+        ir->slots.push_back(std::move(slot));
     }
 
     uint32_t decl_count = 0;
@@ -1264,7 +1264,7 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->decls.reserve(decl_count);
+    ir->decls.reserve(decl_count);
     for (uint32_t i = 0; i < decl_count; ++i) {
         ski::bc::DeclDesc decl;
         uint8_t exported = 0;
@@ -1276,7 +1276,7 @@ bool read_proto_decl_meta(reader &in,
         }
         decl.exported = exported != 0;
         decl.is_const = is_const != 0;
-        proto->decls.push_back(std::move(decl));
+        ir->decls.push_back(std::move(decl));
     }
 
     uint8_t flags[16] = {0};
@@ -1296,27 +1296,27 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->uses_names = flags[0] != 0;
-    proto->uses_params = flags[1] != 0;
-    proto->uses_defers = flags[2] != 0;
-    proto->uses_slots = flags[3] != 0;
-    proto->slots_direct_safe = flags[4] != 0;
-    proto->params_direct = flags[5] != 0;
-    proto->has_closures = flags[6] != 0;
-    proto->uses_handlers = flags[7] != 0;
-    proto->variadic = flags[8] != 0;
-    proto->is_generator = flags[9] != 0;
-    proto->is_method = flags[10] != 0;
-    proto->fast_frame_blocked = flags[11] != 0;
-    proto->inout_receiver = flags[12] != 0;
-    proto->suppress_inout_capture = flags[13] != 0;
-    proto->checks_return_type = flags[14] != 0;
-    proto->may_need_type_env = flags[15] != 0;
-    proto->inout_self_unchanged = inout_self_unchanged != 0;
-    proto->uses_block_scope_names = uses_block_scope_names != 0;
+    ir->uses_names = flags[0] != 0;
+    ir->uses_params = flags[1] != 0;
+    ir->uses_defers = flags[2] != 0;
+    ir->uses_slots = flags[3] != 0;
+    ir->slots_direct_safe = flags[4] != 0;
+    ir->params_direct = flags[5] != 0;
+    ir->has_closures = flags[6] != 0;
+    ir->uses_handlers = flags[7] != 0;
+    ir->variadic = flags[8] != 0;
+    ir->is_generator = flags[9] != 0;
+    ir->is_method = flags[10] != 0;
+    ir->fast_frame_blocked = flags[11] != 0;
+    ir->inout_receiver = flags[12] != 0;
+    ir->suppress_inout_capture = flags[13] != 0;
+    ir->checks_return_type = flags[14] != 0;
+    ir->may_need_type_env = flags[15] != 0;
+    ir->inout_self_unchanged = inout_self_unchanged != 0;
+    ir->uses_block_scope_names = uses_block_scope_names != 0;
 
-    if (!in.u32(proto->nparams) || !in.u32(proto->required_params) ||
-        !in.u32(proto->nlocals) || !in.u32(proto->max_stack)) {
+    if (!in.u32(ir->nparams) || !in.u32(ir->required_params) ||
+        !in.u32(ir->nlocals) || !in.u32(ir->max_stack)) {
         error = in.error;
         return false;
     }
@@ -1326,17 +1326,17 @@ bool read_proto_decl_meta(reader &in,
         error = in.error;
         return false;
     }
-    proto->stack_depth.reserve(depth_count);
+    ir->stack_depth.reserve(depth_count);
     for (uint32_t i = 0; i < depth_count; ++i) {
         uint32_t depth = 0;
         if (!in.u32(depth)) {
             error = in.error;
             return false;
         }
-        proto->stack_depth.push_back((int)(int32_t)depth);
+        ir->stack_depth.push_back((int)(int32_t)depth);
     }
 
-    ski::bc::ScalarPlan &plan = proto->scalar_plan;
+    ski::bc::ScalarPlan &plan = ir->scalar_plan;
     uint8_t eligible = 0;
     uint8_t return_kind = 0;
     if (!in.u32(plan.version) || !in.u8(eligible) ||
@@ -1412,14 +1412,14 @@ bool read_proto_decl_meta(reader &in,
 }
 
 bool read_proto_defers(reader &in,
-                       const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                       const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                        std::string &error) {
     uint32_t struct_count = 0;
     if (!in.count(struct_count)) {
         error = in.error;
         return false;
     }
-    proto->struct_decls.reserve(struct_count);
+    ir->struct_decls.reserve(struct_count);
     for (uint32_t i = 0; i < struct_count; ++i) {
         ski::bc::StructDeclMeta decl;
         uint8_t exported = 0;
@@ -1482,14 +1482,14 @@ bool read_proto_defers(reader &in,
             field.type_omitted = (flags & 2) != 0;
             decl.fields.push_back(std::move(field));
         }
-        proto->struct_decls.push_back(std::move(decl));
+        ir->struct_decls.push_back(std::move(decl));
     }
     uint32_t enum_count = 0;
     if (!in.count(enum_count)) {
         error = in.error;
         return false;
     }
-    proto->enum_decls.reserve(enum_count);
+    ir->enum_decls.reserve(enum_count);
     for (uint32_t i = 0; i < enum_count; ++i) {
         ski::bc::EnumDeclMeta decl;
         uint8_t exported = 0;
@@ -1562,14 +1562,14 @@ bool read_proto_defers(reader &in,
             }
             decl.variants.push_back(std::move(variant));
         }
-        proto->enum_decls.push_back(std::move(decl));
+        ir->enum_decls.push_back(std::move(decl));
     }
     uint32_t protocol_count = 0;
     if (!in.count(protocol_count)) {
         error = in.error;
         return false;
     }
-    proto->protocol_decls.reserve(protocol_count);
+    ir->protocol_decls.reserve(protocol_count);
     for (uint32_t i = 0; i < protocol_count; ++i) {
         ski::bc::ProtocolDeclMeta decl;
         uint8_t exported = 0;
@@ -1643,14 +1643,14 @@ bool read_proto_defers(reader &in,
                 return false;
             decl.methods.push_back(std::move(method));
         }
-        proto->protocol_decls.push_back(std::move(decl));
+        ir->protocol_decls.push_back(std::move(decl));
     }
     uint32_t impl_count = 0;
     if (!in.count(impl_count)) {
         error = in.error;
         return false;
     }
-    proto->impl_decls.reserve(impl_count);
+    ir->impl_decls.reserve(impl_count);
     for (uint32_t i = 0; i < impl_count; ++i) {
         ski::bc::ImplDeclMeta decl;
         uint8_t has_protocol = 0;
@@ -1670,7 +1670,7 @@ bool read_proto_defers(reader &in,
                 return false;
             decl.methods.push_back(std::move(method));
         }
-        proto->impl_decls.push_back(std::move(decl));
+        ir->impl_decls.push_back(std::move(decl));
     }
 
     uint32_t defer_count = 0;
@@ -1678,7 +1678,7 @@ bool read_proto_defers(reader &in,
         error = in.error;
         return false;
     }
-    proto->defer_protos.reserve(defer_count);
+    ir->defer_protos.reserve(defer_count);
     for (uint32_t i = 0; i < defer_count; ++i) {
         uint8_t present = 0;
         if (!in.u8(present)) {
@@ -1686,20 +1686,20 @@ bool read_proto_defers(reader &in,
             return false;
         }
         if (!present) {
-            proto->defer_protos.push_back(nullptr);
+            ir->defer_protos.push_back(nullptr);
             continue;
         }
         std::shared_ptr<ski::bc::BytecodeIr> defer;
         if (!read_proto_ref(in, defer, error))
             return false;
-        proto->defer_protos.push_back(std::move(defer));
+        ir->defer_protos.push_back(std::move(defer));
     }
     uint32_t defer_capture_count = 0;
     if (!in.count(defer_capture_count)) {
         error = in.error;
         return false;
     }
-    proto->defer_captures.reserve(defer_capture_count);
+    ir->defer_captures.reserve(defer_capture_count);
     for (uint32_t i = 0; i < defer_capture_count; ++i) {
         uint32_t capture_count = 0;
         if (!in.count(capture_count)) {
@@ -1719,31 +1719,31 @@ bool read_proto_defers(reader &in,
             capture.kind = (ski::bc::DeferCaptureKind)kind;
             captures.push_back(std::move(capture));
         }
-        proto->defer_captures.push_back(std::move(captures));
+        ir->defer_captures.push_back(std::move(captures));
     }
 
-    if (proto->locs.size() != proto->code.size()) {
+    if (ir->locs.size() != ir->code.size()) {
         error = "thread payload location table does not match bytecode";
         return false;
     }
     if (g_state->metadata_only)
         return true;
     std::string verify_error;
-    if (!ski::bc::verify(*proto, verify_error)) {
+    if (!ski::bc::verify(*ir, verify_error)) {
         error = "invalid thread payload bytecode: " + verify_error;
         return false;
     }
     return true;
 }
 
-bool read_proto_packages(reader &in, ski::bc::BytecodeIr &proto,
+bool read_proto_packages(reader &in, ski::bc::BytecodeIr &ir,
                          std::string &error) {
     uint32_t count = 0;
     if (!in.count(count)) {
         error = in.error;
         return false;
     }
-    proto.packages.reserve(count);
+    ir.packages.reserve(count);
     for (uint32_t i = 0; i < count; ++i) {
         ski::bc::PackageDesc package;
         uint8_t has_body = 0;
@@ -1757,65 +1757,65 @@ bool read_proto_packages(reader &in, ski::bc::BytecodeIr &proto,
                 return false;
             package.body = std::move(body);
         }
-        proto.packages.push_back(std::move(package));
+        ir.packages.push_back(std::move(package));
     }
     return true;
 }
 
 bool read_proto_body(reader &in,
-                     const std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                     const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error) {
-    if (!(read_proto_core(in, proto, error) &&
-          read_proto_meta(in, proto, error) &&
-          read_proto_symbols(in, proto, error) &&
+    if (!(read_proto_core(in, ir, error) &&
+          read_proto_meta(in, ir, error) &&
+          read_proto_symbols(in, ir, error) &&
           /* The reader's meta/symbols split spans the writer's meta
            * section, so packages follow symbols to keep the byte order
            * identical. */
-          read_proto_packages(in, *proto, error) &&
-          read_proto_decl_meta(in, proto, error) &&
-          read_proto_defers(in, proto, error)))
+          read_proto_packages(in, *ir, error) &&
+          read_proto_decl_meta(in, ir, error) &&
+          read_proto_defers(in, ir, error)))
         return false;
-    proto->returns_exact = bytecode_ir_returns_exact(*proto);
+    ir->returns_exact = bytecode_ir_returns_exact(*ir);
     return true;
 }
 
 
 } // namespace
 
-bool write_proto(writer &out, const BytecodeIr &proto,
+bool write_proto(writer &out, const BytecodeIr &ir,
                  const bytecode_ir_codec_hooks &hooks, std::string &error) {
     codec_scope scope(hooks);
     /* The root is object 0 so a nested node can point back to it. */
-    g_state->write_ids.emplace(&proto, g_state->next_id++);
-    return write_proto_body(out, proto, error);
+    g_state->write_ids.emplace(&ir, g_state->next_id++);
+    return write_proto_body(out, ir, error);
 }
 
-bool read_proto(reader &in, std::shared_ptr<BytecodeIr> &proto,
+bool read_proto(reader &in, std::shared_ptr<BytecodeIr> &ir,
                 const bytecode_ir_codec_hooks &hooks, std::string &error) {
     codec_scope scope(hooks);
-    proto = std::make_shared<BytecodeIr>();
-    g_state->read_objects.push_back(proto);
-    return read_proto_body(in, proto, error);
+    ir = std::make_shared<BytecodeIr>();
+    g_state->read_objects.push_back(ir);
+    return read_proto_body(in, ir, error);
 }
 
-bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &proto,
+bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &ir,
                           const bytecode_ir_codec_hooks &hooks,
                           std::string &error) {
     codec_scope scope(hooks);
     g_state->metadata_only = true;
-    return write_proto_body(out, proto, error);
+    return write_proto_body(out, ir, error);
 }
 
-bool read_bytecode_ir_metadata(reader &in, std::shared_ptr<BytecodeIr> &proto,
+bool read_bytecode_ir_metadata(reader &in, std::shared_ptr<BytecodeIr> &ir,
                          const bytecode_ir_codec_hooks &hooks,
                          std::string &error) {
     codec_scope scope(hooks);
     g_state->metadata_only = true;
-    proto = std::make_shared<BytecodeIr>();
-    g_state->read_objects.push_back(proto);
-    if (!read_proto_body(in, proto, error))
+    ir = std::make_shared<BytecodeIr>();
+    g_state->read_objects.push_back(ir);
+    if (!read_proto_body(in, ir, error))
         return false;
-    proto->returns_exact = false;
+    ir->returns_exact = false;
     return true;
 }
 

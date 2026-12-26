@@ -99,16 +99,16 @@ Executor::OpResult Executor::run_handler_defer_op(Op op, const Instr &ins) {
                 return OpResult::Continue;
 
             case Op::DeferPush: {
-                if (ins.b >= proto().defer_protos.size() ||
+                if (ins.b >= ir().defer_protos.size() ||
                     defer_scopes_.empty()) {
                     yyerror("invalid bytecode defer descriptor");
                     return OpResult::Abort;
                 }
                 defer_record record;
-                record.proto = proto().defer_protos[ins.b];
-                if (ins.b < proto().defer_captures.size()) {
+                record.ir = ir().defer_protos[ins.b];
+                if (ins.b < ir().defer_captures.size()) {
                     const std::vector<ski::bc::DeferCapture> &captures =
-                        proto().defer_captures[ins.b];
+                        ir().defer_captures[ins.b];
                     record.upvalues.reserve(captures.size());
                     for (const ski::bc::DeferCapture &capture : captures) {
                         ski::intrusive_ptr<struct upvalue_cell> cell =
@@ -135,11 +135,11 @@ Executor::OpResult Executor::run_handler_defer_op(Op op, const Instr &ins) {
 Executor::OpResult Executor::run_module_op(Op op, const Instr &ins) {
         switch (op) {
             case Op::DeclarePackage: {
-                if (ins.b >= proto().packages.size()) {
+                if (ins.b >= ir().packages.size()) {
                     yyerror("invalid bytecode package descriptor");
                     return OpResult::Abort;
                 }
-                const ski::bc::PackageDesc &desc = proto().packages[ins.b];
+                const ski::bc::PackageDesc &desc = ir().packages[ins.b];
                 if (!desc.body) {
                     yyerror("invalid package body");
                     return OpResult::Abort;
@@ -194,11 +194,11 @@ Executor::OpResult Executor::run_module_op(Op op, const Instr &ins) {
             }
 
             case Op::Import: {
-                if (ins.a >= proto().imports.size()) {
+                if (ins.a >= ir().imports.size()) {
                     yyerror("invalid bytecode import descriptor");
                     return OpResult::Abort;
                 }
-                const ski::bc::ImportDesc &desc = proto().imports[ins.a];
+                const ski::bc::ImportDesc &desc = ir().imports[ins.a];
                 import_runtime::request request;
                 request.path = desc.path;
                 request.base = desc.base;
@@ -309,12 +309,12 @@ Executor::OpResult Executor::run_module_op(Op op, const Instr &ins) {
 Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
         switch (op) {
             case Op::DeclareStruct: {
-                if (ins.b >= proto().struct_decls.size()) {
+                if (ins.b >= ir().struct_decls.size()) {
                     yyerror("invalid bytecode struct declaration");
                     return OpResult::Abort;
                 }
                 const ski::bc::StructDeclMeta &meta =
-                    proto().struct_decls[ins.b];
+                    ir().struct_decls[ins.b];
                 std::vector<field_meta> fields;
                 fields.reserve(meta.fields.size());
                 for (const auto &field : meta.fields) {
@@ -343,12 +343,12 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
             }
 
             case Op::DeclareEnum: {
-                if (ins.b >= proto().enum_decls.size()) {
+                if (ins.b >= ir().enum_decls.size()) {
                     yyerror("invalid bytecode enum declaration");
                     return OpResult::Abort;
                 }
                 const ski::bc::EnumDeclMeta &meta =
-                    proto().enum_decls[ins.b];
+                    ir().enum_decls[ins.b];
                 std::vector<variant_meta> variants;
                 variants.reserve(meta.variants.size());
                 for (const auto &variant : meta.variants) {
@@ -387,12 +387,12 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
             }
 
             case Op::DeclareProtocol: {
-                if (ins.b >= proto().protocol_decls.size()) {
-                    yyerror("invalid bytecode proto declaration");
+                if (ins.b >= ir().protocol_decls.size()) {
+                    yyerror("invalid bytecode ir declaration");
                     return OpResult::Abort;
                 }
                 const ski::bc::ProtocolDeclMeta &meta =
-                    proto().protocol_decls[ins.b];
+                    ir().protocol_decls[ins.b];
                 std::vector<protocol_method_meta> methods;
                 methods.reserve(meta.methods.size());
                 for (const auto &method : meta.methods) {
@@ -433,12 +433,12 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
             }
 
             case Op::DeclareImpl: {
-                if (ins.b >= proto().impl_decls.size()) {
+                if (ins.b >= ir().impl_decls.size()) {
                     yyerror("invalid bytecode impl declaration");
                     return OpResult::Abort;
                 }
                 const ski::bc::ImplDeclMeta &meta =
-                    proto().impl_decls[ins.b];
+                    ir().impl_decls[ins.b];
                 std::vector<std::pair<
                     std::string, std::shared_ptr<function_code>>>
                     methods;
@@ -463,12 +463,12 @@ Executor::OpResult Executor::run_type_decl_op(Op op, const Instr &ins) {
 
             case Op::NewStruct:
             case Op::NewEnum: {
-                if (ins.b >= proto().constructs.size()) {
+                if (ins.b >= ir().constructs.size()) {
                     yyerror("invalid bytecode constructor");
                     return OpResult::Abort;
                 }
                 const ski::bc::ConstructDesc &desc =
-                    proto().constructs[ins.b];
+                    ir().constructs[ins.b];
                 const size_t count = desc.fields.size();
                 const size_t available =
                     stack_.size() > frame_stack_base_
@@ -530,7 +530,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     pattern_bindings_scratch_;
                 free_pattern_bindings(bindings);
                 bool matched =
-                    match_pattern_proto(proto(), ins.b, subject, bindings);
+                    match_pattern_proto(ir(), ins.b, subject, bindings);
                 freeval(subject);
                 if (context_.runtime_error_count != errors_before_) {
                     free_pattern_bindings(bindings);
@@ -579,7 +579,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     pattern_bindings_scratch_;
                 free_pattern_bindings(bindings);
                 bool matched =
-                    match_pattern_proto(proto(), ins.b, value, bindings);
+                    match_pattern_proto(ir(), ins.b, value, bindings);
                 if (context_.runtime_error_count != errors_before_) {
                     free_pattern_bindings(bindings);
                     freeval(value);
@@ -709,7 +709,7 @@ Executor::OpResult Executor::run_error_flow_op(Op op, const Instr &ins) {
 Executor::OpResult Executor::run_switch_op(Op op, const Instr &ins) {
         switch (op) {
             case Op::IsType: {
-                const Constant *c = constant_at(proto(), ins.b);
+                const Constant *c = constant_at(ir(), ins.b);
                 if (!c || c->kind != ConstantKind::Type) {
                     yyerror("invalid bytecode type constant");
                     return OpResult::Abort;
@@ -732,7 +732,7 @@ Executor::OpResult Executor::run_switch_op(Op op, const Instr &ins) {
             }
 
             case Op::CheckType: {
-                const Constant *c = constant_at(proto(), ins.b);
+                const Constant *c = constant_at(ir(), ins.b);
                 if (!c || c->kind != ConstantKind::Type) {
                     yyerror("invalid bytecode type constant");
                     return OpResult::Abort;
@@ -809,7 +809,7 @@ Executor::OpResult Executor::run_switch_op(Op op, const Instr &ins) {
 Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
         switch (op) {
             case Op::Closure: {
-                const Constant *c = constant_at(proto(), ins.b);
+                const Constant *c = constant_at(ir(), ins.b);
                 if (!c || c->kind != ConstantKind::Function ||
                     !c->function) {
                     yyerror("invalid bytecode function");
@@ -832,8 +832,8 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
                             : UINT32_MAX;
                     if (slot != UINT32_MAX && direct_slots_ &&
                         slot < slot_values_.size() &&
-                        slot < proto().slots.size()) {
-                        const ski::bc::SlotDesc &desc = proto().slots[slot];
+                        slot < ir().slots.size()) {
+                        const ski::bc::SlotDesc &desc = ir().slots[slot];
                         const bool is_const =
                             desc.is_const ||
                             (slot < slot_const_.size() && slot_const_[slot]);
@@ -861,7 +861,7 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                const char *name = name_at(proto(), ins.b);
+                const char *name = name_at(ir(), ins.b);
                 if (isrepeated(name)) {
                     yyerror("symbol repeated %s", name);
                     freeval(value);
@@ -877,7 +877,7 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
             }
 
             case Op::ExportName: {
-                const char *name = name_at(proto(), ins.b);
+                const char *name = name_at(ir(), ins.b);
                 std::shared_ptr<scope_t> scope = current_scope();
                 struct symbol *sym =
                     scope ? scope->syms.find(name) : nullptr;
@@ -898,9 +898,9 @@ Executor::OpResult Executor::run_function_op(Op op, const Instr &ins) {
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                if (ins.b < proto().call_descs.size()) {
+                if (ins.b < ir().call_descs.size()) {
                     const ski::bc::CallDesc &desc =
-                        proto().call_descs[ins.b];
+                        ir().call_descs[ins.b];
                     if (!desc.type_args.empty()) {
                         if (value->type == T_func)
                             ((struct func_value_t *)value)->type_args =

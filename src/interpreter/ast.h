@@ -507,7 +507,7 @@ enum generic_constraint_kind {
  * Generic constraints form a binary tree: leaves are type names, AND / OR
  * nodes follow the source expression.  `&` binds tighter than `|` because
  * the parser reduces AND groups first.  A leaf may resolve to a concrete
- * type or to a proto at type-check time.
+ * type or to a ir at type-check time.
  */
 struct generic_constraint {
     enum generic_constraint_kind kind;

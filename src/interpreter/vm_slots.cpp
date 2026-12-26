@@ -21,10 +21,10 @@ struct symlist *param_meta(const function_def *def, uint32_t index) {
     return NULL;
 }
 
-const char *param_name(const ski::bc::BytecodeIr &proto,
+const char *param_name(const ski::bc::BytecodeIr &ir,
                        const function_def *def, uint32_t index) {
-    if (index < proto.param_names.size())
-        return proto.param_names[index].c_str();
+    if (index < ir.param_names.size())
+        return ir.param_names[index].c_str();
     struct symlist *sl = param_meta(def, index);
     return sl && sl->sym && sl->sym->name ? sl->sym->name : "parameter";
 }
@@ -55,7 +55,7 @@ bool check_direct_param(const VmSlotView &view, uint32_t index,
     if (type_constraint_matches(sl->type, value))
         return true;
     yyerror("variable %s expects %s, got %s",
-            param_name(*view.proto, view.current_def, index),
+            param_name(*view.ir, view.current_def, index),
             type_constraint_name(sl->type), typename_of(value));
     return false;
 }
@@ -63,9 +63,9 @@ bool check_direct_param(const VmSlotView &view, uint32_t index,
 bool check_direct_slot(const VmSlotView &view, uint32_t index,
                        value_t *&value, bool check_const,
                        bool exact = false) {
-    if (index >= view.proto->slots.size())
+    if (index >= view.ir->slots.size())
         return false;
-    const ski::bc::SlotDesc &slot = view.proto->slots[index];
+    const ski::bc::SlotDesc &slot = view.ir->slots[index];
     if (check_const &&
         (slot.is_const ||
          (index < view.slot_const->size() && (*view.slot_const)[index]))) {
@@ -116,11 +116,11 @@ int slot_binary_char(uint8_t opcode) {
     }
 }
 
-const ski::bc::Constant *constant_at(const ski::bc::BytecodeIr &proto,
+const ski::bc::Constant *constant_at(const ski::bc::BytecodeIr &ir,
                                        uint32_t index) {
-    if (index >= proto.consts.size())
+    if (index >= ir.consts.size())
         return NULL;
-    return &proto.consts[index];
+    return &ir.consts[index];
 }
 
 } // namespace
@@ -228,8 +228,8 @@ value_t *compound_direct_slot(const VmSlotView &view, uint32_t index,
         return NULL;
     }
     const ski::bc::SlotDesc *slot =
-        view.proto && index < view.proto->slots.size()
-            ? &view.proto->slots[index]
+        view.ir && index < view.ir->slots.size()
+            ? &view.ir->slots[index]
             : nullptr;
     const bool binary_assign =
         (op & ski::bc::kInstrFlagBinaryAssign) != 0;
@@ -268,8 +268,8 @@ value_t *incdec_direct_slot(const VmSlotView &view, uint32_t index,
     if (!result)
         return NULL;
     const ski::bc::SlotDesc *slot =
-        view.proto && index < view.proto->slots.size()
-            ? &view.proto->slots[index]
+        view.ir && index < view.ir->slots.size()
+            ? &view.ir->slots[index]
             : nullptr;
     const bool exact_scalar =
         slot && (slot->type.kind == TYPE_INT ||
@@ -304,7 +304,7 @@ value_t *binary_slot_fused_direct(const VmSlotView &view,
     value_t *left = dupval((*view.slot_values)[left_index]);
     value_t *right = NULL;
     if (constant_rhs) {
-        const ski::bc::Constant *constant = constant_at(*view.proto, ins.b);
+        const ski::bc::Constant *constant = constant_at(*view.ir, ins.b);
         if (!constant ||
             constant->kind != ski::bc::ConstantKind::Value) {
             freeval(left);

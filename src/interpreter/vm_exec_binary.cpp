@@ -20,7 +20,7 @@ value_t *Executor::binary_slot_fused(const Instr &ins, bool constant_rhs){
     auto resolve = [&](uint16_t index) -> struct symbol * {
         struct symbol *sym = slot_symbols_[index];
         if (!sym)
-            sym = lookupsym(proto().slots[index].name.c_str());
+            sym = lookupsym(ir().slots[index].name.c_str());
         return sym;
     };
     struct symbol *left = resolve(left_index);
@@ -28,10 +28,10 @@ value_t *Executor::binary_slot_fused(const Instr &ins, bool constant_rhs){
     struct symbol *dest = resolve(dest_index);
     if (!left || (!constant_rhs && !right) || !dest) {
         yyerror("symbol not found %s",
-                !left ? proto().slots[left_index].name.c_str()
+                !left ? ir().slots[left_index].name.c_str()
                       : (!constant_rhs && !right)
-                            ? proto().slots[right_index].name.c_str()
-                            : proto().slots[dest_index].name.c_str());
+                            ? ir().slots[right_index].name.c_str()
+                            : ir().slots[dest_index].name.c_str());
         return NULL;
     }
     if (left->is_uninitialized || (!constant_rhs && right->is_uninitialized)) {
@@ -43,7 +43,7 @@ value_t *Executor::binary_slot_fused(const Instr &ins, bool constant_rhs){
 
     value_t *right_value = NULL;
     if (constant_rhs) {
-        const Constant *constant = constant_at(proto(), ins.b);
+        const Constant *constant = constant_at(ir(), ins.b);
         if (!constant || constant->kind != ConstantKind::Value) {
             yyerror("invalid bytecode constant");
             return NULL;

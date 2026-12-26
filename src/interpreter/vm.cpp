@@ -79,16 +79,16 @@ struct vm_module_guard {
 namespace ski {
 namespace vm_exec {
 
-value_t *execute_proto(const BytecodeIr &proto,
+value_t *execute_proto(const BytecodeIr &ir,
                        const ski::intrusive_ptr<function_def> &def) {
-    if (ski::vm::aot_strict_vm_fallback(proto))
+    if (ski::vm::aot_strict_vm_fallback(ir))
         return nullptr;
     if (vm_trace_enabled())
-        std::fputs(ski::bc::disassemble(proto).c_str(), stderr);
+        std::fputs(ski::bc::disassemble(ir).c_str(), stderr);
     vm_module_guard module_guard(
         def && def->code ? def->code->package : std::string(),
         def && def->code ? def->code->source : std::string());
-    Executor executor(proto, def);
+    Executor executor(ir, def);
     if (!executor.bind_entry_param_patterns())
         return NULL;
     return executor.run();
@@ -99,12 +99,12 @@ value_t *execute_proto(const BytecodeIr &proto,
 
 
 value_t *ski_vm_execute_proto(
-    const BytecodeIr &proto, const ski::intrusive_ptr<function_def> &def) {
-    return ski::vm_exec::execute_proto(proto, def);
+    const BytecodeIr &ir, const ski::intrusive_ptr<function_def> &def) {
+    return ski::vm_exec::execute_proto(ir, def);
 }
 
 bool ski_vm_match_pattern_proto(
-    const BytecodeIr &proto, uint32_t index, value_t *value,
+    const BytecodeIr &ir, uint32_t index, value_t *value,
     std::vector<pattern_binding> &bindings) {
-    return ski::vm_exec::Executor::match_pattern_proto(proto, index, value, bindings);
+    return ski::vm_exec::Executor::match_pattern_proto(ir, index, value, bindings);
 }

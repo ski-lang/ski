@@ -173,8 +173,8 @@ bool encode_embed_image(const embed_image &image, bool compress,
         return false;
     out.u32(image.line_count);
     out.u32((std::uint32_t)image.entry_protos.size());
-    for (const std::string &proto : image.entry_protos) {
-        if (!write_string(out, proto, error, "embedded image entry payload"))
+    for (const std::string &ir : image.entry_protos) {
+        if (!write_string(out, ir, error, "embedded image entry payload"))
             return false;
     }
     out.u32((std::uint32_t)image.modules.size());
@@ -294,19 +294,19 @@ bool decode_embed_image(std::string_view data,
         return fail(error, embed_error_kind::Truncated,
                     "truncated embedded image header");
 
-    std::uint32_t entry_proto_count = 0;
-    if (!in.u32(entry_proto_count))
+    std::uint32_t entry_ir_count = 0;
+    if (!in.u32(entry_ir_count))
         return fail(error, embed_error_kind::Truncated,
                     "truncated embedded image entry table");
-    if (entry_proto_count > kEmbedMaxCount)
+    if (entry_ir_count > kEmbedMaxCount)
         return fail(error, embed_error_kind::Limit,
                     "embedded image entry table is too large");
-    image.entry_protos.reserve(entry_proto_count);
-    for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
-        std::string proto;
-        if (!read_string(proto, "embedded image entry payload"))
+    image.entry_protos.reserve(entry_ir_count);
+    for (std::uint32_t i = 0; i < entry_ir_count; ++i) {
+        std::string ir;
+        if (!read_string(ir, "embedded image entry payload"))
             return false;
-        image.entry_protos.push_back(std::move(proto));
+        image.entry_protos.push_back(std::move(ir));
     }
 
     std::uint32_t module_count = 0;
@@ -385,17 +385,17 @@ bool decode_embed_image(std::string_view data,
     if (verify_protos) {
 #ifndef SKI_NATIVE_AOT_RUNTIME
         for (const std::string &proto_payload : image.entry_protos) {
-            std::shared_ptr<ski::bc::BytecodeIr> proto;
+            std::shared_ptr<ski::bc::BytecodeIr> ir;
             std::string decode_error;
-            if (!ski_vm_decode_proto_payload(proto_payload, proto,
+            if (!ski_vm_decode_proto_payload(proto_payload, ir,
                                              decode_error))
                 return fail(error, embed_error_kind::Payload,
                             "invalid embedded entry BytecodeIr: " + decode_error);
         }
         for (const embed_image_module &module : image.modules) {
-            std::shared_ptr<ski::bc::BytecodeIr> proto;
+            std::shared_ptr<ski::bc::BytecodeIr> ir;
             std::string decode_error;
-            if (!ski_vm_decode_proto_payload(module.payload, proto,
+            if (!ski_vm_decode_proto_payload(module.payload, ir,
                                              decode_error))
                 return fail(error, embed_error_kind::Payload,
                             "invalid embedded module BytecodeIr " + module.path +

@@ -5,7 +5,7 @@ namespace vm_exec {
 
 VmSlotView Executor::make_slot_view(){
     VmSlotView view;
-    view.proto = &proto();
+    view.ir = &ir();
     view.current_def = current_def_.get();
     view.param_values = &param_values_;
     view.slot_values = &slot_values_;
@@ -14,10 +14,10 @@ VmSlotView Executor::make_slot_view(){
 }
 
 struct symbol *Executor::direct_slot_symbol(uint32_t index){
-    if (index >= slot_values_.size() || index >= proto().slots.size())
+    if (index >= slot_values_.size() || index >= ir().slots.size())
         return NULL;
-    const std::string &name = proto().slots[index].name;
-    const bool is_const = proto().slots[index].is_const ||
+    const std::string &name = ir().slots[index].name;
+    const bool is_const = ir().slots[index].is_const ||
                           (index < slot_const_.size() &&
                            slot_const_[index]);
     return slot_symbol_views_.view(index, slot_values_[index],
@@ -147,7 +147,7 @@ struct symbol *Executor::local_symbol_for_capture(const char *name){
 }
 
 struct upvalue_cell *Executor::upvalue_cell_at(uint32_t index){
-    if (index >= proto().upvalues.size()) {
+    if (index >= ir().upvalues.size()) {
         yyerror("invalid bytecode upvalue");
         return NULL;
     }
@@ -157,13 +157,13 @@ struct upvalue_cell *Executor::upvalue_cell_at(uint32_t index){
 }
 
 struct symbol *Executor::upvalue_symbol_view(uint32_t index){
-    if (index >= proto().upvalues.size()) {
+    if (index >= ir().upvalues.size()) {
         yyerror("invalid bytecode upvalue");
         return NULL;
     }
     struct upvalue_cell *cell = upvalue_cell_at(index);
     if (!cell) {
-        const char *name = proto().upvalues[index].c_str();
+        const char *name = ir().upvalues[index].c_str();
         struct symbol *sym = name && *name ? lookupsym(name) : NULL;
         scope_context &scopes = active_scope_context();
         if (!sym) {
@@ -182,8 +182,8 @@ struct symbol *Executor::upvalue_symbol_view(uint32_t index){
     if (upvalue_symbol_views_.size() <= index)
         upvalue_symbol_views_.resize(index + 1);
     struct symbol &sym = upvalue_symbol_views_[index];
-    sym.name = const_cast<char *>(proto().upvalues[index].c_str());
-    sym.name_len = proto().upvalues[index].size();
+    sym.name = const_cast<char *>(ir().upvalues[index].c_str());
+    sym.name_len = ir().upvalues[index].size();
     sym.val = cell_value(cell);
     if (cell->type)
         type_constraint_assign(&sym.type, cell->type);
@@ -198,11 +198,11 @@ struct symbol *Executor::upvalue_symbol_view(uint32_t index){
 }
 
 struct symbol *Executor::upvalue_fallback_symbol(uint32_t index){
-    if (index >= proto().upvalues.size()) {
+    if (index >= ir().upvalues.size()) {
         yyerror("invalid bytecode upvalue");
         return NULL;
     }
-    const char *name = proto().upvalues[index].c_str();
+    const char *name = ir().upvalues[index].c_str();
     struct symbol *sym = name && *name ? lookupsym(name) : NULL;
     scope_context &scopes = active_scope_context();
     if (!sym) {
@@ -236,9 +236,9 @@ void Executor::invalidate_name_cache(const char *name){
     for (size_t i = 0; i < name_cache_.size(); ++i) {
         if (!name_cache_[i].sym)
             continue;
-        if (i < proto().consts.size() &&
-            proto().consts[i].kind == ConstantKind::Name &&
-            proto().consts[i].name == name)
+        if (i < ir().consts.size() &&
+            ir().consts[i].kind == ConstantKind::Name &&
+            ir().consts[i].name == name)
             name_cache_[i].sym = nullptr;
     }
 }

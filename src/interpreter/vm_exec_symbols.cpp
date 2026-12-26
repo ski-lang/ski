@@ -77,8 +77,8 @@ Executor::OpResult Executor::run_return_op(Op op, const Instr &ins, value_t *&co
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                if (proto().inout_receiver &&
-                    !proto().suppress_inout_capture &&
+                if (ir().inout_receiver &&
+                    !ir().suppress_inout_capture &&
                     !is_control(value)) {
                     value_t *self_value = fast_param_value(0);
                     /* A ref receiver already shares its target; only value
@@ -120,7 +120,7 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
         switch (op) {
             case Op::LoadName:
             case Op::LoadGlobal: {
-                const char *name = name_at(proto(), ins.b);
+                const char *name = name_at(ir(), ins.b);
                 struct symbol *sym = op == Op::LoadName
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
@@ -148,7 +148,7 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    const char *name = name_at(proto(), ins.b);
+                    const char *name = name_at(ir(), ins.b);
                     if (!report_type_name_as_value(
                             diag_current_package_name().c_str(), name))
                         yyerror("symbol not found %s", name);
@@ -178,7 +178,7 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    const char *name = name_at(proto(), ins.b);
+                    const char *name = name_at(ir(), ins.b);
                     if (!report_type_name_as_value(
                             diag_current_package_name().c_str(), name))
                         yyerror("symbol not found %s", name);
@@ -206,7 +206,7 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
                                          ? cached_symbol(ins.b)
                                          : global_symbol(ins.a, ins.b);
                 if (!sym) {
-                    const char *name = name_at(proto(), ins.b);
+                    const char *name = name_at(ir(), ins.b);
                     if (!report_type_name_as_value(
                             diag_current_package_name().c_str(), name))
                         yyerror("symbol not found %s", name);
@@ -232,12 +232,12 @@ Executor::OpResult Executor::run_symbol_op(Op op, const Instr &ins, value_t *&co
 Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&control_out) {
         switch (op) {
             case Op::DefineSlot: {
-                if (ins.b >= proto().slots.size() ||
+                if (ins.b >= ir().slots.size() ||
                     (!direct_slots_ && ins.b >= slot_symbols_.size())) {
                     yyerror("invalid bytecode slot");
                     return OpResult::Abort;
                 }
-                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                const ski::bc::SlotDesc &slot = ir().slots[ins.b];
                 value_t *value = NULL;
                 if (ins.flags & 1) {
                     value = pop_checked();
@@ -324,12 +324,12 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
             }
 
             case Op::LoadSlot: {
-                if (ins.b >= proto().slots.size() ||
+                if (ins.b >= ir().slots.size() ||
                     (!direct_slots_ && ins.b >= slot_symbols_.size())) {
                     yyerror("invalid bytecode slot");
                     return OpResult::Abort;
                 }
-                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                const ski::bc::SlotDesc &slot = ir().slots[ins.b];
                 if (direct_slots_) {
                     if (ins.b >= slot_values_.size() ||
                         !slot_values_[ins.b]) {
@@ -359,13 +359,13 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                if (ins.b >= proto().slots.size() ||
+                if (ins.b >= ir().slots.size() ||
                     (!direct_slots_ && ins.b >= slot_symbols_.size())) {
                     yyerror("invalid bytecode slot");
                     freeval(value);
                     return OpResult::Abort;
                 }
-                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                const ski::bc::SlotDesc &slot = ir().slots[ins.b];
                 const bool exact =
                     (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
                 if (!exact) {
@@ -428,13 +428,13 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
                 value_t *value = pop_checked();
                 if (!value)
                     return OpResult::Abort;
-                if (ins.b >= proto().slots.size() ||
+                if (ins.b >= ir().slots.size() ||
                     (!direct_slots_ && ins.b >= slot_symbols_.size())) {
                     yyerror("invalid bytecode slot");
                     freeval(value);
                     return OpResult::Abort;
                 }
-                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                const ski::bc::SlotDesc &slot = ir().slots[ins.b];
                 if (direct_slots_) {
                     value_t *result =
                         compound_direct_slot(ins.b, (int)ins.flags, value);
@@ -465,12 +465,12 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
             }
 
             case Op::IncDecSlot: {
-                if (ins.b >= proto().slots.size() ||
+                if (ins.b >= ir().slots.size() ||
                     (!direct_slots_ && ins.b >= slot_symbols_.size())) {
                     yyerror("invalid bytecode slot");
                     return OpResult::Abort;
                 }
-                const ski::bc::SlotDesc &slot = proto().slots[ins.b];
+                const ski::bc::SlotDesc &slot = ir().slots[ins.b];
                 if (direct_slots_) {
                     value_t *result = incdec_direct_slot(
                         ins.b, ins.a ? 1 : -1, (ins.flags & 1) != 0);
@@ -553,11 +553,11 @@ Executor::OpResult Executor::run_slot_op(Op op, const Instr &ins, value_t *&cont
 
 
 ski::bc::MemberCacheEntry *Executor::member_cache(uint32_t index){
-    if (proto().member_ic.size() < proto().consts.size())
-        proto().member_ic.resize(proto().consts.size());
-    if (index >= proto().member_ic.size())
+    if (ir().member_ic.size() < ir().consts.size())
+        ir().member_ic.resize(ir().consts.size());
+    if (index >= ir().member_ic.size())
         return NULL;
-    return &proto().member_ic[index];
+    return &ir().member_ic[index];
 }
 
 struct symbol *Executor::lookup_lexical_global(const char *name){
@@ -575,7 +575,7 @@ struct symbol *Executor::lookup_lexical_global(const char *name){
 
 struct symbol *Executor::global_symbol(uint16_t slot, uint32_t name_index){
     scope_context &scope = active_scope_context();
-    const char *name = name_at(proto(), name_index);
+    const char *name = name_at(ir(), name_index);
     if (slot < scope.global_slots.size()) {
         struct symbol *sym = scope.global_slots[slot];
         if (sym && sym->name && std::strcmp(sym->name, name) == 0)
@@ -593,7 +593,7 @@ struct symbol *Executor::global_symbol(uint16_t slot, uint32_t name_index){
         /* Size the cache lazily: frames without name ops start empty and
          * only pay for it when a global/namespace name is resolved. */
         if (name_cache_.size() <= name_index)
-            name_cache_.assign(proto().consts.size(), NameCacheSlot{});
+            name_cache_.assign(ir().consts.size(), NameCacheSlot{});
         name_cache_[name_index] =
             NameCacheSlot{sym, name_scope_generation_};
     }
@@ -647,12 +647,12 @@ struct symbol *Executor::cached_symbol(uint32_t index){
         return name_cache_[index].sym;
 
     scope_context &scope_context = active_scope_context();
-    const char *name = name_at(proto(), index);
+    const char *name = name_at(ir(), index);
     const uint64_t generation = scope_global_generation();
     const void *owner = scope_context.global_scope.get();
 
-    if (index < proto().name_ic.size()) {
-        const NameCacheEntry &entry = proto().name_ic[index];
+    if (index < ir().name_ic.size()) {
+        const NameCacheEntry &entry = ir().name_ic[index];
         if (entry.sym && entry.global_owner == owner &&
             entry.generation == generation) {
             if (vm_stats_enabled)
@@ -672,10 +672,10 @@ struct symbol *Executor::cached_symbol(uint32_t index){
             NameCacheSlot{sym, name_scope_generation_};
     if (sym && scope_context.global_scope &&
         scope_context.global_scope->syms.find(name) == sym) {
-        if (proto().name_ic.size() < proto().consts.size())
-            proto().name_ic.resize(proto().consts.size());
-        if (index < proto().name_ic.size())
-            proto().name_ic[index] =
+        if (ir().name_ic.size() < ir().consts.size())
+            ir().name_ic.resize(ir().consts.size());
+        if (index < ir().name_ic.size())
+            ir().name_ic[index] =
                 NameCacheEntry{sym, owner, generation};
     }
     return sym;

@@ -47,21 +47,21 @@ std::string unique_temp_suffix() {
 }
 
 std::shared_ptr<BytecodeIr> make_child(const char *name) {
-    auto proto = std::make_shared<BytecodeIr>();
-    proto->name = name;
-    proto->package = "bytecode_ir_codec_test";
-    proto->version = 1;
-    return proto;
+    auto ir = std::make_shared<BytecodeIr>();
+    ir->name = name;
+    ir->package = "bytecode_ir_codec_test";
+    ir->version = 1;
+    return ir;
 }
 
-void append_return(BytecodeIr &proto) {
+void append_return(BytecodeIr &ir) {
     Instr load;
     load.op = (uint8_t)Op::LoadNull;
-    proto.code.push_back(load);
+    ir.code.push_back(load);
     Instr ret;
     ret.op = (uint8_t)Op::Return;
-    proto.code.push_back(ret);
-    proto.locs.resize(proto.code.size());
+    ir.code.push_back(ret);
+    ir.locs.resize(ir.code.size());
 }
 
 std::shared_ptr<BytecodeIr> make_root() {
@@ -190,7 +190,7 @@ bool run() {
     if (ski::bc::disassemble(*decoded) != ski::bc::disassemble(*root))
         return fail("disassembly differs after round-trip");
 
-    std::printf("ok: proto codec round-trip\n");
+    std::printf("ok: ir codec round-trip\n");
     return true;
 }
 
@@ -203,7 +203,7 @@ bool run_store() {
     header.build_id = 42;
 
     const std::vector<std::pair<Section, std::string>> sections = {
-        {Section::Protos, "proto-bytes"},
+        {Section::Protos, "ir-bytes"},
         {Section::SourceMap, std::string(300, 'x')},
     };
     std::string artifact;

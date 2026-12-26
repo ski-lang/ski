@@ -40,10 +40,10 @@ struct image_module {
     bool has_native_code_id = false;
 };
 
-/* Entry script.  `protos` are the recorded top-level statement payloads in
+/* Entry script.  `irs` are the recorded top-level statement payloads in
  * execution order; `source` is optional for diagnostics and `line_count`
  * stays even when the source is stripped (instruction locations in the
- * Protos are the actual line table).  `source_size` / `proto_count` are
+ * Protos are the actual line table).  `source_size` / `ir_count` are
  * always decoded, so metadata-only loads still report them. */
 struct image_entry {
     std::string source_name;
@@ -51,11 +51,11 @@ struct image_entry {
     std::string_view source;
     /* Entry statement payloads, in execution order, as slices of
      * application_image::payload_storage. */
-    std::vector<std::string_view> protos;
-    /* Parallel to protos when built with a native provider. */
+    std::vector<std::string_view> irs;
+    /* Parallel to irs when built with a native provider. */
     std::vector<std::array<std::uint8_t, 16>> native_code_ids;
     std::uint32_t source_size = 0;
-    std::uint32_t proto_count = 0;
+    std::uint32_t ir_count = 0;
     std::uint32_t line_count = 0;
 };
 
@@ -75,7 +75,7 @@ struct application_image {
     std::string native_provider;
 };
 
-inline constexpr std::uint16_t kImageFormatVersion = 9u;
+inline constexpr std::uint16_t kImageFormatVersion = 10u;
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skim";
@@ -99,7 +99,7 @@ bool encode_image(const application_image &image, std::string &output,
                   std::string &error);
 struct image_decode_options {
     /* When false, skip the payload buffer entirely: metadata (module table,
-     * entry sizes) is decoded, but payload / source / protos stay empty and
+     * entry sizes) is decoded, but payload / source / irs stay empty and
      * compressed payloads are not decompressed. */
     bool load_payloads = true;
 };

@@ -534,7 +534,7 @@ inline char scalar_binary_op_char(uint8_t opcode) {
 } // namespace
 
 Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
-    const BytecodeIr &root_proto = proto();
+    const BytecodeIr &root_proto = ir();
     const ski::bc::ScalarPlan &root_plan = root_proto.scalar_plan;
     if (!root_plan.eligible || root_plan.version != 1 ||
         root_plan.ops.size() != root_proto.code.size() ||
@@ -553,7 +553,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         uint32_t load_pc = 0;
         ski::intrusive_ptr<function_def> def;
         BytecodeIrPtr proto_hold;
-        const BytecodeIr *proto = nullptr;
+        const BytecodeIr *ir = nullptr;
         const ScalarPlan *plan = nullptr;
     };
     using ScalarTargetList = std::vector<ScalarDirectTarget>;
@@ -771,7 +771,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 target.load_pc = load_pc;
                 target.def = target_def;
                 target.proto_hold = target_proto;
-                target.proto = target_proto.get();
+                target.ir = target_proto.get();
                 target.plan = &target_proto->scalar_plan;
                 list->push_back(std::move(target));
                 if (!validate_frame(target_def.get(), *target_proto))
@@ -1006,7 +1006,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     }
                     direct_target =
                         (*current_targets)[static_cast<std::size_t>(token - 1)];
-                    if (!direct_target.def || !direct_target.proto ||
+                    if (!direct_target.def || !direct_target.ir ||
                         !direct_target.plan ||
                         direct_target.plan->params.size() != argc ||
                         static_cast<uint8_t>(
@@ -1025,7 +1025,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                             return abort_now();
                         }
                     }
-                    auto list_it = target_lists.find(direct_target.proto);
+                    auto list_it = target_lists.find(direct_target.ir);
                     if (list_it == target_lists.end()) {
                         scalar_set_location(loc);
                         yyerror("internal scalar direct-call target");
@@ -1035,7 +1035,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                                    ? direct_target.def->code.get()
                                    : nullptr;
                     child_def = direct_target.def;
-                    child_proto = direct_target.proto;
+                    child_proto = direct_target.ir;
                     child_targets = list_it->second;
                 }
                 scalar_call_args.resize(argc);
@@ -1175,7 +1175,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 }
                 ScalarDirectTarget target =
                     (*current_targets)[static_cast<std::size_t>(token - 1)];
-                if (!target.def || !target.proto || !target.plan ||
+                if (!target.def || !target.ir || !target.plan ||
                     target.plan->params.size() != argc ||
                     static_cast<uint8_t>(target.plan->return_kind) !=
                         desc.scalar_return_kind) {
@@ -1192,7 +1192,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                         return abort_now();
                     }
                 }
-                auto list_it = target_lists.find(target.proto);
+                auto list_it = target_lists.find(target.ir);
                 if (list_it == target_lists.end()) {
                     scalar_set_location(loc);
                     yyerror("internal scalar direct tail-call target");
@@ -1207,15 +1207,15 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 }
                 scalar_params_.assign(scalar_call_args.begin(),
                                       scalar_call_args.begin() + argc);
-                scalar_slots_.assign(target.proto->slots.size(), 0);
+                scalar_slots_.assign(target.ir->slots.size(), 0);
                 scalar_stack_.assign(
-                    target.proto->max_stack > 0 ? target.proto->max_stack : 1,
+                    target.ir->max_stack > 0 ? target.ir->max_stack : 1,
                     0);
-                proto_ptr_ = target.proto;
+                proto_ptr_ = target.ir;
                 current_def_ = std::move(target.def);
                 current_targets = list_it->second;
                 {
-                    auto tail_it = proto_tail_switches.find(target.proto);
+                    auto tail_it = proto_tail_switches.find(target.ir);
                     current_can_tail_switch =
                         tail_it != proto_tail_switches.end() &&
                         tail_it->second;

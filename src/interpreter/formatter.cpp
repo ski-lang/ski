@@ -590,7 +590,7 @@ bool is_expression_end_word(const std::string &text) {
     static const char *const excluded[] = {
         "let",    "const",  "return", "yield",  "break",  "continue",
         "if",     "else",   "while",  "for",    "do",     "func",
-        "macro",  "postfix", "struct", "enum", "proto", "import", "export",
+        "macro",  "postfix", "struct", "enum", "ir", "import", "export",
         "from",   "in",     "is",     "as",     "match",  "case",
         "switch", "throw",  "defer",  "launch", "await",  "and",
         "or",     "not",

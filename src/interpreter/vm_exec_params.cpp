@@ -32,7 +32,7 @@ bool Executor::try_bind_simple_param_pattern(uint32_t root,
     if (!direct_slots_ || !subject)
         return false;
     simple_param_pattern_plan plan;
-    if (!plan_simple_param_pattern(proto(), root, slot_values_.size(), plan))
+    if (!plan_simple_param_pattern(ir(), root, slot_values_.size(), plan))
         return false;
 
     if (plan.kind == simple_param_pattern_plan::Kind::List) {
@@ -97,17 +97,17 @@ bool Executor::try_bind_simple_param_pattern(uint32_t root,
 }
 
 bool Executor::bind_param_patterns(function_code *code){
-    if (!proto().param_patterns_bound)
+    if (!ir().param_patterns_bound)
         return true;
 
     int index = 0;
     for (struct symlist *sl = code->sl; sl; sl = sl->next, ++index) {
         if (!sl->has_pattern)
             continue;
-        if ((size_t)index >= proto().param_patterns.size())
+        if ((size_t)index >= ir().param_patterns.size())
             return false;
-        uint32_t root = proto().param_patterns[(size_t)index];
-        if (root == UINT32_MAX || root >= proto().patterns.size())
+        uint32_t root = ir().param_patterns[(size_t)index];
+        if (root == UINT32_MAX || root >= ir().patterns.size())
             return false;
         value_t *subject = fast_param_value((uint32_t)index);
         if (!subject) {
@@ -119,7 +119,7 @@ bool Executor::bind_param_patterns(function_code *code){
         std::vector<pattern_binding> &bindings = pattern_bindings_scratch_;
         free_pattern_bindings(bindings);
         bool matched =
-            match_pattern_proto(proto(), root, subject, bindings);
+            match_pattern_proto(ir(), root, subject, bindings);
         if (context_.runtime_error_count != errors_before_ || !matched) {
             free_pattern_bindings(bindings);
             if (!matched)
@@ -177,8 +177,8 @@ struct symlist *Executor::param_meta(uint32_t index){
 }
 
 const char *Executor::param_name(uint32_t index){
-    if (index < proto().param_names.size())
-        return proto().param_names[index].c_str();
+    if (index < ir().param_names.size())
+        return ir().param_names[index].c_str();
     struct symlist *sl = param_meta(index);
     return sl && sl->sym && sl->sym->name ? sl->sym->name : "parameter";
 }
@@ -206,9 +206,9 @@ value_t *Executor::incdec_direct_param(uint32_t index, int delta, bool prefix){
 
 struct symbol *Executor::direct_param_symbol(uint32_t index){
     if (index >= param_values_.size() ||
-        index >= proto().param_names.size())
+        index >= ir().param_names.size())
         return NULL;
-    const std::string &name = proto().param_names[index];
+    const std::string &name = ir().param_names[index];
     return param_symbol_views_.view(index, param_values_[index],
                                     name.c_str(), false);
 }
@@ -244,13 +244,13 @@ void Executor::recycle_param_symbols(){
 }
 
 bool Executor::bind_entry_param_patterns(){
-    if (!proto().param_patterns_bound)
+    if (!ir().param_patterns_bound)
         return true;
-    for (uint32_t root : proto().param_patterns) {
-        if (root == UINT32_MAX || root >= proto().patterns.size())
+    for (uint32_t root : ir().param_patterns) {
+        if (root == UINT32_MAX || root >= ir().patterns.size())
             continue;
         for (const auto &binding :
-             proto().patterns[root].binding_slots) {
+             ir().patterns[root].binding_slots) {
             struct symbol *sym = lookupsym(binding.name.c_str());
             if (!sym || !sym->val) {
                 yyerror("symbol not found %s", binding.name.c_str());

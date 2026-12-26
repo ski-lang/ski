@@ -118,9 +118,9 @@ void semantic_type_list(
         semantic_type(out, type.get());
 }
 
-std::vector<std::uint8_t> semantic_upvalue_use(const ski::bc::BytecodeIr &proto) {
-    std::vector<std::uint8_t> used(proto.upvalues.size(), 0);
-    for (const ski::bc::Instr &ins : proto.code) {
+std::vector<std::uint8_t> semantic_upvalue_use(const ski::bc::BytecodeIr &ir) {
+    std::vector<std::uint8_t> used(ir.upvalues.size(), 0);
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         switch (op) {
             case ski::bc::Op::LoadUpvalue:
@@ -134,7 +134,7 @@ std::vector<std::uint8_t> semantic_upvalue_use(const ski::bc::BytecodeIr &proto)
                 break;
         }
     }
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Upvalue &&
             index.base_index < used.size())
             used[index.base_index] = 1;
@@ -144,14 +144,14 @@ std::vector<std::uint8_t> semantic_upvalue_use(const ski::bc::BytecodeIr &proto)
 
 class ProtoSemanticEncoder {
   public:
-    std::string describe(const ski::bc::BytecodeIr &proto,
+    std::string describe(const ski::bc::BytecodeIr &ir,
                          const ski::ipc::ProtoLayout *layout) {
         ski::transfer_codec::writer out;
         out.str("SKIPROTO");
         out.u32(2u);
-        active_protos_.insert(&proto);
-        write_proto(out, proto, layout, 0);
-        active_protos_.erase(&proto);
+        active_protos_.insert(&ir);
+        write_proto(out, ir, layout, 0);
+        active_protos_.erase(&ir);
         return out.data;
     }
 
@@ -191,28 +191,28 @@ class ProtoSemanticEncoder {
     }
 
     void write_bytecode_ir_node(ski::transfer_codec::writer &out,
-                          const ski::bc::BytecodeIr &proto,
+                          const ski::bc::BytecodeIr &ir,
                           const ski::ipc::ProtoLayout *layout, int depth) {
         if (!depth || depth > 64) {
             out.u8(0);
             return;
         }
-        if (active_protos_.count(&proto)) {
+        if (active_protos_.count(&ir)) {
             out.u8(2);
             return;
         }
         out.u8(1);
-        active_protos_.insert(&proto);
-        write_proto(out, proto, layout, depth);
-        active_protos_.erase(&proto);
+        active_protos_.insert(&ir);
+        write_proto(out, ir, layout, depth);
+        active_protos_.erase(&ir);
     }
 
     void write_nested_proto(ski::transfer_codec::writer &out,
-                            const std::shared_ptr<const ski::bc::BytecodeIr> &proto,
+                            const std::shared_ptr<const ski::bc::BytecodeIr> &ir,
                             int depth) {
-        out.u8(proto ? 1 : 0);
-        if (proto)
-            write_bytecode_ir_node(out, *proto, nullptr, depth + 1);
+        out.u8(ir ? 1 : 0);
+        if (ir)
+            write_bytecode_ir_node(out, *ir, nullptr, depth + 1);
     }
 
     void write_function_ref(ski::transfer_codec::writer &out,
@@ -264,44 +264,44 @@ class ProtoSemanticEncoder {
     }
 
     void write_proto(ski::transfer_codec::writer &out,
-                     const ski::bc::BytecodeIr &proto,
+                     const ski::bc::BytecodeIr &ir,
                      const ski::ipc::ProtoLayout *layout, int depth) {
-        out.str(proto.name);
-        out.str(proto.package);
-        out.u32(proto.version);
-        out.u8(proto.variadic ? 1 : 0);
-        out.u8(proto.is_generator ? 1 : 0);
-        out.u8(proto.is_method ? 1 : 0);
-        out.u8(proto.inout_receiver ? 1 : 0);
-        out.u8(proto.suppress_inout_capture ? 1 : 0);
-        out.u8(proto.inout_self_unchanged ? 1 : 0);
-        out.u8(proto.checks_return_type ? 1 : 0);
-        out.u8(proto.param_patterns_bound ? 1 : 0);
-        out.u8(proto.has_closures ? 1 : 0);
-        out.u8(proto.uses_names ? 1 : 0);
-        out.u8(proto.uses_params ? 1 : 0);
-        out.u8(proto.uses_defers ? 1 : 0);
-        out.u8(proto.uses_slots ? 1 : 0);
-        out.u8(proto.uses_handlers ? 1 : 0);
-        out.u8(proto.params_direct ? 1 : 0);
-        out.u8(proto.slots_direct_safe ? 1 : 0);
-        out.u8(proto.may_need_type_env ? 1 : 0);
-        out.u8(proto.fast_frame_blocked ? 1 : 0);
-        out.u8(proto.uses_block_scope_names ? 1 : 0);
-        out.u32(proto.nparams);
-        out.u32(proto.required_params);
-        out.u32(proto.nlocals);
-        out.u32(proto.max_stack);
+        out.str(ir.name);
+        out.str(ir.package);
+        out.u32(ir.version);
+        out.u8(ir.variadic ? 1 : 0);
+        out.u8(ir.is_generator ? 1 : 0);
+        out.u8(ir.is_method ? 1 : 0);
+        out.u8(ir.inout_receiver ? 1 : 0);
+        out.u8(ir.suppress_inout_capture ? 1 : 0);
+        out.u8(ir.inout_self_unchanged ? 1 : 0);
+        out.u8(ir.checks_return_type ? 1 : 0);
+        out.u8(ir.param_patterns_bound ? 1 : 0);
+        out.u8(ir.has_closures ? 1 : 0);
+        out.u8(ir.uses_names ? 1 : 0);
+        out.u8(ir.uses_params ? 1 : 0);
+        out.u8(ir.uses_defers ? 1 : 0);
+        out.u8(ir.uses_slots ? 1 : 0);
+        out.u8(ir.uses_handlers ? 1 : 0);
+        out.u8(ir.params_direct ? 1 : 0);
+        out.u8(ir.slots_direct_safe ? 1 : 0);
+        out.u8(ir.may_need_type_env ? 1 : 0);
+        out.u8(ir.fast_frame_blocked ? 1 : 0);
+        out.u8(ir.uses_block_scope_names ? 1 : 0);
+        out.u32(ir.nparams);
+        out.u32(ir.required_params);
+        out.u32(ir.nlocals);
+        out.u32(ir.max_stack);
 
-        out.u32(static_cast<std::uint32_t>(proto.code.size()));
-        for (const ski::bc::Instr &ins : proto.code) {
+        out.u32(static_cast<std::uint32_t>(ir.code.size()));
+        for (const ski::bc::Instr &ins : ir.code) {
             out.u8(ins.op);
             out.u8(ins.flags);
             out.u16(ins.a);
             out.u32(ins.b);
         }
-        out.u32(static_cast<std::uint32_t>(proto.consts.size()));
-        for (const ski::bc::Constant &constant : proto.consts) {
+        out.u32(static_cast<std::uint32_t>(ir.consts.size()));
+        for (const ski::bc::Constant &constant : ir.consts) {
             out.u8(static_cast<std::uint8_t>(constant.kind));
             switch (constant.kind) {
                 case ski::bc::ConstantKind::Value:
@@ -319,24 +319,24 @@ class ProtoSemanticEncoder {
             }
             semantic_type(out, constant.type);
         }
-        out.u32(static_cast<std::uint32_t>(proto.param_names.size()));
-        for (const std::string &name : proto.param_names)
+        out.u32(static_cast<std::uint32_t>(ir.param_names.size()));
+        for (const std::string &name : ir.param_names)
             out.str(name);
-        out.u32(static_cast<std::uint32_t>(proto.generic_params.size()));
-        for (const std::string &name : proto.generic_params)
+        out.u32(static_cast<std::uint32_t>(ir.generic_params.size()));
+        for (const std::string &name : ir.generic_params)
             out.str(name);
-        out.u32(static_cast<std::uint32_t>(proto.generic_constraints.size()));
-        for (const std::string &constraint : proto.generic_constraints)
+        out.u32(static_cast<std::uint32_t>(ir.generic_constraints.size()));
+        for (const std::string &constraint : ir.generic_constraints)
             out.str(constraint);
-        out.u32(static_cast<std::uint32_t>(proto.param_types.size()));
-        for (const struct type_constraint &type : proto.param_types)
+        out.u32(static_cast<std::uint32_t>(ir.param_types.size()));
+        for (const struct type_constraint &type : ir.param_types)
             semantic_type(out, &type);
-        semantic_type(out, &proto.return_type);
-        out.u32(static_cast<std::uint32_t>(proto.param_patterns.size()));
-        for (std::uint32_t root : proto.param_patterns)
+        semantic_type(out, &ir.return_type);
+        out.u32(static_cast<std::uint32_t>(ir.param_patterns.size()));
+        for (std::uint32_t root : ir.param_patterns)
             out.u32(root);
         const std::vector<std::uint8_t> used_upvalues =
-            semantic_upvalue_use(proto);
+            semantic_upvalue_use(ir);
         std::uint32_t used_upvalue_count = 0;
         for (std::uint8_t used : used_upvalues)
             used_upvalue_count += used ? 1u : 0u;
@@ -345,22 +345,22 @@ class ProtoSemanticEncoder {
             if (!used_upvalues[i])
                 continue;
             out.u32(static_cast<std::uint32_t>(i));
-            out.str(proto.upvalues[i]);
+            out.str(ir.upvalues[i]);
         }
-        out.u32(static_cast<std::uint32_t>(proto.slots.size()));
-        for (const ski::bc::SlotDesc &slot : proto.slots) {
+        out.u32(static_cast<std::uint32_t>(ir.slots.size()));
+        for (const ski::bc::SlotDesc &slot : ir.slots) {
             out.str(slot.name);
             semantic_type(out, &slot.type);
             semantic_bool(out, slot.is_const);
         }
-        out.u32(static_cast<std::uint32_t>(proto.decls.size()));
-        for (const ski::bc::DeclDesc &decl : proto.decls) {
+        out.u32(static_cast<std::uint32_t>(ir.decls.size()));
+        for (const ski::bc::DeclDesc &decl : ir.decls) {
             out.str(decl.name);
             semantic_type(out, &decl.type);
             semantic_bool(out, decl.exported);
             semantic_bool(out, decl.is_const);
         }
-        const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+        const ski::bc::ScalarPlan &plan = ir.scalar_plan;
         out.u32(plan.version);
         semantic_bool(out, plan.eligible);
         out.u8(static_cast<std::uint8_t>(plan.return_kind));
@@ -383,8 +383,8 @@ class ProtoSemanticEncoder {
             out.u8(static_cast<std::uint8_t>(op.rhs_kind));
             out.u8(static_cast<std::uint8_t>(op.result_kind));
         }
-        out.u32(static_cast<std::uint32_t>(proto.imports.size()));
-        for (const ski::bc::ImportDesc &import : proto.imports) {
+        out.u32(static_cast<std::uint32_t>(ir.imports.size()));
+        for (const ski::bc::ImportDesc &import : ir.imports) {
             out.str(import.path);
             out.str(import.alias);
             out.str(import.base);
@@ -396,16 +396,16 @@ class ProtoSemanticEncoder {
                 out.u32(selection.slot);
             }
         }
-        out.u32(static_cast<std::uint32_t>(proto.iters.size()));
-        for (const ski::bc::IterDesc &iter : proto.iters) {
+        out.u32(static_cast<std::uint32_t>(ir.iters.size()));
+        for (const ski::bc::IterDesc &iter : ir.iters) {
             out.str(iter.key_name);
             out.str(iter.value_name);
             semantic_bool(out, iter.two_vars);
             out.u32(iter.key_slot);
             out.u32(iter.value_slot);
         }
-        out.u32(static_cast<std::uint32_t>(proto.index_ops.size()));
-        for (const ski::bc::IndexDesc &index : proto.index_ops) {
+        out.u32(static_cast<std::uint32_t>(ir.index_ops.size()));
+        for (const ski::bc::IndexDesc &index : ir.index_ops) {
             out.str(index.base_name);
             out.u32(static_cast<std::uint32_t>(index.fields.size()));
             for (bool field : index.fields)
@@ -419,15 +419,15 @@ class ProtoSemanticEncoder {
             out.u32(index.const_key);
         }
         out.u32(
-            static_cast<std::uint32_t>(proto.store_back_descs.size()));
-        for (const ski::bc::StoreBackDesc &place : proto.store_back_descs) {
+            static_cast<std::uint32_t>(ir.store_back_descs.size()));
+        for (const ski::bc::StoreBackDesc &place : ir.store_back_descs) {
             out.u32(place.index_desc);
             out.u32(static_cast<std::uint32_t>(place.index_slots.size()));
             for (std::uint32_t slot : place.index_slots)
                 out.u32(slot);
         }
-        out.u32(static_cast<std::uint32_t>(proto.constructs.size()));
-        for (const ski::bc::ConstructDesc &construct : proto.constructs) {
+        out.u32(static_cast<std::uint32_t>(ir.constructs.size()));
+        for (const ski::bc::ConstructDesc &construct : ir.constructs) {
             out.str(construct.source);
             out.str(construct.name);
             out.str(construct.variant);
@@ -440,14 +440,14 @@ class ProtoSemanticEncoder {
                 semantic_bool(out, spread);
             semantic_type_list(out, construct.type_args);
         }
-        out.u32(static_cast<std::uint32_t>(proto.field_or_enum.size()));
-        for (const ski::bc::FieldOrEnumDesc &field : proto.field_or_enum) {
+        out.u32(static_cast<std::uint32_t>(ir.field_or_enum.size()));
+        for (const ski::bc::FieldOrEnumDesc &field : ir.field_or_enum) {
             out.str(field.source);
             out.str(field.base);
             out.str(field.field);
         }
-        out.u32(static_cast<std::uint32_t>(proto.call_descs.size()));
-        for (const ski::bc::CallDesc &call : proto.call_descs) {
+        out.u32(static_cast<std::uint32_t>(ir.call_descs.size()));
+        for (const ski::bc::CallDesc &call : ir.call_descs) {
             out.u32(static_cast<std::uint32_t>(call.spread.size()));
             for (bool spread : call.spread)
                 semantic_bool(out, spread);
@@ -462,8 +462,8 @@ class ProtoSemanticEncoder {
             for (std::uint8_t kind : call.scalar_param_kinds)
                 out.u8(kind);
         }
-        out.u32(static_cast<std::uint32_t>(proto.patterns.size()));
-        for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+        out.u32(static_cast<std::uint32_t>(ir.patterns.size()));
+        for (const ski::bc::PatternDesc &pattern : ir.patterns) {
             out.u8(static_cast<std::uint8_t>(pattern.kind));
             out.str(pattern.name);
             out.str(pattern.source);
@@ -495,16 +495,16 @@ class ProtoSemanticEncoder {
             semantic_bool(out, pattern.is_dict);
             semantic_bool(out, pattern.qualified);
         }
-        out.u32(static_cast<std::uint32_t>(proto.match_arms.size()));
-        for (const auto &arms : proto.match_arms) {
+        out.u32(static_cast<std::uint32_t>(ir.match_arms.size()));
+        for (const auto &arms : ir.match_arms) {
             out.u32(static_cast<std::uint32_t>(arms.size()));
             for (const ski::bc::MatchArmDesc &arm : arms) {
                 out.u32(arm.pattern);
                 semantic_bool(out, arm.has_guard);
             }
         }
-        out.u32(static_cast<std::uint32_t>(proto.struct_decls.size()));
-        for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        out.u32(static_cast<std::uint32_t>(ir.struct_decls.size()));
+        for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
             out.str(decl.source);
             out.str(decl.module);
             out.str(decl.name);
@@ -521,8 +521,8 @@ class ProtoSemanticEncoder {
                 out.str(value);
             write_fields(out, decl.fields, depth);
         }
-        out.u32(static_cast<std::uint32_t>(proto.enum_decls.size()));
-        for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        out.u32(static_cast<std::uint32_t>(ir.enum_decls.size()));
+        for (const ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
             out.str(decl.source);
             out.str(decl.module);
             out.str(decl.name);
@@ -543,8 +543,8 @@ class ProtoSemanticEncoder {
                 write_fields(out, variant.fields, depth);
             }
         }
-        out.u32(static_cast<std::uint32_t>(proto.protocol_decls.size()));
-        for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        out.u32(static_cast<std::uint32_t>(ir.protocol_decls.size()));
+        for (const ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
             out.str(decl.source);
             out.str(decl.module);
             out.str(decl.name);
@@ -572,8 +572,8 @@ class ProtoSemanticEncoder {
                 write_function_ref(out, method.code, depth);
             }
         }
-        out.u32(static_cast<std::uint32_t>(proto.impl_decls.size()));
-        for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        out.u32(static_cast<std::uint32_t>(ir.impl_decls.size()));
+        for (const ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
             out.str(decl.source);
             out.str(decl.type_name);
             out.str(decl.protocol_name);
@@ -584,20 +584,20 @@ class ProtoSemanticEncoder {
                 write_function_ref(out, method.code, depth);
             }
         }
-        out.u32(static_cast<std::uint32_t>(proto.packages.size()));
-        for (const ski::bc::PackageDesc &package : proto.packages) {
+        out.u32(static_cast<std::uint32_t>(ir.packages.size()));
+        for (const ski::bc::PackageDesc &package : ir.packages) {
             out.str(package.name);
             write_nested_proto(out, package.body, depth);
         }
-        out.u32(static_cast<std::uint32_t>(proto.defer_protos.size()));
-        for (const auto &defer : proto.defer_protos) {
+        out.u32(static_cast<std::uint32_t>(ir.defer_protos.size()));
+        for (const auto &defer : ir.defer_protos) {
             out.u8(defer ? 1 : 0);
             if (defer)
                 write_bytecode_ir_node(out, *defer, nullptr, depth + 1);
         }
-        out.u32(static_cast<std::uint32_t>(proto.defer_captures.size()));
+        out.u32(static_cast<std::uint32_t>(ir.defer_captures.size()));
         for (const std::vector<ski::bc::DeferCapture> &captures :
-             proto.defer_captures) {
+             ir.defer_captures) {
             out.u32(static_cast<std::uint32_t>(captures.size()));
             for (const ski::bc::DeferCapture &capture : captures) {
                 out.str(capture.name);
@@ -654,10 +654,10 @@ void compute_function_layout(const function_code &code,
     }
 }
 
-void cached_bytecode_ir_identity(const ski::bc::BytecodeIr &proto,
+void cached_bytecode_ir_identity(const ski::bc::BytecodeIr &ir,
                            std::uint64_t &fingerprint,
                            ski::ipc::CodeId &code_id) {
-    ski::bc::BytecodeIrIdentityCache &cache = proto.identity_cache;
+    ski::bc::BytecodeIrIdentityCache &cache = ir.identity_cache;
     {
         std::lock_guard<std::mutex> lock(cache.mutex);
         if (cache.has_identity) {
@@ -666,9 +666,9 @@ void cached_bytecode_ir_identity(const ski::bc::BytecodeIr &proto,
             return;
         }
     }
-    const std::string descriptor = bytecode_ir_semantic_descriptor(proto);
+    const std::string descriptor = bytecode_ir_semantic_descriptor(ir);
     const std::string fp_digest = ski_sha256_bytes(
-        std::string("ski-proto-v2") + descriptor);
+        std::string("ski-ir-v2") + descriptor);
     std::uint64_t computed_fingerprint = 0;
     for (int i = 0; i < 8; ++i) {
         computed_fingerprint |= static_cast<std::uint64_t>(
@@ -766,28 +766,28 @@ bool function_code_identity(const function_code &code,
     return true;
 }
 
-std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &proto,
+std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &ir,
                                       const ski::ipc::ProtoLayout *layout) {
     ProtoSemanticEncoder encoder;
-    return encoder.describe(proto, layout);
+    return encoder.describe(ir, layout);
 }
 
-std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &proto) {
+std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &ir) {
     std::uint64_t fingerprint = 0;
     ski::ipc::CodeId code_id;
-    cached_bytecode_ir_identity(proto, fingerprint, code_id);
+    cached_bytecode_ir_identity(ir, fingerprint, code_id);
     return fingerprint;
 }
 
-ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &proto) {
-    if (proto.has_native_code_id) {
+ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &ir) {
+    if (ir.has_native_code_id) {
         ski::ipc::CodeId id;
-        id.bytes = proto.native_code_id;
+        id.bytes = ir.native_code_id;
         return id;
     }
     std::uint64_t fingerprint = 0;
     ski::ipc::CodeId code_id;
-    cached_bytecode_ir_identity(proto, fingerprint, code_id);
+    cached_bytecode_ir_identity(ir, fingerprint, code_id);
     return code_id;
 }
 
@@ -795,15 +795,15 @@ ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &proto) 
  * a provider-assigned code id and have no bytecode to hash; ordinary source
  * or image Protos resolve through the normalized semantic fingerprint. */
 static const ski_aot_entry *find_bytecode_ir_entry(native_provider *provider,
-                                             const ski::bc::BytecodeIr &proto) {
+                                             const ski::bc::BytecodeIr &ir) {
     if (!provider)
         return nullptr;
-    if (proto.has_native_code_id) {
+    if (ir.has_native_code_id) {
         ski::ipc::CodeId id;
-        id.bytes = proto.native_code_id;
+        id.bytes = ir.native_code_id;
         return provider->find_code(id);
     }
-    return provider->find(bytecode_ir_fingerprint(proto));
+    return provider->find(bytecode_ir_fingerprint(ir));
 }
 
 static struct value_t *try_native_call_def(
@@ -856,19 +856,19 @@ struct aot_native_call_scope {
     bool changed_source = false;
 
     SKI_AOT_ALWAYS_INLINE aot_native_call_scope(
-        const ski::bc::BytecodeIr *proto, function_def *def,
+        const ski::bc::BytecodeIr *ir, function_def *def,
         const function_code *code, const std::string *canonical_package,
         const std::string *canonical_source) {
         saved_proto = g_current_proto;
         saved_def = g_current_def;
         saved_top_level = g_top_level_call;
         saved_private_package = current_private_package;
-        g_current_proto = proto;
+        g_current_proto = ir;
         g_current_def = def;
         g_top_level_call = false;
         diag_runtime_state &hot = *hot_diag_state();
         const std::string *package =
-            code ? &code->package : (proto ? &proto->package : nullptr);
+            code ? &code->package : (ir ? &ir->package : nullptr);
         if (package && !package->empty()) {
             const std::string *canonical =
                 canonical_package ? canonical_package : package;
@@ -926,7 +926,7 @@ struct native_call_cache_entry {
     const function_code *code = nullptr;
     std::uint64_t lifetime_id = 0;
     const native_provider *provider = nullptr;
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     const ski_aot_entry *entry = nullptr;
     const std::string *interned_package = nullptr;
     const std::string *interned_source = nullptr;
@@ -1221,14 +1221,14 @@ struct temporary_index_symbol {
             *storage = sym.val;
     }
     bool ready(const ski::bc::IndexDesc &desc, long long desc_index,
-               const ski::bc::BytecodeIr *proto) {
-        if (!storage || !proto || desc_index < 0 ||
-            (std::size_t)desc_index >= proto->index_ops.size() ||
+               const ski::bc::BytecodeIr *ir) {
+        if (!storage || !ir || desc_index < 0 ||
+            (std::size_t)desc_index >= ir->index_ops.size() ||
             desc.const_key == UINT32_MAX || desc.fields.size() != 1 ||
-            desc.const_key >= proto->consts.size() ||
-            proto->consts[desc.const_key].kind !=
+            desc.const_key >= ir->consts.size() ||
+            ir->consts[desc.const_key].kind !=
                 ski::bc::ConstantKind::Value ||
-            !proto->consts[desc.const_key].value)
+            !ir->consts[desc.const_key].value)
             return false;
         sym.name = const_cast<char *>(desc.base_name.c_str());
         sym.name_len = desc.base_name.size();
@@ -1750,14 +1750,14 @@ struct native_frame_pool {
 
 thread_local native_frame_pool free_native_frames;
 
-bool native_bytecode_ir_needs_scope(const ski::bc::BytecodeIr *proto) {
-    if (!proto)
+bool native_bytecode_ir_needs_scope(const ski::bc::BytecodeIr *ir) {
+    if (!ir)
         return true;
-    return proto->uses_names || proto->has_closures ||
-           proto->uses_handlers || proto->uses_defers ||
-           !proto->param_patterns.empty() ||
-           !proto->patterns.empty() || !proto->iters.empty() ||
-           proto->is_generator;
+    return ir->uses_names || ir->has_closures ||
+           ir->uses_handlers || ir->uses_defers ||
+           !ir->param_patterns.empty() ||
+           !ir->patterns.empty() || !ir->iters.empty() ||
+           ir->is_generator;
 }
 
 struct aot_fast_frame_state {
@@ -1898,25 +1898,25 @@ void *fast_global_cell(long long slot, const char *name, long long length) {
 }
 
 struct param_borrow_cache_entry {
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     bool borrowable = false;
 };
 
 thread_local param_borrow_cache_entry param_borrow_cache[64];
 
-static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *proto) {
-    if (!proto)
+static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *ir) {
+    if (!ir)
         return false;
-    const std::size_t slot = pointer_cache_slot(proto, 63u);
+    const std::size_t slot = pointer_cache_slot(ir, 63u);
     param_borrow_cache_entry &cached = param_borrow_cache[slot];
-    if (cached.proto == proto)
+    if (cached.ir == ir)
         return cached.borrowable;
     bool borrowable =
-        proto->nparams > 0 && !proto->variadic && !proto->is_generator &&
-        !proto->has_closures && !proto->uses_defers &&
-        !proto->inout_receiver && proto->param_patterns.empty();
+        ir->nparams > 0 && !ir->variadic && !ir->is_generator &&
+        !ir->has_closures && !ir->uses_defers &&
+        !ir->inout_receiver && ir->param_patterns.empty();
     if (borrowable) {
-        for (const ski::bc::Instr &ins : proto->code) {
+        for (const ski::bc::Instr &ins : ir->code) {
             const ski::bc::Op op = (ski::bc::Op)ins.op;
             if (op == ski::bc::Op::StoreParam ||
                 op == ski::bc::Op::CompoundParam ||
@@ -1930,8 +1930,8 @@ static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *proto) {
             if (op == ski::bc::Op::AssignIndex ||
                 op == ski::bc::Op::CompoundIndex ||
                 op == ski::bc::Op::IncDecIndex) {
-                if (ins.b < proto->index_ops.size() &&
-                    proto->index_ops[ins.b].base_kind ==
+                if (ins.b < ir->index_ops.size() &&
+                    ir->index_ops[ins.b].base_kind ==
                         ski::bc::IndexBaseKind::Param) {
                     borrowable = false;
                     break;
@@ -1939,7 +1939,7 @@ static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *proto) {
             }
         }
     }
-    cached.proto = proto;
+    cached.ir = ir;
     cached.borrowable = borrowable;
     return borrowable;
 }
@@ -1947,7 +1947,7 @@ static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *proto) {
 std::atomic<std::uint64_t> g_aot_provider_generation{1};
 
 struct field_cache_block {
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     fast_field_cache_entry entries[16];
 };
 
@@ -1977,37 +1977,37 @@ void *fast_field_cache_init() {
         field_cache_tls.blocks.clear();
         field_cache_tls.map.clear();
     }
-    const ski::bc::BytecodeIr *proto = g_current_proto;
-    if (!proto)
+    const ski::bc::BytecodeIr *ir = g_current_proto;
+    if (!ir)
         return nullptr;
-    if (field_cache_tls.last_proto == proto && field_cache_tls.last_block)
+    if (field_cache_tls.last_proto == ir && field_cache_tls.last_block)
         return (void *)&field_cache_tls.last_block->entries[0];
     for (int i = 0; i < 8; ++i) {
-        if (field_cache_tls.recent_proto[i] == proto &&
+        if (field_cache_tls.recent_proto[i] == ir &&
             field_cache_tls.recent_block[i]) {
-            field_cache_tls.last_proto = proto;
+            field_cache_tls.last_proto = ir;
             field_cache_tls.last_block = field_cache_tls.recent_block[i];
             return (void *)&field_cache_tls.last_block->entries[0];
         }
     }
     field_cache_block *block = nullptr;
-    auto found = field_cache_tls.map.find(proto);
+    auto found = field_cache_tls.map.find(ir);
     if (found != field_cache_tls.map.end())
         block = found->second;
     if (!block) {
         auto fresh = std::make_unique<field_cache_block>();
-        fresh->proto = proto;
+        fresh->ir = ir;
         block = fresh.get();
         field_cache_tls.blocks.push_back(std::move(fresh));
-        field_cache_tls.map.emplace(proto, block);
+        field_cache_tls.map.emplace(ir, block);
     }
     for (int i = 7; i > 0; --i) {
         field_cache_tls.recent_proto[i] = field_cache_tls.recent_proto[i - 1];
         field_cache_tls.recent_block[i] = field_cache_tls.recent_block[i - 1];
     }
-    field_cache_tls.recent_proto[0] = proto;
+    field_cache_tls.recent_proto[0] = ir;
     field_cache_tls.recent_block[0] = block;
-    field_cache_tls.last_proto = proto;
+    field_cache_tls.last_proto = ir;
     field_cache_tls.last_block = block;
     return (void *)&block->entries[0];
 }
@@ -2075,11 +2075,11 @@ void *fast_frame_enter(void **args, long long nparams, long long nslots) {
             need_roots = true;
     }
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
-    const ski::bc::BytecodeIr *proto = g_current_proto;
-    if (proto && proto->uses_defers)
+    const ski::bc::BytecodeIr *ir = g_current_proto;
+    if (ir && ir->uses_defers)
         frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
-        (!g_current_def || native_bytecode_ir_needs_scope(proto))) {
+        (!g_current_def || native_bytecode_ir_needs_scope(ir))) {
         std::shared_ptr<scope_t> closure =
             g_current_def ? g_current_def->closure : current_scope();
         pushscope_closure(closure);
@@ -2761,7 +2761,7 @@ void run_native_defer_scope(native_frame *frame,
     for (std::size_t i = defers.size(); i > 0; --i) {
         ski::intrusive_ptr<function_def> def = ski::make_intrusive<function_def>();
         def->upvalues = std::move(defers[i - 1].upvalues);
-        if (!defers[i - 1].proto)
+        if (!defers[i - 1].ir)
             continue;
         /* Locals travel as captured upvalues; free function names still
          * resolve through the defining function's closure (for example a
@@ -2775,11 +2775,11 @@ void run_native_defer_scope(native_frame *frame,
         struct value_t *result = nullptr;
         native_provider *provider = active_native_provider();
         const ski_aot_entry *entry =
-            find_bytecode_ir_entry(provider, *defers[i - 1].proto);
+            find_bytecode_ir_entry(provider, *defers[i - 1].ir);
         if (entry && entry->entry) {
             using entry_type =
                 struct value_t *(*)(void *, struct value_t **);
-            native_call_scope scope(defers[i - 1].proto.get(), def.get());
+            native_call_scope scope(defers[i - 1].ir.get(), def.get());
             result = ((entry_type)entry->entry)(provider->helpers(),
                                                 nullptr);
 #ifdef SKI_NATIVE_AOT_RUNTIME
@@ -2789,8 +2789,8 @@ void run_native_defer_scope(native_frame *frame,
                 "native-AOT runtime cannot execute a non-native defer body"));
         }
 #else
-        } else if (!ski::vm::aot_strict_vm_fallback(*defers[i - 1].proto)) {
-            result = ski_vm_execute_proto(*defers[i - 1].proto, def);
+        } else if (!ski::vm::aot_strict_vm_fallback(*defers[i - 1].ir)) {
+            result = ski_vm_execute_proto(*defers[i - 1].ir, def);
         }
 #endif
         scopes.current = saved_scope;
@@ -3401,7 +3401,7 @@ void *declare_impl(long long index) {
 }
 
 struct construct_fast_cache_entry {
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     const ski::bc::ConstructDesc *desc = nullptr;
     const char *source_data = nullptr;
     const char *name_data = nullptr;
@@ -3488,9 +3488,9 @@ static bool construct_fast_eligible(const ski::bc::ConstructDesc &desc,
 __attribute__((noinline))
 #endif
 static void refresh_construct_fast_cache(
-    const ski::bc::BytecodeIr *proto, const ski::bc::ConstructDesc &desc,
+    const ski::bc::BytecodeIr *ir, const ski::bc::ConstructDesc &desc,
     long long count, construct_fast_cache_entry &cached) {
-    cached.proto = proto;
+    cached.ir = ir;
     cached.desc = &desc;
     cached.source_data = desc.source.c_str();
     cached.name_data = desc.name.c_str();
@@ -3531,15 +3531,15 @@ static void *new_construct_impl(long long index, void **items,
                                 long long count, long long is_enum,
                                 long long line, long long column,
                                 bool checked) {
-    const ski::bc::BytecodeIr *proto = g_current_proto;
-    if (!proto || index < 0 ||
-        (std::size_t)index >= proto->constructs.size())
+    const ski::bc::BytecodeIr *ir = g_current_proto;
+    if (!ir || index < 0 ||
+        (std::size_t)index >= ir->constructs.size())
         return nullptr;
     const ski::bc::ConstructDesc &desc =
-        proto->constructs[(std::size_t)index];
+        ir->constructs[(std::size_t)index];
     if (!is_enum && items) {
         const std::size_t slot =
-            (((reinterpret_cast<std::uintptr_t>(proto) >> 4) *
+            (((reinterpret_cast<std::uintptr_t>(ir) >> 4) *
                   0x9E3779B97F4A7C15ull) ^
              ((reinterpret_cast<std::uintptr_t>(&desc) >> 4) *
                   0xBF58476D1CE4E5B9ull) ^
@@ -3548,10 +3548,10 @@ static void *new_construct_impl(long long index, void **items,
         construct_fast_cache_entry &cached = construct_fast_cache[slot];
         const std::uint64_t generation = structtype_registry_generation();
         const bool hit =
-            cached.proto == proto && cached.desc == &desc &&
+            cached.ir == ir && cached.desc == &desc &&
             cached.registry_generation == generation;
         if (!hit)
-            refresh_construct_fast_cache(proto, desc, count, cached);
+            refresh_construct_fast_cache(ir, desc, count, cached);
         if (cached.def &&
             static_cast<std::size_t>(count) == cached.field_kinds.size()) {
             const std::size_t field_count =
@@ -3886,7 +3886,7 @@ void defer_push(void *pointer, long long proto_index) {
         return;
     ensure_frame_roots(frame);
     defer_record record;
-    record.proto = g_current_proto->defer_protos[(std::size_t)proto_index];
+    record.ir = g_current_proto->defer_protos[(std::size_t)proto_index];
     if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
              g_current_proto->defer_captures[(std::size_t)proto_index]) {
@@ -4498,14 +4498,14 @@ lookup_tiny_direct_info_slow(const function_code *code) {
     const ski::bc::BytecodeIr *body = ski_vm_cached_code_proto_raw(code);
     if (!body)
         return cached;
-    const ski::bc::BytecodeIr &proto = *body;
-    if (proto.is_method || proto.inout_receiver || proto.variadic ||
-        proto.is_generator || proto.has_closures || proto.uses_defers ||
-        proto.uses_handlers || proto.uses_names ||
-        !proto.generic_params.empty() || !proto.param_patterns.empty() ||
-        proto.required_params != proto.nparams)
+    const ski::bc::BytecodeIr &ir = *body;
+    if (ir.is_method || ir.inout_receiver || ir.variadic ||
+        ir.is_generator || ir.has_closures || ir.uses_defers ||
+        ir.uses_handlers || ir.uses_names ||
+        !ir.generic_params.empty() || !ir.param_patterns.empty() ||
+        ir.required_params != ir.nparams)
         return cached;
-    const auto &ops = proto.code;
+    const auto &ops = ir.code;
     auto op_at = [&](std::size_t i) {
         return static_cast<ski::bc::Op>(ops[i].op);
     };
@@ -4531,7 +4531,7 @@ lookup_tiny_direct_info_slow(const function_code *code) {
     if (ops.size() == 2 &&
         op_at(0) == ski::bc::Op::LoadParam &&
         op_at(1) == ski::bc::Op::Return) {
-        if (ops[0].b >= proto.nparams)
+        if (ops[0].b >= ir.nparams)
             return cached;
         cached.kind = tiny_direct_kind::ReturnParam;
         cached.lhs_param = static_cast<std::uint8_t>(ops[0].b);
@@ -4540,9 +4540,9 @@ lookup_tiny_direct_info_slow(const function_code *code) {
     if (ops.size() == 2 &&
         op_at(0) == ski::bc::Op::LoadConst &&
         op_at(1) == ski::bc::Op::Return) {
-        if (ops[0].b >= proto.consts.size())
+        if (ops[0].b >= ir.consts.size())
             return cached;
-        const ski::bc::Constant &constant = proto.consts[ops[0].b];
+        const ski::bc::Constant &constant = ir.consts[ops[0].b];
         if (constant.kind != ski::bc::ConstantKind::Value ||
             !constant.value)
             return cached;
@@ -4559,8 +4559,8 @@ lookup_tiny_direct_info_slow(const function_code *code) {
         if (bop == ski::bc::Op::Add) op = '+';
         else if (bop == ski::bc::Op::Sub) op = '-';
         else if (bop == ski::bc::Op::Mul) op = '*';
-        if (!op || ops[0].b >= proto.nparams ||
-            ops[1].b >= proto.nparams || ops[0].b > 255 ||
+        if (!op || ops[0].b >= ir.nparams ||
+            ops[1].b >= ir.nparams || ops[0].b > 255 ||
             ops[1].b > 255)
             return cached;
         cached.kind = tiny_direct_kind::ParamBinary;
@@ -4591,8 +4591,8 @@ lookup_tiny_direct_info_slow(const function_code *code) {
             else if (bop == ski::bc::Op::Ushr) op = 'z';
             const ski::bc::Instr &pins = ops[(std::size_t)param_pos];
             const ski::bc::Instr &cins = ops[(std::size_t)const_pos];
-            if (op && pins.b < proto.nparams && cins.b < proto.consts.size()) {
-                const ski::bc::Constant &c = proto.consts[cins.b];
+            if (op && pins.b < ir.nparams && cins.b < ir.consts.size()) {
+                const ski::bc::Constant &c = ir.consts[cins.b];
                 if (c.kind == ski::bc::ConstantKind::Value && c.value &&
                     c.value->type == T_int) {
                     cached.kind = tiny_direct_kind::ParamConstBinary;
@@ -4610,8 +4610,8 @@ lookup_tiny_direct_info_slow(const function_code *code) {
             else if (bop == ski::bc::Op::CmpLe) cmp = 'l';
             else if (bop == ski::bc::Op::CmpGt) cmp = '>';
             else if (bop == ski::bc::Op::CmpGe) cmp = 'g';
-            if (cmp && pins.b < proto.nparams && cins.b < proto.consts.size()) {
-                const ski::bc::Constant &c = proto.consts[cins.b];
+            if (cmp && pins.b < ir.nparams && cins.b < ir.consts.size()) {
+                const ski::bc::Constant &c = ir.consts[cins.b];
                 if (c.kind == ski::bc::ConstantKind::Value && c.value &&
                     c.value->type == T_int) {
                     cached.kind = tiny_direct_kind::ParamConstCmp;
@@ -4645,7 +4645,7 @@ lookup_tiny_direct_info_slow(const function_code *code) {
             if (op) {
                 const ski::bc::Instr &pins = ops[(std::size_t)param_pos];
                 const ski::bc::Instr &uins = ops[(std::size_t)up_pos];
-                if (pins.b < proto.nparams && uins.b <= 255) {
+                if (pins.b < ir.nparams && uins.b <= 255) {
                     cached.kind = tiny_direct_kind::ParamUpvalueBinary;
                     cached.lhs_param = static_cast<std::uint8_t>(pins.b);
                     cached.upvalue = static_cast<std::uint8_t>(uins.b);
@@ -5075,19 +5075,19 @@ static bool scalar_direct_kind_valid(std::uint8_t raw) {
 }
 
 static bool scalar_proto_matches_signature(
-    const ski::bc::BytecodeIr &proto, std::uint64_t packed,
+    const ski::bc::BytecodeIr &ir, std::uint64_t packed,
     std::uint8_t &return_kind, std::vector<std::uint8_t> &param_kinds) {
     if (!ski::scalar::unpack_scalar_direct_signature(
             packed, return_kind, param_kinds))
         return false;
     if (!scalar_direct_kind_valid(return_kind))
         return false;
-    const ski::bc::ScalarPlan &plan = proto.scalar_plan;
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
     if (!plan.eligible || plan.version != 1 ||
-        plan.ops.size() != proto.code.size() ||
-        proto.stack_depth.size() < proto.code.size() ||
-        plan.params.size() != proto.nparams ||
-        plan.slots.size() != proto.slots.size() ||
+        plan.ops.size() != ir.code.size() ||
+        ir.stack_depth.size() < ir.code.size() ||
+        plan.params.size() != ir.nparams ||
+        plan.slots.size() != ir.slots.size() ||
         plan.return_kind == ski::bc::ScalarKind::None ||
         static_cast<std::uint8_t>(plan.return_kind) != return_kind ||
         plan.params.size() != param_kinds.size())
@@ -5118,14 +5118,14 @@ static ski::intrusive_ptr<function_def> resolve_scalar_direct_def(
 
 static bool validate_scalar_direct_graph(
     struct function_def *root_def, struct function_def *def,
-    const ski::bc::BytecodeIr &proto, std::uint64_t signature,
+    const ski::bc::BytecodeIr &ir, std::uint64_t signature,
     std::unordered_set<const ski::bc::BytecodeIr *> &visited,
     native_provider *provider, bool &cross_module) {
     if (!root_def || !root_def->code || !def || !def->code || !provider)
         return false;
     std::uint8_t return_kind = 0;
     std::vector<std::uint8_t> param_kinds;
-    if (!scalar_proto_matches_signature(proto, signature, return_kind,
+    if (!scalar_proto_matches_signature(ir, signature, return_kind,
                                         param_kinds))
         return false;
     function_code *code = def->code.get();
@@ -5139,16 +5139,16 @@ static bool validate_scalar_direct_graph(
         cross_module = true;
         return false;
     }
-    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, proto);
+    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, ir);
     if (!entry || !entry->scalar_abi)
         return false;
-    if (!visited.insert(&proto).second)
+    if (!visited.insert(&ir).second)
         return true;
     std::vector<std::uint32_t> direct_loads;
     std::vector<std::pair<std::uint32_t, const ski::bc::CallDesc *>>
         direct_calls;
-    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Instr &ins = proto.code[pc];
+    for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Instr &ins = ir.code[pc];
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         if (op == ski::bc::Op::LoadGlobal ||
             op == ski::bc::Op::LoadName) {
@@ -5161,9 +5161,9 @@ static bool validate_scalar_direct_graph(
             if (!self_load && !direct_load)
                 continue;
             if (self_load == direct_load ||
-                ins.b >= proto.consts.size())
+                ins.b >= ir.consts.size())
                 return false;
-            const char *name = proto.consts[ins.b].name.c_str();
+            const char *name = ir.consts[ins.b].name.c_str();
             if (direct_load) {
                 direct_loads.push_back(static_cast<std::uint32_t>(pc));
                 continue;
@@ -5196,9 +5196,9 @@ static bool validate_scalar_direct_graph(
             return false;
         if (!direct_call)
             continue;
-        if (ins.a >= proto.call_descs.size() || direct_loads.empty())
+        if (ins.a >= ir.call_descs.size() || direct_loads.empty())
             return false;
-        const ski::bc::CallDesc *desc = &proto.call_descs[ins.a];
+        const ski::bc::CallDesc *desc = &ir.call_descs[ins.a];
         if (!desc->scalar_direct)
             return false;
         const std::uint32_t load_pc = direct_loads.back();
@@ -5210,19 +5210,19 @@ static bool validate_scalar_direct_graph(
     for (const auto &site : direct_calls) {
         const std::uint32_t load_pc = site.first;
         const ski::bc::CallDesc *desc = site.second;
-        if (load_pc >= proto.code.size())
+        if (load_pc >= ir.code.size())
             return false;
-        const ski::bc::Instr &load_ins = proto.code[load_pc];
+        const ski::bc::Instr &load_ins = ir.code[load_pc];
         const ski::bc::Op load_op = static_cast<ski::bc::Op>(load_ins.op);
         if ((load_op != ski::bc::Op::LoadGlobal &&
              load_op != ski::bc::Op::LoadName) ||
-            load_ins.b >= proto.consts.size())
+            load_ins.b >= ir.consts.size())
             return false;
         const long long slot =
             load_op == ski::bc::Op::LoadGlobal
                 ? static_cast<long long>(load_ins.a)
                 : -1LL;
-        const char *name = proto.consts[load_ins.b].name.c_str();
+        const char *name = ir.consts[load_ins.b].name.c_str();
         ski::intrusive_ptr<function_def> target =
             resolve_scalar_direct_def(slot, name, 0);
         if (!target)
@@ -5269,15 +5269,15 @@ void *scalar_direct_resolve_op(long long slot, const char *name,
                                             true);
         return nullptr;
     }
-    ski::bc::BytecodeIrPtr proto = ski_vm_cached_function_body(target);
-    if (!proto) {
+    ski::bc::BytecodeIrPtr ir = ski_vm_cached_function_body(target);
+    if (!ir) {
         ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
                                             false);
         return nullptr;
     }
     std::uint8_t return_kind = 0;
     std::vector<std::uint8_t> param_kinds;
-    if (!scalar_proto_matches_signature(*proto,
+    if (!scalar_proto_matches_signature(*ir,
                                         static_cast<std::uint64_t>(signature),
                                         return_kind, param_kinds)) {
         ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
@@ -5290,7 +5290,7 @@ void *scalar_direct_resolve_op(long long slot, const char *name,
                                             false);
         return nullptr;
     }
-    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, *proto);
+    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, *ir);
     const bool ok = entry && entry->scalar_abi;
     ski::scalar::scalar_stats_note_guard(Channel::AotResolve, ok, false);
     return ok ? entry->scalar_abi : nullptr;
@@ -5312,8 +5312,8 @@ long long scalar_direct_guard_op(long long slot, const char *name,
                                             false);
         return 0;
     }
-    ski::bc::BytecodeIrPtr proto = ski_vm_cached_function_body(target);
-    if (!proto) {
+    ski::bc::BytecodeIrPtr ir = ski_vm_cached_function_body(target);
+    if (!ir) {
         ski::scalar::scalar_stats_note_guard(Channel::AotGuard, false,
                                             false);
         return 0;
@@ -5321,7 +5321,7 @@ long long scalar_direct_guard_op(long long slot, const char *name,
     std::unordered_set<const ski::bc::BytecodeIr *> visited;
     bool cross_module = false;
     const bool ok = validate_scalar_direct_graph(
-        g_current_def, target.get(), *proto,
+        g_current_def, target.get(), *ir,
         static_cast<std::uint64_t>(signature), visited, provider,
         cross_module);
     ski::scalar::scalar_stats_note_guard(Channel::AotGuard, ok,
@@ -5890,16 +5890,16 @@ struct method_fast_cache_entry {
 
 thread_local method_fast_cache_entry method_fast_cache[64];
 
-static const char *tiny_method_field_name(const ski::bc::BytecodeIr &proto,
+static const char *tiny_method_field_name(const ski::bc::BytecodeIr &ir,
                                           const ski::bc::IndexDesc &desc) {
     if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
         desc.base_index != 0 || desc.fields.size() != 1 ||
         !desc.fields[0] ||
         (!desc.slices.empty() && desc.slices[0]) ||
         desc.const_key == UINT32_MAX ||
-        desc.const_key >= proto.consts.size())
+        desc.const_key >= ir.consts.size())
         return nullptr;
-    const ski::bc::Constant &constant = proto.consts[desc.const_key];
+    const ski::bc::Constant &constant = ir.consts[desc.const_key];
     if (constant.kind != ski::bc::ConstantKind::Value ||
         !constant.value || constant.value->type != T_string)
         return nullptr;
@@ -5947,16 +5947,16 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
     if (!body)
         return;
 
-    const ski::bc::BytecodeIr &proto = *body;
-    if (proto.inout_receiver || proto.variadic ||
-        proto.is_generator || proto.suppress_inout_capture ||
+    const ski::bc::BytecodeIr &ir = *body;
+    if (ir.inout_receiver || ir.variadic ||
+        ir.is_generator || ir.suppress_inout_capture ||
         (method->code->sl && method->code->sl->inout_receiver) ||
-        proto.required_params != proto.nparams || proto.has_closures ||
-        proto.uses_defers || proto.uses_handlers || proto.uses_names ||
-        !proto.generic_params.empty() || !proto.upvalues.empty() ||
-        !proto.param_patterns.empty())
+        ir.required_params != ir.nparams || ir.has_closures ||
+        ir.uses_defers || ir.uses_handlers || ir.uses_names ||
+        !ir.generic_params.empty() || !ir.upvalues.empty() ||
+        !ir.param_patterns.empty())
         return;
-    const auto &code = proto.code;
+    const auto &code = ir.code;
     auto op_at = [&](std::size_t index) {
         return static_cast<ski::bc::Op>(code[index].op);
     };
@@ -5967,11 +5967,11 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
     if (code.size() == 2 &&
         op_at(0) == ski::bc::Op::GetIndexBaseCached &&
         op_at(1) == ski::bc::Op::Return) {
-        if (code[0].b >= proto.index_ops.size())
+        if (code[0].b >= ir.index_ops.size())
             return;
         field_name = tiny_method_field_name(
-            proto, proto.index_ops[code[0].b]);
-        if (!field_name || proto.nparams != 1)
+            ir, ir.index_ops[code[0].b]);
+        if (!field_name || ir.nparams != 1)
             return;
         kind = 1;
     } else if (code.size() == 4 &&
@@ -5980,11 +5980,11 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
                op_at(2) == ski::bc::Op::Add &&
                op_at(3) == ski::bc::Op::Return) {
         param = static_cast<uint8_t>(code[1].b);
-        if (param == 0 || param >= proto.nparams ||
-            code[0].b >= proto.index_ops.size() || proto.nparams != 2)
+        if (param == 0 || param >= ir.nparams ||
+            code[0].b >= ir.index_ops.size() || ir.nparams != 2)
             return;
         field_name = tiny_method_field_name(
-            proto, proto.index_ops[code[0].b]);
+            ir, ir.index_ops[code[0].b]);
         if (!field_name)
             return;
         kind = 2;
@@ -6006,11 +6006,11 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
                 break;
             }
             if (cop == ski::bc::Op::LoadConst) {
-                if (ins.b >= proto.consts.size()) {
+                if (ins.b >= ir.consts.size()) {
                     program_ok = false;
                     break;
                 }
-                const ski::bc::Constant &constant = proto.consts[ins.b];
+                const ski::bc::Constant &constant = ir.consts[ins.b];
                 if (constant.kind != ski::bc::ConstantKind::Value ||
                     !constant.value || constant.value->type != T_int) {
                     program_ok = false;
@@ -6021,7 +6021,7 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
                                 constant.value.get())->value;
                 ++sp;
             } else if (cop == ski::bc::Op::LoadParam) {
-                if (ins.b == 0 || ins.b >= proto.nparams) {
+                if (ins.b == 0 || ins.b >= ir.nparams) {
                     program_ok = false;
                     break;
                 }
@@ -6029,12 +6029,12 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
                 step.index = static_cast<std::uint8_t>(ins.b);
                 ++sp;
             } else if (cop == ski::bc::Op::GetIndexBaseCached) {
-                if (ins.b >= proto.index_ops.size()) {
+                if (ins.b >= ir.index_ops.size()) {
                     program_ok = false;
                     break;
                 }
                 const char *fname = tiny_method_field_name(
-                    proto, proto.index_ops[ins.b]);
+                    ir, ir.index_ops[ins.b]);
                 if (!fname) {
                     program_ok = false;
                     break;
@@ -7959,7 +7959,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
     };
     std::vector<raw_metadata> raw_records;
     raw_records.reserve(metadata_count);
-    std::unordered_map<std::string, std::shared_ptr<ski::bc::BytecodeIr>> protos;
+    std::unordered_map<std::string, std::shared_ptr<ski::bc::BytecodeIr>> irs;
     for (std::uint32_t i = 0; i < metadata_count; ++i) {
         ski::ipc::CodeId id;
         if (!in.need(id.bytes.size())) {
@@ -7975,14 +7975,14 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
             return false;
         }
         const std::string key = provider_metadata_key(id);
-        if (protos.count(key)) {
+        if (irs.count(key)) {
             error = "native provider manifest has duplicate metadata";
             return false;
         }
         auto placeholder = std::make_shared<ski::bc::BytecodeIr>();
         placeholder->native_code_id = id.bytes;
         placeholder->has_native_code_id = true;
-        protos.emplace(key, std::move(placeholder));
+        irs.emplace(key, std::move(placeholder));
         raw_metadata record;
         record.key = key;
         record.id = id;
@@ -7991,7 +7991,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         raw_records.push_back(std::move(record));
     }
     for (const std::string &key : entry_keys) {
-        if (!protos.count(key)) {
+        if (!irs.count(key)) {
             error = "native provider manifest entry has no metadata";
             return false;
         }
@@ -8049,7 +8049,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
             };
         hooks.read_proto_ref =
             [&](transfer_codec::reader &reader_value,
-                std::shared_ptr<ski::bc::BytecodeIr> &proto,
+                std::shared_ptr<ski::bc::BytecodeIr> &ir,
                 std::string &hook_error) {
                 if (!reader_value.need(16)) {
                     hook_error = "truncated manifest BytecodeIr reference";
@@ -8059,13 +8059,13 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
                 std::memcpy(id.bytes.data(),
                             reader_value.data.data() + reader_value.pos, 16);
                 reader_value.pos += 16;
-                auto found = protos.find(provider_metadata_key(id));
-                if (found == protos.end()) {
+                auto found = irs.find(provider_metadata_key(id));
+                if (found == irs.end()) {
                     hook_error = "manifest BytecodeIr reference is missing: " +
                                  ski::ipc::code_id_hex(id);
                     return false;
                 }
-                proto = found->second;
+                ir = found->second;
                 return true;
             };
         hooks.is_declaration_function =
@@ -8081,7 +8081,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
             error = "native provider manifest BytecodeIr metadata has trailing bytes";
             return false;
         }
-        auto target = protos.find(record.key);
+        auto target = irs.find(record.key);
         const std::array<std::uint8_t, 16> identity = target->second->native_code_id;
         *target->second = std::move(*parsed);
         target->second->native_code_id = identity;
@@ -8343,12 +8343,12 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         return false;
     }
 
-    metadata_protos_ = std::move(protos);
+    metadata_protos_ = std::move(irs);
     metadata_functions_.reserve(metadata_protos_.size());
     for (const auto &item : metadata_protos_) {
         native_metadata_function meta;
         meta.name = item.second->name;
-        meta.proto = item.second;
+        meta.ir = item.second;
         item.second->native_metadata_present = true;
         auto found_meta = raw_functions.find(item.first);
         if (found_meta != raw_functions.end()) {
@@ -8362,14 +8362,14 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
                     meta.defaults.push_back(nullptr);
                     continue;
                 }
-                auto proto = metadata_protos_.find(
+                auto ir = metadata_protos_.find(
                     provider_metadata_key(raw.default_ids[i]));
-                if (proto == metadata_protos_.end()) {
+                if (ir == metadata_protos_.end()) {
                     error = "native provider manifest default metadata is missing";
                     clear_manifest_metadata();
                     return false;
                 }
-                meta.defaults.push_back(proto->second);
+                meta.defaults.push_back(ir->second);
             }
             if (raw.has_pattern) {
                 auto pattern = metadata_protos_.find(
@@ -8406,8 +8406,8 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         ref.code.provider_index = 0;
         ref.captures.clear();
         ref.upvalue_names.clear();
-        if (found->second.proto)
-            ref.upvalue_names = found->second.proto->upvalues;
+        if (found->second.ir)
+            ref.upvalue_names = found->second.ir->upvalues;
         return true;
     };
     for (ski::ipc::TypeDesc &type : parsed_types) {
@@ -8470,8 +8470,8 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
             }
             const native_metadata_function &meta = found->second;
             thread_transfer_function payload;
-            payload.name = meta.proto ? meta.proto->name : meta.name;
-            payload.proto = meta.proto;
+            payload.name = meta.ir ? meta.ir->name : meta.name;
+            payload.ir = meta.ir;
             payload.defaults = meta.defaults;
             payload.pattern_proto = meta.pattern_proto;
             payload.pattern_roots = meta.pattern_roots;
@@ -8501,19 +8501,19 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         return true;
     };
     for (auto &item : metadata_protos_) {
-        ski::bc::BytecodeIr &proto = *item.second;
-        for (ski::bc::Constant &constant : proto.consts) {
+        ski::bc::BytecodeIr &ir = *item.second;
+        for (ski::bc::Constant &constant : ir.consts) {
             if (constant.kind == ski::bc::ConstantKind::Function &&
                 !replace_code(constant.function))
                 return false;
         }
-        for (ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        for (ski::bc::StructDeclMeta &decl : ir.struct_decls) {
             for (ski::bc::DeclFieldMeta &field : decl.fields) {
                 if (!replace_code(field.default_code))
                     return false;
             }
         }
-        for (ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
             for (ski::bc::EnumVariantMeta &variant : decl.variants) {
                 for (ski::bc::DeclFieldMeta &field : variant.fields) {
                     if (!replace_code(field.default_code))
@@ -8521,13 +8521,13 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
                 }
             }
         }
-        for (ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+        for (ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
             for (ski::bc::ProtocolMethodMeta &method : decl.methods) {
                 if (!replace_code(method.code))
                     return false;
             }
         }
-        for (ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        for (ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
             for (ski::bc::DeclMethodMeta &method : decl.methods) {
                 if (!replace_code(method.code))
                     return false;
@@ -8781,21 +8781,21 @@ static struct value_t *try_native_call_def(
     }
     const std::size_t cache_slot = pointer_cache_slot(code, 127u);
     native_call_cache_entry &cached = native_call_cache[cache_slot];
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     const ski_aot_entry *entry = nullptr;
     const std::string *canonical_package = nullptr;
     const std::string *canonical_source = nullptr;
     if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
         cached.provider == provider) {
-        proto = cached.proto;
+        ir = cached.ir;
         entry = cached.entry;
         canonical_package = cached.interned_package;
         canonical_source = cached.interned_source;
     } else {
-        proto = ski_vm_cached_code_proto_raw(code);
-        if (!proto)
+        ir = ski_vm_cached_code_proto_raw(code);
+        if (!ir)
             return nullptr;
-        entry = find_bytecode_ir_entry(provider, *proto);
+        entry = find_bytecode_ir_entry(provider, *ir);
         if (!entry || !entry->entry)
             return nullptr;
         canonical_package =
@@ -8806,12 +8806,12 @@ static struct value_t *try_native_call_def(
         cached.code = code;
         cached.lifetime_id = code->lifetime_id;
         cached.provider = provider;
-        cached.proto = proto;
+        cached.ir = ir;
         cached.entry = entry;
         cached.interned_package = canonical_package;
         cached.interned_source = canonical_source;
     }
-    if (proto->inout_receiver && g_inout_targets.empty() &&
+    if (ir->inout_receiver && g_inout_targets.empty() &&
         g_inout_places.empty() && !def->out_token &&
         !(argc > 0 && args[0] && is_ref_like_value(args[0])))
         return nullptr;
@@ -8827,7 +8827,7 @@ static struct value_t *try_native_call_def(
 
     note_native_call();
     handled = true;
-    aot_native_call_scope scope(proto, def, code, canonical_package,
+    aot_native_call_scope scope(ir, def, code, canonical_package,
                                 canonical_source);
     diag_runtime_state *hot_diag = hot_diag_state();
     if (!hot_diag->interned_current_source_valid) {
@@ -8943,7 +8943,7 @@ static struct value_t *try_native_call_def(
     const std::size_t fixed = (std::size_t)code->nparams;
     bool pass_borrowed = !code->variadic && code->generic_params.empty() &&
                          (!type_args || type_args->empty()) &&
-                         !proto->inout_receiver;
+                         !ir->inout_receiver;
     if (pass_borrowed) {
         struct param_borrow_fast_entry {
             const function_code *code = nullptr;
@@ -9109,7 +9109,7 @@ struct value_t *try_native_call(
                                handled, allow_generator);
 }
 
-struct value_t *execute_native_proto(const ski::bc::BytecodeIr &proto,
+struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
                                      struct value_t **args,
                                      std::size_t argc, bool top_level,
                                      bool &handled) {
@@ -9118,10 +9118,10 @@ struct value_t *execute_native_proto(const ski::bc::BytecodeIr &proto,
     native_provider *provider = active_native_provider();
     if (!provider)
         return nullptr;
-    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, proto);
+    const ski_aot_entry *entry = find_bytecode_ir_entry(provider, ir);
     if (!entry || !entry->entry)
         return nullptr;
-    native_call_scope scope(&proto, nullptr, top_level);
+    native_call_scope scope(&ir, nullptr, top_level);
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     handled = true;
     return ((entry_type)entry->entry)(provider->helpers(), args);
@@ -9238,11 +9238,11 @@ static SKI_AOT_ALWAYS_INLINE const std::string *interned_package_for_code(
 
 } // namespace
 
-native_call_scope::native_call_scope(const ski::bc::BytecodeIr *proto,
+native_call_scope::native_call_scope(const ski::bc::BytecodeIr *ir,
                                      function_def *def, bool top_level)
     : saved_proto_(g_current_proto), saved_def_(g_current_def),
       saved_private_package_(current_private_package) {
-    g_current_proto = proto;
+    g_current_proto = ir;
     g_current_def = def;
     saved_top_level_ = g_top_level_call;
     g_top_level_call = top_level;
@@ -9251,8 +9251,8 @@ native_call_scope::native_call_scope(const ski::bc::BytecodeIr *proto,
     if (def && def->code) {
         package = &def->code->package;
         source = &def->code->source;
-    } else if (proto) {
-        package = &proto->package;
+    } else if (ir) {
+        package = &ir->package;
     }
     diag_runtime_state &hot = *hot_diag_state();
     const function_code *code = def && def->code ? def->code.get() : nullptr;
@@ -9328,9 +9328,9 @@ void native_thread_state_swap(native_thread_state &state) {
     g_current_def = (function_def *)state.def;
     state.def = def;
 
-    const void *proto = g_current_proto;
-    g_current_proto = (const ski::bc::BytecodeIr *)state.proto;
-    state.proto = proto;
+    const void *ir = g_current_proto;
+    g_current_proto = (const ski::bc::BytecodeIr *)state.ir;
+    state.ir = ir;
 
     const std::string *private_package = current_private_package;
     current_private_package = state.private_package;

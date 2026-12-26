@@ -18,11 +18,11 @@ namespace aot {
 /* Stable 64-bit fingerprint of the normalized semantic BytecodeIr descriptor,
  * used to match a compiled native entry at runtime.  Finalized Protos cache
  * their fingerprint and default-layout code_id. */
-std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &proto);
+std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &ir);
 /* Cached code_id for a finalized BytecodeIr with the default/empty layout. */
-ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &proto);
+ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &ir);
 /* Normalized semantic byte stream shared by fingerprint and code_id. */
-std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &proto,
+std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &ir,
                                       const ski::ipc::ProtoLayout *layout = nullptr);
 /* Capture closure/default/pattern layout owned by a function_code. */
 bool capture_function_layout(const function_code &code,
@@ -42,7 +42,7 @@ class native_provider;
 struct native_thread_state {
     std::vector<void *> frames;
     void *def = nullptr;
-    const void *proto = nullptr;
+    const void *ir = nullptr;
     bool top_level = false;
     const std::string *private_package = nullptr;
     std::string package_name;
@@ -54,7 +54,7 @@ void native_thread_state_swap(native_thread_state &state);
  * of a native call (or a direct probe invocation). */
 class native_call_scope {
   public:
-    native_call_scope(const ski::bc::BytecodeIr *proto, function_def *def,
+    native_call_scope(const ski::bc::BytecodeIr *ir, function_def *def,
                       bool top_level = false);
     ~native_call_scope();
     native_call_scope(const native_call_scope &) = delete;
@@ -75,7 +75,7 @@ class native_call_scope {
 
 /* Execute a BytecodeIr through the active provider when it has an entry.
  * `handled` is false when the caller should use the VM instead. */
-struct value_t *execute_native_proto(const ski::bc::BytecodeIr &proto,
+struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
                                      struct value_t **args,
                                      std::size_t argc, bool top_level,
                                      bool &handled);
@@ -101,7 +101,7 @@ struct value_t *try_native_call(
  * BytecodeIr payloads. */
 struct native_metadata_function {
     std::string name;
-    ski::bc::BytecodeIrPtr proto;
+    ski::bc::BytecodeIrPtr ir;
     std::vector<ski::bc::BytecodeIrPtr> defaults;
     ski::bc::BytecodeIrPtr pattern_proto;
     std::vector<std::uint32_t> pattern_roots;

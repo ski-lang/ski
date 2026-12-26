@@ -89,12 +89,12 @@ inline symbol *resolve_global_symbol(uint32_t slot, const char *name) {
     return nullptr;
 }
 
-inline symbol *resolve_global_symbol(const ski::bc::BytecodeIr *proto,
+inline symbol *resolve_global_symbol(const ski::bc::BytecodeIr *ir,
                                      uint32_t slot, uint32_t name_index) {
-    if (!proto || name_index >= proto->consts.size())
+    if (!ir || name_index >= ir->consts.size())
         return nullptr;
     return resolve_global_symbol(
-        slot, proto->consts[name_index].name.c_str());
+        slot, ir->consts[name_index].name.c_str());
 }
 
 } // namespace internal

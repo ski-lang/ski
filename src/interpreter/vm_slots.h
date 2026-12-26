@@ -11,7 +11,7 @@
 struct function_def;
 
 struct VmSlotView {
-    const ski::bc::BytecodeIr *proto = nullptr;
+    const ski::bc::BytecodeIr *ir = nullptr;
     const function_def *current_def = nullptr;
     ski::frame_values *param_values = nullptr;
     ski::frame_values *slot_values = nullptr;

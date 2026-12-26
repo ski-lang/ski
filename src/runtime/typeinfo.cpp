@@ -256,13 +256,13 @@ resolve_status resolve_protocol_arg(const char *importer_source,
     out = NULL;
     error.clear();
     if (!arg || arg->type != T_string) {
-        error = "std.meta.implements expects a proto name string";
+        error = "std.meta.implements expects a ir name string";
         return RESOLVE_ERROR;
     }
 
     std::string text = ((const string_value_t *)arg)->value;
     if (type_constraint_canonical_builtin_name(text.c_str())) {
-        error = "type " + text + " is not a proto";
+        error = "type " + text + " is not a ir";
         return RESOLVE_ERROR;
     }
 
@@ -273,7 +273,7 @@ resolve_status resolve_protocol_arg(const char *importer_source,
         case STRUCTTYPE_LOOKUP_FOUND:
             break;
         case STRUCTTYPE_LOOKUP_NOT_FOUND:
-            error = "unknown proto " + text;
+            error = "unknown ir " + text;
             return RESOLVE_NOT_FOUND;
         case STRUCTTYPE_LOOKUP_AMBIGUOUS:
         case STRUCTTYPE_LOOKUP_NOT_VISIBLE:
@@ -282,7 +282,7 @@ resolve_status resolve_protocol_arg(const char *importer_source,
     }
 
     if (lookup.kind != STRUCTTYPE_LOOKUP_PROTOCOL) {
-        error = "type " + text + " is not a proto";
+        error = "type " + text + " is not a ir";
         return RESOLVE_ERROR;
     }
     out = lookup.protocol;

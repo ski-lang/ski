@@ -48,9 +48,9 @@ void write_image_header(transfer_codec::writer &out,
     out.str(image.entry.source_name);
     out.str(image.entry.source);
     out.u32(image.entry.line_count);
-    out.u32((std::uint32_t)image.entry.protos.size());
-    for (std::string_view proto : image.entry.protos)
-        out.str(proto);
+    out.u32((std::uint32_t)image.entry.irs.size());
+    for (std::string_view ir : image.entry.irs)
+        out.str(ir);
     out.u32((std::uint32_t)image.entry.native_code_ids.size());
     for (const auto &id : image.entry.native_code_ids)
         out.raw(std::string(reinterpret_cast<const char *>(id.data()),
@@ -84,9 +84,9 @@ bool encode_image(const application_image &image,
     if (image.modules.size() > kMaxModules)
         return fail(error, "too many modules in application image");
     if (!image.entry.native_code_ids.empty() &&
-        image.entry.native_code_ids.size() != image.entry.protos.size())
+        image.entry.native_code_ids.size() != image.entry.irs.size())
         return fail(error, "application image entry code ids do not match "
-                           "entry protos");
+                           "entry irs");
 #ifdef SKI_ENABLE_ZLIB
 #else
     if (options.compress)
@@ -194,11 +194,11 @@ bool decode_image(std::string_view data,
         fingerprint.platform_key.assign(platform_key);
         image.entry.source_name.assign(source_name);
         image.entry.source_size = (std::uint32_t)source_view.size();
-        std::uint32_t entry_proto_count = 0;
-        if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)
+        std::uint32_t entry_ir_count = 0;
+        if (!in.u32(entry_ir_count) || entry_ir_count > kMaxModules)
             return fail(error, "invalid application image entry table");
-        image.entry.proto_count = entry_proto_count;
-        for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
+        image.entry.ir_count = entry_ir_count;
+        for (std::uint32_t i = 0; i < entry_ir_count; ++i) {
             if (!in.str_view(ignored))
                 return fail(error,
                             "truncated application image entry table");
@@ -206,7 +206,7 @@ bool decode_image(std::string_view data,
         std::uint32_t entry_code_count = 0;
         if (!in.u32(entry_code_count) || entry_code_count > kMaxModules ||
             (entry_code_count != 0 &&
-             entry_code_count != entry_proto_count))
+             entry_code_count != entry_ir_count))
             return fail(error,
                         "invalid application image entry code id table");
         for (std::uint32_t i = 0; i < entry_code_count; ++i) {
@@ -324,21 +324,21 @@ bool decode_image(std::string_view data,
             !in.str_view(ignored) || !in.str_view(ignored) ||
             !in.str_view(image.entry.source) || !in.u32(ignored32))
             return fail(error, "truncated application image header");
-        std::uint32_t entry_proto_count = 0;
-        if (!in.u32(entry_proto_count) || entry_proto_count > kMaxModules)
+        std::uint32_t entry_ir_count = 0;
+        if (!in.u32(entry_ir_count) || entry_ir_count > kMaxModules)
             return fail(error, "invalid application image entry table");
-        image.entry.protos.reserve(entry_proto_count);
-        for (std::uint32_t i = 0; i < entry_proto_count; ++i) {
-            std::string_view proto;
-            if (!in.str_view(proto))
+        image.entry.irs.reserve(entry_ir_count);
+        for (std::uint32_t i = 0; i < entry_ir_count; ++i) {
+            std::string_view ir;
+            if (!in.str_view(ir))
                 return fail(error,
                             "truncated application image entry table");
-            image.entry.protos.push_back(proto);
+            image.entry.irs.push_back(ir);
         }
         std::uint32_t entry_code_count = 0;
         if (!in.u32(entry_code_count) || entry_code_count > kMaxModules ||
             (entry_code_count != 0 &&
-             entry_code_count != entry_proto_count))
+             entry_code_count != entry_ir_count))
             return fail(error,
                         "invalid application image entry code id table");
         image.entry.native_code_ids.resize(entry_code_count);
@@ -391,16 +391,16 @@ bool image_has_native_provider(std::string_view data) {
         !in.str_view(ignored) || !in.str_view(ignored) ||
         !in.str_view(ignored) || !in.u32(ignored32))
         return false;
-    std::uint32_t proto_count = 0;
-    if (!in.u32(proto_count) || proto_count > kMaxModules)
+    std::uint32_t ir_count = 0;
+    if (!in.u32(ir_count) || ir_count > kMaxModules)
         return false;
-    for (std::uint32_t i = 0; i < proto_count; ++i) {
+    for (std::uint32_t i = 0; i < ir_count; ++i) {
         if (!in.str_view(ignored))
             return false;
     }
     std::uint32_t entry_code_count = 0;
     if (!in.u32(entry_code_count) || entry_code_count > kMaxModules ||
-        (entry_code_count != 0 && entry_code_count != proto_count))
+        (entry_code_count != 0 && entry_code_count != ir_count))
         return false;
     const std::size_t code_id_bytes =
         static_cast<std::size_t>(entry_code_count) * 16u;

@@ -161,7 +161,7 @@ struct thread_state {
      * one vector each.
      */
     struct defer_record {
-        ski::bc::BytecodeIrPtr proto;
+        ski::bc::BytecodeIrPtr ir;
         std::vector<ski::intrusive_ptr<struct upvalue_cell>> upvalues;
     };
     std::vector<std::vector<defer_record>> defer_scopes;
@@ -245,7 +245,7 @@ bind_frame_fn bind_frame();
  * bindings can be installed into their slots.  Returns 1 on success, 0 for a
  * non-matching MatchTest, and -1 after reporting an error.
  */
-using match_op_fn = int (*)(const ski::bc::BytecodeIr *proto, int op,
+using match_op_fn = int (*)(const ski::bc::BytecodeIr *ir, int op,
                             uint32_t index, value_t *subject,
                             value_t **values, int flags);
 void set_match_op(match_op_fn fn);
@@ -335,18 +335,18 @@ value_t *method_fallback_marker();
 bool available();
 
 /* Compile-time and BytecodeIr-level eligibility check. */
-bool can_compile(const ski::bc::BytecodeIr &proto, bool top_level = false,
+bool can_compile(const ski::bc::BytecodeIr &ir, bool top_level = false,
                  bool pattern_frame = false);
 
-/* True when proto is eligible for the unboxed scalar JIT entry. */
-bool can_compile_scalar_proto(const ski::bc::BytecodeIr &proto);
+/* True when ir is eligible for the unboxed scalar JIT entry. */
+bool can_compile_scalar_proto(const ski::bc::BytecodeIr &ir);
 
 /*
  * Compile one BytecodeIr.  `top_level` selects statement semantics for the
  * implicit end-of-code result (the VM returns the top operand for statements,
  * while a function fallthrough returns null).
  */
-JitCode *compile(const ski::bc::BytecodeIr &proto, bool top_level = false,
+JitCode *compile(const ski::bc::BytecodeIr &ir, bool top_level = false,
                  bool pattern_frame = false);
 
 /* Execute a compiled BytecodeIr.  Takes ownership of the argument pointers. */

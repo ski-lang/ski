@@ -101,12 +101,12 @@ using ski::jit::internal::unpack_loc;
 using ski::jit::internal::unpack_write_loc;
 
 static symbol *resolve_global_symbol_cached_entry(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache) {
-    if (!proto || name_index >= proto->consts.size())
+    if (!ir || name_index >= ir->consts.size())
         return nullptr;
     return resolve_global_symbol_cached(
-        slot, proto->consts[name_index].name.c_str(),
+        slot, ir->consts[name_index].name.c_str(),
         cache ? &cache->symbol : nullptr,
         cache ? &cache->owner : nullptr,
         cache ? &cache->generation : nullptr);
@@ -616,11 +616,11 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind,
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_scalar_self_guard(
-    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
     uint32_t name_index) {
-    if (!def || !def->code || !proto || name_index >= proto->consts.size())
+    if (!def || !def->code || !ir || name_index >= ir->consts.size())
         return 0;
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     if (!name || !*name)
         return 0;
     symbol *sym =
@@ -635,24 +635,24 @@ extern "C" SKI_JIT_SYSV int ski_jit_scalar_self_guard(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_scalar_direct_guard(
-    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
     uint32_t name_index, uint64_t signature) {
     ski::jit::scalar_direct_resolve_fn resolver =
         ski::jit::scalar_direct_resolve();
     if (!resolver)
         return 0;
-    return resolver(def, proto, slot, name_index, signature, nullptr) ? 1 : 0;
+    return resolver(def, ir, slot, name_index, signature, nullptr) ? 1 : 0;
 }
 
 extern "C" SKI_JIT_SYSV void *ski_jit_scalar_direct_resolve(
-    function_def *def, const ski::bc::BytecodeIr *proto, uint32_t slot,
+    function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
     uint32_t name_index, uint64_t signature,
     function_def **target_def_out) {
     ski::jit::scalar_direct_resolve_fn resolver =
         ski::jit::scalar_direct_resolve();
     if (!resolver)
         return nullptr;
-    return resolver(def, proto, slot, name_index, signature,
+    return resolver(def, ir, slot, name_index, signature,
                     target_def_out);
 }
 
@@ -972,18 +972,18 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_case_match(value_t *subject,
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_match_begin(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject) {
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *subject) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
         yyerror("match support is not available");
         return -1;
     }
-    return fn(proto, static_cast<int>(ski::bc::Op::MatchBegin), index,
+    return fn(ir, static_cast<int>(ski::bc::Op::MatchBegin), index,
               subject, nullptr, 0);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *subject,
     value_t **values, int flags) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
@@ -992,7 +992,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
         return nullptr;
     }
     const int result =
-        fn(proto, static_cast<int>(ski::bc::Op::MatchTest), index, subject,
+        fn(ir, static_cast<int>(ski::bc::Op::MatchTest), index, subject,
            values, flags);
     jit_free_value(subject);
     if (result < 0)
@@ -1001,7 +1001,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_match_test(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *subject,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *subject,
     value_t **values, int flags) {
     ski::jit::match_op_fn fn = ski::jit::match_op();
     if (!fn) {
@@ -1010,13 +1010,13 @@ extern "C" SKI_JIT_SYSV int ski_jit_match_bind(
         return -1;
     }
     const int result =
-        fn(proto, static_cast<int>(ski::bc::Op::MatchBind), index, subject,
+        fn(ir, static_cast<int>(ski::bc::Op::MatchBind), index, subject,
            values, flags);
     jit_free_value(subject);
     return result < 0 ? -1 : 0;
 }
 
-static value_t *store_param_impl(const ski::bc::BytecodeIr *proto,
+static value_t *store_param_impl(const ski::bc::BytecodeIr *ir,
                                  uint32_t index, value_t **dest,
                                  value_t *value, int is_const,
                                  uint64_t packed_loc, bool duplicate) {
@@ -1035,8 +1035,8 @@ static value_t *store_param_impl(const ski::bc::BytecodeIr *proto,
         return nullptr;
     }
     const struct type_constraint *type =
-        proto && index < proto->param_types.size()
-            ? &proto->param_types[index]
+        ir && index < ir->param_types.size()
+            ? &ir->param_types[index]
             : nullptr;
     if (type && type->kind == TYPE_ANY) {
         string_refresh_cache(*dest, value);
@@ -1066,16 +1066,16 @@ static value_t *store_param_impl(const ski::bc::BytecodeIr *proto,
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
-    return store_param_impl(proto, index, dest, value, is_const, packed_loc,
+    return store_param_impl(ir, index, dest, value, is_const, packed_loc,
                             true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
-    return store_param_impl(proto, index, dest, value, is_const, packed_loc,
+    return store_param_impl(ir, index, dest, value, is_const, packed_loc,
                             false);
 }
 
@@ -1454,16 +1454,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_slot_binary_const(
 }
 
 static value_t *load_global_impl(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym =
-        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
+        resolve_global_symbol_cached_entry(ir, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s", name);
         return nullptr;
@@ -1476,15 +1476,15 @@ static value_t *load_global_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     int line, int column) {
-    return load_global_impl(proto, slot, name_index, nullptr, line, column);
+    return load_global_impl(ir, slot, name_index, nullptr, line, column);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
-    return load_global_impl(proto, slot, name_index, cache, line, column);
+    return load_global_impl(ir, slot, name_index, cache, line, column);
 }
 
 /*
@@ -1493,16 +1493,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_cached(
  * keeps the callee alive while the argument loads run.
  */
 extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_borrowed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     ski::bc::GlobalAccessCacheEntry *cache, int line, int column) {
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym =
-        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
+        resolve_global_symbol_cached_entry(ir, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s", name);
         return nullptr;
@@ -1515,18 +1515,18 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_global_borrowed(
 }
 
 static value_t *store_global_impl(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column, bool exact, bool duplicate,
     ski::bc::GlobalAccessCacheEntry *cache) {
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         jit_free_value(value);
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym =
-        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
+        resolve_global_symbol_cached_entry(ir, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s", name);
         jit_free_value(value);
@@ -1540,60 +1540,60 @@ static value_t *store_global_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              false, true, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              false, false, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              false, true, cache);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              true, true, cache);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_consumed_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              false, false, cache);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              true, false, cache);
 }
 
@@ -1916,7 +1916,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bitnot(value_t *value, int line, int co
 }
 
 static value_t *compound_global_impl(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int op,
     ski::bc::GlobalAccessCacheEntry *cache, uint64_t packed_loc,
     bool duplicate) {
@@ -1924,16 +1924,16 @@ static value_t *compound_global_impl(
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         jit_free_value(value);
         return nullptr;
     }
     symbol *sym =
-        resolve_global_symbol_cached_entry(proto, slot, name_index, cache);
+        resolve_global_symbol_cached_entry(ir, slot, name_index, cache);
     if (!sym) {
         yyerror("symbol not found %s",
-                proto->consts[name_index].name.c_str());
+                ir->consts[name_index].name.c_str());
         jit_free_value(value);
         return nullptr;
     }
@@ -1942,75 +1942,75 @@ static value_t *compound_global_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t packed_loc) {
-    return compound_global_impl(proto, slot, name_index, value, op, nullptr,
+    return compound_global_impl(ir, slot, name_index, value, op, nullptr,
                                 packed_loc, true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int op, uint64_t packed_loc) {
-    return compound_global_impl(proto, slot, name_index, value, op, nullptr,
+    return compound_global_impl(ir, slot, name_index, value, op, nullptr,
                                 packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_global_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     const uint32_t slot = slot_op & 0xffffu;
     const int op = static_cast<int>((slot_op >> 16) & 0xffu);
-    return compound_global_impl(proto, slot, name_index, value, op, cache,
+    return compound_global_impl(ir, slot, name_index, value, op, cache,
                                 packed_loc, true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *
 ski_jit_compound_global_consumed_cached(
-    const ski::bc::BytecodeIr *proto, uint32_t slot_op, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot_op, uint32_t name_index,
     value_t *value, ski::bc::GlobalAccessCacheEntry *cache,
     uint64_t packed_loc) {
     const uint32_t slot = slot_op & 0xffffu;
     const int op = static_cast<int>((slot_op >> 16) & 0xffu);
-    return compound_global_impl(proto, slot, name_index, value, op, cache,
+    return compound_global_impl(ir, slot, name_index, value, op, cache,
                                 packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     int delta, int prefix, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    symbol *sym = resolve_global_symbol(proto, slot, name_index);
+    symbol *sym = resolve_global_symbol(ir, slot, name_index);
     if (!sym) {
         yyerror("symbol not found %s",
-                proto->consts[name_index].name.c_str());
+                ir->consts[name_index].name.c_str());
         return nullptr;
     }
     return increment_symbol_direct(sym, delta, prefix != 0);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_global_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     int delta, int prefix, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    symbol *sym = resolve_global_symbol(proto, slot, name_index);
+    symbol *sym = resolve_global_symbol(ir, slot, name_index);
     if (!sym) {
         yyerror("symbol not found %s",
-                proto->consts[name_index].name.c_str());
+                ir->consts[name_index].name.c_str());
         return nullptr;
     }
     return increment_symbol_direct_consumed(sym, delta, prefix != 0);
@@ -2155,15 +2155,15 @@ extern "C" SKI_JIT_SYSV void ski_jit_runtime_error(
     yyerror("%s", message ? message : "runtime error");
 }
 
-extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *proto,
+extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *ir,
                                         uint32_t name_index, int line,
                                         int column) {
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
         if (!report_type_name_as_value(
@@ -2179,15 +2179,15 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_load_name(const ski::bc::BytecodeIr *pr
 }
 
 static value_t *store_name_impl(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column, bool exact, bool duplicate) {
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         jit_free_value(value);
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     if (exact)
         return duplicate ? assign_symbol_value_exact(name, value)
                          : assign_symbol_value_exact_consumed(name, value);
@@ -2196,32 +2196,32 @@ static value_t *store_name_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column) {
-    return store_name_impl(proto, name_index, value, line, column, false,
+    return store_name_impl(ir, name_index, value, line, column, false,
                            true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column) {
-    return store_name_impl(proto, name_index, value, line, column, false,
+    return store_name_impl(ir, name_index, value, line, column, false,
                            false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int op, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size() || !value) {
+    if (!ir || name_index >= ir->consts.size() || !value) {
         jit_free_value(value);
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
         if (!report_type_name_as_value(
@@ -2234,18 +2234,18 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int op, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size() || !value) {
+    if (!ir || name_index >= ir->consts.size() || !value) {
         jit_free_value(value);
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
         if (!report_type_name_as_value(
@@ -2258,17 +2258,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_compound_name_consumed(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, int delta, int prefix,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, int delta, int prefix,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
         if (!report_type_name_as_value(
@@ -2280,17 +2280,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, int delta, int prefix,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, int delta, int prefix,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     symbol *sym = lookupsym(name);
     if (!sym) {
         if (!report_type_name_as_value(
@@ -2302,16 +2302,16 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_incdec_name_consumed(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_check_redefine(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, uint64_t packed_loc) {
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || name_index >= proto->consts.size()) {
+    if (!ir || name_index >= ir->consts.size()) {
         yyerror("invalid bytecode constant");
         return 0;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     if (isrepeated(name)) {
         yyerror("symbol repeated %s", name ? name : "");
         return 0;
@@ -2320,18 +2320,18 @@ extern "C" SKI_JIT_SYSV int ski_jit_check_redefine(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name(
-    const ski::bc::BytecodeIr *proto, uint32_t decl_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t decl_index, value_t *value,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || decl_index >= proto->decls.size() || !value) {
+    if (!ir || decl_index >= ir->decls.size() || !value) {
         jit_free_value(value);
         yyerror("invalid bytecode declaration");
         return nullptr;
     }
-    const ski::bc::DeclDesc &decl = proto->decls[decl_index];
+    const ski::bc::DeclDesc &decl = ir->decls[decl_index];
     if (isrepeated(decl.name.c_str())) {
         yyerror("symbol repeated %s", decl.name.c_str());
         jit_free_value(value);
@@ -2483,31 +2483,31 @@ const struct type_constraint *jit_param_type(function_def *def, uint32_t index) 
 
 ski::intrusive_ptr<upvalue_cell> jit_capture_slot(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::BytecodeIr *proto, value_t **frame_values,
+    const ski::bc::BytecodeIr *ir, value_t **frame_values,
     uint32_t slot, const std::string &name) {
     (void)def;
-    if (!proto || slot >= proto->slots.size())
+    if (!ir || slot >= ir->slots.size())
         return nullptr;
-    const ski::bc::SlotDesc &desc = proto->slots[slot];
-    return jit_open_cell(ts, &frame_values[proto->nparams + slot],
+    const ski::bc::SlotDesc &desc = ir->slots[slot];
+    return jit_open_cell(ts, &frame_values[ir->nparams + slot],
                          &desc.type, name, desc.is_const);
 }
 
 ski::intrusive_ptr<upvalue_cell> jit_capture_upvalue(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::BytecodeIr *proto, value_t **frame_values,
+    const ski::bc::BytecodeIr *ir, value_t **frame_values,
     const std::string &name) {
-    for (uint32_t i = 0; i < proto->param_names.size(); ++i) {
-        if (proto->param_names[i] != name)
+    for (uint32_t i = 0; i < ir->param_names.size(); ++i) {
+        if (ir->param_names[i] != name)
             continue;
         return jit_open_cell(ts, &frame_values[i],
                              jit_param_type(def, i), name, false);
     }
-    for (uint32_t i = 0; i < proto->slots.size(); ++i) {
-        const ski::bc::SlotDesc &slot = proto->slots[i];
+    for (uint32_t i = 0; i < ir->slots.size(); ++i) {
+        const ski::bc::SlotDesc &slot = ir->slots[i];
         if (slot.name != name)
             continue;
-        return jit_open_cell(ts, &frame_values[proto->nparams + i],
+        return jit_open_cell(ts, &frame_values[ir->nparams + i],
                              &slot.type, name, slot.is_const);
     }
     /*
@@ -2527,10 +2527,10 @@ ski::intrusive_ptr<upvalue_cell> jit_capture_upvalue(
             break;
     }
     if (def) {
-        for (size_t i = 0; i < proto->upvalues.size() &&
+        for (size_t i = 0; i < ir->upvalues.size() &&
                            i < def->upvalues.size();
              ++i) {
-            if (proto->upvalues[i] == name)
+            if (ir->upvalues[i] == name)
                 return def->upvalues[i];
         }
     }
@@ -2543,17 +2543,17 @@ ski::intrusive_ptr<upvalue_cell> jit_capture_upvalue(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_closure(
     ski::jit::thread_state *ts, function_def *def,
-    const ski::bc::BytecodeIr *proto, uint32_t const_index,
+    const ski::bc::BytecodeIr *ir, uint32_t const_index,
     value_t **frame_values, uint64_t loc) {
     int line = 0;
     int column = 0;
     ski::jit::internal::unpack_loc(loc, line, column);
     jit_set_location(line, column);
-    if (!proto || const_index >= proto->consts.size() || !frame_values) {
+    if (!ir || const_index >= ir->consts.size() || !frame_values) {
         yyerror("invalid bytecode function");
         return nullptr;
     }
-    const ski::bc::Constant &constant = proto->consts[const_index];
+    const ski::bc::Constant &constant = ir->consts[const_index];
     if (constant.kind != ski::bc::ConstantKind::Function ||
         !constant.function) {
         yyerror("invalid bytecode function");
@@ -2575,10 +2575,10 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_closure(
                 : UINT32_MAX;
         if (slot != UINT32_MAX) {
             upvalues.push_back(
-                jit_capture_slot(ts, def, proto, frame_values, slot, name));
+                jit_capture_slot(ts, def, ir, frame_values, slot, name));
         } else {
             upvalues.push_back(
-                jit_capture_upvalue(ts, def, proto, frame_values, name));
+                jit_capture_upvalue(ts, def, ir, frame_values, name));
         }
     }
     value_t *result =
@@ -2793,19 +2793,19 @@ extern "C" SKI_JIT_SYSV int ski_jit_bind_name(
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_bind_func(
     ski::jit::thread_state *ts, value_t *value,
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, int exported,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, int exported,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     (void)ts;
-    if (!value || !proto || name_index >= proto->consts.size()) {
+    if (!value || !ir || name_index >= ir->consts.size()) {
         jit_free_value(value);
         yyerror("invalid bytecode function binding");
         return nullptr;
     }
-    const char *name = proto->consts[name_index].name.c_str();
+    const char *name = ir->consts[name_index].name.c_str();
     if (isrepeated(name)) {
         yyerror("symbol repeated %s", name);
         jit_free_value(value);
@@ -2831,17 +2831,17 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_bind_type_args(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **slots,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **slots,
     uint32_t slot_index, uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || index >= proto->imports.size()) {
+    if (!ir || index >= ir->imports.size()) {
         yyerror("invalid bytecode import descriptor");
         return nullptr;
     }
-    const ski::bc::ImportDesc &desc = proto->imports[index];
+    const ski::bc::ImportDesc &desc = ir->imports[index];
     import_runtime::request request;
     request.path = desc.path;
     request.base = desc.base;
@@ -2865,7 +2865,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
         bool ok = true;
         for (import_runtime::binding &bound : resolved.bindings) {
             if (bound.slot >= 0 && slots &&
-                (size_t)bound.slot < proto->slots.size()) {
+                (size_t)bound.slot < ir->slots.size()) {
                 jit_free_value(slots[(size_t)bound.slot]);
                 slots[(size_t)bound.slot] = bound.value;
                 bound.value = nullptr;
@@ -2898,7 +2898,7 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_import(
 
     const char *name = resolved.package_binding.c_str();
     if (slots && slot_index != UINT32_MAX &&
-        slot_index < proto->slots.size()) {
+        slot_index < ir->slots.size()) {
         jit_free_value(slots[slot_index]);
         slots[slot_index] = resolved.ns;
         resolved.ns = nullptr;
@@ -3103,42 +3103,42 @@ extern "C" SKI_JIT_SYSV int ski_jit_run_frame_defers(
 }
 
 extern "C" SKI_JIT_SYSV int ski_jit_defer_push(
-    ski::jit::thread_state *ts, const ski::bc::BytecodeIr *proto,
+    ski::jit::thread_state *ts, const ski::bc::BytecodeIr *ir,
     uint32_t index, value_t **frame_values, function_def *def,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!ts || !proto || !frame_values || !def ||
-        index >= proto->defer_protos.size() || !proto->defer_protos[index] ||
+    if (!ts || !ir || !frame_values || !def ||
+        index >= ir->defer_protos.size() || !ir->defer_protos[index] ||
         ts->defer_scopes.empty()) {
         yyerror("invalid bytecode defer descriptor");
         return 0;
     }
 
     ski::jit::thread_state::defer_record record;
-    record.proto = proto->defer_protos[index];
-    if (index < proto->defer_captures.size()) {
+    record.ir = ir->defer_protos[index];
+    if (index < ir->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
-             proto->defer_captures[index]) {
+             ir->defer_captures[index]) {
             ski::intrusive_ptr<upvalue_cell> cell;
             switch (capture.kind) {
                 case ski::bc::DeferCaptureKind::Slot: {
-                    if (capture.index >= proto->slots.size()) {
+                    if (capture.index >= ir->slots.size()) {
                         yyerror("invalid defer slot capture %s",
                                 capture.name.c_str());
                         return 0;
                     }
                     const ski::bc::SlotDesc &slot =
-                        proto->slots[capture.index];
+                        ir->slots[capture.index];
                     cell = jit_open_cell(
-                        ts, &frame_values[proto->nparams + capture.index],
+                        ts, &frame_values[ir->nparams + capture.index],
                         &slot.type, capture.name, slot.is_const);
                     break;
                 }
                 case ski::bc::DeferCaptureKind::Param: {
-                    if (capture.index >= proto->nparams) {
+                    if (capture.index >= ir->nparams) {
                         yyerror("invalid defer parameter capture %s",
                                 capture.name.c_str());
                         return 0;
@@ -3669,17 +3669,17 @@ static value_t *read_index_borrowed(value_t *container, value_t *index,
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_is_type(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t *value,
     int line, int column) {
     jit_set_location(line, column);
-    if (!proto || index >= proto->consts.size() ||
-        proto->consts[index].kind != ski::bc::ConstantKind::Type ||
-        !proto->consts[index].type) {
+    if (!ir || index >= ir->consts.size() ||
+        ir->consts[index].kind != ski::bc::ConstantKind::Type ||
+        !ir->consts[index].type) {
         jit_free_value(value);
         yyerror("invalid bytecode type constant");
         return nullptr;
     }
-    const type_constraint *type = proto->consts[index].type;
+    const type_constraint *type = ir->consts[index].type;
     if (!validate_type_constraint(type)) {
         jit_free_value(value);
         return nullptr;
@@ -3744,7 +3744,7 @@ static symbol *resolve_global_symbol_cached(
 
 /*
  * Fused `name[key]` read.  The base is resolved directly from its frame or
- * global slot and the key may be borrowed from the proto constants, so
+ * global slot and the key may be borrowed from the ir constants, so
  * neither operand needs a reference-counted copy.
  */
 extern "C" SKI_JIT_SYSV value_t *ski_jit_get_index_base_cached(
@@ -6272,9 +6272,9 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_slot_exact_consumed(
 }
 
 static value_t *store_param_exact_impl(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc, bool duplicate) {
-    (void)proto;
+    (void)ir;
     (void)index;
     int line = 0;
     int column = 0;
@@ -6300,32 +6300,32 @@ static value_t *store_param_exact_impl(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
-    return store_param_exact_impl(proto, index, dest, value, is_const,
+    return store_param_exact_impl(ir, index, dest, value, is_const,
                                   packed_loc, true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_param_exact_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     value_t *value, int is_const, uint64_t packed_loc) {
-    return store_param_exact_impl(proto, index, dest, value, is_const,
+    return store_param_exact_impl(ir, index, dest, value, is_const,
                                   packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t decl_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t decl_index, value_t *value,
     uint64_t packed_loc) {
     int line = 0;
     int column = 0;
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
-    if (!proto || decl_index >= proto->decls.size() || !value) {
+    if (!ir || decl_index >= ir->decls.size() || !value) {
         jit_free_value(value);
         yyerror("invalid bytecode declaration");
         return nullptr;
     }
-    const ski::bc::DeclDesc &decl = proto->decls[decl_index];
+    const ski::bc::DeclDesc &decl = ir->decls[decl_index];
     if (isrepeated(decl.name.c_str())) {
         yyerror("symbol repeated %s", decl.name.c_str());
         jit_free_value(value);
@@ -6348,30 +6348,30 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_define_name_exact(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column) {
-    return store_name_impl(proto, name_index, value, line, column, true,
+    return store_name_impl(ir, name_index, value, line, column, true,
                            true);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_name_exact_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, value_t *value,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, value_t *value,
     int line, int column) {
-    return store_name_impl(proto, name_index, value, line, column, true,
+    return store_name_impl(ir, name_index, value, line, column, true,
                            false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              true, true, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_global_exact_consumed(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     value_t *value, int line, int column) {
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              true, false, nullptr);
 }
 
@@ -6408,33 +6408,33 @@ extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_slot(
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_param(
-    const ski::bc::BytecodeIr *proto, uint32_t index, value_t **dest,
+    const ski::bc::BytecodeIr *ir, uint32_t index, value_t **dest,
     uint64_t packed_loc, int exact) {
     value_t *value = inout_take_for_store_back();
     if (!value)
         return newnull();
-    return exact ? store_param_exact_impl(proto, index, dest, value, 0,
+    return exact ? store_param_exact_impl(ir, index, dest, value, 0,
                                           packed_loc, false)
-                 : store_param_impl(proto, index, dest, value, 0,
+                 : store_param_impl(ir, index, dest, value, 0,
                                     packed_loc, false);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_global(
-    const ski::bc::BytecodeIr *proto, uint32_t slot, uint32_t name_index,
+    const ski::bc::BytecodeIr *ir, uint32_t slot, uint32_t name_index,
     int line, int column, int exact) {
     value_t *value = inout_take_for_store_back();
     if (!value)
         return newnull();
-    return store_global_impl(proto, slot, name_index, value, line, column,
+    return store_global_impl(ir, slot, name_index, value, line, column,
                              exact != 0, false, nullptr);
 }
 
 extern "C" SKI_JIT_SYSV value_t *ski_jit_store_back_name(
-    const ski::bc::BytecodeIr *proto, uint32_t name_index, int line, int column,
+    const ski::bc::BytecodeIr *ir, uint32_t name_index, int line, int column,
     int exact) {
     value_t *value = inout_take_for_store_back();
     if (!value)
         return newnull();
-    return store_name_impl(proto, name_index, value, line, column,
+    return store_name_impl(ir, name_index, value, line, column,
                            exact != 0, false);
 }

@@ -124,45 +124,45 @@ bool op_requires_location(ski::bc::Op op) {
 
 namespace {
 
-bool lower_function_generic(const ski::bc::BytecodeIr &proto,
+bool lower_function_generic(const ski::bc::BytecodeIr &ir,
                             const std::string &symbol,
                             std::string &function_out, std::string &error) {
     function_out.clear();
     error.clear();
     /* Every branch target, plus the fall-through edge of a conditional. */
     std::unordered_set<std::uint32_t> targets;
-    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const ski::bc::Op op = (ski::bc::Op)proto.code[pc].op;
+    for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const ski::bc::Op op = (ski::bc::Op)ir.code[pc].op;
         if (is_branch(op)) {
-            targets.insert(proto.code[pc].b);
+            targets.insert(ir.code[pc].b);
             targets.insert((std::uint32_t)pc + 1);
         } else if (op == ski::bc::Op::Jump) {
-            targets.insert(proto.code[pc].b);
+            targets.insert(ir.code[pc].b);
         } else if (op == ski::bc::Op::IterNext) {
-            targets.insert(proto.code[pc].b);
+            targets.insert(ir.code[pc].b);
             targets.insert((std::uint32_t)pc + 1);
         } else if (op == ski::bc::Op::PushFailHandler ||
                    op == ski::bc::Op::PushRecoverHandler) {
-            targets.insert(proto.code[pc].b);
+            targets.insert(ir.code[pc].b);
         }
     }
 
     /* The VM exposes a variadic function's rest parameter as one more
      * parameter than the fixed list recorded in the BytecodeIr. */
     const std::size_t nparams =
-        (std::size_t)proto.nparams + (proto.variadic ? 1 : 0);
+        (std::size_t)ir.nparams + (ir.variadic ? 1 : 0);
     const std::size_t slot_count =
-        proto.slots.size() > (std::size_t)proto.nlocals
-            ? proto.slots.size()
-            : (std::size_t)proto.nlocals;
+        ir.slots.size() > (std::size_t)ir.nlocals
+            ? ir.slots.size()
+            : (std::size_t)ir.nlocals;
     bool fast_globals_ok =
-        !proto.is_method && !proto.inout_receiver &&
-        !proto.has_closures && !proto.uses_defers &&
-        !proto.uses_handlers && !proto.is_generator && !proto.variadic &&
-        proto.upvalues.empty() && proto.param_patterns.empty() &&
-        proto.patterns.empty();
+        !ir.is_method && !ir.inout_receiver &&
+        !ir.has_closures && !ir.uses_defers &&
+        !ir.uses_handlers && !ir.is_generator && !ir.variadic &&
+        ir.upvalues.empty() && ir.param_patterns.empty() &&
+        ir.patterns.empty();
     if (fast_globals_ok) {
-        for (const ski::bc::Instr &ins : proto.code) {
+        for (const ski::bc::Instr &ins : ir.code) {
             switch ((ski::bc::Op)ins.op) {
                 case ski::bc::Op::Call:
                 case ski::bc::Op::TailCall:
@@ -191,20 +191,20 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         }
     }
     bool has_safepoint_site = false;
-    for (std::size_t spc = 0; spc < proto.code.size(); ++spc) {
-        const ski::bc::Op sop = (ski::bc::Op)proto.code[spc].op;
+    for (std::size_t spc = 0; spc < ir.code.size(); ++spc) {
+        const ski::bc::Op sop = (ski::bc::Op)ir.code[spc].op;
         if (sop == ski::bc::Op::IterNext) {
             has_safepoint_site = true;
             break;
         }
         if ((is_branch(sop) || sop == ski::bc::Op::Jump) &&
-            proto.code[spc].b <= spc) {
+            ir.code[spc].b <= spc) {
             has_safepoint_site = true;
             break;
         }
     }
     bool has_field_sites = false;
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op fop = (ski::bc::Op)ins.op;
         if (fop == ski::bc::Op::GetFieldName ||
             fop == ski::bc::Op::GetIndexBaseCached) {
@@ -213,7 +213,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         }
     }
     const std::size_t root_capacity =
-        (std::size_t)proto.max_stack * 2 + 64;
+        (std::size_t)ir.max_stack * 2 + 64;
     std::string prologue;
     prologue += "  %ret_slot = alloca ptr\n";
     prologue += "  store ptr null, ptr %ret_slot\n";
@@ -294,14 +294,14 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     prologue += "  %fast_stats_byte = load i8, ptr %fast_stats_addr\n";
     prologue += "  %fast_stats_on = icmp ne i8 %fast_stats_byte, 0\n";
 
-    const std::size_t iter_count = proto.iters.size();
+    const std::size_t iter_count = ir.iters.size();
     /* Slot-backed frames do not need runtime block scopes unless names,
      * defers, handlers, patterns, or iterators can observe them. */
     const bool elide_block_scopes =
         fast_globals_ok ||
-        (!proto.uses_block_scope_names && !proto.uses_defers &&
-         !proto.uses_handlers && proto.param_patterns.empty() &&
-         proto.patterns.empty() && proto.iters.empty());
+        (!ir.uses_block_scope_names && !ir.uses_defers &&
+         !ir.uses_handlers && ir.param_patterns.empty() &&
+         ir.patterns.empty() && ir.iters.empty());
     std::string globals;
     int string_id = 0;
     auto intern_string = [&](const std::string &text) {
@@ -439,9 +439,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     };
     auto materialize_constant = [&](std::uint32_t index,
                                     std::string &reg) -> bool {
-        if (index >= proto.consts.size())
+        if (index >= ir.consts.size())
             return false;
-        const ski::bc::Constant &constant = proto.consts[index];
+        const ski::bc::Constant &constant = ir.consts[index];
         if (constant.kind != ski::bc::ConstantKind::Value ||
             !constant.value)
             return false;
@@ -548,25 +548,25 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
      * borrowed on the operand stack and are released at cleanup. */
     {
         std::vector<std::uint32_t> used_constants;
-        for (const ski::bc::Instr &instruction : proto.code) {
+        for (const ski::bc::Instr &instruction : ir.code) {
             const ski::bc::Op op = (ski::bc::Op)instruction.op;
             if (op != ski::bc::Op::LoadConst &&
                 op != ski::bc::Op::BinarySlotConst)
                 continue;
-            if (instruction.b < proto.consts.size() &&
-                proto.consts[instruction.b].kind ==
+            if (instruction.b < ir.consts.size() &&
+                ir.consts[instruction.b].kind ==
                     ski::bc::ConstantKind::Value &&
-                proto.consts[instruction.b].value)
+                ir.consts[instruction.b].value)
                 used_constants.push_back(instruction.b);
         }
-        for (const ski::bc::IndexDesc &desc : proto.index_ops) {
-            if (desc.const_key >= proto.consts.size() ||
-                proto.consts[desc.const_key].kind !=
+        for (const ski::bc::IndexDesc &desc : ir.index_ops) {
+            if (desc.const_key >= ir.consts.size() ||
+                ir.consts[desc.const_key].kind !=
                     ski::bc::ConstantKind::Value ||
-                !proto.consts[desc.const_key].value)
+                !ir.consts[desc.const_key].value)
                 continue;
             const struct value_t *value =
-                proto.consts[desc.const_key].value.get();
+                ir.consts[desc.const_key].value.get();
             if (!desc.fields.empty() && desc.fields[0] &&
                 value->type == T_string)
                 continue; /* emitted as a raw-name field access */
@@ -602,19 +602,19 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     };
     auto fused_operand_gc_safe = [&](const fused_operand_desc &operand) {
         if (operand.kind == 2) {
-            if (operand.index >= proto.consts.size())
+            if (operand.index >= ir.consts.size())
                 return false;
-            return constant_gc_safe(proto.consts[operand.index]);
+            return constant_gc_safe(ir.consts[operand.index]);
         }
         if (operand.kind == 0) {
-            if (operand.index >= proto.slots.size())
+            if (operand.index >= ir.slots.size())
                 return false;
-            return constraint_gc_safe(proto.slots[operand.index].type);
+            return constraint_gc_safe(ir.slots[operand.index].type);
         }
         if (operand.kind == 1) {
-            if (operand.index >= proto.param_types.size())
+            if (operand.index >= ir.param_types.size())
                 return false;
-            return constraint_gc_safe(proto.param_types[operand.index]);
+            return constraint_gc_safe(ir.param_types[operand.index]);
         }
         return false;
     };
@@ -688,10 +688,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         auto operand_kind = [&](const fused_operand_desc &operand) -> int {
             int kind = 0;
             if (operand.kind == 2) {
-                if (operand.index >= proto.consts.size())
+                if (operand.index >= ir.consts.size())
                     return 0;
                 const struct value_t *value =
-                    proto.consts[operand.index].value.get();
+                    ir.consts[operand.index].value.get();
                 if (!value)
                     return 0;
                 switch (value->type) {
@@ -704,10 +704,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 }
             }
             if (operand.kind == 0) {
-                if (operand.index >= proto.slots.size())
+                if (operand.index >= ir.slots.size())
                     return 0;
                 const struct type_constraint &type =
-                    proto.slots[operand.index].type;
+                    ir.slots[operand.index].type;
                 if (type.nullable)
                     return 0;
                 switch (type.kind) {
@@ -721,16 +721,16 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             return kind;
         };
-        for (std::size_t pc = 0; pc + 2 < proto.code.size(); ++pc) {
+        for (std::size_t pc = 0; pc + 2 < ir.code.size(); ++pc) {
             fused_operand_desc lhs;
             fused_operand_desc rhs;
-            if (!fusable_load(proto.code[pc], lhs) ||
-                !fusable_load(proto.code[pc + 1], rhs))
+            if (!fusable_load(ir.code[pc], lhs) ||
+                !fusable_load(ir.code[pc + 1], rhs))
                 continue;
             if (targets.count((std::uint32_t)(pc + 1)) ||
                 targets.count((std::uint32_t)(pc + 2)))
                 continue;
-            const ski::bc::Instr &cmp = proto.code[pc + 2];
+            const ski::bc::Instr &cmp = ir.code[pc + 2];
             const ski::bc::Op cmp_op = (ski::bc::Op)cmp.op;
             fused_compare_desc desc;
             if (cmp_op == ski::bc::Op::CmpJump) {
@@ -751,17 +751,17 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 left_kind != 0 && left_kind == operand_kind(rhs);
             fused_compares.emplace((std::uint32_t)pc, desc);
         }
-        for (std::size_t pc = 0; pc + 2 < proto.code.size(); ++pc) {
+        for (std::size_t pc = 0; pc + 2 < ir.code.size(); ++pc) {
             fused_operand_desc base;
             fused_operand_desc key;
-            if (!fusable_load(proto.code[pc], base) ||
-                !fusable_load(proto.code[pc + 1], key))
+            if (!fusable_load(ir.code[pc], base) ||
+                !fusable_load(ir.code[pc + 1], key))
                 continue;
             if (targets.count((std::uint32_t)(pc + 1)) ||
                 targets.count((std::uint32_t)(pc + 2)))
                 continue;
             const ski::bc::Op index_op =
-                (ski::bc::Op)proto.code[pc + 2].op;
+                (ski::bc::Op)ir.code[pc + 2].op;
             bool is_field = false;
             if (index_op == ski::bc::Op::GetField) {
                 is_field = true;
@@ -776,17 +776,17 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             desc.is_field = is_field;
             fused_indexes.emplace((std::uint32_t)pc, desc);
         }
-        for (std::size_t pc = 0; pc + 2 < proto.code.size(); ++pc) {
+        for (std::size_t pc = 0; pc + 2 < ir.code.size(); ++pc) {
             fused_operand_desc lhs;
             fused_operand_desc rhs;
-            if (!fusable_load(proto.code[pc], lhs) ||
-                !fusable_load(proto.code[pc + 1], rhs))
+            if (!fusable_load(ir.code[pc], lhs) ||
+                !fusable_load(ir.code[pc + 1], rhs))
                 continue;
             if (targets.count((std::uint32_t)(pc + 1)) ||
                 targets.count((std::uint32_t)(pc + 2)))
                 continue;
             const char *op_char =
-                binary_char((ski::bc::Op)proto.code[pc + 2].op);
+                binary_char((ski::bc::Op)ir.code[pc + 2].op);
             if (!op_char)
                 continue;
             fused_binary_desc desc;
@@ -796,18 +796,18 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             desc.binary_pc = (std::uint32_t)(pc + 2);
             fused_binaries.emplace((std::uint32_t)pc, desc);
         }
-        for (std::size_t pc = 0; pc + 1 < proto.code.size(); ++pc) {
+        for (std::size_t pc = 0; pc + 1 < ir.code.size(); ++pc) {
             if (targets.count((std::uint32_t)(pc + 1)))
                 continue;
-            const ski::bc::Instr &field_ins = proto.code[pc + 1];
+            const ski::bc::Instr &field_ins = ir.code[pc + 1];
             if ((ski::bc::Op)field_ins.op != ski::bc::Op::GetFieldName)
                 continue;
-            if (field_ins.b >= proto.consts.size() ||
-                proto.consts[field_ins.b].kind !=
+            if (field_ins.b >= ir.consts.size() ||
+                ir.consts[field_ins.b].kind !=
                     ski::bc::ConstantKind::Name)
                 continue;
             fused_operand_desc base;
-            if (!fusable_load(proto.code[pc], base))
+            if (!fusable_load(ir.code[pc], base))
                 continue;
             fused_field_desc desc;
             desc.base = base;
@@ -819,7 +819,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     }
 
     if (fast_globals_ok) {
-        for (const ski::bc::Instr &ins : proto.code) {
+        for (const ski::bc::Instr &ins : ir.code) {
             const ski::bc::Op op = (ski::bc::Op)ins.op;
             if (op != ski::bc::Op::LoadName &&
                 op != ski::bc::Op::LoadGlobal &&
@@ -830,11 +830,11 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 op != ski::bc::Op::IncDecName &&
                 op != ski::bc::Op::IncDecGlobal)
                 continue;
-            if (ins.b >= proto.consts.size() ||
-                proto.consts[ins.b].kind !=
+            if (ins.b >= ir.consts.size() ||
+                ir.consts[ins.b].kind !=
                     ski::bc::ConstantKind::Name)
                 continue;
-            const std::string &name = proto.consts[ins.b].name;
+            const std::string &name = ir.consts[ins.b].name;
             const std::string key =
                 fast_global_key((long long)ins.a, name);
             if (fast_global_sites.count(key))
@@ -869,38 +869,38 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     std::unordered_map<std::uint32_t, std::uint32_t> boxed_direct_by_load;
     std::unordered_map<std::uint32_t, std::uint32_t> boxed_direct_by_call;
     const bool has_stack_depth =
-        proto.stack_depth.size() >= proto.code.size();
+        ir.stack_depth.size() >= ir.code.size();
     auto boxed_direct_stack_ok =
         [&](std::uint32_t load_pc, std::uint32_t call_pc,
             std::uint32_t argc) -> bool {
-        if (!has_stack_depth || load_pc >= proto.code.size() ||
-            call_pc >= proto.code.size())
+        if (!has_stack_depth || load_pc >= ir.code.size() ||
+            call_pc >= ir.code.size())
             return false;
-        const int base = proto.stack_depth[load_pc];
+        const int base = ir.stack_depth[load_pc];
         if (base < 0 ||
-            proto.stack_depth[call_pc] !=
+            ir.stack_depth[call_pc] !=
                 base + 1 + (int)argc)
             return false;
         for (std::uint32_t j = load_pc + 1; j < call_pc; ++j) {
             const ski::bc::Op jop =
-                (ski::bc::Op)proto.code[j].op;
+                (ski::bc::Op)ir.code[j].op;
             if (jop == ski::bc::Op::Pop || jop == ski::bc::Op::Dup ||
                 jop == ski::bc::Op::Swap)
                 return false;
-            if (proto.stack_depth[j] < base + 1 ||
-                proto.stack_depth[j + 1] < base + 2)
+            if (ir.stack_depth[j] < base + 1 ||
+                ir.stack_depth[j + 1] < base + 2)
                 return false;
         }
         return true;
     };
     auto boxed_direct_callee_stable = [&](std::uint32_t load_pc,
                                            std::uint32_t call_pc) {
-        if (call_pc <= load_pc || call_pc > proto.code.size())
+        if (call_pc <= load_pc || call_pc > ir.code.size())
             return false;
         for (std::uint32_t j = load_pc + 1; j < call_pc; ++j) {
             if (targets.count(j))
                 return false;
-            switch ((ski::bc::Op)proto.code[j].op) {
+            switch ((ski::bc::Op)ir.code[j].op) {
                 case ski::bc::Op::LoadSlot:
                 case ski::bc::Op::LoadParam:
                 case ski::bc::Op::LoadConst:
@@ -937,14 +937,14 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     };
     if (has_stack_depth) {
         std::vector<std::uint32_t> pending_loads;
-        for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-            const ski::bc::Instr &ins = proto.code[pc];
+        for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+            const ski::bc::Instr &ins = ir.code[pc];
             const ski::bc::Op op = (ski::bc::Op)ins.op;
             if ((op == ski::bc::Op::LoadGlobal ||
                  op == ski::bc::Op::LoadName) &&
                 (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0) {
                 if ((ins.flags & ski::bc::kInstrFlagScalarSelfCall) == 0 &&
-                    ins.b < proto.consts.size())
+                    ins.b < ir.consts.size())
                     pending_loads.push_back((std::uint32_t)pc);
                 continue;
             }
@@ -959,20 +959,20 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             pending_loads.pop_back();
             if (op != ski::bc::Op::Call)
                 continue;
-            if (ins.a >= proto.call_descs.size() ||
-                !proto.call_descs[ins.a].scalar_direct)
+            if (ins.a >= ir.call_descs.size() ||
+                !ir.call_descs[ins.a].scalar_direct)
                 continue;
             if ((ins.flags & (1u | 4u | 8u)) != 0)
                 continue;
             if (targets.count((std::uint32_t)pc))
                 continue;
-            const ski::bc::Instr &load_ins = proto.code[load_pc];
+            const ski::bc::Instr &load_ins = ir.code[load_pc];
             const ski::bc::Op load_op =
                 (ski::bc::Op)load_ins.op;
             if ((load_op != ski::bc::Op::LoadGlobal &&
                  load_op != ski::bc::Op::LoadName) ||
-                load_ins.b >= proto.consts.size() ||
-                proto.consts[load_ins.b].kind !=
+                load_ins.b >= ir.consts.size() ||
+                ir.consts[load_ins.b].kind !=
                     ski::bc::ConstantKind::Name)
                 continue;
             bool safe = true;
@@ -981,7 +981,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     safe = false;
                     break;
                 }
-                switch ((ski::bc::Op)proto.code[j].op) {
+                switch ((ski::bc::Op)ir.code[j].op) {
                     case ski::bc::Op::Jump:
                     case ski::bc::Op::CmpJump:
                     case ski::bc::Op::JumpIfFalse:
@@ -1046,27 +1046,27 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     }
 
     if (has_stack_depth) {
-        for (std::size_t load_pc = 0; load_pc < proto.code.size();
+        for (std::size_t load_pc = 0; load_pc < ir.code.size();
              ++load_pc) {
             if (boxed_direct_by_load.count((std::uint32_t)load_pc))
                 continue;
-            const ski::bc::Instr &load_ins = proto.code[load_pc];
+            const ski::bc::Instr &load_ins = ir.code[load_pc];
             const ski::bc::Op load_op =
                 (ski::bc::Op)load_ins.op;
             if (load_op != ski::bc::Op::LoadSlot &&
                 load_op != ski::bc::Op::LoadParam)
                 continue;
-            const int base_depth = proto.stack_depth[load_pc];
+            const int base_depth = ir.stack_depth[load_pc];
             if (base_depth < 0)
                 continue;
             for (std::size_t pc = load_pc + 1;
-                 pc < proto.code.size(); ++pc) {
-                const int height = proto.stack_depth[pc];
+                 pc < ir.code.size(); ++pc) {
+                const int height = ir.stack_depth[pc];
                 if (height < 0)
                     break;
                 if (targets.count((std::uint32_t)pc))
                     break;
-                const ski::bc::Instr &ins = proto.code[pc];
+                const ski::bc::Instr &ins = ir.code[pc];
                 const ski::bc::Op op = (ski::bc::Op)ins.op;
                 switch (op) {
                     case ski::bc::Op::Jump:
@@ -1141,8 +1141,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                         break;
                     }
                 }
-                if (pc + 1 >= proto.code.size() ||
-                    proto.stack_depth[pc + 1] < base_depth + 2)
+                if (pc + 1 >= ir.code.size() ||
+                    ir.stack_depth[pc + 1] < base_depth + 2)
                     break;
             }
         frame_site_next_load:;
@@ -1159,35 +1159,35 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     std::unordered_map<std::uint32_t, std::uint32_t> fused_method_by_load;
     std::unordered_map<std::uint32_t, std::uint32_t> fused_method_by_call;
     if (has_stack_depth) {
-        for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-            const ski::bc::Instr &load = proto.code[pc];
+        for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+            const ski::bc::Instr &load = ir.code[pc];
             if ((ski::bc::Op)load.op != ski::bc::Op::LoadSlot ||
                 load.flags != 0 || load.b >= slot_count)
                 continue;
-            const int depth = proto.stack_depth[pc];
+            const int depth = ir.stack_depth[pc];
             if (depth < 0)
                 continue;
             std::uint32_t argc = 0;
             bool found = false;
             fused_method_site site;
-            for (std::size_t q = pc + 1; q < proto.code.size(); ++q) {
+            for (std::size_t q = pc + 1; q < ir.code.size(); ++q) {
                 if (targets.count((std::uint32_t)q))
                     break;
-                if (proto.stack_depth.size() <= q ||
-                    proto.stack_depth[q] < 0)
+                if (ir.stack_depth.size() <= q ||
+                    ir.stack_depth[q] < 0)
                     break;
-                const ski::bc::Instr &ins = proto.code[q];
+                const ski::bc::Instr &ins = ir.code[q];
                 const ski::bc::Op qop = (ski::bc::Op)ins.op;
                 if (qop == ski::bc::Op::CallMethod) {
-                    if (proto.stack_depth[q] != depth + 1 + (int)argc ||
+                    if (ir.stack_depth[q] != depth + 1 + (int)argc ||
                         ins.a != argc || (ins.flags & ~1u) != 0 ||
-                        ins.b >= proto.consts.size() ||
-                        proto.consts[ins.b].kind !=
+                        ins.b >= ir.consts.size() ||
+                        ir.consts[ins.b].kind !=
                             ski::bc::ConstantKind::Name)
                         break;
-                    if (q + 1 < proto.code.size() &&
-                        q + 1 < proto.stack_depth.size() &&
-                        proto.stack_depth[q + 1] != depth + 1)
+                    if (q + 1 < ir.code.size() &&
+                        q + 1 < ir.stack_depth.size() &&
+                        ir.stack_depth[q + 1] != depth + 1)
                         break;
                     site.load_pc = (std::uint32_t)pc;
                     site.call_pc = (std::uint32_t)q;
@@ -1201,7 +1201,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     qop != ski::bc::Op::LoadConst &&
                     qop != ski::bc::Op::LoadNull)
                     break;
-                if (proto.stack_depth[q] != depth + 1 + (int)argc)
+                if (ir.stack_depth[q] != depth + 1 + (int)argc)
                     break;
                 ++argc;
             }
@@ -1216,7 +1216,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     }
     std::unordered_set<std::uint32_t> borrowed_arg_loads;
     if (has_stack_depth &&
-        !proto.has_closures && !proto.uses_defers && !proto.inout_receiver) {
+        !ir.has_closures && !ir.uses_defers && !ir.inout_receiver) {
         auto pure_between = [&](ski::bc::Op bop) {
             switch (bop) {
                 case ski::bc::Op::LoadSlot:
@@ -1249,33 +1249,33 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     return false;
             }
         };
-        for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-            const ski::bc::Instr &load = proto.code[pc];
+        for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+            const ski::bc::Instr &load = ir.code[pc];
             const ski::bc::Op lop = (ski::bc::Op)load.op;
             if (lop != ski::bc::Op::LoadSlot &&
                 lop != ski::bc::Op::LoadParam)
                 continue;
-            const int depth_before = proto.stack_depth[pc];
+            const int depth_before = ir.stack_depth[pc];
             if (depth_before < 0)
                 continue;
             const int depth = depth_before + 1;
             bool marked = false;
-            for (std::size_t q = pc + 1; q < proto.code.size(); ++q) {
+            for (std::size_t q = pc + 1; q < ir.code.size(); ++q) {
                 if (targets.count((std::uint32_t)q))
                     break;
-                if (q >= proto.stack_depth.size() ||
-                    proto.stack_depth[q] < depth)
+                if (q >= ir.stack_depth.size() ||
+                    ir.stack_depth[q] < depth)
                     break;
-                const ski::bc::Instr &ins = proto.code[q];
+                const ski::bc::Instr &ins = ir.code[q];
                 const ski::bc::Op qop = (ski::bc::Op)ins.op;
                 if (qop == ski::bc::Op::Call) {
                     const int argc = (int)ins.b;
                     const int callee_index =
-                        proto.stack_depth[q] - argc - 1;
+                        ir.stack_depth[q] - argc - 1;
                     if (depth - 1 >= callee_index + 1 &&
-                        depth - 1 < proto.stack_depth[q] &&
-                        q + 1 < proto.stack_depth.size() &&
-                        proto.stack_depth[q + 1] < depth &&
+                        depth - 1 < ir.stack_depth[q] &&
+                        q + 1 < ir.stack_depth.size() &&
+                        ir.stack_depth[q + 1] < depth &&
                         (ins.flags & (1u | 2u | 4u | 8u)) == 0) {
                         borrowed_arg_loads.insert((std::uint32_t)pc);
                         marked = true;
@@ -1284,8 +1284,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 }
                 if (!pure_between(qop))
                     break;
-                if (q + 1 >= proto.stack_depth.size() ||
-                    proto.stack_depth[q + 1] < depth)
+                if (q + 1 >= ir.stack_depth.size() ||
+                    ir.stack_depth[q + 1] < depth)
                     break;
                 (void)marked;
             }
@@ -1647,9 +1647,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         return true;
     };
     /* Entry parameter patterns bind into frame slots before the body runs. */
-    if (proto.param_patterns_bound && !proto.param_patterns.empty()) {
-        for (std::size_t i = 0; i < proto.param_patterns.size(); ++i) {
-            const std::uint32_t root = proto.param_patterns[i];
+    if (ir.param_patterns_bound && !ir.param_patterns.empty()) {
+        for (std::size_t i = 0; i < ir.param_patterns.size(); ++i) {
+            const std::uint32_t root = ir.param_patterns[i];
             if (root == UINT32_MAX)
                 continue;
             if (i >= nparams)
@@ -1681,15 +1681,15 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     std::unordered_set<std::uint32_t> suppressed_pops;
     auto discard_pop_pc = [&](std::size_t pc) -> std::size_t {
         std::size_t next_pc = pc + 1;
-        while (next_pc < proto.code.size() &&
+        while (next_pc < ir.code.size() &&
                !targets.count(static_cast<std::uint32_t>(next_pc)) &&
-               static_cast<ski::bc::Op>(proto.code[next_pc].op) ==
+               static_cast<ski::bc::Op>(ir.code[next_pc].op) ==
                    ski::bc::Op::PopScope) {
             ++next_pc;
         }
-        if (next_pc >= proto.code.size() ||
+        if (next_pc >= ir.code.size() ||
             targets.count(static_cast<std::uint32_t>(next_pc)) ||
-            static_cast<ski::bc::Op>(proto.code[next_pc].op) !=
+            static_cast<ski::bc::Op>(ir.code[next_pc].op) !=
                 ski::bc::Op::Pop) {
             return SIZE_MAX;
         }
@@ -1951,9 +1951,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         return result;
     };
     auto fast_slot_int_ok = [&](long long index, bool define) -> bool {
-        if (index < 0 || (std::size_t)index >= proto.slots.size())
+        if (index < 0 || (std::size_t)index >= ir.slots.size())
             return false;
-        const ski::bc::SlotDesc &slot = proto.slots[(std::size_t)index];
+        const ski::bc::SlotDesc &slot = ir.slots[(std::size_t)index];
         if (!define && slot.is_const)
             return false;
         if (slot.type.kind == TYPE_ANY)
@@ -3139,9 +3139,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     item.reg = value;
                     item.owned = true;
                     item.gc_safe =
-                        instruction.b < proto.param_types.size() &&
+                        instruction.b < ir.param_types.size() &&
                         constraint_gc_safe(
-                            proto.param_types[instruction.b]);
+                            ir.param_types[instruction.b]);
                     stack.push_back(std::move(item));
                 }
                 break;
@@ -3174,16 +3174,16 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::LoadConst: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "constant index out of range"); return -1; }
                 const ski::bc::Constant &constant =
-                    proto.consts[instruction.b];
+                    ir.consts[instruction.b];
                 /* Peephole: LoadConst(int) + StoreSlot/DefineSlot(discard) */
-                if (pc + 1 < proto.code.size() &&
+                if (pc + 1 < ir.code.size() &&
                     !targets.count((std::uint32_t)(pc + 1)) &&
                     constant.kind == ski::bc::ConstantKind::Value &&
                     constant.value && constant.value->type == T_int) {
-                    const ski::bc::Instr &next_ins = proto.code[pc + 1];
+                    const ski::bc::Instr &next_ins = ir.code[pc + 1];
                     const ski::bc::Op next_op = (ski::bc::Op)next_ins.op;
                     const bool is_store =
                         next_op == ski::bc::Op::StoreSlot ||
@@ -3554,9 +3554,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     stack.push_back(std::move(item));
                     break;
                 }
-                if (pc + 1 < proto.code.size() &&
+                if (pc + 1 < ir.code.size() &&
                     !targets.count((std::uint32_t)(pc + 1))) {
-                    const ski::bc::Instr &next_ins = proto.code[pc + 1];
+                    const ski::bc::Instr &next_ins = ir.code[pc + 1];
                     const ski::bc::Op next_op = (ski::bc::Op)next_ins.op;
                     const bool is_store =
                         next_op == ski::bc::Op::StoreSlot ||
@@ -3651,9 +3651,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     item.reg = reg;
                     item.owned = true;
                     item.gc_safe =
-                        instruction.b < proto.slots.size() &&
+                        instruction.b < ir.slots.size() &&
                         constraint_gc_safe(
-                            proto.slots[instruction.b].type);
+                            ir.slots[instruction.b].type);
                     stack.push_back(std::move(item));
                 }
                 break;
@@ -3688,7 +3688,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             case ski::bc::Op::ClearSlot: {
                 if (slot_count == 0 || instruction.b >= slot_count)
                     { fail(error, "slot index out of range"); return -1; }
-                if (!proto.has_closures && !proto.uses_defers) {
+                if (!ir.has_closures && !ir.uses_defers) {
                     const std::string addr = "%v" + std::to_string(next++);
                     body += "  " + addr +
                             " = getelementptr ptr, ptr %fast_slots, i64 " +
@@ -4110,9 +4110,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::LoadName:
             case ski::bc::Op::LoadGlobal: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "global name index out of range"); return -1; }
-                const std::string &name = proto.consts[instruction.b].name;
+                const std::string &name = ir.consts[instruction.b].name;
                 auto fast_site = fast_global_sites.find(
                     fast_global_key((long long)instruction.a, name));
                 if (fast_site != fast_global_sites.end()) {
@@ -4132,7 +4132,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::StoreName:
             case ski::bc::Op::StoreGlobal: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "global name index out of range"); return -1; }
                 if (stack.empty())
                     { fail(error, "store-global on an empty stack"); return -1; }
@@ -4145,7 +4145,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     value.reg = copy;
                 }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 auto fast_site = fast_global_sites.find(
                     fast_global_key((long long)instruction.a, name));
                 const bool discard = mark_result_discarded(pc);
@@ -4204,7 +4204,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::CompoundGlobal: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "global name index out of range"); return -1; }
                 if (stack.empty())
                     { fail(error, "compound-global on an empty stack"); return -1; }
@@ -4217,7 +4217,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     value.reg = copy;
                 }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const int source_op =
                     (int)(instruction.flags &
                           ~ski::bc::kInstrFlagBinaryAssign);
@@ -4258,10 +4258,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::IncDecName:
             case ski::bc::Op::IncDecGlobal: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "global name index out of range"); return -1; }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const bool prefix = (instruction.flags & 1) != 0;
                 auto fast_site = fast_global_sites.find(
                     fast_global_key((long long)instruction.a, name));
@@ -4319,7 +4319,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         (void)pc; (void)instruction; (void)op; (void)loc;
         switch (op) {
             case ski::bc::Op::DefineName: {
-                if (instruction.b >= proto.decls.size())
+                if (instruction.b >= ir.decls.size())
                     { fail(error, "declaration index out of range"); return -1; }
                 std::string value = "null";
                 bool has_value = false;
@@ -4349,10 +4349,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::CheckRedefine: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "redefine name index out of range"); return -1; }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const std::string repeated = "%v" + std::to_string(next++);
                 body += "  " + repeated +
@@ -4369,10 +4369,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::AssignIndex: {
-                if (instruction.b >= proto.index_ops.size())
+                if (instruction.b >= ir.index_ops.size())
                     { fail(error, "index descriptor out of range"); return -1; }
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[instruction.b];
+                    ir.index_ops[instruction.b];
                 if (desc.const_key == UINT32_MAX ||
                     desc.fields.size() != 1) {
                     const std::size_t count = desc.fields.size();
@@ -4455,10 +4455,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::CompoundIndex:
             case ski::bc::Op::IncDecIndex: {
-                if (instruction.b >= proto.index_ops.size())
+                if (instruction.b >= ir.index_ops.size())
                     { fail(error, "index descriptor out of range"); return -1; }
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[instruction.b];
+                    ir.index_ops[instruction.b];
                 if (desc.const_key == UINT32_MAX ||
                     desc.fields.size() != 1) {
                     const std::size_t count = desc.fields.size();
@@ -4646,10 +4646,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::NewStruct:
             case ski::bc::Op::NewEnum: {
-                if (instruction.b >= proto.constructs.size())
+                if (instruction.b >= ir.constructs.size())
                     { fail(error, "constructor descriptor out of range"); return -1; }
                 const ski::bc::ConstructDesc &desc =
-                    proto.constructs[instruction.b];
+                    ir.constructs[instruction.b];
                 const std::size_t count = desc.fields.size();
                 if (stack.size() < count)
                     { fail(error, "stack underflow at a constructor"); return -1; }
@@ -4702,7 +4702,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 const std::size_t argc = instruction.a;
                 if (stack.size() < argc + 1)
                     { fail(error, "stack underflow at CALL_METHOD"); return -1; }
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "method name index out of range"); return -1; }
                 std::vector<stack_item> call_args(argc);
                 for (std::size_t i = argc; i > 0; --i) {
@@ -4728,13 +4728,13 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     }
                 }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const bool write_back =
-                    pc + 1 < proto.code.size() &&
-                    ((ski::bc::Op)proto.code[pc + 1].op ==
+                    pc + 1 < ir.code.size() &&
+                    ((ski::bc::Op)ir.code[pc + 1].op ==
                          ski::bc::Op::StoreBack ||
-                     (ski::bc::Op)proto.code[pc + 1].op ==
+                     (ski::bc::Op)ir.code[pc + 1].op ==
                          ski::bc::Op::StoreBackPlace);
                 const auto fused_call_it =
                     fused_method_by_call.find((std::uint32_t)pc);
@@ -4835,14 +4835,14 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             }
             case ski::bc::Op::StoreBackPlace:
             case ski::bc::Op::StoreResultBackPlace: {
-                if (instruction.b >= proto.store_back_descs.size())
+                if (instruction.b >= ir.store_back_descs.size())
                     { fail(error, "store-back descriptor out of range"); return -1; }
                 const ski::bc::StoreBackDesc &store =
-                    proto.store_back_descs[instruction.b];
-                if (store.index_desc >= proto.index_ops.size())
+                    ir.store_back_descs[instruction.b];
+                if (store.index_desc >= ir.index_ops.size())
                     { fail(error, "store-back index out of range"); return -1; }
                 const ski::bc::IndexDesc &index =
-                    proto.index_ops[store.index_desc];
+                    ir.index_ops[store.index_desc];
                 std::string self_reg;
                 if (op == ski::bc::Op::StoreResultBackPlace) {
                     if (stack.empty())
@@ -4921,7 +4921,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
                     { fail(error, "iterator descriptor out of range"); return -1; }
-                const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                const ski::bc::IterDesc &desc = ir.iters[desc_index];
                 if (desc.two_vars && desc.key_name == desc.value_name) {
                     const std::string message =
                         "loop variable repeated: " + desc.key_name;
@@ -4974,7 +4974,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 const std::uint32_t desc_index = instruction.a;
                 if (desc_index >= iter_count)
                     { fail(error, "iterator descriptor out of range"); return -1; }
-                const ski::bc::IterDesc &desc = proto.iters[desc_index];
+                const ski::bc::IterDesc &desc = ir.iters[desc_index];
                 const std::string index = std::to_string(desc_index);
                 const std::string handle = "%v" + std::to_string(next++);
                 body += "  " + handle + " = load ptr, ptr %iter_handle_slot" +
@@ -5061,10 +5061,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         (void)pc; (void)instruction; (void)op; (void)loc;
         switch (op) {
             case ski::bc::Op::CallSpread: {
-                if (instruction.b >= proto.call_descs.size())
+                if (instruction.b >= ir.call_descs.size())
                     { fail(error, "call descriptor out of range"); return -1; }
                 const ski::bc::CallDesc &desc =
-                    proto.call_descs[instruction.b];
+                    ir.call_descs[instruction.b];
                 const std::size_t count = desc.spread.size();
                 if (stack.size() < count + 1)
                     { fail(error, "stack underflow at CALL_SPREAD"); return -1; }
@@ -5278,10 +5278,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         switch (op) {
             case ski::bc::Op::IsType:
             case ski::bc::Op::CheckType: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "type constant index out of range"); return -1; }
                 const ski::bc::Constant &constant =
-                    proto.consts[instruction.b];
+                    ir.consts[instruction.b];
                 if (constant.kind != ski::bc::ConstantKind::Type ||
                     !constant.type)
                     { fail(error, "invalid bytecode type constant"); return -1; }
@@ -5337,21 +5337,21 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::GetIndexBaseCached: {
-                if (instruction.b >= proto.index_ops.size())
+                if (instruction.b >= ir.index_ops.size())
                     { fail(error, "index descriptor out of range"); return -1; }
                 const ski::bc::IndexDesc &desc =
-                    proto.index_ops[instruction.b];
+                    ir.index_ops[instruction.b];
                 if (desc.fields.size() != 1)
                     { fail(error, "index descriptor shape"); return -1; }
                 if (desc.fields[0] &&
                     (desc.base_kind == ski::bc::IndexBaseKind::Slot ||
                      desc.base_kind == ski::bc::IndexBaseKind::Param) &&
                     desc.const_key != UINT32_MAX &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].kind ==
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].kind ==
                         ski::bc::ConstantKind::Value &&
-                    proto.consts[desc.const_key].value &&
-                    proto.consts[desc.const_key].value->type == T_string) {
+                    ir.consts[desc.const_key].value &&
+                    ir.consts[desc.const_key].value->type == T_string) {
                     if (desc.base_kind == ski::bc::IndexBaseKind::Param) {
                         if (desc.base_index >= nparams)
                             { fail(error, "index base out of range"); return -1; }
@@ -5362,7 +5362,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     }
                     const char *text =
                         ((const struct string_value_t *)
-                             proto.consts[desc.const_key].value.get())
+                             ir.consts[desc.const_key].value.get())
                             ->value;
                     const std::string data = text ? text : "";
                     const std::string global = intern_string(data);
@@ -5427,14 +5427,14 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                         { fail(error, "invalid index base"); return -1; }
                 }
                 if (desc.const_key != UINT32_MAX && desc.fields[0] &&
-                    desc.const_key < proto.consts.size() &&
-                    proto.consts[desc.const_key].kind ==
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].kind ==
                         ski::bc::ConstantKind::Value &&
-                    proto.consts[desc.const_key].value &&
-                    proto.consts[desc.const_key].value->type == T_string) {
+                    ir.consts[desc.const_key].value &&
+                    ir.consts[desc.const_key].value->type == T_string) {
                     const char *text =
                         ((const struct string_value_t *)
-                             proto.consts[desc.const_key].value.get())
+                             ir.consts[desc.const_key].value.get())
                             ->value;
                     const std::string data = text ? text : "";
                     const std::string global = intern_string(data);
@@ -5655,8 +5655,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     if (!materialize_constant(instruction.b, right))
                         { fail(error, "invalid bytecode constant"); return -1; }
                     right_borrowed =
-                        instruction.b < proto.consts.size() &&
-                        constant_is_singleton(proto.consts[instruction.b]);
+                        instruction.b < ir.consts.size() &&
+                        constant_is_singleton(ir.consts[instruction.b]);
                 }
                 const bool discard = mark_result_discarded(pc);
                 const std::string assigned = "%v" + std::to_string(next++);
@@ -5716,14 +5716,14 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::GetFieldName: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "field name index out of range"); return -1; }
                 if (stack.empty())
                     { fail(error, (std::string("stack underflow at ") +
                                  ski::bc::op_name(op)).c_str()); return -1; }
                 const stack_item container = stack.back();
                 stack.pop_back();
-                const std::string &name = proto.consts[instruction.b].name;
+                const std::string &name = ir.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const std::string reg = "%v" + std::to_string(next++);
                 if (instruction.a > 0) {
@@ -5912,10 +5912,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                                 "recover without a native recover handler"); return -1; }
                 break;
             case ski::bc::Op::Closure: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "closure constant out of range"); return -1; }
                 const ski::bc::Constant &constant =
-                    proto.consts[instruction.b];
+                    ir.consts[instruction.b];
                 if (constant.kind != ski::bc::ConstantKind::Function ||
                     !constant.function)
                     { fail(error, "invalid closure constant"); return -1; }
@@ -5927,7 +5927,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::BindFunc: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "bound function name out of range"); return -1; }
                 if (stack.empty())
                     { fail(error, "stack underflow at BIND_FUNC"); return -1; }
@@ -5940,7 +5940,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     value.reg = copy;
                 }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const std::string name_reg = "%v" + std::to_string(next++);
                 body += "  " + name_reg +
@@ -6033,7 +6033,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::BindName: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "binding name index out of range"); return -1; }
                 if (stack.empty())
                     { fail(error, "stack underflow at BIND_NAME"); return -1; }
@@ -6046,7 +6046,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     value.reg = copy;
                 }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 /* A slot binding also lives in the frame slot: later reads
                  * use LOAD_SLOT rather than the name. */
                 if (instruction.a != UINT16_MAX &&
@@ -6084,9 +6084,9 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             case ski::bc::Op::ControlContinue: {
                 std::string label_reg;
                 if (instruction.b != UINT32_MAX &&
-                    instruction.b < proto.consts.size()) {
+                    instruction.b < ir.consts.size()) {
                     const std::string &label =
-                        proto.consts[instruction.b].name;
+                        ir.consts[instruction.b].name;
                     const std::string global = intern_string(label);
                     label_reg = "%v" + std::to_string(next++);
                     body += "  " + label_reg +
@@ -6150,10 +6150,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::ExportName: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "export name index out of range"); return -1; }
                 const std::string &name =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const std::string name_reg = "%v" + std::to_string(next++);
                 body += "  " + name_reg +
@@ -6168,10 +6168,10 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 break;
             }
             case ski::bc::Op::RuntimeError: {
-                if (instruction.b >= proto.consts.size())
+                if (instruction.b >= ir.consts.size())
                     { fail(error, "runtime error message out of range"); return -1; }
                 const std::string &message =
-                    proto.consts[instruction.b].name;
+                    ir.consts[instruction.b].name;
                 const std::string global = intern_string(message);
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %make_string(ptr " +
@@ -6434,12 +6434,12 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         }
     };
 
-    for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
+    for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
         if (pc < skip_until_pc)
             continue;
         if (suppressed_pops.count(static_cast<std::uint32_t>(pc)))
             continue;
-        const ski::bc::Instr &instruction = proto.code[pc];
+        const ski::bc::Instr &instruction = ir.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
         if (is_target) {
             emitted_loc_line = -1;
@@ -6505,8 +6505,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         if (fused_it != fused_compares.end()) {
             const fused_compare_desc &desc = fused_it->second;
             const ski::bc::SourceLoc cmp_loc =
-                desc.compare_pc < proto.locs.size()
-                    ? proto.locs[desc.compare_pc]
+                desc.compare_pc < ir.locs.size()
+                    ? ir.locs[desc.compare_pc]
                     : ski::bc::SourceLoc{};
             lazy_loc_line = cmp_loc.line;
             lazy_loc_column = cmp_loc.column;
@@ -6591,8 +6591,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         if (field_it != fused_fields.end()) {
             const fused_field_desc &desc = field_it->second;
             const ski::bc::SourceLoc field_loc =
-                desc.field_pc < proto.locs.size()
-                    ? proto.locs[desc.field_pc]
+                desc.field_pc < ir.locs.size()
+                    ? ir.locs[desc.field_pc]
                     : ski::bc::SourceLoc{};
             std::string base_const = "null";
             if (desc.base.kind == 2) {
@@ -6601,7 +6601,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                     base_const = found->second;
             }
             const std::string &name =
-                proto.consts[desc.name_index].name;
+                ir.consts[desc.name_index].name;
             const std::string global = intern_string(name);
             const std::string reg = emit_cached_field_read(
                 desc.base, base_const, desc.hint, global,
@@ -6617,8 +6617,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         if (index_it != fused_indexes.end()) {
             const fused_index_desc &desc = index_it->second;
             const ski::bc::SourceLoc index_loc =
-                desc.index_pc < proto.locs.size()
-                    ? proto.locs[desc.index_pc]
+                desc.index_pc < ir.locs.size()
+                    ? ir.locs[desc.index_pc]
                     : ski::bc::SourceLoc{};
             if (index_loc.line > 0 &&
                 (index_loc.line != emitted_loc_line ||
@@ -6669,8 +6669,8 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         if (binary_it != fused_binaries.end()) {
             const fused_binary_desc &desc = binary_it->second;
             const ski::bc::SourceLoc binary_loc =
-                desc.binary_pc < proto.locs.size()
-                    ? proto.locs[desc.binary_pc]
+                desc.binary_pc < ir.locs.size()
+                    ? ir.locs[desc.binary_pc]
                     : ski::bc::SourceLoc{};
             lazy_loc_line = binary_loc.line;
             lazy_loc_column = binary_loc.column;
@@ -6732,7 +6732,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
         }
         const ski::bc::Op op = (ski::bc::Op)instruction.op;
         const ski::bc::SourceLoc loc =
-            pc < proto.locs.size() ? proto.locs[pc]
+            pc < ir.locs.size() ? ir.locs[pc]
                                    : ski::bc::SourceLoc{};
         lazy_loc_line = loc.line;
         lazy_loc_column = loc.column;
@@ -6793,16 +6793,16 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
             case ski::bc::Op::GetIndexBaseCached: {
                 lazy_location_op = false;
                 const std::uint32_t b = instruction.b;
-                if (b < proto.index_ops.size()) {
-                    const ski::bc::IndexDesc &d = proto.index_ops[b];
+                if (b < ir.index_ops.size()) {
+                    const ski::bc::IndexDesc &d = ir.index_ops[b];
                     const bool string_field =
                         d.fields.size() == 1 && d.fields[0] &&
                         d.const_key != UINT32_MAX &&
-                        d.const_key < proto.consts.size() &&
-                        proto.consts[d.const_key].kind ==
+                        d.const_key < ir.consts.size() &&
+                        ir.consts[d.const_key].kind ==
                             ski::bc::ConstantKind::Value &&
-                        proto.consts[d.const_key].value &&
-                        proto.consts[d.const_key].value->type == T_string;
+                        ir.consts[d.const_key].value &&
+                        ir.consts[d.const_key].value->type == T_string;
                     if (!string_field)
                         lazy_location_op = true;
                     else if (d.base_kind == ski::bc::IndexBaseKind::Slot ||
@@ -6848,7 +6848,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                             "\n";
                 } else {
                     const std::string &name =
-                        proto.consts[site.name_index].name;
+                        ir.consts[site.name_index].name;
                     const std::string global = intern_string(name);
                     callee_reg = "%v" + std::to_string(next++);
                     body += "  " + callee_reg +
@@ -6863,7 +6863,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                         std::to_string(site.argc) + ")\n";
             } else {
                 const std::string &name =
-                    proto.consts[site.name_index].name;
+                    ir.consts[site.name_index].name;
                 const std::string global = intern_string(name);
                 body += "  call void %boxed_direct_prepare(ptr %frame, i64 " +
                         std::to_string(site.slot) + ", ptr " + global +
@@ -6966,7 +6966,7 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
                 }
 
     }
-    const std::uint32_t end_pc = (std::uint32_t)proto.code.size();
+    const std::uint32_t end_pc = (std::uint32_t)ir.code.size();
     const bool end_is_target = targets.count(end_pc) != 0;
     if (reachable && !end_is_target) {
         /* Falling off the end returns the top of the operand stack, like the
@@ -7066,12 +7066,12 @@ bool lower_function_generic(const ski::bc::BytecodeIr &proto,
     body += "cleanup:\n";
     body += "  %return_value = load ptr, ptr %ret_slot\n";
     const bool needs_scope_cleanup =
-        proto.uses_names || proto.has_closures || proto.uses_handlers ||
-        proto.uses_defers || !proto.param_patterns.empty() ||
-        !proto.patterns.empty() || !proto.iters.empty() ||
-        proto.is_generator || iter_count > 0;
+        ir.uses_names || ir.has_closures || ir.uses_handlers ||
+        ir.uses_defers || !ir.param_patterns.empty() ||
+        !ir.patterns.empty() || !ir.iters.empty() ||
+        ir.is_generator || iter_count > 0;
     const bool needs_inout_cleanup =
-        proto.inout_receiver && !proto.suppress_inout_capture &&
+        ir.inout_receiver && !ir.suppress_inout_capture &&
         nparams > 0;
     const bool cleanup_rooted =
         (needs_scope_cleanup || needs_inout_cleanup)
@@ -7239,18 +7239,18 @@ bool aot_scalar_fastpath_enabled() {
            scalar_fastpath_env_enabled("SKI_AOT_SCALAR_FASTPATH");
 }
 
-bool lower_function(const ski::bc::BytecodeIr &proto, const std::string &symbol,
+bool lower_function(const ski::bc::BytecodeIr &ir, const std::string &symbol,
                     std::string &function_out, std::string &error,
                     std::string *scalar_abi_symbol = nullptr) {
     if (scalar_abi_symbol)
         scalar_abi_symbol->clear();
-    if (aot_scalar_fastpath_enabled() && proto.scalar_plan.eligible) {
+    if (aot_scalar_fastpath_enabled() && ir.scalar_plan.eligible) {
         std::string scalar;
         const std::string generic_symbol = symbol + "_generic";
-        if (lower_scalar_function(proto, symbol, generic_symbol, scalar)) {
+        if (lower_scalar_function(ir, symbol, generic_symbol, scalar)) {
             std::string generic;
             std::string generic_error;
-            if (!lower_function_generic(proto, generic_symbol, generic,
+            if (!lower_function_generic(ir, generic_symbol, generic,
                                         generic_error)) {
                 error = generic_error;
                 return false;
@@ -7261,20 +7261,21 @@ bool lower_function(const ski::bc::BytecodeIr &proto, const std::string &symbol,
             return true;
         }
     }
-    return lower_function_generic(proto, symbol, function_out, error);
+    return lower_function_generic(ir, symbol, function_out, error);
 }
 
 } // namespace
 
-bool lower_bytecode_ir_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
-                         std::string &error) {
+bool lower_bytecode_ir_to_llvm(const ski::bc::BytecodeIr &input,
+                               std::string &out_ir,
+                               std::string &error) {
     std::string function;
-    if (!lower_function(proto, "native_entry", function, error))
+    if (!lower_function(input, "native_entry", function, error))
         return false;
-    ir = "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
-    ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
-    ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
-    ir += function;
+    out_ir = "declare { i64, i1 } @llvm.sadd.with.overflow.i64(i64, i64)\n";
+    out_ir += "declare { i64, i1 } @llvm.ssub.with.overflow.i64(i64, i64)\n";
+    out_ir += "declare { i64, i1 } @llvm.smul.with.overflow.i64(i64, i64)\n";
+    out_ir += function;
     return true;
 }
 
@@ -7288,17 +7289,17 @@ std::string metadata_key(const ski::ipc::CodeId &id) {
     return metadata_key(id.bytes);
 }
 
-std::vector<std::uint8_t> bytecode_ir_upvalue_use(const ski::bc::BytecodeIr &proto) {
-    std::vector<std::uint8_t> used(proto.upvalues.size(), 0);
+std::vector<std::uint8_t> bytecode_ir_upvalue_use(const ski::bc::BytecodeIr &ir) {
+    std::vector<std::uint8_t> used(ir.upvalues.size(), 0);
     std::unordered_map<std::string, std::size_t> by_name;
-    for (std::size_t i = 0; i < proto.upvalues.size(); ++i)
-        by_name.emplace(proto.upvalues[i], i);
+    for (std::size_t i = 0; i < ir.upvalues.size(); ++i)
+        by_name.emplace(ir.upvalues[i], i);
     auto note_name = [&](const std::string &name) {
         auto it = by_name.find(name);
         if (it != by_name.end())
             used[it->second] = 1;
     };
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         switch (op) {
             case ski::bc::Op::LoadUpvalue:
@@ -7312,16 +7313,16 @@ std::vector<std::uint8_t> bytecode_ir_upvalue_use(const ski::bc::BytecodeIr &pro
             case ski::bc::Op::StoreName:
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::IncDecName:
-                if (ins.b < proto.consts.size() &&
-                    proto.consts[ins.b].kind ==
+                if (ins.b < ir.consts.size() &&
+                    ir.consts[ins.b].kind ==
                         ski::bc::ConstantKind::Name)
-                    note_name(proto.consts[ins.b].name);
+                    note_name(ir.consts[ins.b].name);
                 break;
             default:
                 break;
         }
     }
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind != ski::bc::ConstantKind::Function ||
             !constant.function)
             continue;
@@ -7330,7 +7331,7 @@ std::vector<std::uint8_t> bytecode_ir_upvalue_use(const ski::bc::BytecodeIr &pro
         for (const std::string &name : nested)
             note_name(name);
     }
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Upvalue &&
             index.base_index < used.size())
             used[index.base_index] = 1;
@@ -7340,11 +7341,11 @@ std::vector<std::uint8_t> bytecode_ir_upvalue_use(const ski::bc::BytecodeIr &pro
     return used;
 }
 
-std::vector<std::string> bytecode_ir_global_use(const ski::bc::BytecodeIr &proto) {
+std::vector<std::string> bytecode_ir_global_use(const ski::bc::BytecodeIr &ir) {
     std::vector<std::string> names;
     std::unordered_set<std::string> seen;
     auto is_upvalue = [&](const std::string &name) {
-        for (const std::string &upvalue : proto.upvalues)
+        for (const std::string &upvalue : ir.upvalues)
             if (upvalue == name)
                 return true;
         return false;
@@ -7355,7 +7356,7 @@ std::vector<std::string> bytecode_ir_global_use(const ski::bc::BytecodeIr &proto
         if (seen.insert(name).second)
             names.push_back(name);
     };
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
         switch (op) {
             case ski::bc::Op::LoadGlobal:
@@ -7366,16 +7367,16 @@ std::vector<std::string> bytecode_ir_global_use(const ski::bc::BytecodeIr &proto
             case ski::bc::Op::StoreName:
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::IncDecName:
-                if (ins.b < proto.consts.size() &&
-                    proto.consts[ins.b].kind ==
+                if (ins.b < ir.consts.size() &&
+                    ir.consts[ins.b].kind ==
                         ski::bc::ConstantKind::Name)
-                    note(proto.consts[ins.b].name);
+                    note(ir.consts[ins.b].name);
                 break;
             default:
                 break;
         }
     }
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Global)
             note(index.base_name);
     }
@@ -7453,78 +7454,78 @@ void native_module_builder::note_function_code(
 }
 
 void native_module_builder::collect_metadata(
-    const ski::bc::BytecodeIr &proto, const ski::ipc::CodeId *identity) {
+    const ski::bc::BytecodeIr &ir, const ski::ipc::CodeId *identity) {
     const ski::ipc::CodeId id =
-        identity ? *identity : ski::ipc::code_id_from_proto(proto);
+        identity ? *identity : ski::ipc::code_id_from_proto(ir);
     const std::string key = metadata_key(id);
     if (!metadata_protos_.count(key)) {
-        metadata_protos_[key] = std::make_shared<ski::bc::BytecodeIr>(proto);
+        metadata_protos_[key] = std::make_shared<ski::bc::BytecodeIr>(ir);
     }
     if (!scanned_metadata_.insert(key).second)
         return;
-    for (const ski::bc::PatternDesc &pattern : proto.patterns) {
+    for (const ski::bc::PatternDesc &pattern : ir.patterns) {
         if (pattern.literal_expr)
             collect_metadata(*pattern.literal_expr);
     }
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         proto.defer_protos) {
+         ir.defer_protos) {
         if (defer)
             collect_metadata(*defer);
     }
-    for (const ski::bc::PackageDesc &package : proto.packages) {
+    for (const ski::bc::PackageDesc &package : ir.packages) {
         if (package.body)
             collect_metadata(*package.body);
     }
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function)
             note_function_code(constant.function);
     }
-    for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+    for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
         for (const ski::bc::DeclFieldMeta &field : decl.fields)
             note_function_code(field.default_code);
     }
-    for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+    for (const ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
         for (const ski::bc::EnumVariantMeta &variant : decl.variants) {
             for (const ski::bc::DeclFieldMeta &field : variant.fields)
                 note_function_code(field.default_code);
         }
     }
-    for (const ski::bc::ProtocolDeclMeta &decl : proto.protocol_decls) {
+    for (const ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
         for (const ski::bc::ProtocolMethodMeta &method : decl.methods)
             note_function_code(method.code);
     }
-    for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+    for (const ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
         for (const ski::bc::DeclMethodMeta &method : decl.methods)
             note_function_code(method.code);
     }
 }
 
-bool native_module_builder::add(const ski::bc::BytecodeIr &proto,
+bool native_module_builder::add(const ski::bc::BytecodeIr &ir,
                                 std::uint64_t &hash, std::string &error) {
-    return add_impl(proto, nullptr, nullptr, hash, error);
+    return add_impl(ir, nullptr, nullptr, hash, error);
 }
 
 bool native_module_builder::add_function(const function_code &code,
-                                         const ski::bc::BytecodeIr &proto,
+                                         const ski::bc::BytecodeIr &ir,
                                          std::uint64_t &hash,
                                          std::string &error) {
     const function_identity &identity =
-        ensure_function_identity(code, &proto);
-    return add_impl(proto, &identity.layout, &identity.code_id, hash,
+        ensure_function_identity(code, &ir);
+    return add_impl(ir, &identity.layout, &identity.code_id, hash,
                     error);
 }
 
 bool native_module_builder::add_impl(
-    const ski::bc::BytecodeIr &proto, const ski::ipc::ProtoLayout *layout,
+    const ski::bc::BytecodeIr &ir, const ski::ipc::ProtoLayout *layout,
     const ski::ipc::CodeId *identity_override, std::uint64_t &hash,
     std::string &error) {
-    hash = bytecode_ir_fingerprint(proto);
+    hash = bytecode_ir_fingerprint(ir);
     const ski::ipc::CodeId identity =
         identity_override
             ? *identity_override
-            : (layout ? ski::ipc::code_id_from_proto(proto, *layout)
-                      : ski::ipc::code_id_from_proto(proto));
-    collect_metadata(proto, &identity);
+            : (layout ? ski::ipc::code_id_from_proto(ir, *layout)
+                      : ski::ipc::code_id_from_proto(ir));
+    collect_metadata(ir, &identity);
     for (const entry &existing : entries_) {
         if (existing.code_id == identity.bytes)
             return true;
@@ -7533,9 +7534,9 @@ bool native_module_builder::add_impl(
     item.hash = hash;
     item.code_id = identity.bytes;
     item.symbol = "ski_native_" + std::to_string(entries_.size());
-    item.name = proto.name.empty() ? item.symbol : proto.name;
+    item.name = ir.name.empty() ? item.symbol : ir.name;
     std::string function;
-    if (!lower_function(proto, item.symbol, function, error,
+    if (!lower_function(ir, item.symbol, function, error,
                         &item.scalar_abi))
         return false;
     functions_ += function;
@@ -7584,9 +7585,9 @@ std::string native_module_builder::text() {
     hooks.is_declaration_function =
         [](const ski::bc::BytecodeIr &, const function_code *) { return false; };
     hooks.write_proto_ref =
-        [](ski::transfer_codec::writer &out, const ski::bc::BytecodeIr &proto,
+        [](ski::transfer_codec::writer &out, const ski::bc::BytecodeIr &ir,
            std::string &) {
-            const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(proto);
+            const ski::ipc::CodeId id = ski::ipc::code_id_from_proto(ir);
             out.data.append(
                 reinterpret_cast<const char *>(id.bytes.data()),
                 id.bytes.size());
@@ -7637,8 +7638,8 @@ std::string native_module_builder::text() {
             return wire;
         };
     for (const auto &item : metadata_protos_) {
-        const ski::bc::BytecodeIr &proto = *item.second;
-        for (const ski::bc::StructDeclMeta &decl : proto.struct_decls) {
+        const ski::bc::BytecodeIr &ir = *item.second;
+        for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
             const std::string key =
                 manifest_type_key(decl.source, decl.name);
             if (manifest_types.count(key))
@@ -7647,7 +7648,7 @@ std::string native_module_builder::text() {
             type.kind = ski::ipc::TypeDescKind::InlineStruct;
             type.is_enum = false;
             type.source = decl.source;
-            type.package = proto.package;
+            type.package = ir.package;
             type.module = decl.module;
             type.name = decl.name;
             type.exported = decl.exported;
@@ -7658,7 +7659,7 @@ std::string native_module_builder::text() {
                 type.fields.push_back(make_manifest_field(field));
             manifest_types.emplace(key, std::move(type));
         }
-        for (const ski::bc::EnumDeclMeta &decl : proto.enum_decls) {
+        for (const ski::bc::EnumDeclMeta &decl : ir.enum_decls) {
             const std::string key =
                 manifest_type_key(decl.source, decl.name);
             if (manifest_types.count(key))
@@ -7667,7 +7668,7 @@ std::string native_module_builder::text() {
             type.kind = ski::ipc::TypeDescKind::InlineEnum;
             type.is_enum = true;
             type.source = decl.source;
-            type.package = proto.package;
+            type.package = ir.package;
             type.module = decl.module;
             type.name = decl.name;
             type.exported = decl.exported;
@@ -7686,8 +7687,8 @@ std::string native_module_builder::text() {
         }
     }
     for (const auto &item : metadata_protos_) {
-        const ski::bc::BytecodeIr &proto = *item.second;
-        for (const ski::bc::ImplDeclMeta &decl : proto.impl_decls) {
+        const ski::bc::BytecodeIr &ir = *item.second;
+        for (const ski::bc::ImplDeclMeta &decl : ir.impl_decls) {
             ski::ipc::TypeDesc *target = nullptr;
             auto exact = manifest_types.find(
                 manifest_type_key(decl.source, decl.type_name));
@@ -7695,7 +7696,7 @@ std::string native_module_builder::text() {
                 target = &exact->second;
             } else {
                 for (auto &candidate : manifest_types) {
-                    if (candidate.second.package == proto.package &&
+                    if (candidate.second.package == ir.package &&
                         candidate.second.name == decl.type_name) {
                         if (target) {
                             target = nullptr;

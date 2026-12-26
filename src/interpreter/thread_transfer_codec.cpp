@@ -342,14 +342,14 @@ bool read_value_body(reader &in, value_tag tag, value_owner &value,
                      int depth, std::string &error, value_read_memo &memo);
 
 bool validate_heap_comparator_proto_impl(
-    const ski::bc::BytecodeIr &proto,
+    const ski::bc::BytecodeIr &ir,
     std::unordered_set<const ski::bc::BytecodeIr *> &visited, int depth,
     std::string &error) {
     if (depth > kMaxDepth) {
         error = "heap comparator nesting is too deep";
         return false;
     }
-    if (!visited.insert(&proto).second)
+    if (!visited.insert(&ir).second)
         return true;
     auto check_global = [&](const std::string &name) -> bool {
         if (name.empty() || name == "std")
@@ -359,17 +359,17 @@ bool validate_heap_comparator_proto_impl(
         return false;
     };
     std::unordered_set<std::string> local_names;
-    for (const std::string &name : proto.param_names)
+    for (const std::string &name : ir.param_names)
         if (!name.empty())
             local_names.insert(name);
-    for (const std::string &name : proto.upvalues)
+    for (const std::string &name : ir.upvalues)
         if (!name.empty())
             local_names.insert(name);
-    for (const ski::bc::SlotDesc &slot : proto.slots)
+    for (const ski::bc::SlotDesc &slot : ir.slots)
         if (!slot.name.empty())
             local_names.insert(slot.name);
-    if (proto.native_metadata_present) {
-        for (const std::string &name : proto.native_global_names) {
+    if (ir.native_metadata_present) {
+        for (const std::string &name : ir.native_global_names) {
             if (name.empty() || name == "std" || local_names.count(name))
                 continue;
             if (!check_global(name))
@@ -381,14 +381,14 @@ bool validate_heap_comparator_proto_impl(
             return true;
         return check_global(name);
     };
-    for (const ski::bc::Instr &ins : proto.code) {
+    for (const ski::bc::Instr &ins : ir.code) {
         switch ((ski::bc::Op)ins.op) {
             case ski::bc::Op::LoadGlobal:
             case ski::bc::Op::StoreGlobal:
             case ski::bc::Op::CompoundGlobal:
             case ski::bc::Op::IncDecGlobal:
-                if (ins.b < proto.consts.size()) {
-                    const ski::bc::Constant &constant = proto.consts[ins.b];
+                if (ins.b < ir.consts.size()) {
+                    const ski::bc::Constant &constant = ir.consts[ins.b];
                     if (constant.kind == ski::bc::ConstantKind::Name &&
                         !check_global(constant.name))
                         return false;
@@ -398,8 +398,8 @@ bool validate_heap_comparator_proto_impl(
             case ski::bc::Op::StoreName:
             case ski::bc::Op::CompoundName:
             case ski::bc::Op::IncDecName:
-                if (ins.b < proto.consts.size()) {
-                    const ski::bc::Constant &constant = proto.consts[ins.b];
+                if (ins.b < ir.consts.size()) {
+                    const ski::bc::Constant &constant = ir.consts[ins.b];
                     if (constant.kind == ski::bc::ConstantKind::Name &&
                         !check_name_ref(constant.name))
                         return false;
@@ -409,7 +409,7 @@ bool validate_heap_comparator_proto_impl(
                 break;
         }
     }
-    for (const ski::bc::IndexDesc &index : proto.index_ops) {
+    for (const ski::bc::IndexDesc &index : ir.index_ops) {
         if (index.base_kind == ski::bc::IndexBaseKind::Global &&
             !check_global(index.base_name))
             return false;
@@ -417,7 +417,7 @@ bool validate_heap_comparator_proto_impl(
             !check_name_ref(index.base_name))
             return false;
     }
-    for (const ski::bc::ImportDesc &import : proto.imports) {
+    for (const ski::bc::ImportDesc &import : ir.imports) {
         if (!import.path.empty() && import.path != "std" &&
             import.path.rfind("std.", 0) != 0) {
             error = "heap comparator imports unsupported module '" +
@@ -425,11 +425,11 @@ bool validate_heap_comparator_proto_impl(
             return false;
         }
     }
-    if (!proto.packages.empty()) {
+    if (!ir.packages.empty()) {
         error = "heap comparator cannot contain nested packages";
         return false;
     }
-    for (const ski::bc::Constant &constant : proto.consts) {
+    for (const ski::bc::Constant &constant : ir.consts) {
         if (constant.kind == ski::bc::ConstantKind::Function &&
             constant.function) {
             error = "heap comparator contains nested function definitions; "
@@ -438,7 +438,7 @@ bool validate_heap_comparator_proto_impl(
         }
     }
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         proto.defer_protos) {
+         ir.defer_protos) {
         if (defer && !validate_heap_comparator_proto_impl(
                          *defer, visited, depth + 1, error))
             return false;
@@ -446,15 +446,15 @@ bool validate_heap_comparator_proto_impl(
     return true;
 }
 
-bool validate_heap_comparator_proto(const ski::bc::BytecodeIr &proto,
+bool validate_heap_comparator_proto(const ski::bc::BytecodeIr &ir,
                                     std::string &error) {
     std::unordered_set<const ski::bc::BytecodeIr *> visited;
-    return validate_heap_comparator_proto_impl(proto, visited, 0, error);
+    return validate_heap_comparator_proto_impl(ir, visited, 0, error);
 }
 
 bool prepare_heap_comparator(const struct value_t *less,
-                             ski::bc::BytecodeIrPtr &proto, std::string &error) {
-    proto.reset();
+                             ski::bc::BytecodeIrPtr &ir, std::string &error) {
+    ir.reset();
     if (!less || less->type != T_func) {
         error = "heap comparator must be a function";
         return false;
@@ -473,18 +473,18 @@ bool prepare_heap_comparator(const struct value_t *less,
     }
     std::string prepare_error;
     if (!ski_vm_prepare_thread_helper(const_cast<struct value_t *>(less),
-                                      proto, prepare_error)) {
+                                      ir, prepare_error)) {
         error = prepare_error.empty() ? "cannot serialize heap comparator"
                                       : prepare_error;
         return false;
     }
-    return validate_heap_comparator_proto(*proto, error);
+    return validate_heap_comparator_proto(*ir, error);
 }
 
 bool validate_heap_comparator_value(const struct value_t *less,
                                     std::string &error) {
-    ski::bc::BytecodeIrPtr proto;
-    return prepare_heap_comparator(less, proto, error);
+    ski::bc::BytecodeIrPtr ir;
+    return prepare_heap_comparator(less, ir, error);
 }
 
 bool write_heap_comparator(writer &out, const struct value_t *less,
@@ -493,17 +493,17 @@ bool write_heap_comparator(writer &out, const struct value_t *less,
         less && less->type == T_func
             ? (const struct func_value_t *)less
             : nullptr;
-    ski::bc::BytecodeIrPtr proto;
-    if (!prepare_heap_comparator(less, proto, error))
+    ski::bc::BytecodeIrPtr ir;
+    if (!prepare_heap_comparator(less, ir, error))
         return false;
     std::string proto_bytes;
-    if (!ski_vm_encode_thread_proto_payload(*proto, proto_bytes, error))
+    if (!ski_vm_encode_thread_proto_payload(*ir, proto_bytes, error))
         return false;
     out.str(function->def->code->name);
     out.str(proto_bytes);
-    out.u8(proto->has_native_code_id ? 1 : 0);
-    if (proto->has_native_code_id) {
-        for (std::uint8_t byte : proto->native_code_id)
+    out.u8(ir->has_native_code_id ? 1 : 0);
+    if (ir->has_native_code_id) {
+        for (std::uint8_t byte : ir->native_code_id)
             out.u8(byte);
     }
     return true;
@@ -518,8 +518,8 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
         error = in.error;
         return false;
     }
-    std::shared_ptr<ski::bc::BytecodeIr> proto;
-    if (!ski_vm_decode_thread_proto_payload(proto_bytes, proto, error))
+    std::shared_ptr<ski::bc::BytecodeIr> ir;
+    if (!ski_vm_decode_thread_proto_payload(proto_bytes, ir, error))
         return false;
     std::uint8_t has_native_code_id = 0;
     if (!in.u8(has_native_code_id) || has_native_code_id > 1) {
@@ -528,27 +528,27 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
         return false;
     }
     if (has_native_code_id) {
-        for (std::uint8_t &byte : proto->native_code_id) {
+        for (std::uint8_t &byte : ir->native_code_id) {
             if (!in.u8(byte)) {
                 error = in.error;
                 return false;
             }
         }
-        proto->has_native_code_id = true;
+        ir->has_native_code_id = true;
     }
-    for (const std::string &upvalue : proto->upvalues) {
+    for (const std::string &upvalue : ir->upvalues) {
         if (upvalue != "std") {
             error = "heap comparator captures an unsupported upvalue";
             return false;
         }
     }
-    if (!validate_heap_comparator_proto(*proto, error))
+    if (!validate_heap_comparator_proto(*ir, error))
         return false;
     std::shared_ptr<thread_transfer_function> function =
         std::make_shared<thread_transfer_function>();
     function->name = std::move(name);
-    function->proto = std::move(proto);
-    function->captures.assign(function->proto->upvalues.size(),
+    function->ir = std::move(ir);
+    function->captures.assign(function->ir->upvalues.size(),
                               thread_transfer_value());
     thread_transfer_value value;
     value.kind = thread_transfer_value::Kind::Function;

@@ -92,14 +92,14 @@ struct vm_depth_guard {
     ~vm_depth_guard() { --context.vm_call_depth; }
 };
 
-inline const Constant *constant_at(const BytecodeIr &proto, uint32_t index) {
-    if (index >= proto.consts.size())
+inline const Constant *constant_at(const BytecodeIr &ir, uint32_t index) {
+    if (index >= ir.consts.size())
         return NULL;
-    return &proto.consts[index];
+    return &ir.consts[index];
 }
 
-inline const char *name_at(const BytecodeIr &proto, uint32_t index) {
-    const Constant *c = constant_at(proto, index);
+inline const char *name_at(const BytecodeIr &ir, uint32_t index) {
+    const Constant *c = constant_at(ir, index);
     return c ? c->name.c_str() : "";
 }
 
@@ -108,51 +108,51 @@ inline const char *name_at(const BytecodeIr &proto, uint32_t index) {
 }
 
 value_t *execute_proto(
-    const BytecodeIr &proto,
+    const BytecodeIr &ir,
     const ski::intrusive_ptr<function_def> &def = nullptr);
 
 /* Verify that a match over `subject` covers every enum variant. */
-bool match_exhaustive(const BytecodeIr &proto, uint32_t arms_index,
+bool match_exhaustive(const BytecodeIr &ir, uint32_t arms_index,
                       value_t *subject);
 
 
 class Executor {
 public:
-    explicit Executor(const BytecodeIr &proto,
+    explicit Executor(const BytecodeIr &ir,
                       ski::intrusive_ptr<function_def> def = nullptr)
-        : proto_ptr_(&proto),
+        : proto_ptr_(&ir),
           context_(active_eval_context()),
           errors_before_(context_.runtime_error_count),
           scope_mark_(context_.scopes.restore_stack.size()),
           saved_handler_depth_(context_.handler_depth),
           current_def_(std::move(def)) {
         stack_.reserve(64);
-        if (proto.uses_names)
-            name_cache_.assign(proto.consts.size(), NameCacheSlot{});
-        if (proto.uses_defers)
+        if (ir.uses_names)
+            name_cache_.assign(ir.consts.size(), NameCacheSlot{});
+        if (ir.uses_defers)
             defer_scopes_.emplace_back();
-        if (proto.uses_params) {
-            param_symbols_.reserve(proto.param_names.size());
-            for (const std::string &name : proto.param_names)
+        if (ir.uses_params) {
+            param_symbols_.reserve(ir.param_names.size());
+            for (const std::string &name : ir.param_names)
                 param_symbols_.push_back(lookupsym(name.c_str()));
         }
-        direct_slots_ = !proto.slots.empty() && proto.slots_direct_safe &&
+        direct_slots_ = !ir.slots.empty() && ir.slots_direct_safe &&
                         vm_slot_pool_enabled();
         if (direct_slots_) {
-            slot_values_.assign(proto.slots.size(), NULL);
-            slot_const_.assign(proto.slots.size(), 0);
-        } else if (proto.uses_slots) {
-            slot_symbols_.assign(proto.slots.size(), NULL);
+            slot_values_.assign(ir.slots.size(), NULL);
+            slot_const_.assign(ir.slots.size(), 0);
+        } else if (ir.uses_slots) {
+            slot_symbols_.assign(ir.slots.size(), NULL);
         }
         const bool direct_params =
-            proto.params_direct && vm_param_pool_enabled();
+            ir.params_direct && vm_param_pool_enabled();
         const bool direct_frame =
-            (direct_slots_ || proto.slots.empty()) &&
-            (proto.nparams == 0 || direct_params) &&
-            !proto.uses_defers && !proto.uses_handlers;
-        block_scopes_ = !(direct_frame && !proto.uses_block_scope_names &&
-                          proto.param_patterns.empty() &&
-                          proto.patterns.empty() && proto.iters.empty());
+            (direct_slots_ || ir.slots.empty()) &&
+            (ir.nparams == 0 || direct_params) &&
+            !ir.uses_defers && !ir.uses_handlers;
+        block_scopes_ = !(direct_frame && !ir.uses_block_scope_names &&
+                          ir.param_patterns.empty() &&
+                          ir.patterns.empty() && ir.iters.empty());
         scalar_frame_ = false;
         gc_root_mark_ = gc_roots_push_visitor(
             context_.scopes, this, &Executor::gc_root_visit);
@@ -201,7 +201,7 @@ public:
                  * until a declaration in the new scope invalidates them.
                  */
                 ski_vm_eval_pushscope();
-                if (proto().uses_defers)
+                if (ir().uses_defers)
                     defer_scopes_.emplace_back();
                 return OpResult::Continue;
 
@@ -217,7 +217,7 @@ public:
                     return OpResult::Continue;
                 scope_t *scope = topscope();
                 bool had_symbols = scope && !scope->syms.small.empty();
-                if (proto().uses_defers && !defer_scopes_.empty()) {
+                if (ir().uses_defers && !defer_scopes_.empty()) {
                     run_defer_scope(defer_scopes_.back());
                     defer_scopes_.pop_back();
                 }
@@ -236,7 +236,7 @@ public:
             case Op::ControlContinue: {
                 const char *label = NULL;
                 if (ins.b != UINT32_MAX)
-                    label = name_at(proto(), ins.b);
+                    label = name_at(ir(), ins.b);
                 diag_set_flow_location(
                     loc.line > 0 ? loc.line : 0,
                     loc.column > 0 ? loc.column : 0);
@@ -252,11 +252,11 @@ public:
 
     OpResult run_index_write_op(Op op, const Instr &ins,
                                 value_t *&control_out) {
-        if (ins.b >= proto().index_ops.size()) {
+        if (ins.b >= ir().index_ops.size()) {
             yyerror("invalid bytecode index descriptor");
             return OpResult::Abort;
         }
-        const ski::bc::IndexDesc &desc = proto().index_ops[ins.b];
+        const ski::bc::IndexDesc &desc = ir().index_ops[ins.b];
         const bool assign_exact =
             op == Op::AssignIndex &&
             (ins.flags & ski::bc::kInstrFlagStoreExact) != 0;
@@ -275,20 +275,20 @@ public:
             return OpResult::Abort;
         }
         if (count == 1 && desc.const_key != UINT32_MAX) {
-            if (desc.const_key >= proto().consts.size() ||
-                proto().consts[desc.const_key].kind !=
+            if (desc.const_key >= ir().consts.size() ||
+                ir().consts[desc.const_key].kind !=
                     ski::bc::ConstantKind::Value ||
-                !proto().consts[desc.const_key].value) {
+                !ir().consts[desc.const_key].value) {
                 yyerror("invalid bytecode constant");
                 return OpResult::Abort;
             }
             const value_t *key =
-                proto().consts[desc.const_key].value.get();
+                ir().consts[desc.const_key].value.get();
             struct symbol *base = index_base_symbol(desc);
-            if (proto().index_write_ic.size() < proto().index_ops.size())
-                proto().index_write_ic.resize(proto().index_ops.size());
+            if (ir().index_write_ic.size() < ir().index_ops.size())
+                ir().index_write_ic.resize(ir().index_ops.size());
             ski::bc::IndexWriteCacheEntry *cache =
-                &proto().index_write_ic[ins.b];
+                &ir().index_write_ic[ins.b];
             value_t *result = NULL;
             if (op == Op::IncDecIndex) {
                 result = increment_index_const_symbol(
@@ -402,11 +402,11 @@ public:
 
     OpResult run_call_spread_op(const Instr &ins,
                                  value_t *&control_out) {
-        if (ins.b >= proto().call_descs.size()) {
+        if (ins.b >= ir().call_descs.size()) {
             yyerror("invalid bytecode call descriptor");
             return OpResult::Abort;
         }
-        const ski::bc::CallDesc &desc = proto().call_descs[ins.b];
+        const ski::bc::CallDesc &desc = ir().call_descs[ins.b];
         size_t count = desc.spread.size();
         std::vector<value_t *> raw(count);
         for (size_t i = count; i > 0; --i) {
@@ -636,8 +636,8 @@ public:
                 struct symbol *sym = param_symbols_[ins.b];
                 if (!sym) {
                     yyerror("symbol not found %s",
-                            ins.b < proto().param_names.size()
-                                ? proto().param_names[ins.b].c_str()
+                            ins.b < ir().param_names.size()
+                                ? ir().param_names[ins.b].c_str()
                                 : "");
                     return OpResult::Abort;
                 }
@@ -965,7 +965,7 @@ public:
                             value_t *&control_out) {
         switch (op) {
             case Op::CheckRedefine: {
-                const char *name = name_at(proto(), ins.b);
+                const char *name = name_at(ir(), ins.b);
                 if (isrepeated(name)) {
                     yyerror("symbol repeated %s", name ? name : "");
                     return OpResult::Abort;
@@ -974,11 +974,11 @@ public:
             }
 
             case Op::DefineName: {
-                if (ins.b >= proto().decls.size()) {
+                if (ins.b >= ir().decls.size()) {
                     yyerror("invalid bytecode declaration");
                     return OpResult::Abort;
                 }
-                const ski::bc::DeclDesc &def = proto().decls[ins.b];
+                const ski::bc::DeclDesc &def = ir().decls[ins.b];
                 value_t *value = NULL;
                 if (ins.flags & 1) {
                     value = pop_checked();
@@ -1061,7 +1061,7 @@ public:
                         slot_const_[ins.a] = (ins.flags & 1) != 0 ? 1 : 0;
                     return OpResult::Continue;
                 }
-                const char *name = name_at(proto(), ins.b);
+                const char *name = name_at(ir(), ins.b);
                 struct symbol *sym = newsym(name);
                 sym->val = value;
                 sym->is_const = (ins.flags & 1) != 0;
@@ -1149,7 +1149,7 @@ private:
     std::vector<std::vector<struct symbol *>> slot_symbols_pool_;
     std::vector<ski::frame_values> slot_values_pool_;
 
-    const BytecodeIr &proto() const { return *proto_ptr_; }
+    const BytecodeIr &ir() const { return *proto_ptr_; }
 
     enum class ScalarRunResult {
         ReturnedToCaller,
@@ -1160,7 +1160,7 @@ private:
     ScalarRunResult run_scalar_frame(value_t *&outcome);
 
     void refresh_scalar_frame() {
-        const BytecodeIr &p = proto();
+        const BytecodeIr &p = ir();
         scalar_frame_ =
             vm_scalar_fastpath_enabled() && !vm_trace_enabled() &&
             !vm_stats_enabled && vm_param_pool_enabled() &&
@@ -1202,7 +1202,7 @@ private:
 
     void unwind_fast_frames();
 
-    bool proto_can_frame(const BytecodeIr &proto);
+    bool proto_can_frame(const BytecodeIr &ir);
 
     enum class FastCallResult {
         Pushed,
@@ -1215,7 +1215,7 @@ private:
     bool fast_call_target(value_t *callee,
                           value_t **args, size_t argc,
                           ski::intrusive_ptr<function_def> &def,
-                          BytecodeIrPtr &proto, uint64_t static_args = 0) {
+                          BytecodeIrPtr &ir, uint64_t static_args = 0) {
         if (!callee || callee->type != T_func)
             return false;
         struct func_value_t *fv = (struct func_value_t *)callee;
@@ -1230,8 +1230,8 @@ private:
         if (code->is_method)
             static_args = 0;
 
-        proto = ski_vm_prepare_function_body(def);
-        if (!proto || !proto_can_frame(*proto))
+        ir = ski_vm_prepare_function_body(def);
+        if (!ir || !proto_can_frame(*ir))
             return false;
 
         int index = 0;
@@ -1240,7 +1240,7 @@ private:
                 return false;
             /* Destructuring parameters only run in the fast frame when the
              * compiler bound them into slots at frame entry. */
-            if (sl->has_pattern && !proto->param_patterns_bound)
+            if (sl->has_pattern && !ir->param_patterns_bound)
                 return false;
             const bool exact = index < 64 &&
                                ((static_args >> index) & 1ULL) != 0;
@@ -1354,7 +1354,7 @@ private:
     /* A fast frame only needs a scope when something inside can observe the
      * scope: names, closures, handlers or defers.  Plain slot/param frames
      * skip the per-call scope allocation entirely. */
-    bool frame_needs_scope(const BytecodeIr &proto);
+    bool frame_needs_scope(const BytecodeIr &ir);
 
     void setup_frame_scopes();
 
@@ -1482,8 +1482,8 @@ private:
         }
 #endif
         ski::intrusive_ptr<function_def> def;
-        BytecodeIrPtr proto;
-        if (!fast_call_target(callee, args, argc, def, proto,
+        BytecodeIrPtr ir;
+        if (!fast_call_target(callee, args, argc, def, ir,
                               static_args))
             return FastCallResult::Fallback;
         function_code *code = def->code.get();
@@ -1521,18 +1521,18 @@ private:
         type_env_push(code->is_method && argc > 0 ? args[0] : nullptr, code,
                       type_args, &def->type_env);
         current_def_ = std::move(def);
-        proto_ptr_ = proto.get();
-        param_pool_safe_ = proto->params_direct &&
-                           !proto->has_closures && !proto->uses_defers &&
+        proto_ptr_ = ir.get();
+        param_pool_safe_ = ir->params_direct &&
+                           !ir->has_closures && !ir->uses_defers &&
                            vm_param_pool_enabled();
-        direct_params_ = proto->params_direct &&
+        direct_params_ = ir->params_direct &&
                          vm_param_pool_enabled();
-        direct_slots_ = !proto->slots.empty() &&
-                        proto->slots_direct_safe &&
+        direct_slots_ = !ir->slots.empty() &&
+                        ir->slots_direct_safe &&
                         vm_slot_pool_enabled();
-        slot_pool_safe_ = proto->params_direct &&
-                          !proto->has_closures && !proto->uses_defers &&
-                          !proto->uses_handlers &&
+        slot_pool_safe_ = ir->params_direct &&
+                          !ir->has_closures && !ir->uses_defers &&
+                          !ir->uses_handlers &&
                           vm_slot_pool_enabled();
         pc_ = 0;
         errors_before_ = context_.runtime_error_count;
@@ -1541,8 +1541,8 @@ private:
         context_.handler_depth = 0;
         scope_mark_ = context_.scopes.restore_stack.size();
         frame_stack_base_ = stack_.size();
-        if (proto->uses_names)
-            name_cache_.assign(proto->consts.size(), NameCacheSlot{});
+        if (ir->uses_names)
+            name_cache_.assign(ir->consts.size(), NameCacheSlot{});
         else
             name_cache_.clear();
         name_scope_generation_ = 0;
@@ -1550,14 +1550,14 @@ private:
         param_symbols_.reserve((size_t)code->nparams);
         slot_symbols_.clear();
         if (direct_slots_) {
-            slot_values_.assign(proto->slots.size(), NULL);
-            slot_const_.assign(proto->slots.size(), 0);
+            slot_values_.assign(ir->slots.size(), NULL);
+            slot_const_.assign(ir->slots.size(), 0);
         } else
-            slot_symbols_.assign(proto->slots.size(), NULL);
+            slot_symbols_.assign(ir->slots.size(), NULL);
         iterators_.clear();
         handlers_.clear();
         defer_scopes_.clear();
-        if (proto->uses_defers)
+        if (ir->uses_defers)
             defer_scopes_.emplace_back();
 
         setup_frame_scopes();
@@ -1724,8 +1724,8 @@ private:
                 cache->method_self_unchanged_known) {
                 unchanged = cache->method_self_unchanged;
             } else {
-                BytecodeIrPtr proto = ski_vm_prepare_function_body(method);
-                unchanged = proto && proto->inout_self_unchanged;
+                BytecodeIrPtr ir = ski_vm_prepare_function_body(method);
+                unchanged = ir && ir->inout_self_unchanged;
                 if (cache && cache->method.get() == method.get()) {
                     cache->method_self_unchanged = unchanged;
                     cache->method_self_unchanged_known = true;
@@ -1872,13 +1872,13 @@ private:
         const ski::bc::DeferCapture &capture) {
         switch (capture.kind) {
             case ski::bc::DeferCaptureKind::Slot: {
-                if (capture.index >= proto().slots.size()) {
+                if (capture.index >= ir().slots.size()) {
                     yyerror("invalid defer slot capture %s",
                             capture.name.c_str());
                     return NULL;
                 }
                 const ski::bc::SlotDesc &slot =
-                    proto().slots[capture.index];
+                    ir().slots[capture.index];
                 bool is_const =
                     slot.is_const ||
                     (capture.index < slot_const_.size() &&
@@ -1897,7 +1897,7 @@ private:
                                  sym->is_const);
             }
             case ski::bc::DeferCaptureKind::Param: {
-                if (capture.index >= proto().param_names.size()) {
+                if (capture.index >= ir().param_names.size()) {
                     yyerror("invalid defer parameter capture %s",
                             capture.name.c_str());
                     return NULL;
@@ -1943,8 +1943,8 @@ private:
     ski::intrusive_ptr<struct upvalue_cell> capture_upvalue(
         const std::string &name) {
         if (direct_params_) {
-            for (size_t i = 0; i < proto().param_names.size(); ++i) {
-                if (proto().param_names[i] != name)
+            for (size_t i = 0; i < ir().param_names.size(); ++i) {
+                if (ir().param_names[i] != name)
                     continue;
                 struct symlist *sl = param_meta((uint32_t)i);
                 return open_cell(&param_values_[i],
@@ -1952,8 +1952,8 @@ private:
             }
         }
         if (direct_slots_) {
-            for (size_t i = 0; i < proto().slots.size(); ++i) {
-                const ski::bc::SlotDesc &slot = proto().slots[i];
+            for (size_t i = 0; i < ir().slots.size(); ++i) {
+                const ski::bc::SlotDesc &slot = ir().slots[i];
                 if (slot.name != name)
                     continue;
                 return open_cell(
@@ -1966,10 +1966,10 @@ private:
             return open_cell(&local->val, &local->type, name,
                              local->is_const);
         if (current_def_) {
-            for (size_t i = 0; i < proto().upvalues.size() &&
+            for (size_t i = 0; i < ir().upvalues.size() &&
                                i < current_def_->upvalues.size();
                  ++i) {
-                if (proto().upvalues[i] == name &&
+                if (ir().upvalues[i] == name &&
                     current_def_->upvalues[i])
                     return current_def_->upvalues[i];
             }
@@ -2022,10 +2022,10 @@ private:
     bool assign_pattern_slot_direct(uint32_t pattern_index,
                                     const char *name,
                                     value_t *value, bool is_const) {
-        if (!name || pattern_index >= proto().patterns.size())
+        if (!name || pattern_index >= ir().patterns.size())
             return false;
         for (const auto &binding :
-             proto().patterns[pattern_index].binding_slots) {
+             ir().patterns[pattern_index].binding_slots) {
             if (binding.name == name &&
                 binding.slot < slot_values_.size()) {
                 freeval(slot_values_[binding.slot]);
@@ -2041,10 +2041,10 @@ private:
     void assign_pattern_slot(uint32_t pattern_index,
                              const char *name,
                              struct symbol *sym) {
-        if (!name || pattern_index >= proto().patterns.size())
+        if (!name || pattern_index >= ir().patterns.size())
             return;
         for (const auto &binding :
-             proto().patterns[pattern_index].binding_slots) {
+             ir().patterns[pattern_index].binding_slots) {
             if (binding.name == name &&
                 binding.slot < slot_symbols_.size()) {
                 slot_symbols_[binding.slot] = sym;
@@ -2056,18 +2056,18 @@ private:
 public:
     /*
      * The AST call path binds destructuring parameters into the enclosing
-     * scope and then runs the compiled body as a root proto.  Rebuild the
+     * scope and then runs the compiled body as a root ir.  Rebuild the
      * parameter slots from those bindings so the body reads the same values
      * instead of uninitialized slots.
      */
     bool bind_entry_param_patterns();
 
-    static bool match_pattern_proto(const BytecodeIr &proto, uint32_t index,
+    static bool match_pattern_proto(const BytecodeIr &ir, uint32_t index,
                                     value_t *value,
                                     std::vector<pattern_binding> &bindings) {
-        if (index >= proto.patterns.size() || !value)
+        if (index >= ir.patterns.size() || !value)
             return false;
-        const ski::bc::PatternDesc &pattern = proto.patterns[index];
+        const ski::bc::PatternDesc &pattern = ir.patterns[index];
 
         struct RefTargetGuard {
             value_t *value = nullptr;
@@ -2108,7 +2108,7 @@ public:
             case ski::bc::PatternDesc::Kind::Or: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
-                    if (match_pattern_proto(proto, item_index, value, bindings))
+                    if (match_pattern_proto(ir, item_index, value, bindings))
                         return true;
                     for (size_t i = mark; i < bindings.size(); ++i)
                         freeval(bindings[i].value);
@@ -2119,7 +2119,7 @@ public:
             case ski::bc::PatternDesc::Kind::And: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
-                    if (match_pattern_proto(proto, item_index, value, bindings))
+                    if (match_pattern_proto(ir, item_index, value, bindings))
                         continue;
                     for (size_t i = mark; i < bindings.size(); ++i)
                         freeval(bindings[i].value);
@@ -2135,7 +2135,7 @@ public:
                        ((struct int_value_t *)value)->value <=
                            pattern.range_end;
             case ski::bc::PatternDesc::Kind::As:
-                if (!match_pattern_proto(proto, pattern.child, value, bindings))
+                if (!match_pattern_proto(ir, pattern.child, value, bindings))
                     return false;
                 return bind_pattern_value(bindings, pattern.name.c_str(),
                                           value);
@@ -2156,7 +2156,7 @@ public:
                     uint32_t pattern_index =
                         pattern.items[pattern_index_pos];
                     const ski::bc::PatternDesc &item =
-                        proto.patterns[pattern_index];
+                        ir.patterns[pattern_index];
                     if (item.kind ==
                         ski::bc::PatternDesc::Kind::Rest) {
                         if (pattern_index_pos + 1 !=
@@ -2177,7 +2177,7 @@ public:
                     if (item_index >= list->payload->items.size())
                         return false;
                     if (!match_pattern_proto(
-                            proto, pattern_index,
+                            ir, pattern_index,
                             list->payload->items[item_index], bindings))
                         return false;
                     ++item_index;
@@ -2194,7 +2194,7 @@ public:
                     return false;
                 for (size_t i = 0; i < pattern.items.size(); ++i) {
                     if (!match_pattern_proto(
-                            proto, pattern.items[i],
+                            ir, pattern.items[i],
                             list->payload->items[i], bindings))
                         return false;
                 }
@@ -2300,7 +2300,7 @@ public:
                             return false;
                         }
                         seen.set((size_t)field_index);
-                        if (!match_pattern_proto(proto,
+                        if (!match_pattern_proto(ir,
                                 field.pattern,
                                 instance->payload
                                     ->fields[(size_t)field_index],
@@ -2377,7 +2377,7 @@ public:
                             return false;
                         }
                         seen.set((size_t)field_index);
-                        if (!match_pattern_proto(proto,
+                        if (!match_pattern_proto(ir,
                                 field.pattern,
                                 instance->payload
                                     ->fields[(size_t)field_index],
@@ -2429,7 +2429,7 @@ public:
                         dict, field.key.c_str());
                     if (field_index < 0)
                         return false;
-                    if (!match_pattern_proto(proto,
+                    if (!match_pattern_proto(ir,
                             field.pattern,
                             dict->payload->items[(size_t)field_index].second,
                             bindings))
@@ -2472,13 +2472,13 @@ public:
     }
 
 public:
-    static bool pattern_covers_all_desc(const BytecodeIr &proto, enum_def *def,
+    static bool pattern_covers_all_desc(const BytecodeIr &ir, enum_def *def,
                                         value_t *subject, uint32_t index) {
-        if (index >= proto.patterns.size())
+        if (index >= ir.patterns.size())
             return false;
-        const ski::bc::PatternDesc &pattern = proto.patterns[index];
+        const ski::bc::PatternDesc &pattern = ir.patterns[index];
         if (pattern.kind == ski::bc::PatternDesc::Kind::As)
-            return pattern_covers_all_desc(proto, def, subject,
+            return pattern_covers_all_desc(ir, def, subject,
                                            pattern.child);
         if (pattern.kind == ski::bc::PatternDesc::Kind::Binding)
             return true;
@@ -2487,26 +2487,26 @@ public:
             return true;
         if (pattern.kind == ski::bc::PatternDesc::Kind::Or) {
             for (uint32_t child : pattern.items) {
-                if (pattern_covers_all_desc(proto, def, subject, child))
+                if (pattern_covers_all_desc(ir, def, subject, child))
                     return true;
             }
         }
         return false;
     }
 
-    static void collect_enum_variants_desc(const BytecodeIr &proto,
+    static void collect_enum_variants_desc(const BytecodeIr &ir,
                                            enum_def *def, uint32_t index,
                                            SmallBoolSet &covered) {
-        if (index >= proto.patterns.size())
+        if (index >= ir.patterns.size())
             return;
-        const ski::bc::PatternDesc &pattern = proto.patterns[index];
+        const ski::bc::PatternDesc &pattern = ir.patterns[index];
         if (pattern.kind == ski::bc::PatternDesc::Kind::As) {
-            collect_enum_variants_desc(proto, def, pattern.child, covered);
+            collect_enum_variants_desc(ir, def, pattern.child, covered);
             return;
         }
         if (pattern.kind == ski::bc::PatternDesc::Kind::Or) {
             for (uint32_t child : pattern.items)
-                collect_enum_variants_desc(proto, def, child, covered);
+                collect_enum_variants_desc(ir, def, child, covered);
             return;
         }
         if (pattern.kind ==

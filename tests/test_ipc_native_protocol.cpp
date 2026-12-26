@@ -759,7 +759,7 @@ void test_code_identity() {
     layout_b = layout_a;
     layout_b.pattern_id = make_code_ref(0, 0x32).code_id;
     CHECK(with_pattern != code_id_from_proto(*first, layout_b),
-          "code id covers parameter pattern proto");
+          "code id covers parameter pattern ir");
     layout_b = layout_a;
     layout_b.pattern_roots = {UINT32_MAX, 1};
     CHECK(with_pattern != code_id_from_proto(*first, layout_b),
@@ -790,20 +790,20 @@ void test_code_identity() {
           "code id covers scalar call signature");
 
     auto make_nested_expr = [](const char *name) {
-        auto proto = std::make_shared<ski::bc::BytecodeIr>();
-        proto->name = name;
+        auto ir = std::make_shared<ski::bc::BytecodeIr>();
+        ir->name = name;
         ski::bc::Constant constant;
         constant.kind = ski::bc::ConstantKind::Name;
         constant.name = name;
-        proto->consts.push_back(constant);
+        ir->consts.push_back(constant);
         ski::bc::Instr load;
         load.op = static_cast<std::uint8_t>(ski::bc::Op::LoadConst);
         load.b = 0;
-        proto->code.push_back(load);
+        ir->code.push_back(load);
         ski::bc::Instr ret;
         ret.op = static_cast<std::uint8_t>(ski::bc::Op::Return);
-        proto->code.push_back(ret);
-        return proto;
+        ir->code.push_back(ret);
+        return ir;
     };
     auto make_nested_function = [](const char *name,
                                    std::vector<std::uint32_t> slots) {

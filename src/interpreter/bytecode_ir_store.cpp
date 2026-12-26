@@ -209,7 +209,7 @@ std::string artifact_key(const artifact_header &header) {
     };
     add("format", std::to_string(header.format_version));
     add("abi", std::to_string(header.runtime_abi_hash));
-    add("proto", std::to_string(header.bytecode_ir_codec_version));
+    add("ir", std::to_string(header.bytecode_ir_codec_version));
     add("mode", std::to_string(header.typecheck_mode));
     add("build", std::to_string(header.build_id));
     add("deps", std::to_string(header.dep_closure_hash));

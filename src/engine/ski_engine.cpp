@@ -120,11 +120,11 @@ bool prepare_application_image(embedded_state &state) {
     image.entry.source = std::string_view();
     image.entry.source_size = 0;
     image.entry.line_count = embed.line_count;
-    image.entry.proto_count =
+    image.entry.ir_count =
         static_cast<std::uint32_t>(embed.entry_protos.size());
-    image.entry.protos.reserve(embed.entry_protos.size());
-    for (const std::string &proto : embed.entry_protos)
-        image.entry.protos.push_back(proto);
+    image.entry.irs.reserve(embed.entry_protos.size());
+    for (const std::string &ir : embed.entry_protos)
+        image.entry.irs.push_back(ir);
     const ski_engine_embedded_native_provider *native =
         state.native_level ? state.descriptor.native_provider : nullptr;
     if (native && native->entry_code_ids &&
@@ -1154,7 +1154,7 @@ static bool ensure_embedded_started(ski_engine *engine) {
     ski::aot::native_provider *provider =
         state->native_provider_holder.get();
     if (state->image.entry.native_code_ids.size() !=
-        state->image.entry.protos.size()) {
+        state->image.entry.irs.size()) {
         set_error(engine, "engine.embed",
                   "native embedded image has no entry code ids");
         return false;
@@ -1167,13 +1167,13 @@ static bool ensure_embedded_started(ski_engine *engine) {
         const ski_aot_entry *native_entry = provider->find_code(id);
         ski::aot::native_metadata_function metadata;
         if (!native_entry || !native_entry->entry ||
-            !provider->find_metadata(id, metadata) || !metadata.proto) {
+            !provider->find_metadata(id, metadata) || !metadata.ir) {
             set_error(engine, "engine.entry",
                       "embedded image entry has no native implementation");
             return false;
         }
         const int errors_before = diag_error_count();
-        ski::aot::native_call_scope scope(metadata.proto.get(), nullptr,
+        ski::aot::native_call_scope scope(metadata.ir.get(), nullptr,
                                           true);
         value_t *value =
             ((entry_type)native_entry->entry)(provider->helpers(), nullptr);
@@ -1201,9 +1201,9 @@ static bool ensure_embedded_started(ski_engine *engine) {
     const int diag_before = diag_error_count();
     eval_capture_snapshot snapshot;
     eval_capture_begin(snapshot);
-    for (std::string_view payload : state->image.entry.protos) {
-        std::shared_ptr<ski::bc::BytecodeIr> proto;
-        if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
+    for (std::string_view payload : state->image.entry.irs) {
+        std::shared_ptr<ski::bc::BytecodeIr> ir;
+        if (!ski_vm_decode_proto_payload(payload, ir, decode_error)) {
             set_error(engine, "embed.payload",
                       "invalid embedded entry BytecodeIr: " + decode_error);
             ok = false;
@@ -1211,7 +1211,7 @@ static bool ensure_embedded_started(ski_engine *engine) {
         }
         const int errors_before =
             active_eval_context().runtime_error_count;
-        value_t *value = ski_vm_execute_proto(*proto);
+        value_t *value = ski_vm_execute_proto(*ir);
         freeval(value);
         if (eval_control_pending())
             eval_finish_statement_control();

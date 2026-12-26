@@ -24,12 +24,12 @@ class native_module_builder {
   public:
     /* Lower one BytecodeIr and register it by fingerprint.  Returns the
      * fingerprint even when an identical BytecodeIr was already added. */
-    bool add(const ski::bc::BytecodeIr &proto, std::uint64_t &hash,
+    bool add(const ski::bc::BytecodeIr &ir, std::uint64_t &hash,
              std::string &error);
     /* Lower a function_code-owned BytecodeIr with its closure/default/pattern
      * layout included in the normalized semantic code identity. */
     bool add_function(const function_code &code,
-                      const ski::bc::BytecodeIr &proto, std::uint64_t &hash,
+                      const ski::bc::BytecodeIr &ir, std::uint64_t &hash,
                       std::string &error);
     std::string text();
     std::size_t size() const { return entries_.size(); }
@@ -58,13 +58,13 @@ class native_module_builder {
         bool has_code_id = false;
         std::uint64_t generation = 0;
     };
-    bool add_impl(const ski::bc::BytecodeIr &proto,
+    bool add_impl(const ski::bc::BytecodeIr &ir,
                   const ski::ipc::ProtoLayout *layout,
                   const ski::ipc::CodeId *identity_override,
                   std::uint64_t &hash, std::string &error);
     const function_identity &ensure_function_identity(
         const function_code &code, const ski::bc::BytecodeIr *body);
-    void collect_metadata(const ski::bc::BytecodeIr &proto,
+    void collect_metadata(const ski::bc::BytecodeIr &ir,
                           const ski::ipc::CodeId *identity = nullptr);
     void note_function_code(const std::shared_ptr<function_code> &code);
     std::vector<entry> entries_;
@@ -82,8 +82,8 @@ class native_module_builder {
  * Add/Sub/Mul/Div/Mod, Neg, CmpJump, Jump, LoadNull, Pop, PushScope,
  * PopScope and Return.
  */
-bool lower_bytecode_ir_to_llvm(const ski::bc::BytecodeIr &proto, std::string &ir,
-                         std::string &error);
+bool lower_bytecode_ir_to_llvm(const ski::bc::BytecodeIr &input,
+                               std::string &out_ir, std::string &error);
 
 } // namespace aot
 } // namespace ski

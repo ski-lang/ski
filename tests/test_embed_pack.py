@@ -411,8 +411,8 @@ def run_cases():
                                   expect=0).stdout)
             assert manifest["image"]["compressed"] is True
             assert manifest["image"]["module_count"] == info["module_count"]
-            assert manifest["image"]["entry_proto_count"] == \
-                info["entry_proto_count"]
+            assert manifest["image"]["entry_ir_count"] == \
+                info["entry_ir_count"]
             assert manifest["runtime"]["bytecode_ir_codec_version"] == \
                 info["bytecode_ir_codec_version"]
             assert manifest["runtime"]["std_fingerprint"] == \

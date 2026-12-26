@@ -21,16 +21,16 @@ std::string at_pc(const char *what, size_t pc) {
     return std::string(what) + " at pc " + std::to_string(pc);
 }
 
-bool check_jump(const BytecodeIr &proto, uint32_t target, size_t pc,
+bool check_jump(const BytecodeIr &ir, uint32_t target, size_t pc,
                 std::string &error) {
-    if (target > proto.code.size())
+    if (target > ir.code.size())
         return fail(error, at_pc("jump target out of range", pc));
     return true;
 }
 
-bool check_slot(const BytecodeIr &proto, uint32_t index, size_t pc,
+bool check_slot(const BytecodeIr &ir, uint32_t index, size_t pc,
                 std::string &error) {
-    if (index >= proto.slots.size())
+    if (index >= ir.slots.size())
         return fail(error, at_pc("slot index out of range", pc));
     return true;
 }
@@ -54,40 +54,40 @@ bool is_binary_arith(Op op) {
     }
 }
 
-bool check_param(const BytecodeIr &proto, uint32_t index, size_t pc,
+bool check_param(const BytecodeIr &ir, uint32_t index, size_t pc,
                  std::string &error) {
-    if (index >= proto.param_names.size())
+    if (index >= ir.param_names.size())
         return fail(error, at_pc("parameter index out of range", pc));
     return true;
 }
 
-bool check_decl(const BytecodeIr &proto, uint32_t index, size_t pc,
+bool check_decl(const BytecodeIr &ir, uint32_t index, size_t pc,
                 std::string &error) {
-    if (index >= proto.decls.size())
+    if (index >= ir.decls.size())
         return fail(error, at_pc("declaration index out of range", pc));
     return true;
 }
 
-bool check_iter(const BytecodeIr &proto, uint32_t index, size_t pc,
+bool check_iter(const BytecodeIr &ir, uint32_t index, size_t pc,
                 std::string &error) {
-    if (index >= proto.iters.size())
+    if (index >= ir.iters.size())
         return fail(error, at_pc("iterator index out of range", pc));
     return true;
 }
 
-bool check_pattern(const BytecodeIr &proto, uint32_t index, size_t pc,
+bool check_pattern(const BytecodeIr &ir, uint32_t index, size_t pc,
                    std::string &error) {
-    if (index >= proto.patterns.size())
+    if (index >= ir.patterns.size())
         return fail(error, at_pc("pattern index out of range", pc));
     return true;
 }
 
-bool check_constant(const BytecodeIr &proto, uint32_t index, size_t pc,
+bool check_constant(const BytecodeIr &ir, uint32_t index, size_t pc,
                     std::string &error, bool require_kind = false,
                     ConstantKind kind = ConstantKind::Value) {
-    if (index >= proto.consts.size())
+    if (index >= ir.consts.size())
         return fail(error, at_pc("constant index out of range", pc));
-    if (require_kind && proto.consts[index].kind != kind)
+    if (require_kind && ir.consts[index].kind != kind)
         return fail(error, at_pc("constant kind mismatch", pc));
     return true;
 }
@@ -108,7 +108,7 @@ struct Effect {
     uint32_t target = UINT32_MAX;
 };
 
-bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
+bool effect_for(const BytecodeIr &ir, const Instr &ins, size_t pc,
                 Effect &effect, std::string &error) {
     const Op op = static_cast<Op>(ins.op);
     if (ins.op >= static_cast<uint8_t>(Op::Count))
@@ -121,7 +121,7 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
     };
     auto terminal = [&]() { effect.terminal = true; };
     auto jump = [&](uint32_t target, bool conditional) {
-        if (!check_jump(proto, target, pc, error))
+        if (!check_jump(ir, target, pc, error))
             return false;
         effect.target = target;
         effect.conditional = conditional;
@@ -135,90 +135,90 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             stack(0, 1);
             break;
         case Op::LoadConst:
-            if (!check_constant(proto, ins.b, pc, error))
+            if (!check_constant(ir, ins.b, pc, error))
                 return false;
             stack(0, 1);
             break;
         case Op::LoadName:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             stack(0, 1);
             break;
         case Op::StoreName:
         case Op::CompoundName:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::IncDecName:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             stack(0, 1);
             break;
         case Op::LoadGlobal:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             stack(0, 1);
             break;
         case Op::StoreGlobal:
         case Op::CompoundGlobal:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::IncDecGlobal:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             stack(0, 1);
             break;
         case Op::LoadParam:
-            if (!check_param(proto, ins.b, pc, error))
+            if (!check_param(ir, ins.b, pc, error))
                 return false;
             stack(0, 1);
             break;
         case Op::StoreParam:
         case Op::CompoundParam:
-            if (!check_param(proto, ins.b, pc, error))
+            if (!check_param(ir, ins.b, pc, error))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::IncDecParam:
-            if (!check_param(proto, ins.b, pc, error))
+            if (!check_param(ir, ins.b, pc, error))
                 return false;
             stack(0, 1);
             break;
         case Op::LoadSlot:
-            if (!check_slot(proto, ins.b, pc, error))
+            if (!check_slot(ir, ins.b, pc, error))
                 return false;
             stack(0, 1);
             break;
         case Op::StoreSlot:
         case Op::CompoundSlot:
-            if (!check_slot(proto, ins.b, pc, error))
+            if (!check_slot(ir, ins.b, pc, error))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::IncDecSlot:
-            if (!check_slot(proto, ins.b, pc, error))
+            if (!check_slot(ir, ins.b, pc, error))
                 return false;
             stack(0, 1);
             break;
         case Op::BinarySlots: {
             if (!is_binary_arith(static_cast<Op>(ins.flags)))
                 return fail(error, at_pc("invalid binary superinstruction", pc));
-            if (!check_slot(proto, ins.a, pc, error) ||
-                !check_slot(proto, ins.b & 0xffffu, pc, error) ||
-                !check_slot(proto, ins.b >> 16, pc, error))
+            if (!check_slot(ir, ins.a, pc, error) ||
+                !check_slot(ir, ins.b & 0xffffu, pc, error) ||
+                !check_slot(ir, ins.b >> 16, pc, error))
                 return false;
             stack(0, 1);
             break;
@@ -226,56 +226,56 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
         case Op::BinarySlotConst:
             if (!is_binary_arith(static_cast<Op>(ins.flags)))
                 return fail(error, at_pc("invalid binary superinstruction", pc));
-            if (!check_slot(proto, ins.a, pc, error))
+            if (!check_slot(ir, ins.a, pc, error))
                 return false;
-            if (!check_constant(proto, ins.b, pc, error))
+            if (!check_constant(ir, ins.b, pc, error))
                 return false;
             stack(0, 1);
             break;
         case Op::LoadUpvalue:
-            if (ins.b >= proto.upvalues.size())
+            if (ins.b >= ir.upvalues.size())
                 return fail(error, at_pc("upvalue index out of range", pc));
             stack(0, 1);
             break;
         case Op::StoreUpvalue:
         case Op::CompoundUpvalue:
-            if (ins.b >= proto.upvalues.size())
+            if (ins.b >= ir.upvalues.size())
                 return fail(error, at_pc("upvalue index out of range", pc));
             need(1);
             stack(1, 1);
             break;
         case Op::IncDecUpvalue:
-            if (ins.b >= proto.upvalues.size())
+            if (ins.b >= ir.upvalues.size())
                 return fail(error, at_pc("upvalue index out of range", pc));
             stack(0, 1);
             break;
         case Op::Closure:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Function))
                 return false;
             stack(0, 1);
             break;
         case Op::BindFunc:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::ExportName:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             stack(0, 1);
             break;
         case Op::BindTypeArgs:
-            if (ins.b >= proto.call_descs.size())
+            if (ins.b >= ir.call_descs.size())
                 return fail(error, "BIND_TYPE_ARGS descriptor out of range");
             need(1);
             stack(1, 1);
             break;
         case Op::DefineSlot:
-            if (!check_slot(proto, ins.b, pc, error))
+            if (!check_slot(ir, ins.b, pc, error))
                 return false;
             if (ins.flags & 1) {
                 need(1);
@@ -285,16 +285,16 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             }
             break;
         case Op::ClearSlot:
-            if (!check_slot(proto, ins.b, pc, error))
+            if (!check_slot(ir, ins.b, pc, error))
                 return false;
             break;
         case Op::CheckRedefine:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             break;
         case Op::DefineName:
-            if (!check_decl(proto, ins.b, pc, error))
+            if (!check_decl(ir, ins.b, pc, error))
                 return false;
             if (ins.flags & 1) {
                 need(1);
@@ -347,14 +347,14 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             stack(2, 0);
             break;
         case Op::IsType:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Type))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::CheckType:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Type))
                 return false;
             need(1);
@@ -392,24 +392,24 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             stack(2, 1);
             break;
         case Op::GetIndexCached:
-            if (ins.b >= proto.index_read_ic.size())
+            if (ins.b >= ir.index_read_ic.size())
                 return fail(error,
                             at_pc("index cache descriptor out of range", pc));
             need(2);
             stack(2, 1);
             break;
         case Op::GetIndexBaseCached: {
-            if (ins.b >= proto.index_ops.size())
+            if (ins.b >= ir.index_ops.size())
                 return fail(error, at_pc("index descriptor out of range", pc));
-            const IndexDesc &desc = proto.index_ops[ins.b];
+            const IndexDesc &desc = ir.index_ops[ins.b];
             if (desc.fields.size() != 1)
                 return fail(error, at_pc("index descriptor arity", pc));
             if (desc.base_kind == IndexBaseKind::Slot ||
                 desc.base_kind == IndexBaseKind::Param) {
                 const size_t limit =
                     desc.base_kind == IndexBaseKind::Slot
-                        ? proto.slots.size()
-                        : proto.param_names.size();
+                        ? ir.slots.size()
+                        : ir.param_names.size();
                 if (desc.base_index >= limit)
                     return fail(error,
                                 at_pc("index base out of range", pc));
@@ -421,11 +421,11 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
                 return fail(error, at_pc("invalid index base", pc));
             }
             if (desc.read_cache != UINT32_MAX &&
-                desc.read_cache >= proto.index_read_ic.size())
+                desc.read_cache >= ir.index_read_ic.size())
                 return fail(error,
                             at_pc("index cache descriptor out of range", pc));
             if (desc.const_key != UINT32_MAX) {
-                if (!check_constant(proto, desc.const_key, pc, error))
+                if (!check_constant(ir, desc.const_key, pc, error))
                     return false;
                 stack(0, 1);
             } else {
@@ -435,32 +435,32 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             break;
         }
         case Op::GetFieldName:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             need(1);
             stack(1, 1);
             break;
         case Op::GetFieldOrEnum:
-            if (ins.b >= proto.field_or_enum.size())
+            if (ins.b >= ir.field_or_enum.size())
                 return fail(error,
                             at_pc("field-or-enum descriptor out of range", pc));
             stack(0, 1);
             break;
         case Op::IterNew:
-            if (!check_iter(proto, ins.a, pc, error))
+            if (!check_iter(ir, ins.a, pc, error))
                 return false;
             need(1);
             stack(1, 0);
             break;
         case Op::IterNext:
-            if (!check_iter(proto, ins.a, pc, error))
+            if (!check_iter(ir, ins.a, pc, error))
                 return false;
             if (!jump(ins.b, true))
                 return false;
             break;
         case Op::IterEnd:
-            if (!check_iter(proto, ins.a, pc, error))
+            if (!check_iter(ir, ins.a, pc, error))
                 return false;
             break;
         case Op::SwitchCheck:
@@ -471,13 +471,13 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             stack(1, 1);
             break;
         case Op::MatchBegin:
-            if (ins.b >= proto.match_arms.size())
+            if (ins.b >= ir.match_arms.size())
                 return fail(error, at_pc("match arm index out of range", pc));
             need(1);
             break;
         case Op::MatchTest:
         case Op::MatchBind:
-            if (!check_pattern(proto, ins.b, pc, error))
+            if (!check_pattern(ir, ins.b, pc, error))
                 return false;
             need(1);
             stack(1, 1);
@@ -485,9 +485,9 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
         case Op::AssignIndex:
         case Op::CompoundIndex:
         case Op::IncDecIndex: {
-            if (ins.b >= proto.index_ops.size())
+            if (ins.b >= ir.index_ops.size())
                 return fail(error, at_pc("index descriptor out of range", pc));
-            const IndexDesc &desc = proto.index_ops[ins.b];
+            const IndexDesc &desc = ir.index_ops[ins.b];
             if (desc.fields.empty())
                 return fail(error, at_pc("empty index descriptor", pc));
             if (desc.const_key != UINT32_MAX) {
@@ -495,7 +495,7 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
                     (!desc.slices.empty() && desc.slices[0]))
                     return fail(error,
                                 at_pc("invalid constant-key index write", pc));
-                if (!check_constant(proto, desc.const_key, pc, error))
+                if (!check_constant(ir, desc.const_key, pc, error))
                     return false;
                 if (op == Op::IncDecIndex) {
                     need(0);
@@ -523,7 +523,7 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             break;
         case Op::PushFailHandler:
         case Op::PushRecoverHandler:
-            if (!check_jump(proto, ins.b, pc, error))
+            if (!check_jump(ir, ins.b, pc, error))
                 return false;
             break;
         case Op::PopHandler:
@@ -536,24 +536,24 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             stack(1, 1);
             break;
         case Op::BindName:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             if (ins.a != UINT16_MAX)
-                if (!check_slot(proto, ins.a, pc, error))
+                if (!check_slot(ir, ins.a, pc, error))
                     return false;
             need(1);
             stack(1, 0);
             break;
         case Op::DeferPush:
-            if (ins.b >= proto.defer_protos.size())
+            if (ins.b >= ir.defer_protos.size())
                 return fail(error, at_pc("defer descriptor out of range", pc));
-            if (!proto.uses_defers)
+            if (!ir.uses_defers)
                 return fail(error, at_pc("defer flag missing", pc));
-            if (ins.b < proto.defer_captures.size()) {
+            if (ins.b < ir.defer_captures.size()) {
                 const std::vector<DeferCapture> &captures =
-                    proto.defer_captures[ins.b];
-                const BytecodeIrPtr &child = proto.defer_protos[ins.b];
+                    ir.defer_captures[ins.b];
+                const BytecodeIrPtr &child = ir.defer_protos[ins.b];
                 if (!child || child->upvalues.size() != captures.size())
                     return fail(error,
                                 at_pc("defer capture count mismatch", pc));
@@ -564,18 +564,18 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
                                     at_pc("defer capture name mismatch", pc));
                     switch (capture.kind) {
                         case DeferCaptureKind::Slot:
-                            if (!check_slot(proto, capture.index, pc, error))
+                            if (!check_slot(ir, capture.index, pc, error))
                                 return false;
                             break;
                         case DeferCaptureKind::Param:
-                            if (capture.index >= proto.param_names.size())
+                            if (capture.index >= ir.param_names.size())
                                 return fail(
                                     error,
                                     at_pc("defer parameter capture out of "
                                           "range", pc));
                             break;
                         case DeferCaptureKind::Upvalue:
-                            if (capture.index >= proto.upvalues.size())
+                            if (capture.index >= ir.upvalues.size())
                                 return fail(
                                     error,
                                     at_pc("defer upvalue capture out of "
@@ -587,51 +587,51 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             break;
         case Op::NewStruct:
         case Op::NewEnum: {
-            if (ins.b >= proto.constructs.size())
+            if (ins.b >= ir.constructs.size())
                 return fail(error, at_pc("constructor out of range", pc));
             int count =
-                static_cast<int>(proto.constructs[ins.b].fields.size());
+                static_cast<int>(ir.constructs[ins.b].fields.size());
             need(count);
             stack(count, 1);
             break;
         }
         case Op::DeclareStruct:
-            if (ins.b >= proto.struct_decls.size())
+            if (ins.b >= ir.struct_decls.size())
                 return fail(error, at_pc("struct declaration out of range", pc));
             stack(0, 1);
             break;
         case Op::DeclareEnum:
-            if (ins.b >= proto.enum_decls.size())
+            if (ins.b >= ir.enum_decls.size())
                 return fail(error, at_pc("enum declaration out of range", pc));
             stack(0, 1);
             break;
         case Op::DeclareProtocol:
-            if (ins.b >= proto.protocol_decls.size())
-                return fail(error, at_pc("proto declaration out of range", pc));
+            if (ins.b >= ir.protocol_decls.size())
+                return fail(error, at_pc("ir declaration out of range", pc));
             stack(0, 1);
             break;
         case Op::DeclareImpl:
-            if (ins.b >= proto.impl_decls.size())
+            if (ins.b >= ir.impl_decls.size())
                 return fail(error, at_pc("impl declaration out of range", pc));
             stack(0, 1);
             break;
         case Op::DeclarePackage:
-            if (ins.b >= proto.packages.size())
+            if (ins.b >= ir.packages.size())
                 return fail(error, at_pc("package descriptor out of range", pc));
-            if (!proto.packages[ins.b].body)
+            if (!ir.packages[ins.b].body)
                 return fail(error, at_pc("package body missing", pc));
             stack(0, 1);
             break;
         case Op::Import:
-            if (ins.a >= proto.imports.size())
+            if (ins.a >= ir.imports.size())
                 return fail(error, at_pc("import descriptor out of range", pc));
             if (ins.b != UINT32_MAX)
-                if (!check_slot(proto, ins.b, pc, error))
+                if (!check_slot(ir, ins.b, pc, error))
                     return false;
             for (const ski::bc::ImportSelectionDesc &sel :
-                 proto.imports[ins.a].selections)
+                 ir.imports[ins.a].selections)
                 if (sel.slot != UINT32_MAX &&
-                    !check_slot(proto, sel.slot, pc, error))
+                    !check_slot(ir, sel.slot, pc, error))
                     return false;
             stack(0, 1);
             break;
@@ -643,9 +643,9 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             stack(static_cast<int>(ins.b) + 1, 1);
             break;
         case Op::CallMethod:
-            if (ins.b >= proto.consts.size())
+            if (ins.b >= ir.consts.size())
                 return fail(error, at_pc("call method name out of range", pc));
-            if (proto.consts[ins.b].kind !=
+            if (ir.consts[ins.b].kind !=
                 ski::bc::ConstantKind::Name)
                 return fail(error, at_pc("call method name is not a name",
                                          pc));
@@ -658,7 +658,7 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             break;
         case Op::StoreBackPlace:
         case Op::StoreResultBackPlace:
-            if (ins.b >= proto.store_back_descs.size())
+            if (ins.b >= ir.store_back_descs.size())
                 return fail(error,
                             at_pc("store back place out of range", pc));
             stack(0, 0);
@@ -684,9 +684,9 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
             terminal();
             break;
         case Op::CallSpread: {
-            if (ins.b >= proto.call_descs.size())
+            if (ins.b >= ir.call_descs.size())
                 return fail(error, at_pc("call descriptor out of range", pc));
-            uint64_t count = proto.call_descs[ins.b].spread.size();
+            uint64_t count = ir.call_descs[ins.b].spread.size();
             if (!check_count(count + 1, pc, "call argument count too large",
                              error))
                 return false;
@@ -704,13 +704,13 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
         case Op::ControlBreak:
         case Op::ControlContinue:
             if (ins.b != UINT32_MAX &&
-                !check_constant(proto, ins.b, pc, error, true,
+                !check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             terminal();
             break;
         case Op::RuntimeError:
-            if (!check_constant(proto, ins.b, pc, error, true,
+            if (!check_constant(ir, ins.b, pc, error, true,
                                 ConstantKind::Name))
                 return false;
             terminal();
@@ -721,18 +721,18 @@ bool effect_for(const BytecodeIr &proto, const Instr &ins, size_t pc,
     return true;
 }
 
-bool verify_single(const BytecodeIr &proto, std::string &error,
+bool verify_single(const BytecodeIr &ir, std::string &error,
                    uint32_t *max_stack) {
     if (error.empty())
         error.clear();
-    proto.stack_depth.clear();
+    ir.stack_depth.clear();
 
     int handler_depth = 0;
     int handler_body_depth = 0;
-    for (size_t pc = 0; pc < proto.code.size(); ++pc) {
-        const Instr &ins = proto.code[pc];
+    for (size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const Instr &ins = ir.code[pc];
         Effect effect;
-        if (!effect_for(proto, ins, pc, effect, error))
+        if (!effect_for(ir, ins, pc, effect, error))
             return false;
 
         const Op op = static_cast<Op>(ins.op);
@@ -757,14 +757,14 @@ bool verify_single(const BytecodeIr &proto, std::string &error,
     if (handler_body_depth != 0)
         return fail(error, "unclosed handler body");
 
-    std::vector<int> depth(proto.code.size() + 1, -1);
+    std::vector<int> depth(ir.code.size() + 1, -1);
     std::vector<size_t> pending;
     depth[0] = 0;
     pending.push_back(0);
     uint32_t maximum = 0;
 
     auto reach = [&](size_t target, int value) -> bool {
-        if (target > proto.code.size())
+        if (target > ir.code.size())
             return fail(error, "successor out of range");
         if (depth[target] < 0) {
             depth[target] = value;
@@ -778,12 +778,12 @@ bool verify_single(const BytecodeIr &proto, std::string &error,
     while (!pending.empty()) {
         size_t pc = pending.back();
         pending.pop_back();
-        if (pc == proto.code.size())
+        if (pc == ir.code.size())
             continue;
 
-        const Instr &ins = proto.code[pc];
+        const Instr &ins = ir.code[pc];
         Effect effect;
-        if (!effect_for(proto, ins, pc, effect, error))
+        if (!effect_for(ir, ins, pc, effect, error))
             return false;
 
         const int current = depth[pc];
@@ -821,60 +821,60 @@ bool verify_single(const BytecodeIr &proto, std::string &error,
             if (!reach(effect.target, next))
                 return false;
         }
-        if (pc + 1 <= proto.code.size()) {
+        if (pc + 1 <= ir.code.size()) {
             if (!reach(pc + 1, next))
                 return false;
         }
     }
 
-    proto.stack_depth.assign(depth.begin(), depth.end());
+    ir.stack_depth.assign(depth.begin(), depth.end());
     if (max_stack)
         *max_stack = maximum;
     return true;
 }
 
-bool verify_tree_impl(const BytecodeIr &proto, std::string &error,
+bool verify_tree_impl(const BytecodeIr &ir, std::string &error,
                       std::unordered_set<const BytecodeIr *> &visiting,
                       std::unordered_set<const BytecodeIr *> &done) {
-    if (done.count(&proto))
+    if (done.count(&ir))
         return true;
-    if (visiting.count(&proto))
-        return fail(error, "proto graph cycle");
-    visiting.insert(&proto);
+    if (visiting.count(&ir))
+        return fail(error, "ir graph cycle");
+    visiting.insert(&ir);
 
-    if (!verify_single(proto, error, nullptr))
+    if (!verify_single(ir, error, nullptr))
         return false;
 
-    for (const BytecodeIrPtr &child : proto.defer_protos) {
+    for (const BytecodeIrPtr &child : ir.defer_protos) {
         if (child && !verify_tree_impl(*child, error, visiting, done))
             return false;
     }
-    for (const PackageDesc &package : proto.packages) {
+    for (const PackageDesc &package : ir.packages) {
         if (package.body &&
             !verify_tree_impl(*package.body, error, visiting, done))
             return false;
     }
-    for (const PatternDesc &pattern : proto.patterns) {
+    for (const PatternDesc &pattern : ir.patterns) {
         if (pattern.literal_expr &&
             !verify_tree_impl(*pattern.literal_expr, error, visiting, done))
             return false;
     }
 
-    visiting.erase(&proto);
-    done.insert(&proto);
+    visiting.erase(&ir);
+    done.insert(&ir);
     return true;
 }
 
 } // namespace
 
-bool verify(const BytecodeIr &proto, std::string &error, uint32_t *max_stack) {
-    return verify_single(proto, error, max_stack);
+bool verify(const BytecodeIr &ir, std::string &error, uint32_t *max_stack) {
+    return verify_single(ir, error, max_stack);
 }
 
-bool verify_tree(const BytecodeIr &proto, std::string &error) {
+bool verify_tree(const BytecodeIr &ir, std::string &error) {
     std::unordered_set<const BytecodeIr *> visiting;
     std::unordered_set<const BytecodeIr *> done;
-    return verify_tree_impl(proto, error, visiting, done);
+    return verify_tree_impl(ir, error, visiting, done);
 }
 
 } // namespace bc

@@ -13,7 +13,7 @@ Executor::OpResult Executor::run_stack_op(Op op, const Instr &ins) {
                 return OpResult::Continue;
 
             case Op::LoadConst: {
-                const Constant *c = constant_at(proto(), ins.b);
+                const Constant *c = constant_at(ir(), ins.b);
                 if (!c) {
                     yyerror("invalid bytecode constant");
                     return OpResult::Abort;

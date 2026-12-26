@@ -176,8 +176,8 @@ struct ProtoLayout {
 
 /* Domain-separated 128-bit code identity derived from the normalized semantic
  * BytecodeIr descriptor.  The wire field is fixed at 16 bytes. */
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto);
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto,
+CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir);
+CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir,
                           const ProtoLayout &layout);
 ProviderId provider_id_from_bytes(std::string_view bytes);
 

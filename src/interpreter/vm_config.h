@@ -26,7 +26,7 @@ void vm_set_stats_value(bool enabled);
  * VM while a native provider is active.  `SKI_AOT_STRICT=report` logs every
  * fallback and lets the VM continue, for corpus scans.
  */
-bool aot_strict_vm_fallback(const ski::bc::BytecodeIr &proto);
+bool aot_strict_vm_fallback(const ski::bc::BytecodeIr &ir);
 /* Called by the native provider when its active provider changes. */
 void aot_provider_note_active(bool active);
 

@@ -15,7 +15,7 @@ namespace store {
 /* Embedded application image (.skie): bytecode-only, single-file, portable
  * across platform architectures, with no runtime and no source text.  The
  * on-disk layout is frozen in docs/embed-aot-spec.md. */
-inline constexpr std::uint16_t kEmbedImageFormatVersion = 1u;
+inline constexpr std::uint16_t kEmbedImageFormatVersion = 2u;
 inline constexpr char kEmbedImageMagic[] = {'S', 'K', 'I', 'E', 'M', 'B'};
 inline constexpr const char *kEmbedImageExtension = ".skie";
 

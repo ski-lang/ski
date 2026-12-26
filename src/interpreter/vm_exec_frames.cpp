@@ -5,7 +5,7 @@ namespace vm_exec {
 
 VmFrameView Executor::make_frame_view(){
     VmFrameView view;
-    view.proto = &proto_ptr_;
+    view.ir = &proto_ptr_;
     view.pc = &pc_;
     view.scope_mark = &scope_mark_;
     view.frame_stack_base = &frame_stack_base_;
@@ -82,24 +82,24 @@ void Executor::unwind_fast_frames(){
         unwind_one_fast_frame();
 }
 
-bool Executor::proto_can_frame(const BytecodeIr &proto){
+bool Executor::proto_can_frame(const BytecodeIr &ir){
     /* The compiler folds the opcode scan into a single flag. */
-    return !proto.fast_frame_blocked;
+    return !ir.fast_frame_blocked;
 }
 
-bool Executor::frame_needs_scope(const BytecodeIr &proto){
-    if (proto.is_generator || proto.uses_names || proto.has_closures ||
-        proto.uses_handlers || proto.uses_defers || proto.uses_slots)
+bool Executor::frame_needs_scope(const BytecodeIr &ir){
+    if (ir.is_generator || ir.uses_names || ir.has_closures ||
+        ir.uses_handlers || ir.uses_defers || ir.uses_slots)
         return true;
     /* Pattern binding and iterators define symbols in the frame scope. */
-    if (!proto.param_patterns.empty() || !proto.patterns.empty() ||
-        !proto.iters.empty())
+    if (!ir.param_patterns.empty() || !ir.patterns.empty() ||
+        !ir.iters.empty())
         return true;
-    return !proto.params_direct;
+    return !ir.params_direct;
 }
 
 void Executor::setup_frame_scopes(){
-    const BytecodeIr &p = proto();
+    const BytecodeIr &p = ir();
     /* Symbol-backed params/slots (pools disabled) also need the scope. */
     frame_scope_pushed_ =
         frame_needs_scope(p) || !direct_params_ ||
@@ -130,8 +130,8 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
         return false;
 
     ski::intrusive_ptr<function_def> def;
-    BytecodeIrPtr proto;
-    if (!fast_call_target(callee, args, argc, def, proto))
+    BytecodeIrPtr ir;
+    if (!fast_call_target(callee, args, argc, def, ir))
         return false;
     if (stack_.size() != frame_stack_base_)
         return false;
@@ -149,29 +149,29 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
 
     current_private_package = &code->package;
     current_def_ = std::move(def);
-    proto_ptr_ = proto.get();
+    proto_ptr_ = ir.get();
     if (!code->package.empty())
         diag_set_package_name(code->package);
     if (!code->source.empty())
         diag_set_source_name(code->source);
-    param_pool_safe_ = proto->params_direct &&
-                       !proto->has_closures && !proto->uses_defers &&
+    param_pool_safe_ = ir->params_direct &&
+                       !ir->has_closures && !ir->uses_defers &&
                        vm_param_pool_enabled();
-    direct_params_ = proto->params_direct &&
+    direct_params_ = ir->params_direct &&
                      vm_param_pool_enabled();
-    direct_slots_ = !proto->slots.empty() &&
-                    proto->slots_direct_safe &&
+    direct_slots_ = !ir->slots.empty() &&
+                    ir->slots_direct_safe &&
                     vm_slot_pool_enabled();
-    slot_pool_safe_ = proto->params_direct &&
-                      !proto->has_closures && !proto->uses_defers &&
-                      !proto->uses_handlers &&
+    slot_pool_safe_ = ir->params_direct &&
+                      !ir->has_closures && !ir->uses_defers &&
+                      !ir->uses_handlers &&
                       vm_slot_pool_enabled();
     pc_ = 0;
     errors_before_ = context_.runtime_error_count;
     handler_body_depth_ = 0;
     context_.handler_depth = 0;
-    if (proto->uses_names)
-        name_cache_.assign(proto->consts.size(), NameCacheSlot{});
+    if (ir->uses_names)
+        name_cache_.assign(ir->consts.size(), NameCacheSlot{});
     else
         name_cache_.clear();
     name_scope_generation_ = 0;
@@ -179,14 +179,14 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
     param_symbols_.reserve((size_t)code->nparams);
     slot_symbols_.clear();
     if (direct_slots_) {
-        slot_values_.assign(proto->slots.size(), NULL);
-        slot_const_.assign(proto->slots.size(), 0);
+        slot_values_.assign(ir->slots.size(), NULL);
+        slot_const_.assign(ir->slots.size(), 0);
     } else
-        slot_symbols_.assign(proto->slots.size(), NULL);
+        slot_symbols_.assign(ir->slots.size(), NULL);
     handlers_.clear();
     iterators_.clear();
     defer_scopes_.clear();
-    if (proto->uses_defers)
+    if (ir->uses_defers)
         defer_scopes_.emplace_back();
 
     setup_frame_scopes();
@@ -222,7 +222,7 @@ value_t *Executor::fast_frame_return(value_t *value, bool &completed){
         return abort_error();
     }
     if (value && current_def_ && current_def_->code &&
-        !proto().returns_exact) {
+        !ir().returns_exact) {
         value = coerce_return_value(current_def_->code->ret_type.get(), value);
         if (!value)
             return abort_error();
@@ -262,11 +262,11 @@ value_t *Executor::fast_frame_return(value_t *value, bool &completed){
     return NULL;
 }
 
-bool match_exhaustive(const BytecodeIr &proto, uint32_t arms_index,
+bool match_exhaustive(const BytecodeIr &ir, uint32_t arms_index,
                       value_t *subject) {
     if (!subject || subject->type != T_enum)
         return true;
-    if (arms_index >= proto.match_arms.size())
+    if (arms_index >= ir.match_arms.size())
         return false;
     struct enum_value_t *instance = (struct enum_value_t *)subject;
     enum_def *def = instance->def;
@@ -274,15 +274,15 @@ bool match_exhaustive(const BytecodeIr &proto, uint32_t arms_index,
         return true;
 
     SmallBoolSet covered(def->variants.size());
-    for (const ski::bc::MatchArmDesc &arm : proto.match_arms[arms_index]) {
+    for (const ski::bc::MatchArmDesc &arm : ir.match_arms[arms_index]) {
         if (arm.pattern == UINT32_MAX)
             return true;
         if (arm.has_guard)
             continue;
-        if (Executor::pattern_covers_all_desc(proto, def, subject,
+        if (Executor::pattern_covers_all_desc(ir, def, subject,
                                              arm.pattern))
             return true;
-        Executor::collect_enum_variants_desc(proto, def, arm.pattern,
+        Executor::collect_enum_variants_desc(ir, def, arm.pattern,
                                             covered);
     }
 
@@ -302,7 +302,7 @@ bool match_exhaustive(const BytecodeIr &proto, uint32_t arms_index,
 }
 
 bool Executor::match_exhaustive_desc(uint32_t arms_index, value_t *subject){
-    return match_exhaustive(proto(), arms_index, subject);
+    return match_exhaustive(ir(), arms_index, subject);
 }
 
 
@@ -333,14 +333,14 @@ void Executor::discard_handlers(){
 }
 
 value_t *Executor::run_defer(const defer_record &record){
-    if (!record.proto) {
+    if (!record.ir) {
         yyerror("invalid defer");
         return NULL;
     }
     ski::intrusive_ptr<function_def> def =
         ski::make_intrusive<function_def>();
     def->upvalues = record.upvalues;
-    Executor executor(*record.proto, std::move(def));
+    Executor executor(*record.ir, std::move(def));
     return executor.run();
 }
 
@@ -620,14 +620,14 @@ Executor::~Executor() {
 } // namespace vm_exec
 } // namespace ski
 
-bool ski_vm_match_exhaustive(const ski::bc::BytecodeIr &proto,
+bool ski_vm_match_exhaustive(const ski::bc::BytecodeIr &ir,
                              uint32_t arms_index, value_t *subject) {
-    return ski::vm_exec::match_exhaustive(proto, arms_index, subject);
+    return ski::vm_exec::match_exhaustive(ir, arms_index, subject);
 }
 
-bool ski_vm_match_pattern(const ski::bc::BytecodeIr &proto,
+bool ski_vm_match_pattern(const ski::bc::BytecodeIr &ir,
                           uint32_t pattern_index, value_t *subject,
                           std::vector<pattern_binding> &bindings) {
     return ski::vm_exec::Executor::match_pattern_proto(
-        proto, pattern_index, subject, bindings);
+        ir, pattern_index, subject, bindings);
 }

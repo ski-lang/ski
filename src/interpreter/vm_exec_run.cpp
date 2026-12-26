@@ -15,7 +15,7 @@ value_t *Executor::run() {
                 /* ContinueGeneric: leave scalar_frame_ cleared and run the
                  * regular dispatch loop from the untouched frame state. */
             }
-            if (pc_ >= proto().code.size()) {
+            if (pc_ >= ir().code.size()) {
                 if (saved_states_.empty())
                     break;
                 bool completed = false;
@@ -39,14 +39,14 @@ value_t *Executor::run() {
             }
 
             try {
-            const Instr ins = proto().code[pc_];
+            const Instr ins = ir().code[pc_];
             if (vm_stats_enabled) {
                 ++vm_stats.instructions;
                 if (ins.op < vm_stats.opcodes.size())
                     ++vm_stats.opcodes[ins.op];
             }
             const SourceLoc loc =
-                pc_ < proto().locs.size() ? proto().locs[pc_] : SourceLoc();
+                pc_ < ir().locs.size() ? ir().locs[pc_] : SourceLoc();
             ++pc_;
             if (loc.line > 0)
                 diag_set_location(loc.line, loc.column);
@@ -54,8 +54,8 @@ value_t *Executor::run() {
             if (vm_trace_enabled()) {
                 std::fprintf(stderr,
                              "[vm] %s pc=%zu op=%s a=%u b=%u stack=%zu\n",
-                             proto().name.empty() ? "<top>"
-                                                 : proto().name.c_str(),
+                             ir().name.empty() ? "<top>"
+                                                 : ir().name.c_str(),
                              pc_ - 1, ski::bc::op_name(
                                           static_cast<Op>(ins.op)),
                              (unsigned)ins.a, ins.b, stack_.size());
@@ -381,7 +381,7 @@ value_t *Executor::run() {
                 }
 
                 case Op::RuntimeError: {
-                    const char *message = name_at(proto(), ins.b);
+                    const char *message = name_at(ir(), ins.b);
                     yyerror("%s", message);
                     return abort_error();
                 }

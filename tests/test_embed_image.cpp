@@ -43,20 +43,20 @@ embed_image make_image() {
     image.source_name = "main.ski";
     image.entry_name = "main";
     image.line_count = 7;
-    image.entry_protos.push_back("entry-proto");
+    image.entry_protos.push_back("entry-ir");
     embed_image_module first;
     first.path = "std.adapter";
     first.version = "std";
     first.key = "key-1";
     first.source_name = "<std.adapter>";
-    first.payload = "module-proto-1";
+    first.payload = "module-ir-1";
     image.modules.push_back(first);
     embed_image_module second;
     second.path = "app.helper";
     second.version = "0.1.0";
     second.key = "key-2";
     second.source_name = "helper.ski";
-    second.payload = "module-proto-2";
+    second.payload = "module-ir-2";
     image.modules.push_back(second);
     return image;
 }
@@ -85,12 +85,12 @@ int main() {
     CHECK(decoded.entry_name == "main");
     CHECK(decoded.line_count == 7);
     CHECK(decoded.entry_protos.size() == 1 &&
-          decoded.entry_protos[0] == "entry-proto");
+          decoded.entry_protos[0] == "entry-ir");
     CHECK(decoded.modules.size() == 2);
     CHECK(decoded.modules[0].path == "std.adapter" &&
-          decoded.modules[0].payload == "module-proto-1");
+          decoded.modules[0].payload == "module-ir-1");
     CHECK(decoded.modules[1].path == "app.helper" &&
-          decoded.modules[1].payload == "module-proto-2");
+          decoded.modules[1].payload == "module-ir-2");
 
     std::string compressed;
     CHECK(encode_embed_image(source, true, compressed, error));
@@ -99,7 +99,7 @@ int main() {
     CHECK(decode_embed_image(compressed, expected, unpacked, error, false));
     CHECK(unpacked.compressed);
     CHECK(unpacked.modules.size() == 2 &&
-          unpacked.modules[1].payload == "module-proto-2");
+          unpacked.modules[1].payload == "module-ir-2");
 
     std::string bad = encoded;
     bad[bad.size() - 1] ^= 0x01;
@@ -148,7 +148,7 @@ int main() {
     /* A structurally valid container whose BytecodeIr payload is malformed must
      * fail verified decoding with embed.payload, never reach execution. */
     embed_image bad_proto = make_image();
-    bad_proto.modules[0].payload = "not-a-proto";
+    bad_proto.modules[0].payload = "not-a-ir";
     std::string bad_proto_encoded;
     CHECK(encode_embed_image(bad_proto, false, bad_proto_encoded, error));
     embed_image rejected;
@@ -163,7 +163,7 @@ int main() {
     CHECK(read_embed_image_file(path.string(), expected, file_decoded, error,
                                 false));
     CHECK(file_decoded.modules.size() == 2 &&
-          file_decoded.modules[0].payload == "module-proto-1");
+          file_decoded.modules[0].payload == "module-ir-1");
     std::error_code ec;
     std::filesystem::remove(path, ec);
 

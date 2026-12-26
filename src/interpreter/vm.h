@@ -67,12 +67,12 @@ struct thread_transfer_heap {
 /* A function prepared in the parent thread and reconstructed in the child. */
 struct thread_transfer_function {
     std::string name;
-    ski::bc::BytecodeIrPtr proto;
-    /* Parallel to proto->upvalues. */
+    ski::bc::BytecodeIrPtr ir;
+    /* Parallel to ir->upvalues. */
     std::vector<thread_transfer_value> captures;
-    /* Parallel to proto->upvalues: parent-frame slot index or UINT32_MAX. */
+    /* Parallel to ir->upvalues: parent-frame slot index or UINT32_MAX. */
     std::vector<uint32_t> upvalue_slots;
-    /* Parallel to proto->nparams; null entries mean the parameter is
+    /* Parallel to ir->nparams; null entries mean the parameter is
      * required.  Defaults travel as compiled Protos and are evaluated where
      * the function is called. */
     std::vector<ski::bc::BytecodeIrPtr> defaults;
@@ -229,14 +229,14 @@ void ski_vm_shutdown();
  * value and re-bound in the child runtime.
  */
 bool ski_vm_prepare_thread_proto(
-    const struct value_t *function, ski::bc::BytecodeIrPtr &proto,
+    const struct value_t *function, ski::bc::BytecodeIrPtr &ir,
     std::string &error);
 
 /* Prepare a function value for transfer as a child-side function.  Bodies
  * must not contain nested functions, defers, default/pattern/variadic
  * parameters, or methods. */
 bool ski_vm_prepare_thread_helper(
-    const struct value_t *function, ski::bc::BytecodeIrPtr &proto,
+    const struct value_t *function, ski::bc::BytecodeIrPtr &ir,
     std::string &error);
 
 /* Materialize a prepared transfer graph in the current (child) thread. */

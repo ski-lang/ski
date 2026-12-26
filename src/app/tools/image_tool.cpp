@@ -1070,7 +1070,7 @@ int build_image(const std::vector<std::string> &args,
         [&](const std::string &module_path, const std::string &version,
             const std::string &source_name,
             const ski::bc::store::artifact_header &header,
-            std::string protos) {
+            std::string irs) {
             if (!collected.insert(module_path).second)
                 return;
             ski::bc::store::image_module module;
@@ -1078,7 +1078,7 @@ int build_image(const std::vector<std::string> &args,
             module.version = version;
             module.key = ski::bc::store::artifact_key(header);
             module.source_name = source_name;
-            payload_owners.push_back(std::move(protos));
+            payload_owners.push_back(std::move(irs));
             module.payload = payload_owners.back();
             image.modules.push_back(std::move(module));
         });
@@ -1122,10 +1122,10 @@ int build_image(const std::vector<std::string> &args,
     /* Entry Protos are slices of these owners as well.  A deque never
      * relocates its elements, so the views stay valid for the whole build. */
     std::deque<std::string> entry_proto_owners;
-    for (std::string &proto : entry_protos)
-        entry_proto_owners.push_back(std::move(proto));
-    for (const std::string &proto : entry_proto_owners)
-        image.entry.protos.push_back(proto);
+    for (std::string &ir : entry_protos)
+        entry_proto_owners.push_back(std::move(ir));
+    for (const std::string &ir : entry_proto_owners)
+        image.entry.irs.push_back(ir);
     std::string entry_source;
     if (!platform_read_file(entry, entry_source, error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
@@ -1244,11 +1244,11 @@ int inspect_image(const std::vector<std::string> &args,
         std::printf("  \"hermetic\": %s,\n",
                     image.hermetic ? "true" : "false");
         std::printf("  \"entry\": {\"source\": %s, \"lines\": %u, "
-                    "\"source_embedded\": %s, \"protos\": %u},\n",
+                    "\"source_embedded\": %s, \"irs\": %u},\n",
                     json_escape(image.entry.source_name).c_str(),
                     image.entry.line_count,
                     image.entry.source_size > 0 ? "true" : "false",
-                    (unsigned)image.entry.proto_count);
+                    (unsigned)image.entry.ir_count);
         std::printf("  \"modules\": [");
         for (std::size_t i = 0; i < image.modules.size(); ++i) {
             const ski::bc::store::image_module &module = image.modules[i];
@@ -1258,7 +1258,7 @@ int inspect_image(const std::vector<std::string> &args,
                         json_escape(module.path).c_str(),
                         json_escape(module.version).c_str(),
                         json_escape(module.key).c_str(),
-                        module.stored_kind == 2 ? "source" : "proto",
+                        module.stored_kind == 2 ? "source" : "ir",
                         (unsigned)module.stored_size);
         }
         std::printf("%s]\n}\n", image.modules.empty() ? "" : "\n  ");
@@ -1269,7 +1269,7 @@ int inspect_image(const std::vector<std::string> &args,
     std::printf("compressed: %s\n", image.compressed ? "yes" : "no");
     std::printf("hermetic: %s\n", image.hermetic ? "yes" : "no");
     std::printf("entry: %s\n", image.entry.source_name.c_str());
-    std::printf("entry protos: %u\n", (unsigned)image.entry.proto_count);
+    std::printf("entry irs: %u\n", (unsigned)image.entry.ir_count);
     std::printf("entry lines: %u\n", image.entry.line_count);
     std::printf("entry source: %s\n",
                 image.entry.source_size > 0 ? "embedded" : "stripped");
@@ -1327,9 +1327,9 @@ int verify_image(const std::vector<std::string> &args,
         return 1;
     }
     std::size_t entry_protos = 0;
-    for (std::string_view payload : image.entry.protos) {
-        std::shared_ptr<ski::bc::BytecodeIr> proto;
-        if (!ski_vm_decode_proto_payload(payload, proto, error)) {
+    for (std::string_view payload : image.entry.irs) {
+        std::shared_ptr<ski::bc::BytecodeIr> ir;
+        if (!ski_vm_decode_proto_payload(payload, ir, error)) {
             std::fprintf(stderr, "%s: entry: %s\n", program.c_str(),
                          error.c_str());
             return 1;
@@ -1340,8 +1340,8 @@ int verify_image(const std::vector<std::string> &args,
     for (const ski::bc::store::image_module &module : image.modules) {
         if (module.payload.empty())
             continue;
-        std::shared_ptr<ski::bc::BytecodeIr> proto;
-        if (!ski_vm_decode_proto_payload(module.payload, proto, error)) {
+        std::shared_ptr<ski::bc::BytecodeIr> ir;
+        if (!ski_vm_decode_proto_payload(module.payload, ir, error)) {
             std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
                          module.path.c_str(), error.c_str());
             return 1;

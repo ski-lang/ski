@@ -165,7 +165,7 @@ cache_slot *active_cache_slot();
 using artifact_sink = std::function<void(
     const std::string &module_path, const std::string &version,
     const std::string &source_name, const artifact_header &header,
-    const std::string &protos)>;
+    const std::string &irs)>;
 void set_artifact_sink(artifact_sink sink);
 artifact_sink *active_artifact_sink();
 

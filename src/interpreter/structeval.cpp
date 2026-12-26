@@ -677,11 +677,11 @@ void eval_protocol_decl(struct protocol_node *t) {
         struct symlist *params =
             m->func ? ((struct funcdef *)m->func)->sl : m->params;
         if (!params || std::strcmp(params->sym->name, "self") != 0) {
-            yyerror("proto method %s must start with self", m->name);
+            yyerror("ir method %s must start with self", m->name);
             return;
         }
         if (params->type && params->type->kind != TYPE_ANY) {
-            yyerror("proto method %s self must be untyped", m->name);
+            yyerror("ir method %s self must be untyped", m->name);
             return;
         }
         method_sig sig;
@@ -689,11 +689,11 @@ void eval_protocol_decl(struct protocol_node *t) {
         sig.inout_receiver = params->inout_receiver;
         for (struct symlist *p = params; p; p = p->next) {
             if (p->variadic) {
-                yyerror("proto methods cannot be variadic");
+                yyerror("ir methods cannot be variadic");
                 return;
             }
             if (p->has_default) {
-                yyerror("proto method %s cannot have default parameter values",
+                yyerror("ir method %s cannot have default parameter values",
                         m->name);
                 return;
             }
@@ -723,14 +723,14 @@ void eval_protocol_decl(struct protocol_node *t) {
 #endif
             if (!value || value->type != T_func) {
                 freeval(value);
-                yyerror("invalid proto default method %s", m->name);
+                yyerror("invalid ir default method %s", m->name);
                 return;
             }
             ski::intrusive_ptr<function_def> definition =
                 ((struct func_value_t *)value)->def;
             freeval(value);
             if (!definition || !definition->code) {
-                yyerror("invalid proto default method %s", m->name);
+                yyerror("invalid ir default method %s", m->name);
                 return;
             }
             defaults.emplace_back(m->name, std::move(definition));
@@ -898,12 +898,12 @@ bool declare_protocol_meta(
     for (const protocol_method_meta &method : methods) {
         if (method.params.empty() ||
             method.params.front().name != "self") {
-            yyerror("proto method %s must start with self",
+            yyerror("ir method %s must start with self",
                     method.name.c_str());
             return false;
         }
         if (method.params.front().type.kind != TYPE_ANY) {
-            yyerror("proto method %s self must be untyped",
+            yyerror("ir method %s self must be untyped",
                     method.name.c_str());
             return false;
         }
@@ -913,11 +913,11 @@ bool declare_protocol_meta(
             method.params.front().inout_receiver;
         for (const protocol_param_meta &param : method.params) {
             if (param.variadic) {
-                yyerror("proto methods cannot be variadic");
+                yyerror("ir methods cannot be variadic");
                 return false;
             }
             if (param.has_default) {
-                yyerror("proto method %s cannot have default parameter "
+                yyerror("ir method %s cannot have default parameter "
                         "values", method.name.c_str());
                 return false;
             }

@@ -1084,15 +1084,15 @@ std::string provider_id_hex(const ProviderId &id) {
     return out;
 }
 
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto) {
-    return ski::aot::bytecode_ir_identity_code_id(proto);
+CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir) {
+    return ski::aot::bytecode_ir_identity_code_id(ir);
 }
 
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto,
+CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir,
                           const ProtoLayout &layout) {
-    if (proto.has_native_code_id) {
+    if (ir.has_native_code_id) {
         CodeId id;
-        id.bytes = proto.native_code_id;
+        id.bytes = ir.native_code_id;
         return id;
     }
     const bool empty_layout =
@@ -1100,9 +1100,9 @@ CodeId code_id_from_proto(const ski::bc::BytecodeIr &proto,
         layout.default_ids.empty() && !layout.has_pattern &&
         layout.pattern_roots.empty();
     if (empty_layout)
-        return ski::aot::bytecode_ir_identity_code_id(proto);
+        return ski::aot::bytecode_ir_identity_code_id(ir);
     std::string material = "ski-code-v2";
-    material += ski::aot::bytecode_ir_semantic_descriptor(proto, &layout);
+    material += ski::aot::bytecode_ir_semantic_descriptor(ir, &layout);
     const std::string digest = ski_sha256_bytes(material);
     CodeId id;
     std::memcpy(id.bytes.data(), digest.data(), id.bytes.size());

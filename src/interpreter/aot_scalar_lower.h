@@ -14,7 +14,7 @@ namespace aot {
  * failure.  Returns false (leaving out unchanged/empty) when the BytecodeIr is
  * outside the supported scalar subset.
  */
-bool lower_scalar_function(const ski::bc::BytecodeIr &proto,
+bool lower_scalar_function(const ski::bc::BytecodeIr &ir,
                            const std::string &symbol,
                            const std::string &generic_symbol,
                            std::string &out);
