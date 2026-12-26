@@ -2123,6 +2123,8 @@ int pack_impl(const std::vector<std::string> &args,
                         slash_path(import_library.string()));
 #elif defined(__APPLE__)
     link_args.push_back(
+        "-Wl,-install_name,@rpath/" + out_info.library_filename);
+    link_args.push_back(
         "-Wl,-exported_symbols_list," + slash_path(exports_list.string()));
     link_args.push_back("-Wl,-rpath,@loader_path/ski");
     link_args.push_back("-Wl,-dead_strip");

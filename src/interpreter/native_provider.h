@@ -176,7 +176,7 @@ class native_provider {
     std::unordered_map<std::string, native_metadata_function> metadata_functions_;
     std::unordered_map<std::string, ski::ipc::TypeDesc> types_;
     std::string temporary_root_;
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     void *object_mapping_ = nullptr;
     std::size_t object_mapping_size_ = 0;
 #endif

@@ -40,6 +40,11 @@
 #include "vm_eval.h"
 
 
+#if defined(__APPLE__) && \
+    !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
+#include "macho_object_loader.h"
+#endif
+
 #if !(defined(SKI_NATIVE_AOT_RUNTIME) && defined(SKI_ENGINE_EMBEDDED))
 #ifdef _WIN32
 #include <windows.h>
@@ -4326,6 +4331,31 @@ bool native_provider::load_from_bytes(const std::string &bytes,
             return false;
         return true;
     }
+#elif defined(__APPLE__)
+    if (macho_detail::is_macho_relocatable(bytes)) {
+        macho_detail::macho_loaded_object object;
+        if (!macho_detail::load_macho_relocatable(bytes, object, error))
+            return false;
+        object_mapping_ = object.mapping;
+        object_mapping_size_ = object.mapping_size;
+        object_symbols_ = std::move(object.symbols);
+        initialize_helpers(helpers_);
+        entries_ = nullptr;
+        if (void *symbol = lookup(kSkiAotEntryTableSymbol)) {
+            const auto *table = (const ski_aot_entry_table *)symbol;
+            if (table->version != kSkiAotEntryTableVersion ||
+                table->count > 1000000 ||
+                (table->count != 0 && !table->entries)) {
+                unload();
+                error = "native provider entry table is invalid";
+                return false;
+            }
+            entries_ = table;
+        }
+        if (!load_manifest_metadata(error))
+            return false;
+        return true;
+    }
 #endif
     static std::atomic<std::uint64_t> counter{0};
     std::random_device random;
@@ -5148,7 +5178,7 @@ void native_provider::unload() {
 #endif
         handle_ = nullptr;
     }
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     if (object_mapping_) {
         munmap(object_mapping_, object_mapping_size_);
         object_mapping_ = nullptr;
