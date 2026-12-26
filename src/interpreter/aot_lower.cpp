@@ -1948,6 +1948,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
     auto fast_binary_int = [&](char op,
                                const std::string &left,
                                const std::string &right,
+                               bool consume_left,
+                               bool consume_right,
                                const std::function<std::string()> &emit_slow)
         -> std::string {
         if (op != '+' && op != '-' && op != '*' && op != '&' &&
@@ -1961,11 +1963,23 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         const std::string lstat = "Lfast_bin_stat" + id;
         const std::string lfast = "Lfast_bin_fast" + id;
         const std::string lbox = "Lfast_bin_box" + id;
+        const std::string lreuse_left = "Lfast_bin_reuse_l" + id;
+        const std::string lreuse_left_do = "Lfast_bin_reuse_l_do" + id;
+        const std::string lreuse_right = "Lfast_bin_reuse_r" + id;
+        const std::string lreuse_right_do = "Lfast_bin_reuse_r_do" + id;
+        const std::string lalloc = "Lfast_bin_alloc" + id;
         const std::string lslow = "Lfast_bin_slow" + id;
         const std::string ldone = "Lfast_bin_done" + id;
         const std::string ln = "%fast_bln" + id;
         const std::string rn = "%fast_brn" + id;
         const std::string both = "%fast_bbn" + id;
+        const bool same_reg = (left == right);
+        bool do_consume_left = consume_left;
+        bool do_consume_right = consume_right;
+        bool allow_reuse_left = consume_left && !same_reg;
+        bool allow_reuse_right = consume_right && !same_reg;
+        if (same_reg && do_consume_left && do_consume_right)
+            do_consume_right = false;
         body += "  " + ln + " = icmp ne ptr " + left + ", null\n";
         body += "  " + rn + " = icmp ne ptr " + right + ", null\n";
         body += "  " + both + " = and i1 " + ln + ", " + rn + "\n";
@@ -2027,13 +2041,71 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             result_value = "null";
         }
         body += lbox + ":\n";
+        if (allow_reuse_left) {
+            const std::string li = "%fast_bli" + id;
+            body += "  " + li + " = getelementptr i8, ptr " + left +
+                    ", i64 %fast_int_interned_off\n";
+            const std::string liv = "%fast_bliv" + id;
+            body += "  " + liv + " = load i8, ptr " + li + "\n";
+            const std::string lin = "%fast_blin" + id;
+            body += "  " + lin + " = icmp eq i8 " + liv + ", 0\n";
+            body += "  br i1 " + lin + ", label %" + lreuse_left_do +
+                    ", label %" + (allow_reuse_right ? lreuse_right : lalloc) + "\n";
+            body += lreuse_left_do + ":\n";
+            {
+                const std::string addr = "%fast_baddr_l" + id;
+                body += "  " + addr + " = getelementptr i8, ptr " + left +
+                        ", i64 %fast_int_val_off\n";
+                body += "  store i64 " + result_value + ", ptr " + addr + "\n";
+            }
+            body += "  store ptr " + left + ", ptr " + res_slot + "\n";
+            if (do_consume_right)
+                fast_release_value_generic(right);
+            body += "  br label %" + ldone + "\n";
+        } else if (allow_reuse_right) {
+            body += "  br label %" + lreuse_right + "\n";
+        } else {
+            body += "  br label %" + lalloc + "\n";
+        }
+        if (allow_reuse_right) {
+            body += lreuse_right + ":\n";
+            const std::string ri = "%fast_bri" + id;
+            body += "  " + ri + " = getelementptr i8, ptr " + right +
+                    ", i64 %fast_int_interned_off\n";
+            const std::string riv = "%fast_briv" + id;
+            body += "  " + riv + " = load i8, ptr " + ri + "\n";
+            const std::string rin = "%fast_brin" + id;
+            body += "  " + rin + " = icmp eq i8 " + riv + ", 0\n";
+            body += "  br i1 " + rin + ", label %" + lreuse_right_do +
+                    ", label %" + lalloc + "\n";
+            body += lreuse_right_do + ":\n";
+            {
+                const std::string addr = "%fast_baddr_r" + id;
+                body += "  " + addr + " = getelementptr i8, ptr " + right +
+                        ", i64 %fast_int_val_off\n";
+                body += "  store i64 " + result_value + ", ptr " + addr + "\n";
+            }
+            body += "  store ptr " + right + ", ptr " + res_slot + "\n";
+            if (do_consume_left)
+                fast_release_value_generic(left);
+            body += "  br label %" + ldone + "\n";
+        }
+        body += lalloc + ":\n";
         const std::string boxed = fast_box_int(result_value, false);
         body += "  store ptr " + boxed + ", ptr " + res_slot + "\n";
+        if (do_consume_left)
+            fast_release_value_generic(left);
+        if (do_consume_right)
+            fast_release_value_generic(right);
         body += "  br label %" + ldone + "\n";
         body += lslow + ":\n";
         emit_lazy_location();
         const std::string slow_reg = emit_slow();
         body += "  store ptr " + slow_reg + ", ptr " + res_slot + "\n";
+        if (do_consume_left)
+            fast_release_value_generic(left);
+        if (do_consume_right)
+            fast_release_value_generic(right);
         body += "  br label %" + ldone + "\n";
         body += ldone + ":\n";
         current_block = ldone;
@@ -3241,18 +3313,18 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const stack_item lhs = stack.back();
                 stack.pop_back();
                 const char source_op = *binary_char(op);
+                const bool consume_left = lhs.owned && !lhs.release_noop;
+                const bool consume_right = rhs.owned && !rhs.release_noop;
                 const std::string reg = fast_binary_int(
-                    source_op, lhs.reg, rhs.reg, [&]() -> std::string {
+                    source_op, lhs.reg, rhs.reg,
+                    consume_left, consume_right,
+                    [&]() -> std::string {
                         const std::string slow = "%v" + std::to_string(next++);
                         body += "  " + slow + " = call ptr %binary_op(i64 " +
                                 std::to_string((int)source_op) + ", ptr " +
                                 lhs.reg + ", ptr " + rhs.reg + ")\n";
                         return slow;
                     });
-                if (rhs.owned && !rhs.release_noop)
-                    fast_release_value_generic(rhs.reg);
-                if (lhs.owned && !lhs.release_noop)
-                    fast_release_value_generic(lhs.reg);
                 if (!emit_value_failure_check(reg))
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
@@ -6497,6 +6569,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 fast_operand_ptr(desc.rhs, right_const);
             const std::string reg = fast_binary_int(
                 (char)desc.op_char, left_ptr, right_ptr,
+                false, false,
                 [&]() -> std::string {
                     const std::string slow = "%v" + std::to_string(next++);
                     body += "  " + slow +
