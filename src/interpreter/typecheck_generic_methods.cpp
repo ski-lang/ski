@@ -513,12 +513,22 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                     if (op == "Neg") return "op_neg";
                     if (op == "Pow") return "op_pow";
                     if (op == "ReversePow") return "op_rpow";
+                    if (op == "ReverseSub") return "op_rsub";
+                    if (op == "ReverseDiv") return "op_rdiv";
                     if (op == "BitAnd") return "op_bitand";
                     if (op == "BitOr") return "op_bitor";
                     if (op == "BitXor") return "op_bitxor";
                     if (op == "Shl") return "op_shl";
                     if (op == "Shr") return "op_shr";
                     if (op == "Ushr") return "op_ushr";
+                    if (op == "Incrementable") return "op_inc";
+                    if (op == "Decrementable") return "op_dec";
+                    if (op == "Equatable") return "op_eq";
+                    if (op == "Comparable") return "op_cmp";
+                    if (op == "Indexable") return "at";
+                    if (op == "MutableIndexable") return "set_at";
+                    if (op == "Sliceable") return "slice_range";
+                    if (op == "MutableSliceable") return "set_slice_range";
                     return nullptr;
                 };
                 const char *method = method_for();
@@ -536,12 +546,17 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                     if (has_user_operator_method(arg, method) ||
                         protocol_with_method(arg, method))
                         return true;
-                    /* Add/Mul have non-numeric builtin overloads
-                     * (string concat/repeat etc.); don't reject here. */
-                    if (op == "Add" || op == "Mul")
+                    /* Add/Mul/Equatable/Comparable have broad builtin overloads;
+                     * be conservative when unresolved. */
+                    if (op == "Add" || op == "Mul" ||
+                        op == "Equatable" || op == "Comparable" ||
+                        op == "Ordered")
                         return true;
                     return false;
                 }
+                /* Bundles (Arithmetic/Ordered) - conservative. */
+                if (op == "Arithmetic" || op == "Ordered")
+                    return true;
             }
             return match_type(arg, item) == MatchResult::Ok;
         }

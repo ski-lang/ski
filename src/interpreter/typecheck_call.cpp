@@ -174,12 +174,22 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
             if (op == "Neg") return "op_neg";
             if (op == "Pow") return "op_pow";
             if (op == "ReversePow") return "op_rpow";
+            if (op == "ReverseSub") return "op_rsub";
+            if (op == "ReverseDiv") return "op_rdiv";
             if (op == "BitAnd") return "op_bitand";
             if (op == "BitOr") return "op_bitor";
             if (op == "BitXor") return "op_bitxor";
             if (op == "Shl") return "op_shl";
             if (op == "Shr") return "op_shr";
             if (op == "Ushr") return "op_ushr";
+            if (op == "Incrementable") return "op_inc";
+            if (op == "Decrementable") return "op_dec";
+            if (op == "Equatable") return "op_eq";
+            if (op == "Comparable") return "op_cmp";
+            if (op == "Indexable") return "at";
+            if (op == "MutableIndexable") return "set_at";
+            if (op == "Sliceable") return "slice_range";
+            if (op == "MutableSliceable") return "set_slice_range";
             return nullptr;
         };
         const char *method = method_for();
@@ -197,8 +207,9 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
                 has_user_operator_method(actual, method) ||
                 protocol_with_method(actual, method))
                 return true;
-            /* Add/Mul have non-numeric builtin overloads; be conservative. */
-            if (op == "Add" || op == "Mul")
+            /* Add/Mul/Equatable/Comparable/Ordered have broad builtin overloads; be conservative. */
+            if (op == "Add" || op == "Mul" ||
+                op == "Equatable" || op == "Comparable" || op == "Ordered")
                 return true;
             char message[512];
             std::snprintf(message, sizeof(message), "expected %s, got %s",
@@ -206,6 +217,8 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
             report_error(line, column, message);
             return false;
         }
+        if (op == "Arithmetic" || op == "Ordered")
+            return true;
     }
     if (needs_static_check(expected))
         return check_coerced_expr(expr, expected, env, true);
@@ -674,12 +687,22 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                     if (op == "Neg") return "op_neg";
                     if (op == "Pow") return "op_pow";
                     if (op == "ReversePow") return "op_rpow";
+                    if (op == "ReverseSub") return "op_rsub";
+                    if (op == "ReverseDiv") return "op_rdiv";
                     if (op == "BitAnd") return "op_bitand";
                     if (op == "BitOr") return "op_bitor";
                     if (op == "BitXor") return "op_bitxor";
                     if (op == "Shl") return "op_shl";
                     if (op == "Shr") return "op_shr";
                     if (op == "Ushr") return "op_ushr";
+                    if (op == "Incrementable") return "op_inc";
+                    if (op == "Decrementable") return "op_dec";
+                    if (op == "Equatable") return "op_eq";
+                    if (op == "Comparable") return "op_cmp";
+                    if (op == "Indexable") return "at";
+                    if (op == "MutableIndexable") return "set_at";
+                    if (op == "Sliceable") return "slice_range";
+                    if (op == "MutableSliceable") return "set_slice_range";
                     return nullptr;
                 };
                 const char *method = method_for();
@@ -695,8 +718,11 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                         is_number_like(actual) ||
                         has_user_operator_method(actual, method) ||
                         protocol_with_method(actual, method) ||
-                        op == "Add" || op == "Mul")
+                        op == "Add" || op == "Mul" ||
+                        op == "Equatable" || op == "Comparable" || op == "Ordered")
                         op_ok = true;
+                } else if (op == "Arithmetic" || op == "Ordered") {
+                    op_ok = true;
                 }
             }
             if (!op_ok) {
