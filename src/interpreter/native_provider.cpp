@@ -3538,8 +3538,6 @@ static void *new_construct_impl(long long index, void **items,
     const ski::bc::ConstructDesc &desc =
         proto->constructs[(std::size_t)index];
     if (!is_enum && items) {
-        const std::uint64_t generation =
-            structtype_registry_generation();
         const std::size_t slot =
             (((reinterpret_cast<std::uintptr_t>(proto) >> 4) *
                   0x9E3779B97F4A7C15ull) ^
@@ -3548,10 +3546,9 @@ static void *new_construct_impl(long long index, void **items,
              static_cast<std::size_t>(index)) &
             127u;
         construct_fast_cache_entry &cached = construct_fast_cache[slot];
+        const std::uint64_t generation = structtype_registry_generation();
         const bool hit =
             cached.proto == proto && cached.desc == &desc &&
-            cached.source_data == desc.source.c_str() &&
-            cached.name_data == desc.name.c_str() &&
             cached.registry_generation == generation;
         if (!hit)
             refresh_construct_fast_cache(proto, desc, count, cached);
