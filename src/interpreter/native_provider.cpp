@@ -3949,6 +3949,9 @@ long long match_pattern(void *pointer, long long index, void *subject,
 #endif
     if (!matched) {
         free_pattern_bindings(bindings);
+        if (mode == 1)
+            yyerror("destructuring pattern did not match %s",
+                    typename_of((struct value_t *)subject));
         return 0;
     }
     const ski::bc::PatternDesc &pattern =

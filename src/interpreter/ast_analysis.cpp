@@ -578,11 +578,55 @@ bool walk_impl(const struct ast *node, const AstWalkEnter &enter,
                 if (!visit(((struct cast_node *)node)->value))
                     return false;
                 break;
+            case NODE_PATTERN_BINDING:
+            case NODE_PATTERN_REST:
+            case NODE_PATTERN_NEVER:
+            case NODE_PATTERN_TYPE:
+                break;
+            case NODE_PATTERN_LITERAL: {
+                struct pattern_node *pat = (struct pattern_node *)node;
+                if (!visit(pat->literal))
+                    return false;
+                break;
+            }
+            case NODE_PATTERN_AS: {
+                struct pattern_node *pat = (struct pattern_node *)node;
+                if (!visit(pat->items))
+                    return false;
+                break;
+            }
+            case NODE_PATTERN_OR:
+            case NODE_PATTERN_LIST:
+            case NODE_PATTERN_TUPLE: {
+                struct pattern_node *pat = (struct pattern_node *)node;
+                for (struct pattern_node *item =
+                         (struct pattern_node *)pat->items;
+                     item; item = (struct pattern_node *)item->next) {
+                    if (!visit((const struct ast *)item))
+                        return false;
+                }
+                break;
+            }
+            case NODE_PATTERN_CONTAINER: {
+                struct pattern_node *pat = (struct pattern_node *)node;
+                for (struct pattern_field *field = pat->fields; field;
+                     field = field->next) {
+                    if (field->pattern && !visit(field->pattern))
+                        return false;
+                }
+                break;
+            }
+            case NODE_MATCH_ARM: {
+                struct match_arm *arm = (struct match_arm *)node;
+                if (!visit(arm->pattern) || !visit(arm->guard) ||
+                    !visit(arm->body))
+                    return false;
+                break;
+            }
             case 'B':
             case 'O':
             case 'N':
             case 'V':
-            case '#':
             case NODE_INCLUDE:
             case NODE_EXPORT_NAME:
                 break;

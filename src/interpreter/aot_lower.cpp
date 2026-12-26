@@ -5218,21 +5218,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 body += "  " + ok + " = icmp ne i64 " + matched + ", 0\n";
                 body += "  br i1 " + ok + ", label %Lmatch_ok" + id +
                         ", label %Lmatch_bad" + id + "\n";
-                body += "Lmatch_bad" + id + ":\n  unreachable\n";
-                current_block = "Lmatch_bad" + id;
-                current_block = "Lmatch_bad" + id;
-                current_block = "Lmatch_bad" + id;
-                current_block = "Lmatch_bad" + id;
-                current_block = "Lmatch_bad" + id;
-                current_block = "Lmatch_bad" + id;
-                current_block = "Lmatch_bad" + id;
+                body += "Lmatch_bad" + id + ":\n";
+                body += "  ret ptr null\n";
                 body += "Lmatch_ok" + id + ":\n";
-                current_block = "Lmatch_ok" + id;
-                current_block = "Lmatch_ok" + id;
-                current_block = "Lmatch_ok" + id;
-                current_block = "Lmatch_ok" + id;
-                current_block = "Lmatch_ok" + id;
-                current_block = "Lmatch_ok" + id;
                 current_block = "Lmatch_ok" + id;
                 const std::string reg = "%v" + std::to_string(next++);
                 body += "  " + reg + " = call ptr %null_value()\n";
