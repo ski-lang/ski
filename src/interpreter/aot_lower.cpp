@@ -1422,6 +1422,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             body += "  call void %rethrow_unwind(ptr %frame, ptr " +
                     error_value.reg + ", i64 " + std::to_string(kind) +
                     ")\n";
+            for (const std::string &ccr : cached_constant_regs)
+                body += "  call void %release_value(ptr " + ccr + ")\n";
             body += "  ret ptr null\n";
             reachable = false;
             return true;
@@ -1497,6 +1499,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             (void)emit_root_push({err});
             body += "  call void %rethrow_unwind(ptr %frame, ptr " + err +
                     ", i64 0)\n";
+            for (const std::string &ccr : cached_constant_regs)
+                body += "  call void %release_value(ptr " + ccr + ")\n";
             body += "  ret ptr null\n";
             reachable = false;
         }
@@ -1631,6 +1635,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             (void)emit_root_push({err});
             body += "  call void %rethrow_unwind(ptr %frame, ptr " + err +
                     ", i64 0)\n";
+            for (const std::string &ccr : cached_constant_regs)
+                body += "  call void %release_value(ptr " + ccr + ")\n";
             body += "  ret ptr null\n";
             reachable = false;
         }
@@ -3990,6 +3996,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                             err + ", i64 0)\n";
                     /* rethrow_unwind tears the frame down and returns; leave
                      * the generated function instead of falling into UB. */
+                    for (const std::string &ccr : cached_constant_regs)
+                        body += "  call void %release_value(ptr " + ccr + ")\n";
                     body += "  ret ptr null\n";
                 }
                 handler_states = saved_handlers;
@@ -4792,6 +4800,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
                             err + ", i64 0)\n";
+                    for (const std::string &ccr : cached_constant_regs)
+                        body += "  call void %release_value(ptr " + ccr + ")\n";
                     body += "  ret ptr null\n";
                 }
                 handler_states = saved_handlers;
@@ -5168,6 +5178,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, "
                             "ptr " + err + ", i64 0)\n";
+                    for (const std::string &ccr : cached_constant_regs)
+                        body += "  call void %release_value(ptr " + ccr + ")\n";
                     body += "  ret ptr null\n";
                 }
                 handler_states = saved_handlers;
@@ -5219,6 +5231,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 body += "  br i1 " + ok + ", label %Lmatch_ok" + id +
                         ", label %Lmatch_bad" + id + "\n";
                 body += "Lmatch_bad" + id + ":\n";
+                for (const std::string &ccr : cached_constant_regs)
+                    body += "  call void %release_value(ptr " + ccr + ")\n";
                 body += "  ret ptr null\n";
                 body += "Lmatch_ok" + id + ":\n";
                 current_block = "Lmatch_ok" + id;
@@ -5872,6 +5886,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     (void)emit_root_push({err});
                     body += "  call void %rethrow_unwind(ptr %frame, ptr " +
                             err + ", i64 0)\n";
+                    for (const std::string &ccr : cached_constant_regs)
+                        body += "  call void %release_value(ptr " + ccr + ")\n";
                     body += "  ret ptr null\n";
                     reachable = false;
                 }
