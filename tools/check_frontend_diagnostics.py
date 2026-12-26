@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""P0 frontend MVP: diagnostics oracle/schema harness.
+"""P0 frontend MVP: diagnostics/token oracle harness.
 
-Compares C++ `ski lint --format=json` diagnostics with std.syntax-produced
-JSON diagnostics on the shared schema fields.
+- Diagnostics: checks C++ `ski lint --format=json` schema and compares against
+  std.syntax-emitted diagnostics (bridge/smoke).
+- Tokens: compares seed lexer JSON output against expected golden JSON files.
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ def run(cmd: list[str]) -> tuple[int, str, str]:
     return p.returncode, p.stdout, p.stderr
 
 
-def normalize_cpp(diag: dict) -> dict:
+def normalize_cpp_diag(diag: dict) -> dict:
     return {
         "severity": diag["severity"],
         "code": diag.get("code", ""),
@@ -38,7 +39,7 @@ def normalize_cpp(diag: dict) -> dict:
     }
 
 
-def normalize_ski(diag: dict) -> dict:
+def normalize_ski_diag(diag: dict) -> dict:
     span = diag["span"]
     return {
         "severity": diag["severity"],
@@ -78,7 +79,7 @@ std.console.write_line(std.json.stringify(std.syntax.diagnostic_to_dict(d)));
         return json.loads(out.strip().splitlines()[-1])
 
 
-def check_case(ski: str, name: str, source: str, expected_code: str) -> None:
+def check_diag_case(ski: str, name: str, source: str, expected_code: str) -> None:
     with tempfile.TemporaryDirectory() as td:
         bad = Path(td) / f"{name}.ski"
         bad.write_text(source, encoding="utf-8")
@@ -89,11 +90,10 @@ def check_case(ski: str, name: str, source: str, expected_code: str) -> None:
         diags = payload.get("diagnostics", [])
         if not diags:
             raise AssertionError(f"{name}: no diagnostics")
-        cpp = normalize_cpp(diags[0])
+        cpp = normalize_cpp_diag(diags[0])
         if cpp["code"] != expected_code:
             raise AssertionError(f"{name}: expected {expected_code}, got {cpp['code']}")
-        # Schema smoke: std.syntax can represent the same diagnostic fields.
-        ski_diag = normalize_ski(emit_ski_diag(
+        ski_diag = normalize_ski_diag(emit_ski_diag(
             ski, bad.name, source, cpp["severity"], cpp["code"], cpp["message"],
             cpp["span"]["startOffset"], max(cpp["span"]["endOffset"], cpp["span"]["startOffset"])))
         for k in ["severity", "code", "message", "span", "notes"]:
@@ -102,22 +102,51 @@ def check_case(ski: str, name: str, source: str, expected_code: str) -> None:
         for k in ["file", "startLine", "startCol", "endLine", "endCol", "startOffset", "endOffset"]:
             if k not in ski_diag["span"]:
                 raise AssertionError(f"{name}: ski span missing {k}")
-        # The harness is a schema/oracle bridge; message text may differ for
-        # self-hosted frontends, but code/severity/span presence must match.
         if ski_diag["severity"] != cpp["severity"]:
-            raise AssertionError(f"{name}: severity mismatch {ski_diag['severity']} != {cpp['severity']}")
-    print(f"ok: {name}")
+            raise AssertionError(f"{name}: severity mismatch")
+    print(f"ok: diag {name}")
+
+
+def normalize_token(tok: dict) -> dict:
+    t = dict(tok)
+    span = dict(t.get("span", {}))
+    if "file" in span:
+        span["file"] = Path(span["file"]).name
+    t["span"] = span
+    return t
+
+
+def check_token_case(ski: str, source_path: Path, expected_path: Path) -> None:
+    rc, out, err = run([ski, str(ROOT / "tools" / "ski_frontend_seed_lex.ski"), str(source_path)])
+    if rc != 0:
+        raise AssertionError(f"token {source_path.name}: lexer failed\n{err or out}")
+    actual = [normalize_token(t) for t in json.loads(out.strip().splitlines()[-1])]
+    expected = [normalize_token(t) for t in json.loads(expected_path.read_text(encoding="utf-8"))]
+    if actual != expected:
+        raise AssertionError(f"token {source_path.name}: mismatch\nactual={json.dumps(actual, ensure_ascii=False)}\nexpected={json.dumps(expected, ensure_ascii=False)}")
+    print(f"ok: token {source_path.name}")
 
 
 def main() -> int:
     ski = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "build-wsl-jit" / "ski")
-    cases = [
+    diag_cases = [
         ("missing_semicolon", "let x = 1\n", "PAR0001"),
         ("unterminated_string", "let s = \"oops\n", "LEX0001"),
     ]
-    for name, source, code in cases:
-        check_case(ski, name, source, code)
-    print(f"frontend diagnostics harness: {len(cases)} case(s) passed")
+    for name, source, code in diag_cases:
+        check_diag_case(ski, name, source, code)
+
+    token_dir = ROOT / "tests" / "frontend_oracle" / "tokens"
+    token_sources = sorted(token_dir.glob("*.ski"))
+    if not token_sources:
+        raise AssertionError("no token oracle fixtures found")
+    for src in token_sources:
+        expected = src.with_suffix(".json")
+        if not expected.exists():
+            raise AssertionError(f"missing expected JSON for {src.name}")
+        check_token_case(ski, src, expected)
+
+    print(f"frontend harness: {len(diag_cases)} diag case(s), {len(token_sources)} token case(s) passed")
     return 0
 
 
