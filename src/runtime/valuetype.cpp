@@ -738,36 +738,69 @@ bytes_buffer::bytes_buffer(std::string data)
         value_stats_note_shared_make(T_bytes);
 }
 
+bytes_buffer::bytes_buffer(const char *data, std::size_t size,
+                           std::shared_ptr<void> owner)
+    : view_data(data), view_size(size), owner(std::move(owner)) {}
+
 const std::string &bytes_buffer::read() const {
     static const std::string empty;
-    return storage ? *storage : empty;
+    if (storage)
+        return *storage;
+    if (view_data) {
+        auto *self = const_cast<bytes_buffer *>(this);
+        self->storage = std::make_shared<std::string>(view_data, view_size);
+        self->view_data = nullptr;
+        self->view_size = 0;
+        self->owner.reset();
+        if (ski_value_stats_enabled)
+            value_stats_note_shared_make(T_bytes);
+        return *self->storage;
+    }
+    return empty;
 }
 
 std::string &bytes_buffer::write() {
-    if (!storage) {
-        storage = std::make_shared<std::string>();
-        if (ski_value_stats_enabled)
-            value_stats_note_shared_make(T_bytes);
-    } else if (storage.use_count() > 1) {
-        storage = std::make_shared<std::string>(*storage);
+    if (storage) {
+        if (storage.use_count() > 1) {
+            storage = std::make_shared<std::string>(*storage);
+            if (ski_value_stats_enabled) {
+                value_stats_note_shared_make(T_bytes);
+                value_stats_note_cow_detach(T_bytes);
+            }
+        }
+        return *storage;
+    }
+    if (view_data) {
+        storage = std::make_shared<std::string>(view_data, view_size);
+        view_data = nullptr;
+        view_size = 0;
+        owner.reset();
         if (ski_value_stats_enabled) {
             value_stats_note_shared_make(T_bytes);
             value_stats_note_cow_detach(T_bytes);
         }
+        return *storage;
     }
+    storage = std::make_shared<std::string>();
+    if (ski_value_stats_enabled)
+        value_stats_note_shared_make(T_bytes);
     return *storage;
 }
 
 std::size_t bytes_buffer::size() const {
-    return read().size();
+    if (storage)
+        return storage->size();
+    return view_data ? view_size : 0;
 }
 
 bool bytes_buffer::empty() const {
-    return read().empty();
+    return size() == 0;
 }
 
 const char *bytes_buffer::data() const {
-    return read().data();
+    if (storage)
+        return storage->data();
+    return view_data ? view_data : "";
 }
 
 const char *bytes_buffer::c_str() const {
@@ -775,13 +808,24 @@ const char *bytes_buffer::c_str() const {
 }
 
 const char &bytes_buffer::operator[](std::size_t index) const {
-    return read()[index];
+    if (storage)
+        return (*storage)[index];
+    return view_data[index];
 }
 
 struct value_t *newbytesval(std::string data) {
     struct bytes_value_t *v = new bytes_value_t;
     v->type = T_bytes;
     v->value = bytes_buffer(std::move(data));
+    return (struct value_t *)v;
+}
+
+struct value_t *newbytesview(const char *data, std::size_t size,
+                             std::shared_ptr<void> owner) {
+    struct bytes_value_t *v = new bytes_value_t;
+    v->type = T_bytes;
+    v->value = bytes_buffer(data, size, std::move(owner));
+    v->readonly = true;
     return (struct value_t *)v;
 }
 

@@ -53,6 +53,28 @@ struct value_t *call_text_builtin(
     struct value_t *arg = args.empty() ? NULL : args[0];
     struct value_t *ret = NULL;
     switch (functype) {
+        case B_string_as_bytes: {
+            if (arg->type != T_string) {
+                yyerror("as_bytes expects a string, got %s", typename_of(arg));
+                break;
+            }
+            struct string_value_t *sv = (struct string_value_t *)arg;
+            const std::size_t len = std::strlen(sv->value);
+            if (sv->storage) {
+                struct StringStorageOwner {
+                    ski::intrusive_ptr<string_storage> s;
+                    explicit StringStorageOwner(ski::intrusive_ptr<string_storage> p)
+                        : s(std::move(p)) {}
+                };
+                auto owner = std::make_shared<StringStorageOwner>(sv->storage);
+                ret = newbytesview(sv->value, len, std::shared_ptr<void>(owner, owner.get()));
+                value_mark_readonly(ret);
+            } else {
+                ret = newbytesval(std::string(sv->value, len));
+                value_mark_readonly(ret);
+            }
+            break;
+        }
         case B_split: {
             if (arg->type != T_string) {
                 yyerror("split expects a string, got %s", typename_of(arg));

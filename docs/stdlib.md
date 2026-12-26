@@ -28,7 +28,8 @@ std.list.slice([1, 2, 3, 4], 1, 2)
 std.dict.get({"a": 1}, "a")
 std.json.parse("{\"a\": 1}")
 std.json.stringify({"a": 1})
-std.string.join(["a", "b"], ",")
+std.string.join
+std.string.as_bytes(["a", "b"], ",")
 std.bytes.hex(std.bytes.from_hex("00ff"))
 std.math.sqrt(9)
 std.fs.read_text("data.txt")
@@ -7710,6 +7711,7 @@ std.string.to_lower
 std.string.to_upper
 std.string.builder
 std.string.join
+std.string.as_bytes
 std.string.replace
 std.string.starts_with
 std.string.ends_with
@@ -8507,14 +8509,16 @@ std.thread.broadcast
 - `std.dict.merge` 中右侧 dict 覆盖同名键；`dict` 的 `==` 使用哈希索引逐键比较，O(n)；
 - `std.dict.index_by(xs, key_fn)` 返回新 dict，key 是 `key_fn(element)`，值是元素本身；重复 key 时后者覆盖值并保留首次出现位置；key 必须是合法 dict key；
 - JSON 编码中 `deque` / `heap` / `set` 按数组输出；
-- 循环拼接字符串是 O(n²)，建议用 list/deque 收集片段后 `std.string.join`；
+- 循环拼接字符串是 O(n²)，建议用 list/deque 收集片段后 `std.string.join
+std.string.as_bytes`；
 - `std.json.parse` 把 JSON object 映射为 `dict`，key 一律是 `string`；参数可以是 `string` 或 `bytes`；
 - `std.json.try_parse` 返回 `result`，非法 JSON 不会直接抛错；
 - `std.json.stringify` 只接受 JSON 子集，dict key 必须是 `string`；
 - JSON 整数在 int64 范围内映射为 `int`，否则映射为 `float`；重复 key 以最后一个为准；
 - `std.json.stringify` 拒绝 `bytes`、`function`、`userdata`、`result`、`error` 和 `NaN` / `Inf`；
 - `struct` 编码为普通 object，`enum` 编码为 `{"$enum":"Type.Variant","payload":{...}}`，`char` 编码为单字符字符串，`byte` 编码为整数；
-- `std.string.join` 只接受字符串元素；
+- `std.string.join
+std.string.as_bytes` 只接受字符串元素；
 - `std.string.replace` 替换全部匹配，空查找串会报错；
 - `std.string.contains` 返回 `1` / `0`；
 - `std.string.repeat` 的次数不能为负数；

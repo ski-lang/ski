@@ -2116,7 +2116,8 @@ static struct value_t *call_builtin_legacy(
     if (functype == B_command || functype == B_command_status ||
         functype == B_input || functype == B_console_read_line)
         return call_file_builtin(functype, args);
-    if (functype >= B_split && functype <= B_substr)
+    if ((functype >= B_split && functype <= B_substr) ||
+        functype == B_string_as_bytes)
         return call_text_builtin(functype, args);
     if ((functype >= B_bytes_from_string && functype <= B_append_bytes) ||
         functype == B_bytes_byte_order)

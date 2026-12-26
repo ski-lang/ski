@@ -359,12 +359,18 @@ struct byte_value_t {
 
 /* Reference-counted byte buffer with copy-on-write mutation.  Values that
  * share a buffer keep value semantics; `write()` detaches when the buffer is
- * aliased. */
+ * aliased.  A view references external read-only bytes (e.g. a string's
+ * UTF-8 buffer) without copying until mutation or explicit materialization. */
 struct bytes_buffer {
     std::shared_ptr<std::string> storage;
+    const char *view_data = nullptr;
+    std::size_t view_size = 0;
+    std::shared_ptr<void> owner;
 
     bytes_buffer() = default;
     explicit bytes_buffer(std::string data);
+    bytes_buffer(const char *data, std::size_t size,
+                 std::shared_ptr<void> owner);
 
     const std::string &read() const;
     std::string &write();
@@ -373,6 +379,7 @@ struct bytes_buffer {
     const char *data() const;
     const char *c_str() const;
     const char &operator[](std::size_t index) const;
+    bool is_view() const { return !storage && view_data != nullptr; }
     operator const std::string &() const { return read(); }
 };
 
@@ -1111,6 +1118,8 @@ struct value_t *newstrval(const char *s, size_t len);
 struct value_t *newcharval(unsigned int codepoint);
 struct value_t *newbyteval(unsigned int value);
 struct value_t *newbytesval(std::string data);
+struct value_t *newbytesview(const char *data, std::size_t size,
+                             std::shared_ptr<void> owner);
 struct value_t *newtensorval(tensor_storage_ptr data);
 struct value_t *newbuiltinval(int functype);
 /* Builtin method bound to an owned receiver. */

@@ -1,0 +1,15 @@
+import std;
+import std.test as check;
+
+check.test("string as_bytes view", func() {
+  let b = std.string.as_bytes("hello");
+  check.same((b).length(), 5);
+  check.same(int(std.bytes.get(b, 0)), 104);
+  check.same(int(std.bytes.get(b, 4)), 111);
+  check.equal(std.bytes.to_string(b), "hello");
+
+  let e = std.string.as_bytes("");
+  check.same((e).length(), 0);
+});
+
+std.sys.exit(check.finish());

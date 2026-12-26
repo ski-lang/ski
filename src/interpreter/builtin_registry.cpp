@@ -206,6 +206,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_string_to_upper, "_string", "to_upper", &kTextToText},
     {B_string_builder, "_string", "builder", nullptr},
     {B_format, "_string", "format", nullptr},
+    {B_string_as_bytes, "_string", "as_bytes", &kTextToBytes},
 
     {B_len, "_bytes", "length", nullptr},
     {B_bytes_get, "_bytes", "get", &kBytesIntToByte},

@@ -936,7 +936,9 @@ enum bifs {
     B_process_worker_drain,
     /* Appended explicit Shared/Locked capabilities. */
     B_thread_shared,
-    B_thread_locked
+    B_thread_locked,
+    /* Appended string read-only bytes view. */
+    B_string_as_bytes
 };
 
 #endif
