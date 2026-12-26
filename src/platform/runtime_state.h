@@ -87,6 +87,7 @@ void exec_cancel_install(exec_cancel_token *token);
 void exec_cancel_clear();
 void exec_cancel_request(exec_cancel_token *token);
 bool exec_cancel_requested();
+void *exec_cancel_token_slot_address();
 
 extern constinit thread_local bool g_interactive;
 extern constinit thread_local bool g_show_prompt;

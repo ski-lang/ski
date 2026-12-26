@@ -180,6 +180,10 @@ bool exec_cancel_requested() {
            g_exec_cancel_token->canceled.load(std::memory_order_acquire);
 }
 
+void *exec_cancel_token_slot_address() {
+    return (void *)&g_exec_cancel_token;
+}
+
 namespace {
 
 struct thread_environment {

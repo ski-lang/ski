@@ -235,6 +235,7 @@ class scalar_lowerer {
         globals_.clear();
         header_.clear();
         body_.clear();
+        hoisted_allocas_.clear();
         if (internal_) {
             if (!emit_internal_header())
                 return false;
@@ -244,7 +245,15 @@ class scalar_lowerer {
         target_ = &body_;
         if (!emit_body())
             return false;
-        out = globals_ + header_ + body_ + "}\n";
+        std::string header = header_;
+        if (!hoisted_allocas_.empty()) {
+            const std::size_t entry = header.find("entry:\n");
+            if (entry != std::string::npos)
+                header.insert(entry + 7, hoisted_allocas_);
+            else
+                header = hoisted_allocas_ + header;
+        }
+        out = globals_ + header + body_ + "}\n";
         return true;
     }
 
@@ -267,6 +276,7 @@ class scalar_lowerer {
     std::string globals_;
     std::string header_;
     std::string body_;
+    std::string hoisted_allocas_;
     std::string *target_ = &header_;
     int next_ = 0;
 
@@ -280,6 +290,10 @@ class scalar_lowerer {
 
     void line(const std::string &text) {
         *target_ += "  " + text + "\n";
+    }
+
+    void alloca_line(const std::string &text) {
+        hoisted_allocas_ += "  " + text + "\n";
     }
 
     void emit_failure_return() {
@@ -1016,6 +1030,7 @@ class scalar_lowerer {
         globals_.clear();
         header_.clear();
         body_.clear();
+        hoisted_allocas_.clear();
         target_ = &header_;
         header_ += "define ptr @" + symbol_ + "(ptr %table, ptr %args) {\n";
         header_ += "entry:\n";
@@ -1193,8 +1208,8 @@ class scalar_lowerer {
                  " x i64], ptr %raw_args, i64 0, i64 " + std::to_string(i));
             line("store i64 " + bits + ", ptr " + slot);
         }
-        line("%self_out_bits = alloca i64");
-        line("%self_status_slot = alloca i32");
+        alloca_line("%self_out_bits = alloca i64");
+        alloca_line("%self_status_slot = alloca i32");
         line("%self_status = call i32 @" + internal_symbol +
              "(ptr %table, ptr %raw_args, ptr %self_out_bits)");
         line("store i32 %self_status, ptr %self_status_slot");
@@ -1243,7 +1258,15 @@ class scalar_lowerer {
         line("%fallback_result = call ptr @" + generic_symbol_ +
              "(ptr %table, ptr %args)");
         line("ret ptr %fallback_result");
-        out = globals_ + header_ + "}\n";
+        std::string header = header_;
+        if (!hoisted_allocas_.empty()) {
+            const std::size_t entry = header.find("entry:\n");
+            if (entry != std::string::npos)
+                header.insert(entry + 7, hoisted_allocas_);
+            else
+                header = hoisted_allocas_ + header;
+        }
+        out = globals_ + header + "}\n";
         return true;
     }
 
@@ -1304,7 +1327,7 @@ class scalar_lowerer {
                     if (self_call) {
                         if (argc != proto_.nparams)
                             return false;
-                        line(args_ptr + " = alloca [" +
+                        alloca_line(args_ptr + " = alloca [" +
                              std::to_string(arg_count) + " x i64]");
                         for (uint32_t i = 0; i < argc; ++i) {
                             const ScalarParamInfo *param = param_info(i);
@@ -1333,10 +1356,10 @@ class scalar_lowerer {
                         }
                         const std::string out_slot =
                             "%self_out_" + id;
-                        line(out_slot + " = alloca i64");
+                        alloca_line(out_slot + " = alloca i64");
                         const std::string status_slot =
                             "%self_status_slot_" + id;
-                        line(status_slot + " = alloca i32");
+                        alloca_line(status_slot + " = alloca i32");
                         const std::string pushed =
                             "%self_diag_" + id;
                         line(pushed +
@@ -1428,7 +1451,7 @@ class scalar_lowerer {
                     const ski::bc::CallDesc &desc = *site.desc;
                     if (argc != desc.scalar_param_kinds.size())
                         return false;
-                    line(args_ptr + " = alloca [" +
+                    alloca_line(args_ptr + " = alloca [" +
                          std::to_string(arg_count) + " x i64]");
                     for (uint32_t i = 0; i < argc; ++i) {
                         const ScalarKind kind = static_cast<ScalarKind>(
@@ -1456,10 +1479,10 @@ class scalar_lowerer {
                         line("store i64 " + bits + ", ptr " + slot);
                     }
                     const std::string out_slot = "%direct_out_" + id;
-                    line(out_slot + " = alloca i64");
+                    alloca_line(out_slot + " = alloca i64");
                     const std::string status_slot =
                         "%direct_status_slot_" + id;
-                    line(status_slot + " = alloca i32");
+                    alloca_line(status_slot + " = alloca i32");
                     if (site.load_pc >= proto_.code.size())
                         return false;
                     const ski::bc::Instr &load_ins =
@@ -1615,7 +1638,7 @@ class scalar_lowerer {
                     const uint32_t arg_count = argc > 0 ? argc : 1;
                     const std::string args_ptr =
                         "%tail_args_" + id;
-                    line(args_ptr + " = alloca [" +
+                    alloca_line(args_ptr + " = alloca [" +
                          std::to_string(arg_count) + " x i64]");
                     for (uint32_t i = 0; i < argc; ++i) {
                         const ScalarKind kind =

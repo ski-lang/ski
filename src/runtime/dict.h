@@ -11,6 +11,9 @@ std::uint64_t dict_key_hash(const struct value_t *key);
 bool dict_key_equals(const struct value_t *a, const struct value_t *b);
 int dict_find_index(const struct dict_value_t *dict,
                     const struct value_t *key);
+/* Direct string-key lookup without ref unwrapping/lazy member handling. */
+int dict_find_index_string_fast(const struct dict_value_t *dict,
+                                const struct value_t *key);
 void dict_append_item(struct dict_value_t *dict, struct value_t *key,
                       struct value_t *value);
 /* Batch literal builder variant: does not bump the list version; the caller

@@ -960,12 +960,18 @@ struct value_t *coerce_store_unconstrained(struct value_t *value,
     /* A `std.linalg` Matrix view stored over a Vector wrapper keeps the
      * current-value conversion rule even for an untyped slot. */
     if (current && current->type == T_struct && value->type == T_struct) {
-        value = coerce_matrix_view_to_vector(nullptr, current, value);
-        if (!value)
-            return nullptr;
-        value = coerce_complex_matrix_view_to_vector(nullptr, current, value);
-        if (!value)
-            return nullptr;
+        const struct_value_t *value_struct =
+            (const struct_value_t *)value;
+        if (value_struct->def &&
+            value_struct->def->package == "std.linalg") {
+            value = coerce_matrix_view_to_vector(nullptr, current, value);
+            if (!value)
+                return nullptr;
+            value = coerce_complex_matrix_view_to_vector(nullptr, current,
+                                                        value);
+            if (!value)
+                return nullptr;
+        }
     }
     value_thaw_for_store(value);
     return value;
@@ -1467,6 +1473,10 @@ bool gc_ref_allocation_due(std::size_t threshold) {
 
 void gc_reset_ref_allocation_counter() {
     tls_refs.allocations_since_collect = 0;
+}
+
+std::size_t *gc_ref_allocations_address() {
+    return &tls_refs.allocations_since_collect;
 }
 
 void ref_shutdown() {

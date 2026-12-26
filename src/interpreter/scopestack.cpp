@@ -13,19 +13,20 @@
 #include <vector>
 
 static thread_local scope_context fallback_context;
-static thread_local scope_context *active_context = NULL;
+constinit thread_local scope_context *active_scope_context_ptr
+    SKI_SCOPE_TLS_DECL = nullptr;
 static thread_local bool tearing_down = false;
 
 bool scope_teardown_active() {
     return tearing_down;
 }
 
-scope_context &active_scope_context() {
-    return active_context ? *active_context : fallback_context;
+scope_context &active_scope_context_fallback() {
+    return fallback_context;
 }
 
 void set_active_scope_context(scope_context *context) {
-    active_context = context;
+    active_scope_context_ptr = context;
 }
 
 uint64_t scope_global_generation() {

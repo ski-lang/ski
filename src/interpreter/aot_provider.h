@@ -30,7 +30,7 @@ struct ski_aot_helpers {
     void *(*make_bool)(long long);
     long long (*truthy)(void *);
     void *(*call_value)(void *, void **, long long);
-    void *(*get_index)(void *, void *, long long);
+    void *(*get_index)(void *, void *, long long, long long, long long);
     void *(*new_list)(void **, long long, long long);
     void *(*new_dict)(void **, long long);
     void *(*make_string)(const char *, long long);
@@ -71,7 +71,8 @@ struct ski_aot_helpers {
     void (*handler_pop)(void *);
     void (*handler_clear)(void *);
     void (*handler_fail)(void *, long long);
-    void *(*call_value_checked)(void *, void **, long long, void **);
+    void *(*call_value_checked)(void *, void **, long long, void **, long long,
+                                long long);
     void (*rethrow_unwind)(void *, void *, long long);
     void *(*make_closure)(void *, long long);
     void *(*make_control)(long long, void *);
@@ -186,7 +187,7 @@ struct ski_aot_helpers {
     void *(*get_field_named)(void *, const char *, long long);
     void *(*call_method_value_checked_named)(void *, const char *, long long,
                                               void **, long long, long long,
-                                              void **);
+                                              void **, long long, long long);
     /* Combined slot operations for generic lowering. */
     void *(*binary_slots)(void *, long long, long long, long long, long long,
                           long long);
@@ -230,9 +231,49 @@ struct ski_aot_helpers {
     void *(*boxed_direct_call_handle2)(void *, void *, void *, void **);
     void *(*boxed_direct_call_handle3)(void *, void *, void *, void *,
                                        void **);
+    /* Initialize the per-thread fast value/slot state for the current frame
+     * and return its opaque descriptor.  Generated code reads the descriptor
+     * to emit guarded inline int fast paths; slow paths stay on helpers. */
+    void *(*fast_frame_init)(void *);
+    /* Resolve a global binding to its value cell for functions whose body
+     * cannot rebind globals; returns null when the binding is not int-safe. */
+    void *(*fast_global_cell)(long long, const char *, long long);
+    /* Borrow a global binding value without duplicating the wrapper. */
+    void *(*borrow_global_named)(long long, const char *, long long);
+    /* Invoke a borrowed callee with borrowed arguments (0-3 specialized). */
+    void *(*borrowed_call_handle0)(void *, void **, long long, long long);
+    void *(*borrowed_call_handle1)(void *, void *, void **, long long,
+                                   long long);
+    void *(*borrowed_call_handle2)(void *, void *, void *, void **, long long,
+                                   long long);
+    void *(*borrowed_call_handle3)(void *, void *, void *, void *, void **,
+                                   long long, long long);
+    void *(*borrowed_call_handle)(void *, void **, long long, void **,
+                                  long long, long long);
+    /* Field read with a per-frame inline-cache entry; slow path validates
+     * the static field hint and updates the cache. */
+    void *(*get_field_frame_hint_cached)(void *, long long, long long, void *,
+                                         long long, const char *, long long,
+                                         void *, long long, long long,
+                                         long long);
+    void *(*fast_field_cache_init)();
+    /* No-op fast path for StoreBack when the preceding call produced no
+     * inout token. */
+    void (*store_back_checked)(void *, long long, long long, long long,
+                               long long, long long);
+    /* Construct with lazy source-location update on the slow path. */
+    void *(*new_construct_checked)(long long, void **, long long, long long,
+                                   long long, long long);
+    /* Compound assignment on a global binding with exact binary-assign
+     * semantics; consumes `value` and returns an owned result. */
+    void *(*compound_global_named)(long long, const char *, long long,
+                                   long long, void *);
+    /* Allocate/enter a native frame and initialize the fast frame state in
+     * one helper call.  The state descriptor exposes the frame pointer. */
+    void *(*fast_frame_enter)(void **, long long, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 78;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 82;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

@@ -338,6 +338,41 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - **结果**：profile 采样（放大到 2048 rounds 定位）显示 `ensure_frame_roots` 2.16%→0.65%、`try_native_call_def` 2.76%→1.75%、`native_call_scope` 3.03%→2.11%、构造缓存 miss / `type_key` / `Hash_bytes` 热点基本消失；安静测量 `frontend_parse_bench` AOT 41–43ms（基线 JSON 在宿主机噪声下记录为 44ms），相对本阶段前 44ms 基线持平至约 -5%。基线 JSON 已按当前机器重新记录：compiler AOT `57 / 44 / 85 / 83ms`，micro AOT 以 `micro_struct_bench` 33ms 为代表（其余在噪声范围内），Native IPC `entry_bytes=298`、`image_bytes=69419`。
 - **验证**：`aot_probe_test`、`proto_codec_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`（一次并发网络用例瞬态失败，单独复跑通过）、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
 
+#### P3 补充优化三：AOT ≤ JIT 全量收敛（2026-12-26）
+
+- **全局 / 名称复合赋值与内联 int 快路径**：
+  - 编译器 peephole 把 `LoadName + LoadConst/LoadNull + 二元运算 + StoreName` 的自赋值融合为 `CompoundName`（带 `kInstrFlagBinaryAssign`），与既有 `CompoundGlobal` 一致；JIT 校验同步接受该 flag 掩码，差分与开关矩阵覆盖；
+  - AOT `CompoundName/CompoundGlobal` 新增内联 int 快路径（`fast_global_compound_value`）：命中非 interned 旧值箱或非 interned rhs 时就地复用，避免每轮分配 / 回收；支持 discarded 结果、溢出慢路径与 `compound_global_named`（索引 164）完整语义回退；`CompoundSlot` 同样复用非 interned 旧值箱，slot compound / ClearSlot 等快路径跳过无用 helper 与 release；
+  - `fast_global_sites` 站点扫描补齐 `CompoundName/CompoundGlobal/IncDecName/IncDecGlobal`；`LoadConst` 不可变 singleton（small int / bool / null / char / byte）按 no-op release 处理，避免重复 `dup_value` / 释放检查；`ClearSlot` 在无 closure 函数中内联为置空 + 快释放。
+- **调用 / 帧 / 作用域开销收敛**：
+  - 新增 `fast_frame_enter`（索引 165，`kSkiAotHelpersVersion = 82`）合并 `frame_new` + fast frame state 绑定，复用池化帧时跳过冗余清理；`ClearSlot`、`frame_free` 等热路径同步减负；
+  - `try_native_call_def` 内联轻量 `aot_native_call_scope`，缓存每个 `function_code` 的 canonical package/source 指针；包名采用线程局部 intern 池；`diag_hot_state_instance` 指针缓存避免每调用 TLS init 调用；`active_scope_context()` 以 initial-exec TLS 指针内联；
+  - 名称 / 源码 / package / param-borrow / tiny / native-call 线程局部缓存改用混合哈希并扩槽，消除热点冲突；`borrow_global_name` 增加按 closure / global owner / generation 校验的全局 callee 借用缓存；
+  - 稳定借用参数纯度判定扩展到 `GetIndexBaseCached/GetIndexCached/GetField/GetFieldName`；tiny direct 调用缓存校验参数类型约束（union / nullable 等复杂约束回退完整 native 校验），并跳过非 tiny 函数的多余调用；
+  - safepoint 快检查接入线程局部 32 次倒计时（对齐 JIT 轮询节奏），仅到期才执行完整地址检查；elided `PushScope/PopScope`、循环回边 / 分支不再无谓更新错误位置。
+- **标量 ABI 修复**：
+  - `aot_scalar_lower` 将循环内 direct / self / tail 调用产生的 `alloca` 参数、out、status 槽提升到函数入口，修复长循环 scalar direct 调用栈持续增长导致的崩溃；同步覆盖 `/tmp` 复现的 `run -> id` 1M 次调用用例。
+- **结果**（Linux x86-64 Release，`--suite compiler/micro --repeats 3 --rss`；基线已更新到 `benchmarks/bench_compiler_baseline.json` / `benchmarks/bench_micro_baseline.json`）：
+
+  | 负载 | AOT(ms) | JIT(ms) | AOT ≤ JIT |
+  | --- | ---: | ---: | :---: |
+  | `frontend_lex_bench` | 36 | 57 | ✓ |
+  | `frontend_parse_bench` | 26 | 28 | ✓ |
+  | `frontend_typecheck_bench` | 68 | 117 | ✓ |
+  | `runtime_mixed_bench` | 36 | 48 | ✓ |
+  | `micro_global_bench` | 3 | 3 | ✓ |
+  | `micro_struct_bench` | 17 | 21 | ✓ |
+  | `micro_method_bench` | 7 | 8 | ✓ |
+  | `micro_closure_bench` | 9 | 20 | ✓ |
+  | `micro_builtin_bench` | 76 | 135 | ✓ |
+  | `micro_bytes_bench` | 28 | 65 | ✓ |
+  | `micro_string_bench` | 15 | 33 | ✓ |
+  | `micro_list_bench` | 34 | 61 | ✓ |
+  | `micro_dict_bench` | 40 | 58 | ✓ |
+  | `micro_slot_bench` | 9 | 15 | ✓ |
+
+- **验证**：`aot_probe_test`、`proto_codec_test`、`bytecode_verifier_test`、`frame_values_test`、`scalar_contract_test`、`native_strict_scan_test`（78 scripts：74 ok / 4 env-skips，0 static skip / 0 runtime fallback）、`vm_differential_test`、`backend_switches_test`、`value_stats_test`、`jit_smoke_test`、`jit_differential_test`、`native_ipc_test`、`gc_stress_test`、`scalar_stress_test`、`thread_stress_test`、`worker_vm_stress_test`、`ski_tests`、`ski_vm_tests` 通过；ASan+UBSan 构建的 `aot_probe_test` / `proto_codec_test` / `scalar_stress_test` 通过；compiler / micro 基线 `--check` 通过。
+
 ### P4：真实前端原型与 Native IPC 收口
 
 1. **真实前端原型验证**

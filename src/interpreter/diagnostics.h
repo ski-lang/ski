@@ -215,6 +215,8 @@ struct diag_runtime_state {
     const std::string *cached_jit_package_ptr = nullptr;
     const std::string *cached_jit_source_ptr = nullptr;
 };
+extern thread_local diag_runtime_state diag_hot_state_instance
+    SKI_DIAG_TLS_DECL;
 diag_runtime_state *diag_current_hot_state();
 
 void diag_push_call(const char *name, const std::string *source, int line,

@@ -56,6 +56,7 @@ thread_local uint64_t gc_cleared_scopes_total = 0;
 thread_local uint64_t gc_swept_cells_total = 0;
 thread_local uint64_t gc_swept_refs_total = 0;
 thread_local unsigned gc_stress_safepoint_ticks = 0;
+int gc_stress_mode = -1;
 
 bool gc_stats_enabled() {
     static const bool enabled = [] {
@@ -652,18 +653,28 @@ void gc_safepoint(struct scope_context &context, bool allow_stress) {
 }
 
 bool gc_stress_enabled() {
-    static int enabled = -1;
-    if (enabled < 0) {
+    if (gc_stress_mode < 0) {
         const char *value = std::getenv("SKI_GC_STRESS");
-        enabled = 0;
+        gc_stress_mode = 0;
         if (value && *value) {
-            enabled = !(std::strcmp(value, "0") == 0 ||
-                        std::strcmp(value, "false") == 0 ||
-                        std::strcmp(value, "off") == 0 ||
-                        std::strcmp(value, "no") == 0);
+            gc_stress_mode = !(std::strcmp(value, "0") == 0 ||
+                               std::strcmp(value, "false") == 0 ||
+                               std::strcmp(value, "off") == 0 ||
+                               std::strcmp(value, "no") == 0);
         }
     }
-    return enabled != 0;
+    return gc_stress_mode != 0;
+}
+
+gc_safepoint_fast_addresses gc_safepoint_fast_addresses_get() {
+    gc_safepoint_fast_addresses out{};
+    out.pending_scopes = (void *)&gc_pending_scopes;
+    out.scope_budget = (void *)&gc_scope_budget;
+    out.cell_allocations = (void *)value_cell_allocations_address();
+    out.cell_budget = (void *)&gc_cell_budget;
+    out.ref_allocations = (void *)gc_ref_allocations_address();
+    out.stress_mode = (void *)&gc_stress_mode;
+    return out;
 }
 
 void gc_get_stats(struct gc_stats &out) {

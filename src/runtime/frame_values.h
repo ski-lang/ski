@@ -44,6 +44,8 @@ class frame_values {
         return values_[index];
     }
 
+    struct value_t **data() { return values_.data(); }
+    struct value_t *const *data() const { return values_.data(); }
     std::size_t size() const { return values_.size(); }
     std::size_t capacity() const { return values_.capacity(); }
     bool empty() const { return values_.empty(); }
@@ -84,6 +86,8 @@ class frame_values {
     }
 
     void clear() { release_all(); }
+    /* Drop entries without releasing; used for borrowed call parameters. */
+    void forget_all() { values_.clear(); }
 
     void release_all() {
         for (struct value_t *&value : values_) {

@@ -628,6 +628,13 @@ static int dict_find_index_raw(const struct dict_value_t *dict,
     return -1;
 }
 
+int dict_find_index_string_fast(const struct dict_value_t *dict,
+                                const struct value_t *key) {
+    if (!dict || !dict->payload || !key || key->type != T_string)
+        return -1;
+    return dict_find_index_raw(dict, key);
+}
+
 int dict_find_index(const struct dict_value_t *dict,
                     const struct value_t *key) {
     if (!dict || !dict->payload)

@@ -405,6 +405,10 @@ void value_reset_cell_allocations() {
     gc_cell_allocations_since_collect = 0;
 }
 
+std::size_t *value_cell_allocations_address() {
+    return &gc_cell_allocations_since_collect;
+}
+
 std::size_t value_live_functions() {
     return live_function_values;
 }

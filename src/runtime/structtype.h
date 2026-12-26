@@ -179,8 +179,25 @@ public:
     value_t *const &back() const { return data_[size_ - 1]; }
     value_t **data() { return data_; }
     value_t *const *data() const { return data_; }
+    static void layout_offsets(std::size_t &data_offset,
+                               std::size_t &size_offset) {
+        struct_field_list probe;
+        data_offset = static_cast<std::size_t>(
+            reinterpret_cast<char *>(&probe.data_) -
+            reinterpret_cast<char *>(&probe));
+        size_offset = static_cast<std::size_t>(
+            reinterpret_cast<char *>(&probe.size_) -
+            reinterpret_cast<char *>(&probe));
+    }
 
     void clear() { size_ = 0; }
+    void assign_taken(value_t **items, size_t count) {
+        if (count > capacity_)
+            grow(count);
+        for (size_t i = 0; i < count; ++i)
+            data_[i] = items[i];
+        size_ = count;
+    }
     void reserve(size_t count) {
         if (count > capacity_)
             grow(count);

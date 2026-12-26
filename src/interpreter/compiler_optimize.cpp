@@ -491,7 +491,9 @@ void fuse_compound_assignments(Proto &proto) {
             continue;
         }
 
-        if (head_op == Op::LoadGlobal && head.flags == 0 &&
+        const bool global_head = head_op == Op::LoadGlobal;
+        const bool name_head = head_op == Op::LoadName;
+        if ((global_head || name_head) && head.flags == 0 &&
             head.b < proto.consts.size() &&
             proto.consts[head.b].kind == ConstantKind::Name &&
             i + 3 < count) {
@@ -518,19 +520,26 @@ void fuse_compound_assignments(Proto &proto) {
                 !op_binary_char(static_cast<Op>(bin.op), opch))
                 continue;
             const Instr &store = proto.code[i + 3];
-            if (static_cast<Op>(store.op) != Op::StoreGlobal ||
-                store.flags != 0 || store.a != head.a ||
+            const Op store_op = static_cast<Op>(store.op);
+            if (store.flags != 0 ||
                 store.b >= proto.consts.size() ||
                 proto.consts[store.b].kind != ConstantKind::Name)
                 continue;
+            if (global_head) {
+                if (store_op != Op::StoreGlobal || store.a != head.a)
+                    continue;
+            } else if (store_op != Op::StoreName) {
+                continue;
+            }
             if (proto.consts[store.b].name !=
                 proto.consts[head.b].name)
                 continue;
             Instr fused_ins;
-            fused_ins.op = static_cast<uint8_t>(Op::CompoundGlobal);
+            fused_ins.op = static_cast<uint8_t>(
+                global_head ? Op::CompoundGlobal : Op::CompoundName);
             fused_ins.flags = static_cast<uint8_t>(
                 opch | ski::bc::kInstrFlagBinaryAssign);
-            fused_ins.a = store.a;
+            fused_ins.a = global_head ? store.a : 0;
             fused_ins.b = store.b;
             proto.code[i + 2] = fused_ins;
             proto.code[i].op = static_cast<uint8_t>(Op::Nop);

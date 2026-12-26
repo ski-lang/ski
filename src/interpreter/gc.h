@@ -75,6 +75,18 @@ void gc_sweep_all_cells(struct scope_context &context);
 /* True when SKI_GC_STRESS requests collection at VM safepoints. */
 bool gc_stress_enabled();
 
+/* Raw thread-local state addresses used by generated native safepoints to
+ * skip the helper call when no collection, budget, or interrupt is due. */
+struct gc_safepoint_fast_addresses {
+    void *pending_scopes;
+    void *scope_budget;
+    void *cell_allocations;
+    void *cell_budget;
+    void *ref_allocations;
+    void *stress_mode;
+};
+gc_safepoint_fast_addresses gc_safepoint_fast_addresses_get();
+
 /* Snapshot of this thread's cycle-collector counters and live object counts. */
 struct gc_stats {
     unsigned long long collections = 0;

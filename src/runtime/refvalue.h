@@ -124,6 +124,7 @@ std::size_t gc_live_ref_count();
 void gc_note_ref_allocation();
 bool gc_ref_allocation_due(std::size_t threshold);
 void gc_reset_ref_allocation_counter();
+std::size_t *gc_ref_allocations_address();
 /* Release any ref objects left alive at interpreter/thread shutdown. */
 void ref_shutdown();
 

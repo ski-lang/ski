@@ -1204,7 +1204,8 @@ bool can_compile(const ski::bc::Proto &proto, bool top_level,
                 if (ins.b >= proto.consts.size() ||
                     proto.consts[ins.b].kind !=
                         ski::bc::ConstantKind::Name ||
-                    !is_binary_op_char(ins.flags))
+                    !is_binary_op_char(
+                        ins.flags & ~ski::bc::kInstrFlagBinaryAssign))
                     return false;
                 break;
             case ski::bc::Op::IncDecName:

@@ -78,7 +78,18 @@ struct scope_context {
 };
 
 
-scope_context &active_scope_context();
+#if defined(__GNUC__) || defined(__clang__)
+#define SKI_SCOPE_TLS_DECL __attribute__((tls_model("initial-exec")))
+#else
+#define SKI_SCOPE_TLS_DECL
+#endif
+extern thread_local scope_context *active_scope_context_ptr
+    SKI_SCOPE_TLS_DECL;
+scope_context &active_scope_context_fallback();
+inline scope_context &active_scope_context() {
+    scope_context *context = active_scope_context_ptr;
+    return context ? *context : active_scope_context_fallback();
+}
 void set_active_scope_context(scope_context *context);
 
 /* Inline fast paths for the hot frame-entry/exit root registration. */

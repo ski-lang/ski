@@ -14,6 +14,13 @@
 #include "builtin_ids.h"
 #include "refvalue.h"
 #include "diagnostics.h"
+
+#if defined(__GNUC__) || defined(__clang__)
+#define SKI_AOT_ALWAYS_INLINE inline __attribute__((always_inline))
+#else
+#define SKI_AOT_ALWAYS_INLINE inline
+#endif
+
 #include "structtype.h"
 #include "gc.h"
 #include "gc_roots.h"
@@ -36,6 +43,7 @@
 #include "vm_host.h"
 #include "vm_config.h"
 #include "runtime_context.h"
+#include "runtime_state.h"
 #include "iter.h"
 #include "vm_eval.h"
 
@@ -803,17 +811,115 @@ static struct value_t *try_native_call_def(
     const std::vector<std::shared_ptr<const struct type_constraint>>
         *type_args,
     bool &handled, bool allow_generator);
-
 namespace {
 
+static struct value_t *try_tiny_direct_call(
+    function_def *def, struct value_t *const *args, std::size_t argc,
+    bool &handled);
+
 struct native_frame;
-const std::string *interned_source_for_code(const function_code *code);
+static const std::string *interned_source_for_code(const function_code *code);
+static const std::string *interned_package_for_code(const function_code *code);
+
+static SKI_AOT_ALWAYS_INLINE std::size_t pointer_cache_slot(
+    const void *pointer, std::size_t mask) {
+    std::uintptr_t x = reinterpret_cast<std::uintptr_t>(pointer);
+    x ^= x >> 17;
+    x *= 0x9E3779B97F4A7C15ull;
+    x ^= x >> 23;
+    return static_cast<std::size_t>(x) & mask;
+}
 
 thread_local native_provider *g_active_provider = nullptr;
 thread_local function_def *g_current_def = nullptr;
 thread_local const ski::bc::Proto *g_current_proto = nullptr;
-thread_local std::vector<native_frame *> g_frame_stack;
 thread_local bool g_top_level_call = false;
+constinit thread_local diag_runtime_state *g_hot_diag_state = nullptr;
+
+static SKI_AOT_ALWAYS_INLINE diag_runtime_state *hot_diag_state() {
+    diag_runtime_state *hot = g_hot_diag_state;
+    if (!hot) {
+        hot = diag_current_hot_state();
+        g_hot_diag_state = hot;
+    }
+    return hot;
+}
+
+struct aot_native_call_scope {
+    const ski::bc::Proto *saved_proto = nullptr;
+    function_def *saved_def = nullptr;
+    bool saved_top_level = false;
+    const std::string *saved_private_package = nullptr;
+    std::string *saved_package_name = nullptr;
+    std::string *saved_source_name = nullptr;
+    bool changed_package = false;
+    bool changed_source = false;
+
+    SKI_AOT_ALWAYS_INLINE aot_native_call_scope(
+        const ski::bc::Proto *proto, function_def *def,
+        const function_code *code, const std::string *canonical_package,
+        const std::string *canonical_source) {
+        saved_proto = g_current_proto;
+        saved_def = g_current_def;
+        saved_top_level = g_top_level_call;
+        saved_private_package = current_private_package;
+        g_current_proto = proto;
+        g_current_def = def;
+        g_top_level_call = false;
+        diag_runtime_state &hot = *hot_diag_state();
+        const std::string *package =
+            code ? &code->package : (proto ? &proto->package : nullptr);
+        if (package && !package->empty()) {
+            const std::string *canonical =
+                canonical_package ? canonical_package : package;
+            if (canonical != hot.cached_jit_package_ptr) {
+                if (package->size() != hot.package_name.size() ||
+                    (package->size() != 0 &&
+                     std::memcmp(package->data(), hot.package_name.data(),
+                                 package->size()) != 0)) {
+                    saved_package_name = new std::string(hot.package_name);
+                    changed_package = true;
+                    diag_set_package_name(*package);
+                }
+                hot.cached_jit_package_ptr = canonical;
+            }
+        }
+        if (package)
+            current_private_package = package;
+        const std::string *source = code ? &code->source : nullptr;
+        if (source && !source->empty()) {
+            const std::string *canonical =
+                canonical_source ? canonical_source : source;
+            const std::string *current_source =
+                hot.interned_current_source_valid
+                    ? hot.interned_current_source
+                    : diag_current_interned_source();
+            if (canonical != current_source) {
+                saved_source_name = new std::string(hot.source_name);
+                changed_source = true;
+                diag_set_source_name(*source);
+                hot.interned_current_source = canonical;
+                hot.interned_current_source_valid = true;
+            }
+        }
+    }
+
+    SKI_AOT_ALWAYS_INLINE ~aot_native_call_scope() {
+        g_current_proto = saved_proto;
+        g_current_def = saved_def;
+        g_top_level_call = saved_top_level;
+        current_private_package = saved_private_package;
+        if (changed_package) {
+            diag_set_package_name(*saved_package_name);
+            delete saved_package_name;
+        }
+        if (changed_source) {
+            diag_set_source_name(*saved_source_name);
+            delete saved_source_name;
+        }
+    }
+};
+thread_local std::vector<native_frame *> g_frame_stack;
 std::atomic<std::uint64_t> g_native_calls{0};
 
 struct native_call_cache_entry {
@@ -822,9 +928,11 @@ struct native_call_cache_entry {
     const native_provider *provider = nullptr;
     const ski::bc::Proto *proto = nullptr;
     const ski_aot_entry *entry = nullptr;
+    const std::string *interned_package = nullptr;
+    const std::string *interned_source = nullptr;
 };
 
-thread_local native_call_cache_entry native_call_cache[64];
+thread_local native_call_cache_entry native_call_cache[128];
 
 void clear_native_call_cache() {
     for (native_call_cache_entry &entry : native_call_cache)
@@ -1299,6 +1407,15 @@ struct boxed_direct_handle {
     }
 };
 
+struct fast_field_cache_entry {
+    const void *def = nullptr;
+    long long field = -1;
+    long long generation = 0;
+    long long serial = 0;
+};
+static_assert(sizeof(fast_field_cache_entry) == 32,
+              "field cache entry layout must match generated code");
+
 struct native_frame {
     ski::frame_values params;
     ski::frame_values slots;
@@ -1317,6 +1434,7 @@ struct native_frame {
     };
     std::vector<native_handler> handlers;
     bool pushed_function_scope = false;
+    bool params_borrowed = false;
     bool roots_registered = false;
     long long scope_depth = 0;
     scope_context *context = nullptr;
@@ -1550,6 +1668,22 @@ void *get_index_frame_values(void *frame_ptr, long long base_kind,
     if (!resolve(base_kind, base_index, base_const, container) ||
         !resolve(key_kind, key_index, key_const, key))
         return nullptr;
+    if (!is_field && container && key && container->type == T_list &&
+        key->type == T_int) {
+        long long i = ((struct int_value_t *)key)->value;
+        struct list_value_t *lv = (struct list_value_t *)container;
+        if (lv->payload) {
+            if (i < 0)
+                i += (long long)lv->payload->items.size();
+            if (i >= 0 &&
+                (unsigned long long)i < lv->payload->items.size()) {
+                struct value_t *result =
+                    dup_value_fast(lv->payload->items[(std::size_t)i]);
+                value_propagate_readonly_fast(container, result);
+                return result;
+            }
+        }
+    }
     return ski_vm_read_member_value(container, key, is_field != 0);
 }
 
@@ -1615,6 +1749,258 @@ bool native_proto_needs_scope(const ski::bc::Proto *proto) {
            proto->is_generator;
 }
 
+struct aot_fast_frame_state {
+    void **params = nullptr;
+    void **slots = nullptr;
+    void *free_int_head_addr = nullptr;
+    void *free_int_count_addr = nullptr;
+    void *small_int_values = nullptr;
+    void *stats_enabled_addr = nullptr;
+    std::uint64_t value_type_offset = 0;
+    std::uint64_t int_value_offset = 0;
+    std::uint64_t int_interned_offset = 0;
+    std::uint64_t int_value_size = 0;
+    std::uint64_t int_type_tag = 0;
+    std::uint64_t small_int_min = 0;
+    std::uint64_t small_int_max = 0;
+    std::uint64_t max_free_ints = 0;
+    void *interrupt_addr = nullptr;
+    void *exec_cancel_addr = nullptr;
+    void *exec_init_addr = nullptr;
+    void *exec_deadline_addr = nullptr;
+    void *gc_pending_addr = nullptr;
+    void *gc_scope_budget_addr = nullptr;
+    void *gc_cell_alloc_addr = nullptr;
+    void *gc_cell_budget_addr = nullptr;
+    void *gc_ref_alloc_addr = nullptr;
+    void *gc_stress_addr = nullptr;
+    std::uint64_t struct_def_offset = 0;
+    std::uint64_t struct_payload_raw_offset = 0;
+    std::uint64_t payload_fields_offset = 0;
+    std::uint64_t field_list_data_offset = 0;
+    std::uint64_t field_list_size_offset = 0;
+    std::uint64_t struct_type_tag = 0;
+    void *struct_generation_addr = nullptr;
+    void *field_cache_ptr = nullptr;
+    std::uint64_t frame_serial = 0;
+    void *poll_countdown_addr = nullptr;
+    void *frame_ptr = nullptr;
+};
+
+constinit thread_local std::uint64_t g_aot_poll_countdown = 32;
+
+struct aot_fast_frame_tls {
+    aot_fast_frame_state state;
+    bool initialized = false;
+};
+
+thread_local aot_fast_frame_tls aot_fast_frame_tls_state;
+
+static void init_fast_frame_state(aot_fast_frame_state &state) {
+    {
+        state.free_int_head_addr = (void *)&free_int_head;
+        state.free_int_count_addr = (void *)&free_int_count;
+        state.small_int_values = (void *)g_small_int_values;
+        state.stats_enabled_addr = (void *)&ski_value_stats_enabled;
+        state.value_type_offset = offsetof(struct value_t, type);
+        state.int_value_offset = offsetof(struct int_value_t, value);
+        state.int_interned_offset = offsetof(struct int_value_t, interned);
+        state.int_value_size = sizeof(struct int_value_t);
+        state.int_type_tag = (std::uint64_t)T_int;
+        state.small_int_min = (std::uint64_t)(std::int64_t)kSmallIntMin;
+        state.small_int_max = (std::uint64_t)(std::int64_t)kSmallIntMax;
+        state.max_free_ints = (std::uint64_t)kMaxFreeInts;
+        state.interrupt_addr = (void *)&g_interrupted;
+        state.exec_cancel_addr = exec_cancel_token_slot_address();
+        state.exec_init_addr = (void *)&g_exec_budget_initialized;
+        state.exec_deadline_addr = (void *)&g_exec_deadline_ms;
+        gc_safepoint_fast_addresses safepoint =
+            gc_safepoint_fast_addresses_get();
+        state.gc_pending_addr = safepoint.pending_scopes;
+        state.gc_scope_budget_addr = safepoint.scope_budget;
+        state.gc_cell_alloc_addr = safepoint.cell_allocations;
+        state.gc_cell_budget_addr = safepoint.cell_budget;
+        state.gc_ref_alloc_addr = safepoint.ref_allocations;
+        state.gc_stress_addr = safepoint.stress_mode;
+        struct struct_value_t value_probe{};
+        struct struct_payload payload_probe;
+        state.struct_def_offset = (std::uint64_t)(
+            reinterpret_cast<char *>(&value_probe.def) -
+            reinterpret_cast<char *>(&value_probe));
+        state.struct_payload_raw_offset = (std::uint64_t)(
+            reinterpret_cast<char *>(&value_probe.payload_raw) -
+            reinterpret_cast<char *>(&value_probe));
+        state.payload_fields_offset = (std::uint64_t)(
+            reinterpret_cast<char *>(&payload_probe.fields) -
+            reinterpret_cast<char *>(&payload_probe));
+        std::size_t field_data_off = 0;
+        std::size_t field_size_off = 0;
+        struct_field_list::layout_offsets(field_data_off, field_size_off);
+        state.field_list_data_offset = field_data_off;
+        state.field_list_size_offset = field_size_off;
+        state.struct_type_tag = (std::uint64_t)T_struct;
+        state.struct_generation_addr =
+            (void *)&g_structtype_registry_generation;
+        state.frame_serial = 1;
+        state.poll_countdown_addr = (void *)&g_aot_poll_countdown;
+        aot_fast_frame_tls_state.initialized = true;
+    }
+}
+
+static SKI_AOT_ALWAYS_INLINE void *bind_fast_frame_state(void *pointer) {
+    native_frame *frame = (native_frame *)pointer;
+    aot_fast_frame_state &state = aot_fast_frame_tls_state.state;
+    if (!aot_fast_frame_tls_state.initialized)
+        init_fast_frame_state(state);
+    state.frame_ptr = (void *)frame;
+    state.params =
+        frame ? (void **)frame->params.data() : nullptr;
+    state.slots =
+        frame ? (void **)frame->slots.data() : nullptr;
+    return &state;
+}
+
+void *fast_frame_init(void *pointer) {
+    return bind_fast_frame_state(pointer);
+}
+
+void *fast_global_cell(long long slot, const char *name, long long length) {
+    (void)length;
+    if (!name || !*name)
+        return nullptr;
+    if (g_current_def && g_current_def->code) {
+        const function_code *code = g_current_def->code.get();
+        for (const std::string &upvalue : code->upvalues) {
+            if (upvalue == name)
+                return nullptr;
+        }
+    }
+    struct symbol *sym = current_global_symbol(slot, name);
+    if (!sym || sym->is_uninitialized || sym->is_const || !sym->val ||
+        sym->val->type != T_int)
+        return nullptr;
+    if (sym->type.kind != TYPE_ANY) {
+        if (sym->type.kind != TYPE_INT || sym->type.nullable)
+            return nullptr;
+    }
+    return (void *)&sym->val;
+}
+
+struct param_borrow_cache_entry {
+    const ski::bc::Proto *proto = nullptr;
+    bool borrowable = false;
+};
+
+thread_local param_borrow_cache_entry param_borrow_cache[64];
+
+static bool proto_params_borrowable(const ski::bc::Proto *proto) {
+    if (!proto)
+        return false;
+    const std::size_t slot = pointer_cache_slot(proto, 63u);
+    param_borrow_cache_entry &cached = param_borrow_cache[slot];
+    if (cached.proto == proto)
+        return cached.borrowable;
+    bool borrowable =
+        proto->nparams > 0 && !proto->variadic && !proto->is_generator &&
+        !proto->has_closures && !proto->uses_defers &&
+        !proto->inout_receiver && proto->param_patterns.empty();
+    if (borrowable) {
+        for (const ski::bc::Instr &ins : proto->code) {
+            const ski::bc::Op op = (ski::bc::Op)ins.op;
+            if (op == ski::bc::Op::StoreParam ||
+                op == ski::bc::Op::CompoundParam ||
+                op == ski::bc::Op::IncDecParam ||
+                op == ski::bc::Op::StoreBack ||
+                op == ski::bc::Op::StoreBackPlace ||
+                op == ski::bc::Op::StoreResultBackPlace) {
+                borrowable = false;
+                break;
+            }
+            if (op == ski::bc::Op::AssignIndex ||
+                op == ski::bc::Op::CompoundIndex ||
+                op == ski::bc::Op::IncDecIndex) {
+                if (ins.b < proto->index_ops.size() &&
+                    proto->index_ops[ins.b].base_kind ==
+                        ski::bc::IndexBaseKind::Param) {
+                    borrowable = false;
+                    break;
+                }
+            }
+        }
+    }
+    cached.proto = proto;
+    cached.borrowable = borrowable;
+    return borrowable;
+}
+
+std::atomic<std::uint64_t> g_aot_provider_generation{1};
+
+struct field_cache_block {
+    const ski::bc::Proto *proto = nullptr;
+    fast_field_cache_entry entries[16];
+};
+
+struct field_cache_tls_state {
+    std::uint64_t provider_generation = 0;
+    const ski::bc::Proto *last_proto = nullptr;
+    field_cache_block *last_block = nullptr;
+    const ski::bc::Proto *recent_proto[8] = {};
+    field_cache_block *recent_block[8] = {};
+    std::vector<std::unique_ptr<field_cache_block>> blocks;
+    std::unordered_map<const ski::bc::Proto *, field_cache_block *> map;
+};
+
+thread_local field_cache_tls_state field_cache_tls;
+
+void *fast_field_cache_init() {
+    const std::uint64_t generation =
+        g_aot_provider_generation.load(std::memory_order_relaxed);
+    if (field_cache_tls.provider_generation != generation) {
+        field_cache_tls.provider_generation = generation;
+        field_cache_tls.last_proto = nullptr;
+        field_cache_tls.last_block = nullptr;
+        for (int i = 0; i < 8; ++i) {
+            field_cache_tls.recent_proto[i] = nullptr;
+            field_cache_tls.recent_block[i] = nullptr;
+        }
+        field_cache_tls.blocks.clear();
+        field_cache_tls.map.clear();
+    }
+    const ski::bc::Proto *proto = g_current_proto;
+    if (!proto)
+        return nullptr;
+    if (field_cache_tls.last_proto == proto && field_cache_tls.last_block)
+        return (void *)&field_cache_tls.last_block->entries[0];
+    for (int i = 0; i < 8; ++i) {
+        if (field_cache_tls.recent_proto[i] == proto &&
+            field_cache_tls.recent_block[i]) {
+            field_cache_tls.last_proto = proto;
+            field_cache_tls.last_block = field_cache_tls.recent_block[i];
+            return (void *)&field_cache_tls.last_block->entries[0];
+        }
+    }
+    field_cache_block *block = nullptr;
+    auto found = field_cache_tls.map.find(proto);
+    if (found != field_cache_tls.map.end())
+        block = found->second;
+    if (!block) {
+        auto fresh = std::make_unique<field_cache_block>();
+        fresh->proto = proto;
+        block = fresh.get();
+        field_cache_tls.blocks.push_back(std::move(fresh));
+        field_cache_tls.map.emplace(proto, block);
+    }
+    for (int i = 7; i > 0; --i) {
+        field_cache_tls.recent_proto[i] = field_cache_tls.recent_proto[i - 1];
+        field_cache_tls.recent_block[i] = field_cache_tls.recent_block[i - 1];
+    }
+    field_cache_tls.recent_proto[0] = proto;
+    field_cache_tls.recent_block[0] = block;
+    field_cache_tls.last_proto = proto;
+    field_cache_tls.last_block = block;
+    return (void *)&block->entries[0];
+}
+
 void *frame_new(void **args, long long nparams, long long nslots) {
     native_frame *frame = nullptr;
     if (!free_native_frames.empty()) {
@@ -1623,25 +2009,18 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     } else {
         frame = new native_frame();
     }
-    frame->params.release_all();
-    frame->slots.release_all();
-    frame->defer_scopes.clear();
-    frame->iter_handles.clear();
-    frame->operand_roots.clear();
-    frame->operand_root_marks.clear();
-    frame->direct_call_handles.clear();
-    frame->handlers.clear();
-    frame->scope_depth = 0;
-    frame->pushed_function_scope = false;
-    frame->roots_registered = false;
-    frame->context = nullptr;
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
+    const bool borrow_params =
+        nparams > 0 && proto_params_borrowable(g_current_proto);
+    frame->params_borrowed = borrow_params;
     bool need_roots = false;
     for (long long i = 0; i < nparams; ++i) {
-        struct value_t *value =
-            dup_value_fast((struct value_t *)args[i]);
+        struct value_t *value = borrow_params
+                                    ? (struct value_t *)args[i]
+                                    : dup_value_fast(
+                                          (struct value_t *)args[i]);
         frame->params[(std::size_t)i] = value;
-        if (value_needs_gc_root(value))
+        if (!borrow_params && value_needs_gc_root(value))
             need_roots = true;
     }
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
@@ -1661,6 +2040,45 @@ void *frame_new(void **args, long long nparams, long long nslots) {
         ensure_frame_roots(frame);
     g_frame_stack.push_back(frame);
     return frame;
+}
+
+void *fast_frame_enter(void **args, long long nparams, long long nslots) {
+    native_frame *frame = nullptr;
+    if (!free_native_frames.empty()) {
+        frame = free_native_frames.back();
+        free_native_frames.pop_back();
+    } else {
+        frame = new native_frame();
+    }
+    frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
+    const bool borrow_params =
+        nparams > 0 && proto_params_borrowable(g_current_proto);
+    frame->params_borrowed = borrow_params;
+    bool need_roots = false;
+    for (long long i = 0; i < nparams; ++i) {
+        struct value_t *value =
+            borrow_params ? (struct value_t *)args[i]
+                          : dup_value_fast((struct value_t *)args[i]);
+        frame->params[(std::size_t)i] = value;
+        if (!borrow_params && value_needs_gc_root(value))
+            need_roots = true;
+    }
+    frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
+    const ski::bc::Proto *proto = g_current_proto;
+    if (proto && proto->uses_defers)
+        frame->defer_scopes.emplace_back();
+    if (!g_top_level_call &&
+        (!g_current_def || native_proto_needs_scope(proto))) {
+        std::shared_ptr<scope_t> closure =
+            g_current_def ? g_current_def->closure : current_scope();
+        pushscope_closure(closure);
+        frame->pushed_function_scope = true;
+    }
+    frame->context = &active_scope_context();
+    if (need_roots)
+        ensure_frame_roots(frame);
+    g_frame_stack.push_back(frame);
+    return bind_fast_frame_state(frame);
 }
 
 void frame_free(void *pointer) {
@@ -1693,7 +2111,11 @@ void frame_free(void *pointer) {
     else
         for (auto it = g_frame_stack.begin(); it != g_frame_stack.end(); ++it)
             if (*it == frame) { g_frame_stack.erase(it); break; }
-    frame->params.release_all();
+    if (frame->params_borrowed)
+        frame->params.forget_all();
+    else
+        frame->params.release_all();
+    frame->params_borrowed = false;
     frame->slots.release_all();
     frame->defer_scopes.clear();
     frame->operand_roots.clear();
@@ -1714,20 +2136,16 @@ void frame_roots_push(void *pointer, void **values, long long count) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
         return;
-    if (!frame->roots_registered && values) {
-        for (long long i = 0; i < count; ++i) {
-            if (value_needs_gc_root((struct value_t *)values[i])) {
-                ensure_frame_roots(frame);
-                break;
-            }
-        }
-    }
     frame->operand_root_marks.push_back(frame->operand_roots.size());
-    if (values && count > 0) {
-        frame->operand_roots.reserve(frame->operand_roots.size() +
-                                     (std::size_t)count);
-        for (long long i = 0; i < count; ++i)
-            frame->operand_roots.push_back((struct value_t *)values[i]);
+    if (!values || count <= 0)
+        return;
+    for (long long i = 0; i < count; ++i) {
+        struct value_t *value = (struct value_t *)values[i];
+        if (!value_needs_gc_root(value))
+            continue;
+        if (!frame->roots_registered)
+            ensure_frame_roots(frame);
+        frame->operand_roots.push_back(value);
     }
 }
 
@@ -2448,7 +2866,8 @@ static void *finish_checked_native_result(struct value_t *result,
 }
 
 void *call_value_checked(void *callee, void **args, long long argc,
-                         void **error_out) {
+                         void **error_out, long long line = 0,
+                         long long column = 0) {
     if (error_out)
         *error_out = nullptr;
     struct value_t *result = nullptr;
@@ -2462,6 +2881,19 @@ void *call_value_checked(void *callee, void **args, long long argc,
             function->def->code->generic_params.empty() &&
             !function->def->code->variadic &&
             !function->def->code->is_generator) {
+            bool tiny_handled = false;
+            struct value_t *tiny = try_tiny_direct_call(
+                function->def.get(), (struct value_t *const *)args,
+                (std::size_t)argc, tiny_handled);
+            if (tiny_handled) {
+                note_native_call();
+                result = tiny;
+                return finish_result();
+            }
+            if (line > 0) {
+                g_error_line = (int)line;
+                g_error_column = (int)column;
+            }
             bool handled = false;
             try {
                 result = try_native_call_def(
@@ -2482,6 +2914,10 @@ void *call_value_checked(void *callee, void **args, long long argc,
                 return finish_result();
             result = nullptr;
         }
+    }
+    if (line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
     }
     std::vector<struct value_t *> owned;
     owned.reserve((std::size_t)argc);
@@ -3080,8 +3516,10 @@ static void *new_construct_slow(const ski::bc::ConstructDesc &desc,
     return result;
 }
 
-void *new_construct(long long index, void **items, long long count,
-                    long long is_enum) {
+static void *new_construct_impl(long long index, void **items,
+                                long long count, long long is_enum,
+                                long long line, long long column,
+                                bool checked) {
     const ski::bc::Proto *proto = g_current_proto;
     if (!proto || index < 0 ||
         (std::size_t)index >= proto->constructs.size())
@@ -3122,17 +3560,34 @@ void *new_construct(long long index, void **items, long long count,
             if (matches) {
                 std::shared_ptr<struct_payload> payload =
                     make_struct_payload();
-                payload->fields.resize(field_count);
-                for (std::size_t i = 0; i < field_count; ++i) {
-                    payload->fields[i] = (struct value_t *)items[i];
+                payload->fields.assign_taken(
+                    reinterpret_cast<struct value_t **>(items),
+                    field_count);
+                for (std::size_t i = 0; i < field_count; ++i)
                     items[i] = nullptr;
-                }
                 return newstructval(cached.def, std::move(payload));
             }
         }
     }
+    if (checked && line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
+    }
     return new_construct_slow(desc, items, count, is_enum);
 }
+
+void *new_construct(long long index, void **items, long long count,
+                    long long is_enum) {
+    return new_construct_impl(index, items, count, is_enum, 0, 0, false);
+}
+
+void *new_construct_checked(long long index, void **items, long long count,
+                            long long is_enum, long long line,
+                            long long column) {
+    return new_construct_impl(index, items, count, is_enum, line, column,
+                              true);
+}
+
 void handler_push_flags(void *pointer, long long kind, long long flags) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
@@ -3377,6 +3832,21 @@ void inout_store(void *pointer, long long kind, long long slot,
     }
 }
 
+void store_back_checked(void *pointer, long long kind, long long slot,
+                        long long index, long long line, long long column) {
+    scope_context &context = active_scope_context();
+    if (!context.pending_tiny_self && context.inout_results.empty())
+        return;
+    if (line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
+    }
+    struct value_t *value = inout_take_for_store_back();
+    if (!value)
+        return;
+    inout_store(pointer, kind, slot, index, value);
+}
+
 void bind_name(void *name_value, void *value) {
     const char *name = name_text(name_value);
     if (!name || !*name) {
@@ -3543,9 +4013,47 @@ void *call_value(void *callee, void **args, long long argc) {
     return call_value_args((struct value_t *)callee, std::move(owned));
 }
 
-void *get_index(void *container, void *key, long long is_field) {
-    return ski_vm_read_member_value((struct value_t *)container,
-                                    (struct value_t *)key, is_field != 0);
+void *get_index(void *container, void *key, long long is_field,
+                long long line, long long column) {
+    struct value_t *container_value = (struct value_t *)container;
+    struct value_t *key_value = (struct value_t *)key;
+    if (!is_field && container_value && key_value) {
+        if (container_value->type == T_list &&
+            key_value->type == T_int) {
+            long long i = ((struct int_value_t *)key_value)->value;
+            struct list_value_t *lv =
+                (struct list_value_t *)container_value;
+            if (lv->payload) {
+                if (i < 0)
+                    i += (long long)lv->payload->items.size();
+                if (i >= 0 &&
+                    (unsigned long long)i < lv->payload->items.size()) {
+                    struct value_t *result = dup_value_fast(
+                        lv->payload->items[(std::size_t)i]);
+                    value_propagate_readonly_fast(container_value,
+                                                  result);
+                    return result;
+                }
+            }
+        } else if (container_value->type == T_dict &&
+                   key_value->type == T_string) {
+            struct dict_value_t *dv =
+                (struct dict_value_t *)container_value;
+            int found = dict_find_index_string_fast(dv, key_value);
+            if (found >= 0 && dv->payload) {
+                struct value_t *result = dup_value_fast(
+                    dv->payload->items[(std::size_t)found].second);
+                value_propagate_readonly_fast(container_value, result);
+                return result;
+            }
+        }
+    }
+    if (line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
+    }
+    return ski_vm_read_member_value(container_value, key_value,
+                                    is_field != 0);
 }
 
 void *new_list(void **items, long long count, long long tuple) {
@@ -3654,10 +4162,24 @@ void *load_global_named(long long slot, const char *data, long long length) {
     return load_global_name(slot, data ? data : "");
 }
 
+struct borrow_global_cache_entry {
+    const void *name = nullptr;
+    long long slot = 0;
+    const void *closure = nullptr;
+    const void *owner = nullptr;
+    std::uint64_t generation = 0;
+    struct symbol *sym = nullptr;
+};
+
+thread_local borrow_global_cache_entry borrow_global_cache[32];
+
 static struct value_t *borrow_global_name(long long slot,
                                            const char *name) {
-    if (name && *name && g_current_def && g_current_def->code) {
-        const function_code *code = g_current_def->code.get();
+    const function_code *code =
+        g_current_def && g_current_def->code
+            ? g_current_def->code.get()
+            : nullptr;
+    if (name && *name && code && !code->upvalues.empty()) {
         for (std::size_t i = 0;
              i < code->upvalues.size() &&
              i < g_current_def->upvalues.size();
@@ -3672,6 +4194,36 @@ static struct value_t *borrow_global_name(long long slot,
             if (value)
                 return value;
         }
+    }
+    if (name && *name && (!code || code->upvalues.empty())) {
+        scope_context &scope = active_scope_context();
+        struct scope_t *closure =
+            g_current_def ? g_current_def->closure.get() : nullptr;
+        const void *owner = scope.global_scope_raw;
+        const std::size_t index =
+            (((reinterpret_cast<std::uintptr_t>(name) >> 4) ^
+              static_cast<std::size_t>(slot)) *
+             0x9E3779B97F4A7C15ull) &
+            31u;
+        borrow_global_cache_entry &cached = borrow_global_cache[index];
+        if (cached.name == name && cached.slot == slot &&
+            cached.closure == closure && cached.owner == owner &&
+            cached.generation == scope.global_generation &&
+            cached.sym) {
+            struct symbol *sym = cached.sym;
+            return (!sym->is_uninitialized && sym->val) ? sym->val
+                                                         : nullptr;
+        }
+        struct symbol *sym = current_global_symbol(slot, name);
+        if (!sym || sym->is_uninitialized || !sym->val)
+            return nullptr;
+        cached.name = name;
+        cached.slot = slot;
+        cached.closure = closure;
+        cached.owner = owner;
+        cached.generation = scope.global_generation;
+        cached.sym = sym;
+        return sym->val;
     }
     struct symbol *sym = current_global_symbol(slot, name);
     if (!sym || sym->is_uninitialized || !sym->val)
@@ -3720,6 +4272,332 @@ static bool boxed_direct_eligible(function_code *code, function_code *root,
     cached.argc = argc;
     cached.eligible = eligible;
     return eligible;
+}
+
+enum class tiny_direct_kind : std::uint8_t {
+    None = 0,
+    ReturnParam = 1,
+    ReturnConst = 2,
+    ParamBinary = 3,
+    ParamUpvalueBinary = 4,
+};
+
+struct tiny_direct_info {
+    static constexpr std::size_t kMaxParams = 8;
+    const function_code *code = nullptr;
+    std::uint64_t lifetime_id = 0;
+    tiny_direct_kind kind = tiny_direct_kind::None;
+    std::uint8_t return_mode = 0;
+    std::uint8_t return_val_type = 0;
+    std::uint8_t lhs_param = 0;
+    std::uint8_t rhs_param = 0;
+    std::uint8_t upvalue = 0;
+    std::uint8_t param_count = 0;
+    char op = 0;
+    const struct value_t *constant = nullptr;
+    std::uint8_t param_tags[kMaxParams] = {};
+};
+
+static bool tiny_param_type_tag(const struct type_constraint *type,
+                                std::uint8_t &tag) {
+    tag = 0;
+    if (!type || type->kind == TYPE_ANY)
+        return true;
+    if (type->nullable)
+        return false;
+    switch (type->kind) {
+        case TYPE_INT: tag = T_int; return true;
+        case TYPE_FLOAT: tag = T_float; return true;
+        case TYPE_BOOL: tag = T_bool; return true;
+        case TYPE_STRING: tag = T_string; return true;
+        case TYPE_CHAR: tag = T_char; return true;
+        case TYPE_BYTE: tag = T_byte; return true;
+        case TYPE_BYTES: tag = T_bytes; return true;
+        case TYPE_TENSOR: tag = T_tensor; return true;
+        case TYPE_LIST: tag = T_list; return true;
+        case TYPE_DICT: tag = T_dict; return true;
+        case TYPE_SET: tag = T_set; return true;
+        case TYPE_DEQUE: tag = T_deque; return true;
+        case TYPE_HEAP: tag = T_heap; return true;
+        case TYPE_FUNCTION: tag = T_func; return true;
+        case TYPE_BUILTIN: tag = T_builtin; return true;
+        case TYPE_RESULT: tag = T_result; return true;
+        case TYPE_ERROR: tag = T_error; return true;
+        case TYPE_NULL: tag = T_null; return true;
+        case TYPE_USERDATA: tag = T_userdata; return true;
+        default: return false;
+    }
+}
+
+thread_local tiny_direct_info tiny_direct_cache[128];
+
+static uint8_t tiny_direct_return_mode(const function_code *code,
+                                       uint8_t &val_type) {
+    val_type = 0;
+    if (!code)
+        return 0;
+    const std::shared_ptr<const struct type_constraint> &ret =
+        code->ret_type;
+    if (!ret)
+        return 1;
+    if (ret->nullable)
+        return 0;
+    switch (ret->kind) {
+        case TYPE_INT: val_type = T_int; return 2;
+        case TYPE_FLOAT: val_type = T_float; return 2;
+        case TYPE_BOOL: val_type = T_bool; return 2;
+        case TYPE_STRING: val_type = T_string; return 2;
+        case TYPE_CHAR: val_type = T_char; return 2;
+        case TYPE_BYTE: val_type = T_byte; return 2;
+        case TYPE_NULL: val_type = T_null; return 2;
+        default: return 0;
+    }
+}
+
+static bool tiny_direct_return_ok(const tiny_direct_info &info,
+                                  const struct value_t *value) {
+    if (!value)
+        return false;
+    if (info.return_mode == 1) {
+        switch (value->type) {
+            case T_int:
+            case T_float:
+            case T_bool:
+            case T_string:
+            case T_char:
+            case T_byte:
+            case T_null:
+                return true;
+            default:
+                return false;
+        }
+    }
+    if (info.return_mode == 2)
+        return value->type == info.return_val_type;
+    return false;
+}
+
+static const tiny_direct_info &
+lookup_tiny_direct_info_slow(const function_code *code) {
+    static const tiny_direct_info empty{};
+    if (!code)
+        return empty;
+    const std::size_t slot = pointer_cache_slot(code, 127u);
+    tiny_direct_info &cached = tiny_direct_cache[slot];
+    cached = tiny_direct_info{};
+    cached.code = code;
+    cached.lifetime_id = code->lifetime_id;
+    if (code->variadic || code->is_generator || code->is_method ||
+        !code->generic_params.empty() || code->required_params != code->nparams)
+        return cached;
+    const ski::bc::Proto *body = ski_vm_cached_code_proto_raw(code);
+    if (!body)
+        return cached;
+    const ski::bc::Proto &proto = *body;
+    if (proto.is_method || proto.inout_receiver || proto.variadic ||
+        proto.is_generator || proto.has_closures || proto.uses_defers ||
+        proto.uses_handlers || proto.uses_names ||
+        !proto.generic_params.empty() || !proto.param_patterns.empty() ||
+        proto.required_params != proto.nparams)
+        return cached;
+    const auto &ops = proto.code;
+    auto op_at = [&](std::size_t i) {
+        return static_cast<ski::bc::Op>(ops[i].op);
+    };
+    uint8_t return_type = 0;
+    cached.return_mode =
+        tiny_direct_return_mode(code, return_type);
+    cached.return_val_type = return_type;
+    if (cached.return_mode == 0)
+        return cached;
+    if ((std::size_t)code->nparams > tiny_direct_info::kMaxParams)
+        return cached;
+    cached.param_count = (std::uint8_t)code->nparams;
+    {
+        struct symlist *param = code->sl;
+        for (std::size_t i = 0; i < (std::size_t)code->nparams; ++i) {
+            const struct type_constraint *type = param ? param->type : nullptr;
+            if (!tiny_param_type_tag(type, cached.param_tags[i]))
+                return cached;
+            if (param)
+                param = param->next;
+        }
+    }
+    if (ops.size() == 2 &&
+        op_at(0) == ski::bc::Op::LoadParam &&
+        op_at(1) == ski::bc::Op::Return) {
+        if (ops[0].b >= proto.nparams)
+            return cached;
+        cached.kind = tiny_direct_kind::ReturnParam;
+        cached.lhs_param = static_cast<std::uint8_t>(ops[0].b);
+        return cached;
+    }
+    if (ops.size() == 2 &&
+        op_at(0) == ski::bc::Op::LoadConst &&
+        op_at(1) == ski::bc::Op::Return) {
+        if (ops[0].b >= proto.consts.size())
+            return cached;
+        const ski::bc::Constant &constant = proto.consts[ops[0].b];
+        if (constant.kind != ski::bc::ConstantKind::Value ||
+            !constant.value)
+            return cached;
+        cached.kind = tiny_direct_kind::ReturnConst;
+        cached.constant = constant.value.get();
+        return cached;
+    }
+    if (ops.size() == 4 &&
+        op_at(0) == ski::bc::Op::LoadParam &&
+        op_at(1) == ski::bc::Op::LoadParam &&
+        op_at(3) == ski::bc::Op::Return) {
+        const ski::bc::Op bop = op_at(2);
+        char op = 0;
+        if (bop == ski::bc::Op::Add) op = '+';
+        else if (bop == ski::bc::Op::Sub) op = '-';
+        else if (bop == ski::bc::Op::Mul) op = '*';
+        if (!op || ops[0].b >= proto.nparams ||
+            ops[1].b >= proto.nparams || ops[0].b > 255 ||
+            ops[1].b > 255)
+            return cached;
+        cached.kind = tiny_direct_kind::ParamBinary;
+        cached.lhs_param = static_cast<std::uint8_t>(ops[0].b);
+        cached.rhs_param = static_cast<std::uint8_t>(ops[1].b);
+        cached.op = op;
+        return cached;
+    }
+    if (ops.size() == 4 && op_at(3) == ski::bc::Op::Return) {
+        int param_pos = -1;
+        int up_pos = -1;
+        if (op_at(0) == ski::bc::Op::LoadParam &&
+            op_at(1) == ski::bc::Op::LoadUpvalue) {
+            param_pos = 0;
+            up_pos = 1;
+        } else if (op_at(0) == ski::bc::Op::LoadUpvalue &&
+                   op_at(1) == ski::bc::Op::LoadParam) {
+            param_pos = 1;
+            up_pos = 0;
+        }
+        if (param_pos >= 0) {
+            const ski::bc::Op bop = op_at(2);
+            char op = 0;
+            if (bop == ski::bc::Op::Add) op = '+';
+            else if (bop == ski::bc::Op::Sub) op = '-';
+            else if (bop == ski::bc::Op::Mul) op = '*';
+            if (op) {
+                const ski::bc::Instr &pins = ops[(std::size_t)param_pos];
+                const ski::bc::Instr &uins = ops[(std::size_t)up_pos];
+                if (pins.b < proto.nparams && uins.b <= 255) {
+                    cached.kind = tiny_direct_kind::ParamUpvalueBinary;
+                    cached.lhs_param = static_cast<std::uint8_t>(pins.b);
+                    cached.upvalue = static_cast<std::uint8_t>(uins.b);
+                    cached.op = op;
+                    return cached;
+                }
+            }
+        }
+    }
+    return cached;
+}
+
+static SKI_AOT_ALWAYS_INLINE const tiny_direct_info &
+lookup_tiny_direct_info(const function_code *code) {
+    static const tiny_direct_info empty{};
+    if (!code)
+        return empty;
+    const std::size_t slot = pointer_cache_slot(code, 127u);
+    tiny_direct_info &cached = tiny_direct_cache[slot];
+    if (cached.code == code && cached.lifetime_id == code->lifetime_id)
+        return cached;
+    return lookup_tiny_direct_info_slow(code);
+}
+
+static struct value_t *try_tiny_direct_call(
+    function_def *def, struct value_t *const *args, std::size_t argc,
+    bool &handled) {
+    handled = false;
+    if (!def || !def->code || (int)argc != def->code->nparams ||
+        def->code->nparams != def->code->required_params)
+        return nullptr;
+    const tiny_direct_info &info = lookup_tiny_direct_info(def->code.get());
+    if (info.kind == tiny_direct_kind::None)
+        return nullptr;
+    for (std::size_t i = 0; i < info.param_count; ++i) {
+        const std::uint8_t tag = info.param_tags[i];
+        if (tag != 0 &&
+            (!args[i] || ((const struct value_t *)args[i])->type !=
+                             (enum val_type)tag))
+            return nullptr;
+    }
+    if (info.kind == tiny_direct_kind::ReturnParam) {
+        if (info.lhs_param >= argc)
+            return nullptr;
+        struct value_t *value = args[info.lhs_param];
+        if (!tiny_direct_return_ok(info, value))
+            return nullptr;
+        struct value_t *result = dupval(value);
+        if (!result)
+            return nullptr;
+        handled = true;
+        return result;
+    }
+    if (info.kind == tiny_direct_kind::ReturnConst) {
+        struct value_t *result = dupval(
+            const_cast<struct value_t *>(info.constant));
+        if (!result || !tiny_direct_return_ok(info, result)) {
+            if (result)
+                freeval(result);
+            return nullptr;
+        }
+        handled = true;
+        return result;
+    }
+    long long a = 0;
+    long long b = 0;
+    if (info.kind == tiny_direct_kind::ParamBinary) {
+        if (info.lhs_param >= argc || info.rhs_param >= argc)
+            return nullptr;
+        struct value_t *left = args[info.lhs_param];
+        struct value_t *right = args[info.rhs_param];
+        if (!left || !right || left->type != T_int || right->type != T_int)
+            return nullptr;
+        a = ((const struct int_value_t *)left)->value;
+        b = ((const struct int_value_t *)right)->value;
+    } else if (info.kind == tiny_direct_kind::ParamUpvalueBinary) {
+        if (info.lhs_param >= argc || info.upvalue >= def->upvalues.size())
+            return nullptr;
+        struct value_t *param = args[info.lhs_param];
+        if (!param || param->type != T_int)
+            return nullptr;
+        upvalue_cell *cell = def->upvalues[info.upvalue].get();
+        if (!cell)
+            return nullptr;
+        struct value_t *up = cell->slot ? *cell->slot : cell->value;
+        if (!up || up->type != T_int)
+            return nullptr;
+        a = ((const struct int_value_t *)param)->value;
+        b = ((const struct int_value_t *)up)->value;
+    } else {
+        return nullptr;
+    }
+    __int128 computed = 0;
+    if (info.op == '+')
+        computed = (__int128)a + b;
+    else if (info.op == '-')
+        computed = (__int128)a - b;
+    else if (info.op == '*')
+        computed = (__int128)a * b;
+    else
+        return nullptr;
+    if (computed < (__int128)std::numeric_limits<long long>::min() ||
+        computed > (__int128)std::numeric_limits<long long>::max())
+        return nullptr;
+    struct value_t *result = newintval_fast((long long)computed);
+    if (!result || !tiny_direct_return_ok(info, result)) {
+        if (result)
+            freeval(result);
+        return nullptr;
+    }
+    handled = true;
+    return result;
 }
 
 static void push_boxed_direct_handle(native_frame *frame,
@@ -3802,6 +4680,19 @@ static void *boxed_direct_call_impl(void *frame_ptr, void **args,
     function_def *def = frame->direct_call_handles[index].def;
     struct value_t *callee = frame->direct_call_handles[index].owned;
     if (def) {
+        if (def->code && (int)argc == def->code->nparams &&
+            def->code->nparams == def->code->required_params &&
+            lookup_tiny_direct_info(def->code.get()).kind !=
+                tiny_direct_kind::None) {
+            bool tiny_handled = false;
+            struct value_t *tiny = try_tiny_direct_call(
+                def, (struct value_t *const *)args, (std::size_t)argc,
+                tiny_handled);
+            if (tiny_handled) {
+                note_native_call();
+                return tiny;
+            }
+        }
         bool handled = false;
         struct value_t *result = nullptr;
         try {
@@ -3852,6 +4743,99 @@ void *boxed_direct_call_handle3(void *frame_ptr, void *arg0, void *arg1,
                                (struct value_t *)arg1,
                                (struct value_t *)arg2};
     return boxed_direct_call_impl(frame_ptr, (void **)args, 3, error_out);
+}
+
+void *borrow_global_named(long long slot, const char *data,
+                           long long length) {
+    (void)length;
+    return borrow_global_name(slot, data ? data : "");
+}
+
+static void *borrowed_call_impl(void *callee, void **args, long long argc,
+                                void **error_out, long long line,
+                                long long column) {
+    if (error_out)
+        *error_out = nullptr;
+    if (callee && ((struct value_t *)callee)->type == T_func &&
+        active_native_provider()) {
+        struct func_value_t *fn = (struct func_value_t *)callee;
+        if (fn->def && fn->def->code && fn->type_args.empty()) {
+            const function_code *tiny_code = fn->def->code.get();
+            if ((int)argc == tiny_code->nparams &&
+                tiny_code->nparams == tiny_code->required_params &&
+                lookup_tiny_direct_info(tiny_code).kind !=
+                    tiny_direct_kind::None) {
+                bool tiny_handled = false;
+                struct value_t *tiny = try_tiny_direct_call(
+                    fn->def.get(), (struct value_t *const *)args,
+                    (std::size_t)argc, tiny_handled);
+                if (tiny_handled) {
+                    note_native_call();
+                    return tiny;
+                }
+            }
+            if (line > 0) {
+                g_error_line = (int)line;
+                g_error_column = (int)column;
+            }
+            bool handled = false;
+            struct value_t *result = nullptr;
+            try {
+                result = try_native_call_def(
+                    fn->def.get(), (struct value_t *const *)args,
+                    (std::size_t)argc, nullptr, handled, false);
+            } catch (ski::vm::vm_unwind &unwind) {
+                if (unwind.kind != UnwindKind::Fail)
+                    throw;
+                if (error_out) {
+                    *error_out = unwind.value;
+                    unwind.value = nullptr;
+                    return nullptr;
+                }
+                throw;
+            }
+            if (handled)
+                return finish_checked_native_result(result, error_out);
+        }
+    }
+    return call_value_checked(callee, args, argc, error_out, line, column);
+}
+
+void *borrowed_call_handle(void *callee, void **args, long long argc,
+                           void **error_out, long long line,
+                           long long column) {
+    return borrowed_call_impl(callee, args, argc, error_out, line, column);
+}
+
+void *borrowed_call_handle0(void *callee, void **error_out, long long line,
+                            long long column) {
+    return borrowed_call_impl(callee, nullptr, 0, error_out, line, column);
+}
+
+void *borrowed_call_handle1(void *callee, void *arg0, void **error_out,
+                            long long line, long long column) {
+    struct value_t *args[1] = {(struct value_t *)arg0};
+    return borrowed_call_impl(callee, (void **)args, 1, error_out, line,
+                              column);
+}
+
+void *borrowed_call_handle2(void *callee, void *arg0, void *arg1,
+                            void **error_out, long long line,
+                            long long column) {
+    struct value_t *args[2] = {(struct value_t *)arg0,
+                               (struct value_t *)arg1};
+    return borrowed_call_impl(callee, (void **)args, 2, error_out, line,
+                              column);
+}
+
+void *borrowed_call_handle3(void *callee, void *arg0, void *arg1,
+                            void *arg2, void **error_out, long long line,
+                            long long column) {
+    struct value_t *args[3] = {(struct value_t *)arg0,
+                               (struct value_t *)arg1,
+                               (struct value_t *)arg2};
+    return borrowed_call_impl(callee, (void **)args, 3, error_out, line,
+                              column);
 }
 
 long long scalar_self_guard_op(long long slot, const char *name,
@@ -4226,6 +5210,27 @@ void *store_global_name(long long slot, const char *name, void *value) {
     return ski_vm_assign_symbol_direct(sym, (struct value_t *)value);
 }
 
+void *compound_global_named(long long slot, const char *data,
+                            long long length, long long op, void *value) {
+    (void)length;
+    const char *name = data ? data : "";
+    const bool discard = (op & 0x100) != 0;
+    const int real_op = (int)(op & 0xff);
+    struct symbol *sym = current_global_symbol(slot, name);
+    if (!sym) {
+        if (!report_type_name_as_value(
+                diag_current_package_name().c_str(), name))
+            yyerror("symbol not found %s", name);
+        freeval((struct value_t *)value);
+        return nullptr;
+    }
+    return discard
+               ? compound_symbol_direct_consumed(sym, real_op,
+                                                 (struct value_t *)value)
+               : compound_symbol_direct(sym, real_op,
+                                        (struct value_t *)value);
+}
+
 void *store_global(long long slot, void *name_value, void *value) {
     return store_global_name(slot, name_text(name_value), value);
 }
@@ -4472,6 +5477,58 @@ void *get_field_frame_hint(void *frame_ptr, long long kind, long long index,
     return get_field_named(container, data, length);
 }
 
+void set_location_helper(long long line, long long column);
+
+void *get_field_frame_hint_cached(void *frame_ptr, long long kind,
+                                   long long index, void *constant,
+                                   long long hint, const char *data,
+                                   long long length, void *cache_ptr,
+                                   long long serial, long long line,
+                                   long long column) {
+    if (line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
+    }
+    native_frame *frame = (native_frame *)frame_ptr;
+    struct value_t *container = nullptr;
+    switch (kind) {
+        case 0:
+            if (frame && index >= 0 &&
+                (std::size_t)index < frame->slots.size())
+                container = frame->slots[(std::size_t)index];
+            break;
+        case 1:
+            if (frame && index >= 0 &&
+                (std::size_t)index < frame->params.size())
+                container = frame->params[(std::size_t)index];
+            break;
+        case 2:
+            container = (struct value_t *)constant;
+            break;
+        default:
+            break;
+    }
+    struct value_t *result = nullptr;
+    if (get_field_hint_fast(container, hint, data, length, result)) {
+        if (cache_ptr && container && container->type == T_struct &&
+            hint > 0) {
+            struct struct_value_t *sv =
+                (struct struct_value_t *)container;
+            if (sv->def) {
+                fast_field_cache_entry *entry =
+                    (fast_field_cache_entry *)cache_ptr;
+                entry->def = sv->def;
+                entry->field = hint - 1;
+                entry->generation =
+                    structtype_registry_generation();
+                entry->serial = serial;
+            }
+        }
+        return result;
+    }
+    return get_field_named(container, data, length);
+}
+
 void *get_field_or_enum(long long index) {
     if (!g_current_proto || index < 0 ||
         (std::size_t)index >= g_current_proto->field_or_enum.size())
@@ -4534,6 +5591,12 @@ struct direct_method_cache_entry {
 
 thread_local std::vector<direct_method_cache_entry> direct_method_cache;
 
+static bool aot_method_is_constructor(const function_def *method) {
+    return !method || !method->code || !method->code->sl ||
+           !method->code->sl->sym || !method->code->sl->sym->name ||
+           std::strcmp(method->code->sl->sym->name, "self") != 0;
+}
+
 function_def *resolve_direct_struct_method(const type_def *owner,
                                            int variant,
                                            std::string_view name,
@@ -4594,19 +5657,376 @@ struct method_fast_cache_entry {
     std::uint64_t registry_generation = 0;
     std::uint64_t method_generation = 0;
     function_def *method = nullptr;
+    std::uint8_t tiny_kind = 0;
+    std::uint8_t tiny_param = 0;
+    char tiny_op = 0;
+    int tiny_field = -1;
+    std::uint8_t tiny_return_mode = 0;
+    std::uint8_t tiny_return_val_type = 0;
+    std::uint8_t tiny_op_count = 0;
+    struct tiny_program_op {
+        std::uint8_t kind = 0;
+        std::uint8_t index = 0;
+        long long imm = 0;
+    } tiny_ops[24];
 };
 
-thread_local method_fast_cache_entry method_fast_cache[16];
+thread_local method_fast_cache_entry method_fast_cache[64];
 
-function_def *lookup_method_fast_cache(const type_def *owner, int variant,
-                                       const char *name,
-                                       std::size_t length) {
+static const char *tiny_method_field_name(const ski::bc::Proto &proto,
+                                          const ski::bc::IndexDesc &desc) {
+    if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
+        desc.base_index != 0 || desc.fields.size() != 1 ||
+        !desc.fields[0] ||
+        (!desc.slices.empty() && desc.slices[0]) ||
+        desc.const_key == UINT32_MAX ||
+        desc.const_key >= proto.consts.size())
+        return nullptr;
+    const ski::bc::Constant &constant = proto.consts[desc.const_key];
+    if (constant.kind != ski::bc::ConstantKind::Value ||
+        !constant.value || constant.value->type != T_string)
+        return nullptr;
+    const char *name =
+        ((const struct string_value_t *)constant.value.get())->value;
+    return name && name[0] != '_' ? name : nullptr;
+}
+
+static uint8_t tiny_method_return_mode(const function_code *code,
+                                       uint8_t &val_type) {
+    val_type = 0;
+    if (!code)
+        return 0;
+    const std::shared_ptr<const struct type_constraint> &ret =
+        code->ret_type;
+    if (!ret)
+        return 1;
+    if (ret->nullable)
+        return 0;
+    switch (ret->kind) {
+        case TYPE_INT: val_type = T_int; return 2;
+        case TYPE_FLOAT: val_type = T_float; return 2;
+        case TYPE_BOOL: val_type = T_bool; return 2;
+        case TYPE_STRING: val_type = T_string; return 2;
+        case TYPE_CHAR: val_type = T_char; return 2;
+        case TYPE_BYTE: val_type = T_byte; return 2;
+        case TYPE_NULL: val_type = T_null; return 2;
+        default: return 0;
+    }
+}
+
+static void classify_tiny_method(method_fast_cache_entry &cache,
+                                 function_def *method,
+                                 const type_def *owner) {
+    cache.tiny_kind = 0;
+    cache.tiny_param = 0;
+    cache.tiny_op = 0;
+    cache.tiny_field = -1;
+    cache.tiny_return_mode = 0;
+    cache.tiny_return_val_type = 0;
+    cache.tiny_op_count = 0;
+    if (!method || !method->code || !owner)
+        return;
+    ski::bc::ProtoPtr body = ski_vm_cached_code_proto(method->code);
+    if (!body)
+        return;
+
+    const ski::bc::Proto &proto = *body;
+    if (proto.inout_receiver || proto.variadic ||
+        proto.is_generator || proto.suppress_inout_capture ||
+        (method->code->sl && method->code->sl->inout_receiver) ||
+        proto.required_params != proto.nparams || proto.has_closures ||
+        proto.uses_defers || proto.uses_handlers || proto.uses_names ||
+        !proto.generic_params.empty() || !proto.upvalues.empty() ||
+        !proto.param_patterns.empty())
+        return;
+    const auto &code = proto.code;
+    auto op_at = [&](std::size_t index) {
+        return static_cast<ski::bc::Op>(code[index].op);
+    };
+    uint8_t kind = 0;
+    uint8_t param = 0;
+    char op = 0;
+    const char *field_name = nullptr;
+    if (code.size() == 2 &&
+        op_at(0) == ski::bc::Op::GetIndexBaseCached &&
+        op_at(1) == ski::bc::Op::Return) {
+        if (code[0].b >= proto.index_ops.size())
+            return;
+        field_name = tiny_method_field_name(
+            proto, proto.index_ops[code[0].b]);
+        if (!field_name || proto.nparams != 1)
+            return;
+        kind = 1;
+    } else if (code.size() == 4 &&
+               op_at(0) == ski::bc::Op::GetIndexBaseCached &&
+               op_at(1) == ski::bc::Op::LoadParam &&
+               op_at(2) == ski::bc::Op::Add &&
+               op_at(3) == ski::bc::Op::Return) {
+        param = static_cast<uint8_t>(code[1].b);
+        if (param == 0 || param >= proto.nparams ||
+            code[0].b >= proto.index_ops.size() || proto.nparams != 2)
+            return;
+        field_name = tiny_method_field_name(
+            proto, proto.index_ops[code[0].b]);
+        if (!field_name)
+            return;
+        kind = 2;
+        op = '+';
+    } else {
+        /* Fall back to a tiny straight-line int expression program. */
+        const struct_def *sdef = static_cast<const struct_def *>(owner);
+        if (code.empty() || code.size() > 24)
+            return;
+        int sp = 0;
+        uint8_t count = 0;
+        bool program_ok = true;
+        for (std::size_t pc = 0; pc < code.size(); ++pc) {
+            const ski::bc::Instr &ins = code[pc];
+            const ski::bc::Op cop = (ski::bc::Op)ins.op;
+            method_fast_cache_entry::tiny_program_op step;
+            if (count >= 24) {
+                program_ok = false;
+                break;
+            }
+            if (cop == ski::bc::Op::LoadConst) {
+                if (ins.b >= proto.consts.size()) {
+                    program_ok = false;
+                    break;
+                }
+                const ski::bc::Constant &constant = proto.consts[ins.b];
+                if (constant.kind != ski::bc::ConstantKind::Value ||
+                    !constant.value || constant.value->type != T_int) {
+                    program_ok = false;
+                    break;
+                }
+                step.kind = 1;
+                step.imm = ((const struct int_value_t *)
+                                constant.value.get())->value;
+                ++sp;
+            } else if (cop == ski::bc::Op::LoadParam) {
+                if (ins.b == 0 || ins.b >= proto.nparams) {
+                    program_ok = false;
+                    break;
+                }
+                step.kind = 2;
+                step.index = static_cast<std::uint8_t>(ins.b);
+                ++sp;
+            } else if (cop == ski::bc::Op::GetIndexBaseCached) {
+                if (ins.b >= proto.index_ops.size()) {
+                    program_ok = false;
+                    break;
+                }
+                const char *fname = tiny_method_field_name(
+                    proto, proto.index_ops[ins.b]);
+                if (!fname) {
+                    program_ok = false;
+                    break;
+                }
+                const int fidx = structtype_field_index(sdef, fname);
+                if (fidx < 0 || fidx > 255 ||
+                    (std::size_t)fidx >= sdef->fields.size()) {
+                    program_ok = false;
+                    break;
+                }
+                step.kind = 3;
+                step.index = static_cast<std::uint8_t>(fidx);
+                ++sp;
+            } else if (cop == ski::bc::Op::Add ||
+                       cop == ski::bc::Op::Sub ||
+                       cop == ski::bc::Op::Mul ||
+                       cop == ski::bc::Op::BitAnd ||
+                       cop == ski::bc::Op::BitOr ||
+                       cop == ski::bc::Op::BitXor) {
+                if (sp < 2) {
+                    program_ok = false;
+                    break;
+                }
+                --sp;
+                step.kind = cop == ski::bc::Op::Add ? 4
+                            : cop == ski::bc::Op::Sub ? 5
+                            : cop == ski::bc::Op::Mul ? 6
+                            : cop == ski::bc::Op::BitAnd ? 7
+                            : cop == ski::bc::Op::BitOr ? 8
+                                                     : 9;
+            } else if (cop == ski::bc::Op::Return) {
+                if (pc + 1 != code.size() || sp < 1) {
+                    program_ok = false;
+                    break;
+                }
+                step.kind = 10;
+                cache.tiny_ops[count++] = step;
+                sp = 0;
+                break;
+            } else {
+                program_ok = false;
+                break;
+            }
+            if (sp > 16) {
+                program_ok = false;
+                break;
+            }
+            cache.tiny_ops[count++] = step;
+        }
+        if (!program_ok || sp != 0 || count == 0 ||
+            cache.tiny_ops[count - 1].kind != 10) {
+            cache.tiny_op_count = 0;
+            return;
+        }
+        cache.tiny_op_count = count;
+        cache.tiny_kind = 6;
+        uint8_t return_type = 0;
+        cache.tiny_return_mode =
+            tiny_method_return_mode(method->code.get(), return_type);
+        cache.tiny_return_val_type = return_type;
+        return;
+    }
+    const struct_def *sdef = static_cast<const struct_def *>(owner);
+    const int field = structtype_field_index(sdef, field_name);
+    if (field < 0 || (std::size_t)field >= sdef->fields.size())
+        return;
+    cache.tiny_kind = kind;
+    cache.tiny_param = param;
+    cache.tiny_op = op;
+    cache.tiny_field = field;
+    uint8_t return_type = 0;
+    cache.tiny_return_mode =
+        tiny_method_return_mode(method->code.get(), return_type);
+    cache.tiny_return_val_type = return_type;
+}
+
+static bool tiny_scalar_method_value(const struct value_t *value) {
+    if (!value)
+        return false;
+    switch (value->type) {
+        case T_int:
+        case T_float:
+        case T_bool:
+        case T_string:
+        case T_char:
+        case T_byte:
+        case T_null:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool tiny_method_return_ok(const method_fast_cache_entry &cache,
+                                  const struct value_t *value) {
+    if (!value)
+        return false;
+    if (cache.tiny_return_mode == 1)
+        return tiny_scalar_method_value(value);
+    if (cache.tiny_return_mode == 2)
+        return value->type == cache.tiny_return_val_type;
+    return false;
+}
+
+static bool tiny_method_program_ok(const method_fast_cache_entry &cache,
+                                  bool &handled) {
+    if (cache.tiny_op_count > 24 ||
+        cache.tiny_op_count == 0 ||
+        cache.tiny_ops[cache.tiny_op_count - 1].kind != 10) {
+        handled = false;
+        return false;
+    }
+    handled = true;
+    return true;
+}
+
+static bool eval_tiny_method_program(const method_fast_cache_entry &cache,
+                                     const struct struct_value_t *sv,
+                                     struct value_t *const *args,
+                                     std::size_t argc,
+                                     struct value_t *&out) {
+    if (!sv || !sv->payload || cache.tiny_kind != 6)
+        return false;
+    long long stack[16];
+    int sp = 0;
+    for (std::uint8_t i = 0; i < cache.tiny_op_count; ++i) {
+        const auto &step = cache.tiny_ops[i];
+        if (step.kind == 1) {
+            if (sp >= 16)
+                return false;
+            stack[sp++] = step.imm;
+        } else if (step.kind == 2) {
+            if (sp >= 16 || step.index == 0 || step.index > argc)
+                return false;
+            struct value_t *arg = args
+                                      ? (struct value_t *)args[step.index - 1]
+                                      : nullptr;
+            if (!arg || arg->type != T_int)
+                return false;
+            stack[sp++] = ((const struct int_value_t *)arg)->value;
+        } else if (step.kind == 3) {
+            if (sp >= 16 ||
+                (std::size_t)step.index >= sv->payload->fields.size())
+                return false;
+            struct value_t *field =
+                sv->payload->fields[(std::size_t)step.index];
+            if (!field || field->type != T_int)
+                return false;
+            stack[sp++] = ((const struct int_value_t *)field)->value;
+        } else if (step.kind >= 4 && step.kind <= 9) {
+            if (sp < 2)
+                return false;
+            const long long right = stack[--sp];
+            const long long left = stack[sp - 1];
+            long long result = 0;
+            if (step.kind == 4) {
+                const __int128 v = (__int128)left + right;
+                if (v < std::numeric_limits<long long>::min() ||
+                    v > std::numeric_limits<long long>::max())
+                    return false;
+                result = (long long)v;
+            } else if (step.kind == 5) {
+                const __int128 v = (__int128)left - right;
+                if (v < std::numeric_limits<long long>::min() ||
+                    v > std::numeric_limits<long long>::max())
+                    return false;
+                result = (long long)v;
+            } else if (step.kind == 6) {
+                const __int128 v = (__int128)left * right;
+                if (v < std::numeric_limits<long long>::min() ||
+                    v > std::numeric_limits<long long>::max())
+                    return false;
+                result = (long long)v;
+            } else if (step.kind == 7) {
+                result = left & right;
+            } else if (step.kind == 8) {
+                result = left | right;
+            } else {
+                result = left ^ right;
+            }
+            stack[sp - 1] = result;
+        } else if (step.kind == 10) {
+            if (sp != 1)
+                return false;
+            struct value_t *candidate = newintval_fast(stack[0]);
+            if (!candidate)
+                return false;
+            if (!tiny_method_return_ok(cache, candidate)) {
+                freeval(candidate);
+                return false;
+            }
+            out = candidate;
+            return true;
+        } else {
+            return false;
+        }
+    }
+    return false;
+}
+
+method_fast_cache_entry *lookup_method_fast_cache_entry(
+    const type_def *owner, int variant, const char *name,
+    std::size_t length) {
     if (!owner || !name || !*name || name[0] == '_')
         return nullptr;
     const std::size_t slot =
         ((reinterpret_cast<std::uintptr_t>(owner) >> 4) ^
          (reinterpret_cast<std::uintptr_t>(name) >> 4)) &
-        15u;
+        63u;
     method_fast_cache_entry &cached = method_fast_cache[slot];
     if (cached.owner == owner && cached.variant == variant &&
         cached.name_data == name && cached.name_length == length &&
@@ -4614,10 +6034,19 @@ function_def *lookup_method_fast_cache(const type_def *owner, int variant,
             structtype_registry_generation() &&
         cached.method_generation == structtype_method_generation() &&
         cached.method && cached.name.size() == length &&
-        std::memcmp(cached.name.data(), name, length) == 0) {
-        return cached.method;
+        (cached.name_data == name ||
+         std::memcmp(cached.name.data(), name, length) == 0)) {
+        return &cached;
     }
     return nullptr;
+}
+
+function_def *lookup_method_fast_cache(const type_def *owner, int variant,
+                                       const char *name,
+                                       std::size_t length) {
+    method_fast_cache_entry *entry =
+        lookup_method_fast_cache_entry(owner, variant, name, length);
+    return entry ? entry->method : nullptr;
 }
 
 void store_method_fast_cache(const type_def *owner, int variant,
@@ -4628,7 +6057,7 @@ void store_method_fast_cache(const type_def *owner, int variant,
     const std::size_t slot =
         ((reinterpret_cast<std::uintptr_t>(owner) >> 4) ^
          (reinterpret_cast<std::uintptr_t>(name) >> 4)) &
-        15u;
+        63u;
     method_fast_cache_entry &cached = method_fast_cache[slot];
     cached.owner = owner;
     cached.variant = variant;
@@ -4638,6 +6067,74 @@ void store_method_fast_cache(const type_def *owner, int variant,
     cached.registry_generation = structtype_registry_generation();
     cached.method_generation = structtype_method_generation();
     cached.method = method;
+    classify_tiny_method(cached, method, owner);
+}
+
+static bool try_tiny_method_cached_entry(
+    void *receiver, const char *method_name, std::size_t method_length,
+    void **args, long long argc, bool write_back, struct value_t *&out) {
+    if (!receiver || !method_name)
+        return false;
+    struct value_t *receiver_value = (struct value_t *)receiver;
+    if (receiver_value->type != T_struct)
+        return false;
+    struct struct_value_t *sv = (struct struct_value_t *)receiver_value;
+    const struct_def *owner = sv->def;
+    if (!owner)
+        return false;
+    method_fast_cache_entry *entry = lookup_method_fast_cache_entry(
+        owner, -1, method_name, method_length);
+    if (!entry || entry->tiny_kind == 0 || !entry->method ||
+        !entry->method->code)
+        return false;
+    if (entry->method->code->nparams != (int)argc + 1 ||
+        entry->method->code->required_params != entry->method->code->nparams)
+        return false;
+    const int field = entry->tiny_field;
+    if (!sv->payload || field < 0 ||
+        (std::size_t)field >= sv->payload->fields.size())
+        return false;
+    struct value_t *field_value = sv->payload->fields[(std::size_t)field];
+    if (entry->tiny_kind == 1) {
+        if (!tiny_scalar_method_value(field_value) ||
+            !tiny_method_return_ok(*entry, field_value))
+            return false;
+        struct value_t *result = dupval(field_value);
+        if (!result)
+            return false;
+        out = result;
+        return true;
+    }
+    if (entry->tiny_kind == 6) {
+        if (eval_tiny_method_program(
+                *entry, sv, (struct value_t *const *)args,
+                (std::size_t)argc, out))
+            return true;
+        return false;
+    }
+    if (entry->tiny_kind == 2 && argc == 1 && entry->tiny_op == '+' &&
+        entry->tiny_param == 1) {
+        struct value_t *arg = args ? (struct value_t *)args[0] : nullptr;
+        if (!field_value || field_value->type != T_int || !arg ||
+            arg->type != T_int)
+            return false;
+        const __int128 sum =
+            (__int128)((const int_value_t *)field_value)->value +
+            ((const int_value_t *)arg)->value;
+        if (sum < std::numeric_limits<long long>::min() ||
+            sum > std::numeric_limits<long long>::max())
+            return false;
+        struct value_t *candidate = newintval_fast((long long)sum);
+        if (!candidate)
+            return false;
+        if (!tiny_method_return_ok(*entry, candidate)) {
+            freeval(candidate);
+            return false;
+        }
+        out = candidate;
+        return true;
+    }
+    return false;
 }
 
 void *call_method_value_impl_named(void *receiver, const char *method_name,
@@ -4658,8 +6155,9 @@ void *call_method_value_impl_named(void *receiver, const char *method_name,
         receiver_owner = ev->def;
         receiver_variant = ev->variant;
     }
-    function_def *fast_method = lookup_method_fast_cache(
+    method_fast_cache_entry *fast_entry = lookup_method_fast_cache_entry(
         receiver_owner, receiver_variant, method_name, method_length);
+    function_def *fast_method = fast_entry ? fast_entry->method : nullptr;
     /*
      * `&self` methods cannot be turned into a bound method value, so resolve
      * them before the generic member read, exactly like the VM's CallMethod.
@@ -4674,7 +6172,7 @@ void *call_method_value_impl_named(void *receiver, const char *method_name,
         bool has_field = false;
         function_def *method = resolve_direct_struct_method(
             receiver_owner, receiver_variant, method_view, has_field);
-        if (method && !structtype_is_constructor(method) &&
+        if (method && !aot_method_is_constructor(method) &&
             structtype_method_self_is_inout(method))
             inout_method =
                 ski::intrusive_ptr<function_def>::retain(method);
@@ -4713,7 +6211,7 @@ void *call_method_value_impl_named(void *receiver, const char *method_name,
         function_def *method = resolve_direct_struct_method(
             receiver_owner, receiver_variant, method_view, has_field);
         if (!has_field && method &&
-            !structtype_is_constructor(method) &&
+            !aot_method_is_constructor(method) &&
             !structtype_method_self_is_inout(method)) {
             store_method_fast_cache(receiver_owner, receiver_variant,
                                     method_name, method_length, method);
@@ -4721,6 +6219,71 @@ void *call_method_value_impl_named(void *receiver, const char *method_name,
         }
     }
     if (fast_method) {
+        if (fast_entry && fast_entry->tiny_kind != 0 &&
+            receiver_value->type == T_struct &&
+            fast_method->code &&
+            fast_method->code->nparams == (int)argc + 1 &&
+            fast_method->code->required_params ==
+                fast_method->code->nparams) {
+            const auto kind = fast_entry->tiny_kind;
+            bool tiny_ok = false;
+            struct value_t *tiny_result = nullptr;
+            if (kind == 6) {
+                struct struct_value_t *sv =
+                    (struct struct_value_t *)receiver_value;
+                if (sv->def == receiver_owner &&
+                    eval_tiny_method_program(
+                        *fast_entry, sv,
+                        (struct value_t *const *)args,
+                        (std::size_t)argc, tiny_result)) {
+                    tiny_ok = true;
+                }
+            } else if (kind <= 2) {
+                struct struct_value_t *sv =
+                    (struct struct_value_t *)receiver_value;
+                const int field = fast_entry->tiny_field;
+                if (sv->def == receiver_owner && sv->payload &&
+                    field >= 0 &&
+                    (std::size_t)field < sv->payload->fields.size()) {
+                    struct value_t *field_value =
+                        sv->payload->fields[(std::size_t)field];
+                    if (kind == 1) {
+                        if (tiny_scalar_method_value(field_value) &&
+                            tiny_method_return_ok(*fast_entry,
+                                                  field_value)) {
+                            tiny_result = dupval(field_value);
+                            tiny_ok = tiny_result != nullptr;
+                        }
+                    } else if (kind == 2 && argc == 1 &&
+                               fast_entry->tiny_op == '+' &&
+                               fast_entry->tiny_param == 1) {
+                        struct value_t *arg = (struct value_t *)args[0];
+                        if (field_value && field_value->type == T_int &&
+                            arg && arg->type == T_int) {
+                            const __int128 sum =
+                                (__int128)((const int_value_t *)field_value)
+                                    ->value +
+                                ((const int_value_t *)arg)->value;
+                            if (sum >= std::numeric_limits<long long>::min() &&
+                                sum <= std::numeric_limits<long long>::max()) {
+                                struct value_t *candidate =
+                                    newintval_fast((long long)sum);
+                                if (candidate &&
+                                    tiny_method_return_ok(*fast_entry,
+                                                          candidate)) {
+                                    tiny_result = candidate;
+                                    tiny_ok = true;
+                                } else if (candidate) {
+                                    freeval(candidate);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (tiny_ok)
+                return tiny_result;
+        }
         ski::intrusive_ptr<function_def> method_ref =
             ski::intrusive_ptr<function_def>::retain(fast_method);
         struct value_t *inline_call_args[8];
@@ -4899,9 +6462,21 @@ void *call_method_value_wb(void *receiver, void *name, void **args,
 
 void *call_method_value_checked_named_impl(
     void *receiver, const char *method_name, std::size_t method_length,
-    void **args, long long argc, long long write_back, void **error_out) {
+    void **args, long long argc, long long write_back, void **error_out,
+    long long line, long long column) {
     if (error_out)
         *error_out = nullptr;
+    {
+        struct value_t *tiny = nullptr;
+        if (try_tiny_method_cached_entry(receiver, method_name,
+                                         method_length, args, argc,
+                                         write_back != 0, tiny))
+            return tiny;
+    }
+    if (line > 0) {
+        g_error_line = (int)line;
+        g_error_column = (int)column;
+    }
     struct value_t *result = nullptr;
     try {
         result = (struct value_t *)call_method_value_impl_named(
@@ -4950,16 +6525,17 @@ void *call_method_value_checked(void *receiver, void *name, void **args,
     const char *method_name = name ? name_text(name) : nullptr;
     return call_method_value_checked_named_impl(
         receiver, method_name, method_name ? std::strlen(method_name) : 0,
-        args, argc, write_back, error_out);
+        args, argc, write_back, error_out, 0, 0);
 }
 
 void *call_method_value_checked_named(void *receiver, const char *data,
                                       long long length, void **args,
                                       long long argc, long long write_back,
-                                      void **error_out) {
+                                      void **error_out, long long line,
+                                      long long column) {
     return call_method_value_checked_named_impl(
         receiver, data, length > 0 ? (std::size_t)length : 0, args, argc,
-        write_back, error_out);
+        write_back, error_out, line, column);
 }
 
 void *store_back_place(long long desc_index, void *slot_address,
@@ -5488,6 +7064,20 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.boxed_direct_call_handle1 = &boxed_direct_call_handle1;
     helpers.boxed_direct_call_handle2 = &boxed_direct_call_handle2;
     helpers.boxed_direct_call_handle3 = &boxed_direct_call_handle3;
+    helpers.fast_frame_init = &fast_frame_init;
+    helpers.fast_global_cell = &fast_global_cell;
+    helpers.borrow_global_named = &borrow_global_named;
+    helpers.borrowed_call_handle0 = &borrowed_call_handle0;
+    helpers.borrowed_call_handle1 = &borrowed_call_handle1;
+    helpers.borrowed_call_handle2 = &borrowed_call_handle2;
+    helpers.borrowed_call_handle3 = &borrowed_call_handle3;
+    helpers.borrowed_call_handle = &borrowed_call_handle;
+    helpers.get_field_frame_hint_cached = &get_field_frame_hint_cached;
+    helpers.fast_field_cache_init = &fast_field_cache_init;
+    helpers.store_back_checked = &store_back_checked;
+    helpers.new_construct_checked = &new_construct_checked;
+    helpers.compound_global_named = &compound_global_named;
+    helpers.fast_frame_enter = &fast_frame_enter;
 }
 
 
@@ -6972,15 +8562,18 @@ static struct value_t *try_native_call_def(
         }
         effective_type_args = &inferred;
     }
-    const std::size_t cache_slot =
-        (reinterpret_cast<std::uintptr_t>(code) >> 4) & 63u;
+    const std::size_t cache_slot = pointer_cache_slot(code, 127u);
     native_call_cache_entry &cached = native_call_cache[cache_slot];
     const ski::bc::Proto *proto = nullptr;
     const ski_aot_entry *entry = nullptr;
+    const std::string *canonical_package = nullptr;
+    const std::string *canonical_source = nullptr;
     if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
         cached.provider == provider) {
         proto = cached.proto;
         entry = cached.entry;
+        canonical_package = cached.interned_package;
+        canonical_source = cached.interned_source;
     } else {
         proto = ski_vm_cached_code_proto_raw(code);
         if (!proto)
@@ -6988,11 +8581,18 @@ static struct value_t *try_native_call_def(
         entry = find_proto_entry(provider, *proto);
         if (!entry || !entry->entry)
             return nullptr;
+        canonical_package =
+            code->package.empty() ? nullptr
+                                  : interned_package_for_code(code);
+        canonical_source =
+            code->source.empty() ? nullptr : interned_source_for_code(code);
         cached.code = code;
         cached.lifetime_id = code->lifetime_id;
         cached.provider = provider;
         cached.proto = proto;
         cached.entry = entry;
+        cached.interned_package = canonical_package;
+        cached.interned_source = canonical_source;
     }
     if (proto->inout_receiver && g_inout_targets.empty() &&
         g_inout_places.empty() && !def->out_token &&
@@ -7010,11 +8610,12 @@ static struct value_t *try_native_call_def(
 
     note_native_call();
     handled = true;
-    native_call_scope scope(proto, def);
-    diag_runtime_state *hot_diag = diag_current_hot_state();
+    aot_native_call_scope scope(proto, def, code, canonical_package,
+                                canonical_source);
+    diag_runtime_state *hot_diag = hot_diag_state();
     if (!hot_diag->interned_current_source_valid) {
         hot_diag->interned_current_source = diag_intern_source(
-            diag_current_source_name());
+            hot_diag->source_name);
         hot_diag->interned_current_source_valid = true;
     }
     const std::string *caller_source = hot_diag->interned_current_source;
@@ -7286,6 +8887,12 @@ void set_active_native_provider(native_provider *provider) {
     for (boxed_direct_elig_cache_entry &entry :
          boxed_direct_elig_cache)
         entry = boxed_direct_elig_cache_entry{};
+    for (param_borrow_cache_entry &entry : param_borrow_cache)
+        entry = param_borrow_cache_entry{};
+    for (method_fast_cache_entry &entry : method_fast_cache)
+        entry = method_fast_cache_entry{};
+    direct_method_cache.clear();
+    g_aot_provider_generation.fetch_add(1, std::memory_order_relaxed);
     ski::vm::aot_provider_note_active(provider != nullptr);
 }
 
@@ -7309,22 +8916,72 @@ struct code_source_intern_cache_entry {
     const std::string *interned = nullptr;
 };
 
-thread_local code_source_intern_cache_entry code_source_intern_cache[128];
+thread_local code_source_intern_cache_entry code_source_intern_cache[256];
 
-const std::string *interned_source_for_code(const function_code *code) {
-    if (!code)
-        return nullptr;
-    const std::size_t slot =
-        (reinterpret_cast<std::uintptr_t>(code) >> 4) & 127u;
+static const std::string *interned_source_for_code_slow(
+    const function_code *code) {
+    const std::size_t slot = pointer_cache_slot(code, 255u);
     code_source_intern_cache_entry &cached = code_source_intern_cache[slot];
-    if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
-        cached.interned)
-        return cached.interned;
     const std::string *interned = diag_intern_source(code->source);
     cached.code = code;
     cached.lifetime_id = code->lifetime_id;
     cached.interned = interned;
     return interned;
+}
+
+static SKI_AOT_ALWAYS_INLINE const std::string *interned_source_for_code(
+    const function_code *code) {
+    if (!code)
+        return nullptr;
+    const std::size_t slot = pointer_cache_slot(code, 255u);
+    code_source_intern_cache_entry &cached = code_source_intern_cache[slot];
+    if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
+        cached.interned)
+        return cached.interned;
+    return interned_source_for_code_slow(code);
+}
+
+struct package_intern_cache_entry {
+    const function_code *code = nullptr;
+    std::uint64_t lifetime_id = 0;
+    const std::string *interned = nullptr;
+};
+
+thread_local package_intern_cache_entry package_intern_cache[256];
+thread_local std::deque<std::string> interned_package_names;
+thread_local std::unordered_map<std::string, const std::string *>
+    interned_package_map;
+
+static const std::string *interned_package_for_code_slow(
+    const function_code *code) {
+    const std::string &package = code->package;
+    auto found = interned_package_map.find(package);
+    const std::string *interned = nullptr;
+    if (found != interned_package_map.end()) {
+        interned = found->second;
+    } else {
+        interned_package_names.push_back(package);
+        interned = &interned_package_names.back();
+        interned_package_map.emplace(package, interned);
+    }
+    const std::size_t slot = pointer_cache_slot(code, 255u);
+    package_intern_cache_entry &cached = package_intern_cache[slot];
+    cached.code = code;
+    cached.lifetime_id = code->lifetime_id;
+    cached.interned = interned;
+    return interned;
+}
+
+static SKI_AOT_ALWAYS_INLINE const std::string *interned_package_for_code(
+    const function_code *code) {
+    if (!code)
+        return nullptr;
+    const std::size_t slot = pointer_cache_slot(code, 255u);
+    package_intern_cache_entry &cached = package_intern_cache[slot];
+    if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
+        cached.interned)
+        return cached.interned;
+    return interned_package_for_code_slow(code);
 }
 
 } // namespace
@@ -7345,28 +9002,45 @@ native_call_scope::native_call_scope(const ski::bc::Proto *proto,
     } else if (proto) {
         package = &proto->package;
     }
+    diag_runtime_state &hot = *hot_diag_state();
+    const function_code *code = def && def->code ? def->code.get() : nullptr;
     if (package && !package->empty()) {
-        const std::string &current_package = diag_current_package_name();
-        if (*package != current_package) {
-            saved_package_name_ = new std::string(current_package);
-            changed_package_ = true;
-            diag_set_package_name(*package);
+        const std::string *canonical =
+            code ? interned_package_for_code(code) : package;
+        if (canonical != hot.cached_jit_package_ptr) {
+            const std::string &current_package = hot.package_name;
+            if (package->size() != current_package.size() ||
+                (package->size() != 0 &&
+                 std::memcmp(package->data(), current_package.data(),
+                             package->size()) != 0)) {
+                saved_package_name_ = new std::string(current_package);
+                changed_package_ = true;
+                diag_set_package_name(*package);
+            }
+            hot.cached_jit_package_ptr = canonical;
         }
     }
     if (package)
         current_private_package = package;
     if (source && !source->empty()) {
         bool same_source = false;
-        if (def && def->code) {
+        if (code) {
             const std::string *code_source =
-                interned_source_for_code(def->code.get());
-            same_source =
-                code_source == diag_current_interned_source();
+                interned_source_for_code(code);
+            const std::string *current_source =
+                hot.interned_current_source_valid
+                    ? hot.interned_current_source
+                    : diag_current_interned_source();
+            same_source = code_source == current_source;
         } else {
-            same_source = *source == diag_current_source_name();
+            same_source =
+                source->size() == hot.source_name.size() &&
+                (source->size() == 0 ||
+                 std::memcmp(source->data(), hot.source_name.data(),
+                             source->size()) == 0);
         }
         if (!same_source) {
-            saved_source_name_ = new std::string(diag_current_source_name());
+            saved_source_name_ = new std::string(hot.source_name);
             changed_source_ = true;
             diag_set_source_name(*source);
         }
