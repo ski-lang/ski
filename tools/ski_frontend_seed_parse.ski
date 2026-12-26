@@ -47,6 +47,11 @@ func lex_one(src, cur) {
     let kind = "string"; if (!ok) { kind = "error"; }
     return std.syntax.make_token(kind, std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
   }
+  let c2 = std.syntax.peek_at(src, cur.offset + 1);
+  if (c == 61 && c2 == 61) { let e2 = std.syntax.advance(src, std.syntax.advance(src, cur)); return std.syntax.make_token("eqeq", "==", std.syntax.make_span(src, start, e2)); }
+  if (c == 33 && c2 == 61) { let e2 = std.syntax.advance(src, std.syntax.advance(src, cur)); return std.syntax.make_token("neq", "!=", std.syntax.make_span(src, start, e2)); }
+  if (c == 60 && c2 == 61) { let e2 = std.syntax.advance(src, std.syntax.advance(src, cur)); return std.syntax.make_token("lte", "<=", std.syntax.make_span(src, start, e2)); }
+  if (c == 62 && c2 == 61) { let e2 = std.syntax.advance(src, std.syntax.advance(src, cur)); return std.syntax.make_token("gte", ">=", std.syntax.make_span(src, start, e2)); }
   let end = std.syntax.advance(src, cur);
   let text = std.syntax.slice_text(src, start.offset, end.offset);
   let kind = "symbol";
@@ -61,6 +66,9 @@ func lex_one(src, cur) {
   if (text == "*") { kind = "star"; }
   if (text == "/") { kind = "slash"; }
   if (text == ",") { kind = "comma"; }
+  if (text == "<") { kind = "lt"; }
+  if (text == ">") { kind = "gt"; }
+  if (text == "!") { kind = "bang"; }
   return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, end));
 }
 
@@ -172,7 +180,38 @@ func parse_add(toks, i) {
   return [left, j];
 }
 
-func parse_expr(toks, i) { return parse_add(toks, i); }
+func parse_cmp(toks, i) {
+  let r = parse_add(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let t = tok(toks, j);
+  if (t["kind"] == "eqeq" || t["kind"] == "neq" || t["kind"] == "lt" || t["kind"] == "gt" || t["kind"] == "lte" || t["kind"] == "gte") {
+    let rhs = parse_add(toks, j + 1);
+    left = node("binary", span_dict(left["span"], rhs[0]["span"]), {"op": t["text"], "left": left, "right": rhs[0]});
+    j = rhs[1];
+  }
+  return [left, j];
+}
+
+func parse_expr(toks, i) { return parse_cmp(toks, i); }
+
+func parse_block(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] != "lbrace") {
+    let s = parse_stmt(toks, i);
+    return [node("block", s[0]["span"], {"items": [s[0]]}), s[1]];
+  }
+  let j = i + 1;
+  let items = [];
+  while (tok(toks, j)["kind"] != "rbrace" && tok(toks, j)["kind"] != "eof") {
+    let r = parse_stmt(toks, j);
+    items = std.list.append(items, r[0]);
+    if (r[1] == j) { j = j + 1; } else { j = r[1]; }
+  }
+  let end = tok(toks, j);
+  if (end["kind"] == "rbrace") { j = j + 1; }
+  return [node("block", span_dict(t["span"], tok(toks, j - 1)["span"]), {"items": items}), j];
+}
 
 func parse_stmt(toks, i) {
   let t = tok(toks, i);
@@ -190,6 +229,33 @@ func parse_stmt(toks, i) {
     let j = rhs[1];
     if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
     return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]), {"value": rhs[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "if") {
+    let j = i + 1;
+    if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+    let cond = parse_expr(toks, j);
+    j = cond[1];
+    if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    let thenb = parse_block(toks, j);
+    j = thenb[1];
+    let elseb = null;
+    if (tok(toks, j)["kind"] == "keyword" && tok(toks, j)["text"] == "else") {
+      let er = parse_block(toks, j + 1);
+      elseb = er[0];
+      j = er[1];
+    }
+    let endspan = thenb[0]["span"];
+    if (elseb != null) { endspan = elseb["span"]; }
+    return [node("if", span_dict(t["span"], endspan), {"cond": cond[0], "then": thenb[0], "else": elseb}), j];
+  }
+  if (t["kind"] == "lbrace") {
+    return parse_block(toks, i);
+  }
+  if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "eq") {
+    let rhs = parse_expr(toks, i + 2);
+    let j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("assign", span_dict(t["span"], tok(toks, j - 1)["span"]), {"name": t["text"], "value": rhs[0]}), j];
   }
   let ex = parse_expr(toks, i);
   let j = ex[1];
