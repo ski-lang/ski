@@ -1,6 +1,7 @@
 #include "pattern.h"
 
 #include "ast.h"
+#include "bytecode.h"
 #include "eval.h"
 #include "eval_helpers.h"
 #include "refvalue.h"
@@ -599,3 +600,5 @@ bool match_exhaustive_check(struct ast *arms, struct value_t *subject) {
     yyerror("match is not exhaustive: missing %s", missing.c_str());
     return false;
 }
+
+

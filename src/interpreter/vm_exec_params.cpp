@@ -1,4 +1,5 @@
 #include "vm_executor.h"
+#include "pattern.h"
 
 namespace ski {
 namespace vm_exec {
@@ -28,62 +29,21 @@ value_t *Executor::fast_param_value(uint32_t index){
  */
 bool Executor::try_bind_simple_param_pattern(uint32_t root,
                                              value_t *subject) {
-    if (!direct_slots_ || !subject || root >= proto().patterns.size())
+    if (!direct_slots_ || !subject)
         return false;
-    const Proto &p = proto();
-    const ski::bc::PatternDesc &pattern = p.patterns[root];
-    const auto &slots = pattern.binding_slots;
-    const auto find_slot = [&](const char *name) -> int {
-        for (const auto &entry : slots) {
-            if (entry.slot < slot_values_.size() &&
-                entry.name == name)
-                return static_cast<int>(entry.slot);
-        }
-        return -1;
-    };
+    simple_param_pattern_plan plan;
+    if (!plan_simple_param_pattern(proto(), root, slot_values_.size(), plan))
+        return false;
 
-    if (pattern.kind == ski::bc::PatternDesc::Kind::List) {
+    if (plan.kind == simple_param_pattern_plan::Kind::List) {
         if (subject->type != T_list)
             return false;
         auto *list = (struct list_value_t *)subject;
         if (!list->payload || list->payload.use_count() != 1 ||
-            list->payload->items.size() != pattern.items.size())
+            list->payload->items.size() != plan.slot_indices.size())
             return false;
-        const size_t count = pattern.items.size();
-        int slot_indices[8];
-        std::vector<int> heap_slots;
-        int *bound_slots = slot_indices;
-        if (count > 8) {
-            heap_slots.resize(count);
-            bound_slots = heap_slots.data();
-        }
-        for (size_t i = 0; i < count; ++i) {
-            uint32_t item_index = pattern.items[i];
-            if (item_index >= p.patterns.size())
-                return false;
-            const ski::bc::PatternDesc &item = p.patterns[item_index];
-            if (item.kind != ski::bc::PatternDesc::Kind::Binding)
-                return false;
-            const char *name = item.name.c_str();
-            if (!name || !*name || std::strcmp(name, "_") == 0)
-                return false;
-            for (size_t j = 0; j < i; ++j) {
-                const ski::bc::PatternDesc &prev =
-                    p.patterns[pattern.items[j]];
-                if (std::strcmp(prev.name.c_str(), name) == 0)
-                    return false;
-            }
-            int slot = find_slot(name);
-            if (slot < 0)
-                return false;
-            for (size_t j = 0; j < i; ++j) {
-                if (bound_slots[j] == slot)
-                    return false;
-            }
-            bound_slots[i] = slot;
-        }
-        for (size_t i = 0; i < count; ++i) {
-            const int slot = bound_slots[i];
+        for (size_t i = 0; i < plan.slot_indices.size(); ++i) {
+            const int slot = plan.slot_indices[i];
             value_t *bound = list->payload->items[i];
             list->payload->items[i] = nullptr;
             freeval(slot_values_[(size_t)slot]);
@@ -94,14 +54,13 @@ bool Executor::try_bind_simple_param_pattern(uint32_t root,
         return true;
     }
 
-    if (pattern.kind == ski::bc::PatternDesc::Kind::Container &&
-        pattern.is_dict && pattern.variant.empty() &&
-        pattern.type_name.empty() && !pattern.fields.empty()) {
+    if (plan.kind == simple_param_pattern_plan::Kind::Dict) {
         if (subject->type != T_dict)
             return false;
         auto *dict = (struct dict_value_t *)subject;
         if (!dict->payload || dict->payload.use_count() != 1)
             return false;
+        const ski::bc::PatternDesc &pattern = proto().patterns[root];
         const size_t count = pattern.fields.size();
         int found_inline[8];
         std::vector<int> found_heap;
@@ -110,30 +69,8 @@ bool Executor::try_bind_simple_param_pattern(uint32_t root,
             found_heap.resize(count);
             found = found_heap.data();
         }
-        int slot_inline[8];
-        std::vector<int> slot_heap;
-        int *bound_slots = slot_inline;
-        if (count > 8) {
-            slot_heap.resize(count);
-            bound_slots = slot_heap.data();
-        }
         for (size_t i = 0; i < count; ++i) {
             const ski::bc::PatternFieldDesc &field = pattern.fields[i];
-            if (field.rest || field.key.empty() ||
-                field.pattern >= p.patterns.size())
-                return false;
-            const ski::bc::PatternDesc &item = p.patterns[field.pattern];
-            if (item.kind != ski::bc::PatternDesc::Kind::Binding)
-                return false;
-            const char *name = item.name.c_str();
-            if (!name || !*name || std::strcmp(name, "_") == 0)
-                return false;
-            for (size_t j = 0; j < i; ++j) {
-                const ski::bc::PatternDesc &prev =
-                    p.patterns[pattern.fields[j].pattern];
-                if (std::strcmp(prev.name.c_str(), name) == 0)
-                    return false;
-            }
             int index = pattern_dict_string_key_index(dict,
                                                       field.key.c_str());
             if (index < 0)
@@ -142,21 +79,13 @@ bool Executor::try_bind_simple_param_pattern(uint32_t root,
                 if (found[j] == index)
                     return false;
             }
-            int slot = find_slot(name);
-            if (slot < 0)
-                return false;
-            for (size_t j = 0; j < i; ++j) {
-                if (bound_slots[j] == slot)
-                    return false;
-            }
             found[i] = index;
-            bound_slots[i] = slot;
         }
         for (size_t i = 0; i < count; ++i) {
-            const int slot = bound_slots[i];
-            auto &entry = dict->payload->items[(size_t)found[i]];
-            value_t *bound = entry.second;
-            entry.second = nullptr;
+            const int slot = plan.slot_indices[i];
+            value_t *bound =
+                dict->payload->items[(size_t)found[i]].second;
+            dict->payload->items[(size_t)found[i]].second = nullptr;
             freeval(slot_values_[(size_t)slot]);
             slot_values_[(size_t)slot] = bound;
             if ((size_t)slot < slot_const_.size())

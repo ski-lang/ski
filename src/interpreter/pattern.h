@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "bytecode.h"
+
 struct ast;
 struct value_t;
 
@@ -73,6 +75,105 @@ bool match_pattern(struct ast *pattern, struct value_t *value,
 bool match_pattern_proto_native(const ski::bc::Proto &proto, std::uint32_t index,
                                 struct value_t *value,
                                 std::vector<pattern_binding> &bindings);
+
+/*
+ * Static plan for the VM/AOT "simple param destructuring" fast path.
+ * Only plain list binding patterns and plain dict string-key binding patterns
+ * with unique non-wildcard names qualify.  Runtime still validates the actual
+ * container shape/keys and may fall back to the generic matcher.
+ */
+struct simple_param_pattern_plan {
+    enum class Kind { None, List, Dict } kind = Kind::None;
+    std::vector<int> slot_indices;
+};
+
+inline bool plan_simple_param_pattern(const ski::bc::Proto &proto, std::uint32_t root,
+                               std::size_t slot_count,
+                               simple_param_pattern_plan &out) {
+    out = simple_param_pattern_plan{};
+    if (root >= proto.patterns.size())
+        return false;
+    const ski::bc::PatternDesc &pattern = proto.patterns[root];
+    const auto &slots = pattern.binding_slots;
+    auto find_slot = [&](const char *name) -> int {
+        for (const auto &entry : slots) {
+            if ((std::size_t)entry.slot < slot_count && entry.name == name)
+                return static_cast<int>(entry.slot);
+        }
+        return -1;
+    };
+
+    if (pattern.kind == ski::bc::PatternDesc::Kind::List) {
+        const size_t count = pattern.items.size();
+        out.kind = simple_param_pattern_plan::Kind::List;
+        out.slot_indices.assign(count, -1);
+        for (size_t i = 0; i < count; ++i) {
+            uint32_t item_index = pattern.items[i];
+            if (item_index >= proto.patterns.size())
+                return false;
+            const ski::bc::PatternDesc &item = proto.patterns[item_index];
+            if (item.kind != ski::bc::PatternDesc::Kind::Binding)
+                return false;
+            const char *name = item.name.c_str();
+            if (!name || !*name || std::strcmp(name, "_") == 0)
+                return false;
+            for (size_t j = 0; j < i; ++j) {
+                const ski::bc::PatternDesc &prev =
+                    proto.patterns[pattern.items[j]];
+                if (std::strcmp(prev.name.c_str(), name) == 0)
+                    return false;
+            }
+            int slot = find_slot(name);
+            if (slot < 0)
+                return false;
+            for (size_t j = 0; j < i; ++j) {
+                if (out.slot_indices[j] == slot)
+                    return false;
+            }
+            out.slot_indices[i] = slot;
+        }
+        return true;
+    }
+
+    if (pattern.kind == ski::bc::PatternDesc::Kind::Container &&
+        pattern.is_dict && pattern.variant.empty() &&
+        pattern.type_name.empty() && !pattern.fields.empty()) {
+        const size_t count = pattern.fields.size();
+        out.kind = simple_param_pattern_plan::Kind::Dict;
+        out.slot_indices.assign(count, -1);
+        for (size_t i = 0; i < count; ++i) {
+            const ski::bc::PatternFieldDesc &field = pattern.fields[i];
+            if (field.rest || field.key.empty() ||
+                field.pattern >= proto.patterns.size())
+                return false;
+            const ski::bc::PatternDesc &item = proto.patterns[field.pattern];
+            if (item.kind != ski::bc::PatternDesc::Kind::Binding)
+                return false;
+            const char *name = item.name.c_str();
+            if (!name || !*name || std::strcmp(name, "_") == 0)
+                return false;
+            for (size_t j = 0; j < i; ++j) {
+                const ski::bc::PatternDesc &prev =
+                    proto.patterns[pattern.fields[j].pattern];
+                if (std::strcmp(prev.name.c_str(), name) == 0)
+                    return false;
+            }
+            int slot = find_slot(name);
+            if (slot < 0)
+                return false;
+            for (size_t j = 0; j < i; ++j) {
+                if (out.slot_indices[j] == slot)
+                    return false;
+            }
+            out.slot_indices[i] = slot;
+        }
+        return true;
+    }
+
+    out = simple_param_pattern_plan{};
+    return false;
+}
+
 
 /* Returns false after reporting a missing enum variant (or another
  * exhaustiveness error).  Non-enum subjects are always considered fine. */
