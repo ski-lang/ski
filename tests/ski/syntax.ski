@@ -102,4 +102,18 @@ check.test("syntax utf8 decode and node export", func() {
   check.same(d["span"]["endCol"], 2);
 });
 
+
+check.test("syntax line text and source formatting", func() {
+  let src = std.syntax.make_source("demo.ski", "let x = 1;\nlet y = 2;");
+  check.equal(std.syntax.line_text(src, 1), "let x = 1;");
+  check.equal(std.syntax.line_text(src, 2), "let y = 2;");
+  check.equal(std.syntax.line_text(src, 3), "");
+
+  let sp = std.syntax.make_span(src, std.syntax.make_cursor(), std.syntax.advance_n(src, std.syntax.make_cursor(), 1));
+  let diag = std.syntax.make_diagnostic("error", "E", "msg", sp);
+  let out = std.syntax.format_diagnostic_with_source(diag, src);
+  check.same(std.string.contains(out, "demo.ski:1:1: error[E]: msg"), 1);
+  check.same(std.string.contains(out, "1 | let x = 1;"), 1);
+  check.same(std.string.contains(out, "^"), 1);
+});
 std.sys.exit(check.finish());

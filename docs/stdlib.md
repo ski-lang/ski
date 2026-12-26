@@ -5857,6 +5857,8 @@ std.syntax.make_span(src, start, end) -> Span
 std.syntax.make_diagnostic(severity, code, message, span) -> Diagnostic
 std.syntax.make_diagnostic_with_notes(severity, code, message, span, notes) -> Diagnostic
 std.syntax.format_diagnostic(diag) -> string
+std.syntax.line_text(src, line_no) -> string
+std.syntax.format_diagnostic_with_source(diag, src) -> string
 std.syntax.make_token(kind, text, span) -> Token
 std.syntax.make_node(kind, span, fields) -> Node
 std.syntax.token_to_dict(tok) -> dict

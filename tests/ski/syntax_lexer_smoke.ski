@@ -1,0 +1,93 @@
+import std;
+import std.syntax;
+import std.test as check;
+
+func is_alpha(b) {
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+func is_digit(b) {
+  return b >= 48 && b <= 57;
+}
+
+func is_alnum(b) {
+  return is_alpha(b) || is_digit(b);
+}
+
+func lex_one(src, cur) {
+  let c = std.syntax.peek(src, cur);
+  if (c == -1) {
+    return std.syntax.make_token("eof", "", std.syntax.make_span(src, cur, cur));
+  }
+  // skip spaces/tabs/carriage returns
+  while (c == 32 || c == 9 || c == 13) {
+    cur = std.syntax.advance(src, cur);
+    c = std.syntax.peek(src, cur);
+  }
+  if (c == -1) {
+    return std.syntax.make_token("eof", "", std.syntax.make_span(src, cur, cur));
+  }
+  let start = cur;
+  if (c == 10) {
+    let end = std.syntax.advance(src, cur);
+    return std.syntax.make_token("newline", "\n", std.syntax.make_span(src, start, end));
+  }
+  if (is_alpha(c)) {
+    while (is_alnum(std.syntax.peek(src, cur))) {
+      cur = std.syntax.advance(src, cur);
+    }
+    let text = std.syntax.slice_text(src, start.offset, cur.offset);
+    let kind = "ident";
+    if (text == "let" || text == "func" || text == "return") {
+      kind = "keyword";
+    }
+    return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
+  }
+  if (is_digit(c)) {
+    while (is_digit(std.syntax.peek(src, cur))) {
+      cur = std.syntax.advance(src, cur);
+    }
+    return std.syntax.make_token("int", std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+  }
+  let end = std.syntax.advance(src, cur);
+  let text = std.syntax.slice_text(src, start.offset, end.offset);
+  let kind = "symbol";
+  if (text == "=") { kind = "eq"; }
+  if (text == ";") { kind = "semi"; }
+  return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, end));
+}
+
+func lex_all(source_name, text) {
+  let src = std.syntax.make_source(source_name, text);
+  let cur = std.syntax.make_cursor();
+  let out = [];
+  let done = false;
+  while (!done) {
+    let tok = lex_one(src, cur);
+    out = std.list.append(out, tok);
+    if (tok.kind == "eof") {
+      done = true;
+    } else {
+      cur = std.syntax.make_cursor_at(tok.span.end_offset, tok.span.end_line, tok.span.end_col);
+    }
+  }
+  return out;
+}
+
+check.test("syntax smoke lexer", func() {
+  let toks = lex_all("m.ski", "let x = 1;\n");
+  check.equal(toks[0].kind, "keyword");
+  check.equal(toks[0].text, "let");
+  check.equal(toks[1].kind, "ident");
+  check.equal(toks[1].text, "x");
+  check.equal(toks[2].kind, "eq");
+  check.equal(toks[3].kind, "int");
+  check.equal(toks[3].text, "1");
+  check.equal(toks[4].kind, "semi");
+  check.equal(toks[5].kind, "newline");
+  check.equal(toks[6].kind, "eof");
+  check.same(toks[1].span.start_line, 1);
+  check.same(toks[1].span.start_col, 5);
+});
+
+std.sys.exit(check.finish());
