@@ -1730,7 +1730,7 @@ bool prepare_inline_functions(const ski::bc::BytecodeIr &ir,
     }
     for (const ski::bc::ProtocolDeclMeta &decl : ir.protocol_decls) {
         for (const ski::bc::ProtocolMethodMeta &method : decl.methods) {
-            if (!prepare(method.code, "ir default method"))
+            if (!prepare(method.code, "proto default method"))
                 return false;
         }
     }

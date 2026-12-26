@@ -235,6 +235,9 @@ bool compile_payloads_to_native(
     const fs::path ir_path = directory / "provider.ll";
     const fs::path opt_path = directory / "provider.opt.ll";
     const fs::path object = directory / "provider.o";
+#if defined(_WIN32)
+    const fs::path linked = directory / "provider.dll";
+#endif
     {
         std::ofstream file(ir_path);
         file << builder.text();
@@ -249,13 +252,21 @@ bool compile_payloads_to_native(
         }
         return true;
     };
-    const bool ok =
+    bool ok =
         run("opt -O2 -S " + shell_quote_arg(ir_path.string()) + " -o " +
             shell_quote_arg(opt_path.string())) &&
         run("llc -filetype=obj -relocation-model=pic " +
                 shell_quote_arg(opt_path.string()) + " -o " +
-                shell_quote_arg(object.string())) &&
-        platform_read_file(object.string(), out.object_bytes, error);
+                shell_quote_arg(object.string()));
+    if (ok) {
+#if defined(_WIN32)
+        ok = run("gcc -shared -o " + shell_quote_arg(linked.string()) + " " +
+                 shell_quote_arg(object.string())) &&
+             platform_read_file(linked.string(), out.object_bytes, error);
+#else
+        ok = platform_read_file(object.string(), out.object_bytes, error);
+#endif
+    }
     fs::remove_all(directory, ec);
     return ok;
 }

@@ -239,7 +239,7 @@ std::vector<std::string> scan_script_exports(const char *source) {
                         ++word;
                 }
                 static const char *const kinds[] = {
-                    "func ", "let ", "const ", "struct ", "enum ", "ir ",
+                    "func ", "let ", "const ", "struct ", "enum ", "proto ",
                     "macro "};
                 for (const char *kind : kinds) {
                     std::size_t len = std::strlen(kind);

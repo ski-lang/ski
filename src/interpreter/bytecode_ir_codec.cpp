@@ -630,7 +630,7 @@ bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &ir,
             }
             if (!active_hooks().write_type(out, method.return_type.get()))
                 return false;
-            if (!active_hooks().write_function(out, method.code, "ir default method", error))
+            if (!active_hooks().write_function(out, method.code, "proto default method", error))
                 return false;
         }
     }

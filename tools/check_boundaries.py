@@ -32,7 +32,7 @@ RUNTIME_TARGETS = ("ski_runtime", "ski_platform", "ski_utf8proc")
 # primitives; application and composition modules stay in Ski scripts.
 BASE_SCRIPT_MODULES = {
     "array", "inplace", "path", "dict_key", "ops", "traits",
-    "complex", "matrix", "vector", "linalg", "config", "ipc", "test",
+    "complex", "matrix", "vector", "linalg", "config", "ipc", "test", "syntax",
 }
 
 APP_SCRIPT_MODULES = {

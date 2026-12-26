@@ -1117,7 +1117,7 @@ protocol_def *structtype_resolve_protocol(const char *source, const char *name,
         error = std::string("ir ") + name + " is not exported";
         return NULL;
     }
-    error = std::string("unknown ir ") + name;
+    error = std::string("unknown proto ") + name;
     return NULL;
 }
 
@@ -1943,7 +1943,7 @@ void structtype_install_builtin_enums() {
     install("std.websocket", "MessageType",
             {"Text", "Binary", "Pong", "Close"});
     install("std.meta", "TypeKind",
-            {"Builtin", "Struct", "Enum", "BytecodeIr", "Ref"});
+            {"Builtin", "Struct", "Enum", "Proto", "Ref"});
     install("std.regex", "Flag",
             {"Caseless", "Multiline", "Unicode"});
     install("std.http", "Protocol", {"Auto", "Http1", "Http2"});
@@ -2123,7 +2123,7 @@ bool structtype_set_default_method(type_def *def, const std::string &name,
     std::lock_guard<std::recursive_mutex> registry_lock(type_registry_mutex);
     std::unique_lock<std::shared_mutex> method_lock(type_method_mutex);
     if (!def || !code || !protocol || name.empty()) {
-        error = "invalid ir default method";
+        error = "invalid proto default method";
         return false;
     }
     if (def->explicit_methods.contains(name))
@@ -2238,11 +2238,11 @@ bool structtype_add_protocol_default(protocol_def *protocol, const std::string &
     std::lock_guard<std::recursive_mutex> registry_lock(type_registry_mutex);
     std::unique_lock<std::shared_mutex> method_lock(type_method_mutex);
     if (!protocol || name.empty() || !code || !code->code) {
-        error = "invalid ir default method";
+        error = "invalid proto default method";
         return false;
     }
     if (protocol->defaults.contains(name)) {
-        error = "ir default method repeated " + name;
+        error = "proto default method repeated " + name;
         return false;
     }
     code->code->is_method = true;
@@ -2513,9 +2513,9 @@ bool refresh_protocol_defaults_impl(type_def *def, std::string &error,
             if (entry.second.size() > 1) {
                 if (!report_conflicts)
                     continue;
-                error = "ir " + entry.second.front()->name +
+                error = "proto " + entry.second.front()->name +
                         " default method " + name +
-                        " conflicts with another ir default; implement "
+                        " conflicts with another proto default; implement "
                         "it explicitly";
                 return false;
             }

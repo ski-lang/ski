@@ -106,8 +106,14 @@ struct function_vm_cache {
 
 /* Compiled default expressions are shared across threads that execute the
  * same function_code, so this cache is process-wide and locked. */
-std::mutex default_cache_mutex;
-std::unordered_map<function_code *, default_cache_entry> default_cache;
+struct DefaultCacheState {
+    std::mutex mutex;
+    std::unordered_map<function_code *, default_cache_entry> map;
+};
+static DefaultCacheState &default_cache_state() {
+    static DefaultCacheState *s = new DefaultCacheState();
+    return *s;
+}
 /*
  * Registry used only for lifecycle management.  The hot path reaches the
  * cache through function_code::vm_cache, so no hash lookup happens per call.
@@ -3310,8 +3316,8 @@ void install_transferred_defaults(
     if (!code || defaults.empty())
         return;
     {
-        std::lock_guard<std::mutex> lock(default_cache_mutex);
-        default_cache_entry &entry = default_cache[code.get()];
+        std::lock_guard<std::mutex> lock(default_cache_state().mutex);
+        default_cache_entry &entry = default_cache_state().map[code.get()];
         if (entry.irs.size() < (std::size_t)code->nparams)
             entry.irs.resize((std::size_t)code->nparams);
         struct symlist *param = code->sl;
@@ -3754,11 +3760,11 @@ void ski_vm_forget_function_code(function_code *code) {
      */
     {
         default_cache_entry removed;
-        std::lock_guard<std::mutex> lock(default_cache_mutex);
-        auto found = default_cache.find(code);
-        if (found != default_cache.end()) {
+        std::lock_guard<std::mutex> lock(default_cache_state().mutex);
+        auto found = default_cache_state().map.find(code);
+        if (found != default_cache_state().map.end()) {
             removed = std::move(found->second);
-            default_cache.erase(found);
+            default_cache_state().map.erase(found);
         }
     }
     code->identity_cache.reset();
@@ -4110,9 +4116,9 @@ std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_protos(
     std::vector<ski::bc::BytecodeIrPtr> out;
     if (!code)
         return out;
-    std::lock_guard<std::mutex> lock(default_cache_mutex);
-    auto it = default_cache.find(const_cast<function_code *>(code));
-    if (it != default_cache.end())
+    std::lock_guard<std::mutex> lock(default_cache_state().mutex);
+    auto it = default_cache_state().map.find(const_cast<function_code *>(code));
+    if (it != default_cache_state().map.end())
         out = it->second.irs;
     return out;
 }
@@ -4146,9 +4152,9 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
     function_code *code = def->code.get();
     ski::bc::BytecodeIrPtr compiled;
     {
-        std::lock_guard<std::mutex> lock(default_cache_mutex);
-        auto it = default_cache.find(code);
-        if (it != default_cache.end() &&
+        std::lock_guard<std::mutex> lock(default_cache_state().mutex);
+        auto it = default_cache_state().map.find(code);
+        if (it != default_cache_state().map.end() &&
             (std::size_t)index < it->second.irs.size())
             compiled = it->second.irs[(std::size_t)index];
     }
@@ -4183,10 +4189,10 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
             entry.irs[(size_t)i] = std::move(ir);
         }
         {
-            std::lock_guard<std::mutex> lock(default_cache_mutex);
-            auto it = default_cache.find(code);
-            if (it == default_cache.end())
-                it = default_cache.emplace(code, std::move(entry)).first;
+            std::lock_guard<std::mutex> lock(default_cache_state().mutex);
+            auto it = default_cache_state().map.find(code);
+            if (it == default_cache_state().map.end())
+                it = default_cache_state().map.emplace(code, std::move(entry)).first;
             if ((std::size_t)index < it->second.irs.size())
                 compiled = it->second.irs[(std::size_t)index];
         }

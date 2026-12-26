@@ -273,7 +273,7 @@ resolve_status resolve_protocol_arg(const char *importer_source,
         case STRUCTTYPE_LOOKUP_FOUND:
             break;
         case STRUCTTYPE_LOOKUP_NOT_FOUND:
-            error = "unknown ir " + text;
+            error = "unknown proto " + text;
             return RESOLVE_NOT_FOUND;
         case STRUCTTYPE_LOOKUP_AMBIGUOUS:
         case STRUCTTYPE_LOOKUP_NOT_VISIBLE:
@@ -660,7 +660,7 @@ struct value_t *make_type_info(const resolved_type &type) {
         }
         case RESOLVED_PROTOCOL: {
             const protocol_def *def = type.protocol;
-            return new_type_dict("BytecodeIr", def->name.c_str(), def->package,
+            return new_type_dict("Proto", def->name.c_str(), def->package,
                                  def->module, def->source, def->exported,
                                  new_string_list(), new_string_list(),
                                  protocol_methods(def), new_string_list(),
