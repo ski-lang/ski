@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P1 / P2 目标已达成（2026-12-25），P3 待实施 |
+| 状态 | P1 / P2 目标已达成（2026-12-25）；P3 第一阶段已落地（2026-12-26），继续推进 |
 | 定位 | [`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 标量优化之后的第二阶段：面向编译器前端 / 混合运行时负载的 AOT 优化，为前端 / 中端自举准备性能条件 |
 | 关联 | [`backend-optimization-plan.md`](backend-optimization-plan.md)、[`aot-plan.md`](aot-plan.md)、[`native-frame-plan.md`](native-frame-plan.md)、[`roadmap.md`](roadmap.md)、[`ipc-native-protocol.md`](ipc-native-protocol.md) |
 
@@ -242,6 +242,35 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - `frontend_parse_bench` / `runtime_mixed_bench` AOT 接近 JIT 同量级（目标 ≤ 2× JIT 或按固定机器基线再下降 ≥ 40%）；
 - 直接调用重绑定、递归深度、异常诊断、GC stress / sanitizer / differential 全通过；
 - 无 ABI / provider 兼容性遗漏；旧镜像按现有策略明确拒绝。
+
+#### P3 实施记录（第一阶段，2026-12-26）
+
+- **引用计数 / 值操作快路径**：
+  - 新增 `dup_value_fast` / `release_value_fast`（`valuetype.h`），在未开启 value stats 时跳过小整数 / bool / byte / char / null 单例的 `dupval` / `freeval` 完整调用，非 interned int 直接走内联 free list；`frame_values` 的槽位清理 / 释放路径和 AOT `dup_value` / `release_value`、`frame_new` 参数复制、槽位替换均接入；
+  - 新增 `binary_frame_values` / `get_index_frame_values` / `compare_frame_values`（`kSkiAotHelpersVersion = 73`），AOT lowering 对 `LoadSlot/LoadParam/LoadConst` 组成的连续二元运算、索引读取、比较 / 分支模式做三指令融合，直接借用 frame 槽位或缓存常量，消除操作数的 `dup_value` / `release_value`、`frame_slot` / `frame_param` 与通用 helper 包装；
+  - 对静态已知同类型标量比较跳过位置更新（不会产生运行时错误），其余融合比较 / 索引 / 二元运算仍保持原始错误位置；合并 `get_index_frame_values` 返回值的统一 failure check。
+- **结构体 / 字段 / 字符串 / dict 快路径**：
+  - `build_struct_value_fields` 增加常见 literal 快路径：非泛型、非 ref、无 spread、按声明顺序提供全部字段且字段类型与值匹配标量时，直接构造 payload 并跳过 entry staging、字段名查找、bool 集合、coercion 与默认值解析；
+  - `get_field_named` 增加线程局部字段索引缓存（按类型 owner / 字段常量指针 / 长度 / registry generation 校验），减少 struct / enum 字段访问的重复名称比较；
+  - `string_storage` 复用 FNV-1a hash，字符串相等比较先按 storage 指针 / 长度 / hash 过滤，减少 `strcmp`，同时用于 dict key equality；
+- **调用 / 帧 / GC 维护快路径**：
+  - `native_call_scope` 同 package / source 路径不再构造临时 `std::string`，改为按需分配保存的旧名；新增按 `function_code` 生命周期 ID 校验的源码 intern 缓存，调用时以 interned 指针比较代替长路径字符串比较；
+  - `try_native_call_def` 增加按 `function_code* + lifetime_id + provider` 校验的 Proto / entry 线程局部缓存，避免每次调用重新查 VM cache / manifest；`call_value_checked` 直接进入内部 native call 路径，诊断调用栈和 interned source 复用一个 hot state 指针；
+  - `native_frame` GC root 注册改为惰性：仅参数、槽位、operand roots、iterator / handler / defer 中出现可能参与循环收集的值时注册 visitor；标量参数 / 标量槽位帧（例如闭包 `bias`）不再执行 `gc_roots_push_visitor`；`frame_free` 仅在已注册时 pop；GC root push/pop 增加内联快路径；
+  - `frame_clear_slot` 在无 upvalue 时跳过 `close_at`，`frame_roots_push` 先检查新的 operand root 是否值得注册后一次性挂入扁平缓冲；native frame 池化帧在进程 / 线程退出时析构，避免 TLS 池泄漏。
+- **结果**（Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
+
+  | 负载 | P2 AOT(ms) | P3 AOT(ms) | P3 VM(ms) | P3 JIT(ms) | AOT/JIT | 相对 P2 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `frontend_lex_bench` | 71 | 55 | 204 | 62 | 0.89× | -22.5% |
+  | `frontend_parse_bench` | 62 | 52 | 153 | 29 | 1.79× | -16.1% |
+  | `frontend_typecheck_bench` | 94 | 89 | 228 | 121 | 0.74× | -5.3% |
+  | `runtime_mixed_bench` | 98 | 91 | 273 | 51 | 1.78× | -7.1% |
+
+  P3 第一阶段性能目标已达成：`frontend_parse_bench` / `runtime_mixed_bench` AOT 约 1.79× / 1.78× JIT（≤2× JIT），`frontend_lex_bench` / `frontend_typecheck_bench` 已快于本机 JIT 基线。AOT image bytes / build / RSS 无明显回退。
+- **微基准**（`--suite micro --repeats 3 --rss`，基线已更新到 `benchmarks/bench_micro_baseline.json`）：AOT 分别为 `micro_global_bench` 121、`micro_struct_bench` 40、`micro_method_bench` 76、`micro_closure_bench` 63、`micro_builtin_bench` 92、`micro_bytes_bench` 51、`micro_string_bench` 24、`micro_list_bench` 56、`micro_dict_bench` 52、`micro_slot_bench` 57 ms；Native IPC 基线 `entry_bytes=298`、`image_bytes=69357`、`worker_start_ms≈5.5`、`repeat_p50_ms≈0.78`、`worker_rss_mb≈24.3`。
+- **验证**：`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test`、`compiler_bench_test`、`micro_bench_test`、`native_ipc_bench_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过。
+- **后续**：继续完成 P3 剩下的非标量直接调用 ABI 扩展、方法 / 闭包绑定与更大范围无装箱调用收敛，并补齐 Windows 实机 / 固定机器长期门禁；本阶段新增的 lowering 融合 / 缓存路径均保持旧镜像拒绝策略，helper 版本升至 73。
 
 ### P4：真实前端原型与 Native IPC 收口
 

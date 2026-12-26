@@ -353,6 +353,8 @@ void ski_value_stats_note_scope_weak_lock() {
 }
 
 function_code::function_code() {
+    static std::atomic<std::uint64_t> next_lifetime_id{1};
+    lifetime_id = next_lifetime_id.fetch_add(1, std::memory_order_relaxed);
     if (ski_value_stats_enabled)
         value_stats_tls.fn_code_make++;
 }
@@ -672,6 +674,21 @@ struct value_t *newfloatval(double f) {
 
 struct value_t *newboolval(bool b) {
     return (struct value_t *)&bool_singleton(b);
+}
+
+std::uint64_t string_storage_hash(const struct string_storage *storage) {
+    if (!storage)
+        return 0;
+    if (!storage->hash_valid) {
+        std::uint64_t hash = 1469598103934665603ull;
+        for (unsigned char c : storage->data) {
+            hash ^= c;
+            hash *= 1099511628211ull;
+        }
+        storage->hash = hash;
+        storage->hash_valid = true;
+    }
+    return storage->hash;
 }
 
 struct value_t *newstrval(const char *s) {

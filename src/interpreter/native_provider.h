@@ -65,8 +65,10 @@ class native_call_scope {
     function_def *saved_def_ = nullptr;
     bool saved_top_level_ = false;
     const std::string *saved_private_package_ = nullptr;
-    std::string saved_package_name_;
-    std::string saved_source_name_;
+    /* Only allocate a saved name on cross-package/source calls; the common
+     * same-scope call path stays allocation-free. */
+    std::string *saved_package_name_ = nullptr;
+    std::string *saved_source_name_ = nullptr;
     bool changed_package_ = false;
     bool changed_source_ = false;
 };

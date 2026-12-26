@@ -4,12 +4,12 @@
   "result": "ok",
   "metrics": {
     "entry_bytes": 298,
-    "image_bytes": 69701,
-    "aot_build_ms": 130.8352339983685,
-    "worker_start_ms": 6.202005999512039,
-    "first_call_ms": 7.523512998886872,
-    "repeat_p50_ms": 0.8401049999520183,
-    "repeat_p95_ms": 1.0220889962511137,
-    "worker_rss_mb": 23.45703125
+    "image_bytes": 69357,
+    "aot_build_ms": 129.62698100000125,
+    "worker_start_ms": 5.493632000025173,
+    "first_call_ms": 6.784437000078469,
+    "repeat_p50_ms": 0.7806549999713752,
+    "repeat_p95_ms": 0.9364219999952184,
+    "worker_rss_mb": 24.3203125
   }
 }

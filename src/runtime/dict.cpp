@@ -256,8 +256,15 @@ bool key_equals_inner(const struct value_t *a, const struct value_t *b,
             (const struct string_value_t *)b;
         if (sa->value == sb->value)
             return true;
-        if (sa->storage && sb->storage && sa->storage == sb->storage)
-            return true;
+        if (sa->storage && sb->storage) {
+            if (sa->storage == sb->storage)
+                return true;
+            if (sa->storage->data.size() != sb->storage->data.size())
+                return false;
+            if (string_storage_hash(sa->storage.get()) !=
+                string_storage_hash(sb->storage.get()))
+                return false;
+        }
         return std::strcmp(sa->value, sb->value) == 0;
     }
 
@@ -455,15 +462,9 @@ std::uint64_t hash_key_inner(
         case T_string: {
             const struct string_value_t *text =
                 (const struct string_value_t *)key;
-            if (text->storage) {
-                if (!text->storage->hash_valid) {
-                    text->storage->hash = fnv1a(
-                        text->storage->data.data(),
-                        text->storage->data.size());
-                    text->storage->hash_valid = true;
-                }
-                return mix_hash(0x5, text->storage->hash);
-            }
+            if (text->storage)
+                return mix_hash(0x5,
+                                string_storage_hash(text->storage.get()));
             const char *data = text->value;
             return mix_hash(0x5, fnv1a(data, std::strlen(data)));
         }

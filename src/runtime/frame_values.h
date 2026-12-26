@@ -62,7 +62,7 @@ class frame_values {
         if (index >= values_.size())
             values_.resize(index + 1, nullptr);
         if (values_[index] != owned)
-            freeval(values_[index]);
+            release_value_fast(values_[index]);
         values_[index] = owned;
     }
 
@@ -70,7 +70,7 @@ class frame_values {
     void release_at(std::size_t index) {
         if (index >= values_.size())
             return;
-        freeval(values_[index]);
+        release_value_fast(values_[index]);
         values_[index] = nullptr;
     }
 
@@ -87,7 +87,7 @@ class frame_values {
 
     void release_all() {
         for (struct value_t *&value : values_) {
-            freeval(value);
+            release_value_fast(value);
             value = nullptr;
         }
         values_.clear();

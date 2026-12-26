@@ -406,6 +406,183 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         }
     }
 
+    struct fused_operand_desc {
+        int kind = 0; /* 0 slot, 1 param, 2 const */
+        std::uint32_t index = 0;
+    };
+    struct fused_compare_desc {
+        fused_operand_desc lhs;
+        fused_operand_desc rhs;
+        int compare_op = 0;
+        bool is_jump = false;
+        bool jump_true = false;
+        bool safe_no_error = false;
+        std::uint32_t compare_pc = 0;
+        std::uint32_t target_pc = 0;
+    };
+    struct fused_index_desc {
+        fused_operand_desc base;
+        fused_operand_desc key;
+        std::uint32_t index_pc = 0;
+        bool is_field = false;
+    };
+    struct fused_binary_desc {
+        fused_operand_desc lhs;
+        fused_operand_desc rhs;
+        int op_char = 0;
+        std::uint32_t binary_pc = 0;
+    };
+    std::unordered_map<std::uint32_t, fused_compare_desc> fused_compares;
+    std::unordered_map<std::uint32_t, fused_index_desc> fused_indexes;
+    std::unordered_map<std::uint32_t, fused_binary_desc> fused_binaries;
+    {
+        auto fusable_load = [&](const ski::bc::Instr &ins,
+                                fused_operand_desc &out) -> bool {
+            switch ((ski::bc::Op)ins.op) {
+                case ski::bc::Op::LoadSlot:
+                    if (slot_count == 0 || ins.b >= slot_count)
+                        return false;
+                    out = {0, ins.b};
+                    return true;
+                case ski::bc::Op::LoadParam:
+                    if (ins.b >= nparams)
+                        return false;
+                    out = {1, ins.b};
+                    return true;
+                case ski::bc::Op::LoadConst:
+                    if (cached_constants.find(ins.b) ==
+                        cached_constants.end())
+                        return false;
+                    out = {2, ins.b};
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        auto compare_op_for = [](ski::bc::Op op, int &out) -> bool {
+            switch (op) {
+                case ski::bc::Op::CmpEq: out = 4; return true;
+                case ski::bc::Op::CmpNe: out = 3; return true;
+                case ski::bc::Op::CmpLt: out = 2; return true;
+                case ski::bc::Op::CmpLe: out = 6; return true;
+                case ski::bc::Op::CmpGt: out = 1; return true;
+                case ski::bc::Op::CmpGe: out = 5; return true;
+                default: return false;
+            }
+        };
+        auto operand_kind = [&](const fused_operand_desc &operand) -> int {
+            int kind = 0;
+            if (operand.kind == 2) {
+                if (operand.index >= proto.consts.size())
+                    return 0;
+                const struct value_t *value =
+                    proto.consts[operand.index].value.get();
+                if (!value)
+                    return 0;
+                switch (value->type) {
+                    case T_int: return 1;
+                    case T_float: return 2;
+                    case T_byte: return 3;
+                    case T_char: return 4;
+                    case T_string: return 5;
+                    default: return 0;
+                }
+            }
+            if (operand.kind == 0) {
+                if (operand.index >= proto.slots.size())
+                    return 0;
+                const struct type_constraint &type =
+                    proto.slots[operand.index].type;
+                if (type.nullable)
+                    return 0;
+                switch (type.kind) {
+                    case TYPE_INT: return 1;
+                    case TYPE_FLOAT: return 2;
+                    case TYPE_BYTE: return 3;
+                    case TYPE_CHAR: return 4;
+                    case TYPE_STRING: return 5;
+                    default: return 0;
+                }
+            }
+            return kind;
+        };
+        for (std::size_t pc = 0; pc + 2 < proto.code.size(); ++pc) {
+            fused_operand_desc lhs;
+            fused_operand_desc rhs;
+            if (!fusable_load(proto.code[pc], lhs) ||
+                !fusable_load(proto.code[pc + 1], rhs))
+                continue;
+            if (targets.count((std::uint32_t)(pc + 1)) ||
+                targets.count((std::uint32_t)(pc + 2)))
+                continue;
+            const ski::bc::Instr &cmp = proto.code[pc + 2];
+            const ski::bc::Op cmp_op = (ski::bc::Op)cmp.op;
+            fused_compare_desc desc;
+            if (cmp_op == ski::bc::Op::CmpJump) {
+                desc.compare_op = cmp.flags & 0x7f;
+                if (desc.compare_op < 1 || desc.compare_op > 6)
+                    continue;
+                desc.is_jump = true;
+                desc.jump_true = (cmp.flags & 0x80) != 0;
+                desc.target_pc = cmp.b;
+            } else if (!compare_op_for(cmp_op, desc.compare_op)) {
+                continue;
+            }
+            desc.lhs = lhs;
+            desc.rhs = rhs;
+            desc.compare_pc = (std::uint32_t)(pc + 2);
+            const int left_kind = operand_kind(lhs);
+            desc.safe_no_error =
+                left_kind != 0 && left_kind == operand_kind(rhs);
+            fused_compares.emplace((std::uint32_t)pc, desc);
+        }
+        for (std::size_t pc = 0; pc + 2 < proto.code.size(); ++pc) {
+            fused_operand_desc base;
+            fused_operand_desc key;
+            if (!fusable_load(proto.code[pc], base) ||
+                !fusable_load(proto.code[pc + 1], key))
+                continue;
+            if (targets.count((std::uint32_t)(pc + 1)) ||
+                targets.count((std::uint32_t)(pc + 2)))
+                continue;
+            const ski::bc::Op index_op =
+                (ski::bc::Op)proto.code[pc + 2].op;
+            bool is_field = false;
+            if (index_op == ski::bc::Op::GetField) {
+                is_field = true;
+            } else if (index_op != ski::bc::Op::GetIndex &&
+                       index_op != ski::bc::Op::GetIndexCached) {
+                continue;
+            }
+            fused_index_desc desc;
+            desc.base = base;
+            desc.key = key;
+            desc.index_pc = (std::uint32_t)(pc + 2);
+            desc.is_field = is_field;
+            fused_indexes.emplace((std::uint32_t)pc, desc);
+        }
+        for (std::size_t pc = 0; pc + 2 < proto.code.size(); ++pc) {
+            fused_operand_desc lhs;
+            fused_operand_desc rhs;
+            if (!fusable_load(proto.code[pc], lhs) ||
+                !fusable_load(proto.code[pc + 1], rhs))
+                continue;
+            if (targets.count((std::uint32_t)(pc + 1)) ||
+                targets.count((std::uint32_t)(pc + 2)))
+                continue;
+            const char *op_char =
+                binary_char((ski::bc::Op)proto.code[pc + 2].op);
+            if (!op_char)
+                continue;
+            fused_binary_desc desc;
+            desc.lhs = lhs;
+            desc.rhs = rhs;
+            desc.op_char = (int)(unsigned char)*op_char;
+            desc.binary_pc = (std::uint32_t)(pc + 2);
+            fused_binaries.emplace((std::uint32_t)pc, desc);
+        }
+    }
+
     auto index_base_address =
         [&](const ski::bc::IndexDesc &desc,
             std::string &address) -> bool {
@@ -693,7 +870,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
 
     int emitted_loc_line = -1;
     int emitted_loc_column = -1;
-    std::size_t skip_pc = static_cast<std::size_t>(-1);
+    std::size_t skip_until_pc = 0;
     auto next_is_popped = [&](std::size_t pc) {
         return pc + 1 < proto.code.size() &&
                static_cast<ski::bc::Op>(proto.code[pc + 1].op) ==
@@ -1052,7 +1229,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
                 if (discard) {
-                    skip_pc = pc + 1;
+                    skip_until_pc = pc + 2;
                 } else {
                     stack.push_back({reg, true});
                 }
@@ -2665,7 +2842,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
                 if (discard)
-                    skip_pc = pc + 1;
+                    skip_until_pc = pc + 2;
                 else
                     stack.push_back({assigned, true});
                 break;
@@ -2739,7 +2916,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
                 if (discard)
-                    skip_pc = pc + 1;
+                    skip_until_pc = pc + 2;
                 else
                     stack.push_back({assigned, true});
                 break;
@@ -2777,7 +2954,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
                 if (discard)
-                    skip_pc = pc + 1;
+                    skip_until_pc = pc + 2;
                 else
                     stack.push_back({assigned, true});
                 break;
@@ -2878,7 +3055,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     { fail(error,
                                 "inconsistent state at a handler merge"); return -1; }
                 if (discard)
-                    skip_pc = pc + 1;
+                    skip_until_pc = pc + 2;
                 else
                     stack.push_back({assigned, true});
                 break;
@@ -3538,10 +3715,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
     };
 
     for (std::size_t pc = 0; pc < proto.code.size(); ++pc) {
-        if (pc == skip_pc) {
-            skip_pc = static_cast<std::size_t>(-1);
+        if (pc < skip_until_pc)
             continue;
-        }
         const ski::bc::Instr &instruction = proto.code[pc];
         const bool is_target = targets.count((std::uint32_t)pc) != 0;
         if (is_target) {
@@ -3602,6 +3777,186 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     : handlers->second;
             reachable = true;
         } else if (!reachable) {
+            continue;
+        }
+        auto fused_it = fused_compares.find((std::uint32_t)pc);
+        if (fused_it != fused_compares.end()) {
+            const fused_compare_desc &desc = fused_it->second;
+            const ski::bc::SourceLoc cmp_loc =
+                desc.compare_pc < proto.locs.size()
+                    ? proto.locs[desc.compare_pc]
+                    : ski::bc::SourceLoc{};
+            if (!desc.safe_no_error && cmp_loc.line > 0 &&
+                (cmp_loc.line != emitted_loc_line ||
+                 cmp_loc.column != emitted_loc_column)) {
+                body += "  call void %set_location(i64 " +
+                        std::to_string(cmp_loc.line) + ", i64 " +
+                        std::to_string(cmp_loc.column) + ")\n";
+                emitted_loc_line = cmp_loc.line;
+                emitted_loc_column = cmp_loc.column;
+            }
+            auto operand_parts = [&](const fused_operand_desc &operand,
+                                     long long &kind, long long &index,
+                                     std::string &const_reg) {
+                kind = operand.kind;
+                index = operand.kind == 2 ? 0
+                                          : (long long)operand.index;
+                const_reg = "null";
+                if (operand.kind == 2) {
+                    auto found = cached_constants.find(operand.index);
+                    if (found != cached_constants.end())
+                        const_reg = found->second;
+                }
+            };
+            long long left_kind = 0;
+            long long left_index = 0;
+            long long right_kind = 0;
+            long long right_index = 0;
+            std::string left_const;
+            std::string right_const;
+            operand_parts(desc.lhs, left_kind, left_index, left_const);
+            operand_parts(desc.rhs, right_kind, right_index, right_const);
+            const std::string cmp = "%cmp" + std::to_string(next++);
+            body += "  " + cmp +
+                    " = call i64 %compare_frame_values(ptr %frame, i64 " +
+                    std::to_string(left_kind) + ", i64 " +
+                    std::to_string(left_index) + ", ptr " + left_const +
+                    ", i64 " + std::to_string(right_kind) + ", i64 " +
+                    std::to_string(right_index) + ", ptr " + right_const +
+                    ", i64 " + std::to_string(desc.compare_op) + ")\n";
+            if (desc.is_jump) {
+                if (!record_state(desc.target_pc, stack) ||
+                    !record_state(desc.compare_pc + 1, stack))
+                    return fail(error,
+                                "inconsistent stack at a branch merge");
+                if (desc.target_pc <= desc.compare_pc && stack.empty() &&
+                    handler_states.empty()) {
+                    if (!emit_safepoint())
+                        return false;
+                }
+                const std::string cond = "%cond" + std::to_string(next++);
+                body += "  " + cond + " = icmp " +
+                        (desc.jump_true ? "ne" : "eq") + " i64 " + cmp +
+                        ", 0\n";
+                body += "  br i1 " + cond + ", label %L" +
+                        std::to_string(desc.target_pc) + ", label %L" +
+                        std::to_string(desc.compare_pc + 1) + "\n";
+                reachable = false;
+            } else {
+                const std::string bit = "%cmpb" + std::to_string(next++);
+                body += "  " + bit + " = icmp ne i64 " + cmp + ", 0\n";
+                const std::string wide = "%cmpi" + std::to_string(next++);
+                body += "  " + wide + " = zext i1 " + bit + " to i64\n";
+                const std::string reg = "%v" + std::to_string(next++);
+                body += "  " + reg + " = call ptr %make_bool(i64 " +
+                        wide + ")\n";
+                stack.push_back({reg, true});
+            }
+            skip_until_pc = pc + 3;
+            continue;
+        }
+        auto index_it = fused_indexes.find((std::uint32_t)pc);
+        if (index_it != fused_indexes.end()) {
+            const fused_index_desc &desc = index_it->second;
+            const ski::bc::SourceLoc index_loc =
+                desc.index_pc < proto.locs.size()
+                    ? proto.locs[desc.index_pc]
+                    : ski::bc::SourceLoc{};
+            if (index_loc.line > 0 &&
+                (index_loc.line != emitted_loc_line ||
+                 index_loc.column != emitted_loc_column)) {
+                body += "  call void %set_location(i64 " +
+                        std::to_string(index_loc.line) + ", i64 " +
+                        std::to_string(index_loc.column) + ")\n";
+                emitted_loc_line = index_loc.line;
+                emitted_loc_column = index_loc.column;
+            }
+            auto operand_parts = [&](const fused_operand_desc &operand,
+                                     long long &kind, long long &index,
+                                     std::string &const_reg) {
+                kind = operand.kind;
+                index = operand.kind == 2 ? 0
+                                          : (long long)operand.index;
+                const_reg = "null";
+                if (operand.kind == 2) {
+                    auto found = cached_constants.find(operand.index);
+                    if (found != cached_constants.end())
+                        const_reg = found->second;
+                }
+            };
+            long long base_kind = 0;
+            long long base_index = 0;
+            long long key_kind = 0;
+            long long key_index = 0;
+            std::string base_const;
+            std::string key_const;
+            operand_parts(desc.base, base_kind, base_index, base_const);
+            operand_parts(desc.key, key_kind, key_index, key_const);
+            const std::string reg = "%v" + std::to_string(next++);
+            body += "  " + reg +
+                    " = call ptr %get_index_frame_values(ptr %frame, i64 " +
+                    std::to_string(base_kind) + ", i64 " +
+                    std::to_string(base_index) + ", ptr " + base_const +
+                    ", i64 " + std::to_string(key_kind) + ", i64 " +
+                    std::to_string(key_index) + ", ptr " + key_const +
+                    ", i64 " + (desc.is_field ? "1" : "0") + ")\n";
+            if (!emit_value_failure_check(reg))
+                return fail(error,
+                            "inconsistent state at a handler merge");
+            stack.push_back({reg, true});
+            skip_until_pc = pc + 3;
+            continue;
+        }
+        auto binary_it = fused_binaries.find((std::uint32_t)pc);
+        if (binary_it != fused_binaries.end()) {
+            const fused_binary_desc &desc = binary_it->second;
+            const ski::bc::SourceLoc binary_loc =
+                desc.binary_pc < proto.locs.size()
+                    ? proto.locs[desc.binary_pc]
+                    : ski::bc::SourceLoc{};
+            if (binary_loc.line > 0 &&
+                (binary_loc.line != emitted_loc_line ||
+                 binary_loc.column != emitted_loc_column)) {
+                body += "  call void %set_location(i64 " +
+                        std::to_string(binary_loc.line) + ", i64 " +
+                        std::to_string(binary_loc.column) + ")\n";
+                emitted_loc_line = binary_loc.line;
+                emitted_loc_column = binary_loc.column;
+            }
+            auto operand_parts = [&](const fused_operand_desc &operand,
+                                     long long &kind, long long &index,
+                                     std::string &const_reg) {
+                kind = operand.kind;
+                index = operand.kind == 2 ? 0
+                                          : (long long)operand.index;
+                const_reg = "null";
+                if (operand.kind == 2) {
+                    auto found = cached_constants.find(operand.index);
+                    if (found != cached_constants.end())
+                        const_reg = found->second;
+                }
+            };
+            long long left_kind = 0;
+            long long left_index = 0;
+            long long right_kind = 0;
+            long long right_index = 0;
+            std::string left_const;
+            std::string right_const;
+            operand_parts(desc.lhs, left_kind, left_index, left_const);
+            operand_parts(desc.rhs, right_kind, right_index, right_const);
+            const std::string reg = "%v" + std::to_string(next++);
+            body += "  " + reg +
+                    " = call ptr %binary_frame_values(ptr %frame, i64 " +
+                    std::to_string(left_kind) + ", i64 " +
+                    std::to_string(left_index) + ", ptr " + left_const +
+                    ", i64 " + std::to_string(right_kind) + ", i64 " +
+                    std::to_string(right_index) + ", ptr " + right_const +
+                    ", i64 " + std::to_string(desc.op_char) + ")\n";
+            if (!emit_value_failure_check(reg))
+                return fail(error,
+                            "inconsistent state at a handler merge");
+            stack.push_back({reg, true});
+            skip_until_pc = pc + 3;
             continue;
         }
         const ski::bc::Op op = (ski::bc::Op)instruction.op;
@@ -3898,6 +4253,9 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         {"binary_slots", 135}, {"binary_slot_const", 136},
         {"compound_slot", 137}, {"incdec_slot", 138},
         {"slot_store_discard", 139},
+        {"compare_frame_values", 140},
+        {"get_index_frame_values", 141},
+        {"binary_frame_values", 142},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

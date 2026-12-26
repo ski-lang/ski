@@ -1941,6 +1941,21 @@ static void free_constructed_values(value_t **values, size_t count) {
     }
 }
 
+static bool struct_fast_field_matches(const struct type_constraint &type,
+                                      const struct value_t *value) {
+    if (!value || type.nullable)
+        return false;
+    switch (type.kind) {
+        case TYPE_INT: return value->type == T_int;
+        case TYPE_FLOAT: return value->type == T_float;
+        case TYPE_BOOL: return value->type == T_bool;
+        case TYPE_CHAR: return value->type == T_char;
+        case TYPE_BYTE: return value->type == T_byte;
+        case TYPE_STRING: return value->type == T_string;
+        default: return false;
+    }
+}
+
 value_t *build_struct_value_fields(
     const char *source, const char *name,
     const std::vector<std::string> &field_names, value_t **field_values,
@@ -1963,6 +1978,33 @@ value_t *build_struct_value_fields(
         return NULL;
     }
     const size_t count = field_names.size();
+    /* Common AOT/VM literal shape: non-generic, non-ref, no spread, every
+     * field supplied once in declaration order with already matching scalar
+     * values.  Skip entry staging, field-name lookup, bool sets, coercion and
+     * default resolution. */
+    if (!is_ref && type_args.empty() && def->generic_params.empty() &&
+        field_values && count == def->fields.size()) {
+        bool fast = true;
+        for (size_t i = 0; i < count; ++i) {
+            if ((i < spread.size() && spread[i]) ||
+                field_names[i] != def->fields[i].name ||
+                !struct_fast_field_matches(def->fields[i].type,
+                                           field_values[i])) {
+                fast = false;
+                break;
+            }
+        }
+        if (fast) {
+            std::shared_ptr<struct_payload> payload =
+                make_struct_payload();
+            payload->fields.resize(count);
+            for (size_t i = 0; i < count; ++i) {
+                payload->fields[i] = field_values[i];
+                field_values[i] = nullptr;
+            }
+            return newstructval(def, payload);
+        }
+    }
     struct_init_entry inline_entries[8];
     std::vector<struct_init_entry> heap_entries;
     struct_init_entry *entries = inline_entries;

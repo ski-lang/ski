@@ -74,6 +74,25 @@ struct scope_context {
 
 scope_context &active_scope_context();
 void set_active_scope_context(scope_context *context);
+
+/* Inline fast paths for the hot frame-entry/exit root registration. */
+inline size_t gc_roots_push_visitor_inline(
+    scope_context &context, void *ctx, gc_root_visit_fn visit) {
+    const size_t mark = context.gc_roots.size();
+    gc_root_frame frame;
+    frame.kind = gc_root_frame::Kind::Visitor;
+    frame.ctx = ctx;
+    frame.visit = visit;
+    context.gc_roots.push_back(frame);
+    return mark;
+}
+
+inline void gc_roots_pop_inline(scope_context &context, size_t mark) {
+    if (mark < context.gc_roots.size())
+        context.gc_roots.resize(mark);
+    else if (mark > context.gc_roots.size())
+        context.gc_roots.clear();
+}
 uint64_t scope_global_generation();
 
 struct scope_t *topscope();

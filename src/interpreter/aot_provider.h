@@ -197,9 +197,20 @@ struct ski_aot_helpers {
     void *(*incdec_slot)(void *, long long, long long, long long, long long);
     void *(*slot_store_discard)(void *, long long, void *, long long,
                                 long long);
+    /* Compare two frame operands (slot/param/const) without boxing stack
+     * copies; returns 1 (true), 0 (false) or -1 (invalid operands). */
+    long long (*compare_frame_values)(void *, long long, long long, void *,
+                                      long long, long long, void *, long long);
+    /* Read a member/index from borrowed frame operands without boxing
+     * stack copies.  Operand kinds: 0 slot, 1 param, 2 const. */
+    void *(*get_index_frame_values)(void *, long long, long long, void *,
+                                    long long, long long, void *, long long);
+    /* Apply a binary operator to borrowed frame operands. */
+    void *(*binary_frame_values)(void *, long long, long long, void *,
+                                 long long, long long, void *, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 70;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 73;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

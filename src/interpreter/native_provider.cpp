@@ -815,6 +815,21 @@ thread_local std::vector<native_frame *> g_frame_stack;
 thread_local bool g_top_level_call = false;
 std::atomic<std::uint64_t> g_native_calls{0};
 
+struct native_call_cache_entry {
+    const function_code *code = nullptr;
+    std::uint64_t lifetime_id = 0;
+    const native_provider *provider = nullptr;
+    const ski::bc::Proto *proto = nullptr;
+    const ski_aot_entry *entry = nullptr;
+};
+
+thread_local native_call_cache_entry native_call_cache[64];
+
+void clear_native_call_cache() {
+    for (native_call_cache_entry &entry : native_call_cache)
+        entry = native_call_cache_entry{};
+}
+
 
 void *make_int(long long value) {
     return newintval(value);
@@ -902,11 +917,11 @@ void *binary_op(long long op, void *left, void *right) {
 }
 
 void release_value(void *value) {
-    freeval((struct value_t *)value);
+    release_value_fast((struct value_t *)value);
 }
 
 void *dup_value(void *value) {
-    return dupval((struct value_t *)value);
+    return dup_value_fast((struct value_t *)value);
 }
 
 void *unary_op(long long op, void *value) {
@@ -924,11 +939,11 @@ void *unary_op(long long op, void *value) {
     return nullptr;
 }
 
-long long compare_values(long long op, void *left, void *right) {
-    if (!left || !right)
+static long long compare_value_pointers(long long op,
+                                        const struct value_t *l,
+                                        const struct value_t *r) {
+    if (!l || !r)
         return -1;
-    struct value_t *l = (struct value_t *)left;
-    struct value_t *r = (struct value_t *)right;
     if (l->type == T_int && r->type == T_int) {
         const long long a = ((struct int_value_t *)l)->value;
         const long long b = ((struct int_value_t *)r)->value;
@@ -944,16 +959,27 @@ long long compare_values(long long op, void *left, void *right) {
         }
     }
     if (l->type == T_string && r->type == T_string) {
-        struct string_value_t *ls = (struct string_value_t *)l;
-        struct string_value_t *rs = (struct string_value_t *)r;
+        const struct string_value_t *ls =
+            (const struct string_value_t *)l;
+        const struct string_value_t *rs =
+            (const struct string_value_t *)r;
         const char *a = ls->value;
         const char *b = rs->value;
         int cmp;
-        if ((op == 3 || op == 4) && ls->storage && rs->storage &&
-            ls->storage->data.size() != rs->storage->data.size()) {
-            cmp = ls->storage->data.size() < rs->storage->data.size()
-                      ? -1
-                      : 1;
+        if ((op == 3 || op == 4) && ls->storage && rs->storage) {
+            if (ls->storage == rs->storage) {
+                cmp = 0;
+            } else if (ls->storage->data.size() !=
+                       rs->storage->data.size()) {
+                cmp = ls->storage->data.size() < rs->storage->data.size()
+                          ? -1
+                          : 1;
+            } else if (string_storage_hash(ls->storage.get()) !=
+                       string_storage_hash(rs->storage.get())) {
+                cmp = 1;
+            } else {
+                cmp = a == b ? 0 : std::strcmp(a, b);
+            }
         } else {
             cmp = a == b ? 0 : std::strcmp(a, b);
         }
@@ -967,12 +993,19 @@ long long compare_values(long long op, void *left, void *right) {
             default: return -1;
         }
     }
-    struct value_t *result = do_compare((int)op, l, r);
+    struct value_t *result = do_compare(
+        (int)op, const_cast<struct value_t *>(l),
+        const_cast<struct value_t *>(r));
     if (!result)
         return -1;
     const long long matched = truthy(result) ? 1 : 0;
     freeval(result);
     return matched;
+}
+
+long long compare_values(long long op, void *left, void *right) {
+    return compare_value_pointers(op, (const struct value_t *)left,
+                                  (const struct value_t *)right);
 }
 
 void *null_value() {
@@ -1181,6 +1214,7 @@ struct native_frame {
     };
     std::vector<native_handler> handlers;
     bool pushed_function_scope = false;
+    bool roots_registered = false;
     long long scope_depth = 0;
     scope_context *context = nullptr;
     std::size_t root_mark = 0;
@@ -1220,6 +1254,150 @@ void visit_native_frame(void *ctx, gc_mark_fn mark, void *mark_ctx) {
         if (value)
             mark(mark_ctx, value);
     }
+}
+
+static bool value_needs_gc_root(const struct value_t *value) {
+    if (!value)
+        return false;
+    switch (value->type) {
+        case T_int:
+        case T_float:
+        case T_bool:
+        case T_char:
+        case T_byte:
+        case T_string:
+        case T_bytes:
+        case T_tensor:
+        case T_null:
+            return false;
+        default:
+            return true;
+    }
+}
+
+static void ensure_frame_roots(native_frame *frame) {
+    if (!frame || frame->roots_registered)
+        return;
+    if (!frame->context)
+        frame->context = &active_scope_context();
+    frame->root_mark = gc_roots_push_visitor_inline(
+        *frame->context, frame, &visit_native_frame);
+    frame->roots_registered = true;
+}
+
+static void frame_note_root_value(native_frame *frame,
+                                  const struct value_t *value) {
+    if (frame && !frame->roots_registered &&
+        value_needs_gc_root(value))
+        ensure_frame_roots(frame);
+}
+
+long long compare_frame_values(void *frame_ptr, long long left_kind,
+                               long long left_index, void *left_const,
+                               long long right_kind, long long right_index,
+                               void *right_const, long long op) {
+    native_frame *frame = (native_frame *)frame_ptr;
+    auto resolve = [&](long long kind, long long index, void *constant,
+                       const struct value_t *&out) -> bool {
+        switch (kind) {
+            case 0:
+                if (!frame || !g_current_proto || index < 0 ||
+                    (std::size_t)index >= g_current_proto->slots.size() ||
+                    (std::size_t)index >= frame->slots.size())
+                    return false;
+                out = frame->slots[(std::size_t)index];
+                return true;
+            case 1:
+                if (!frame || index < 0 ||
+                    (std::size_t)index >= frame->params.size())
+                    return false;
+                out = frame->params[(std::size_t)index];
+                return true;
+            case 2:
+                out = (const struct value_t *)constant;
+                return true;
+            default:
+                return false;
+        }
+    };
+    const struct value_t *lhs = nullptr;
+    const struct value_t *rhs = nullptr;
+    if (!resolve(left_kind, left_index, left_const, lhs) ||
+        !resolve(right_kind, right_index, right_const, rhs))
+        return -1;
+    return compare_value_pointers(op, lhs, rhs);
+}
+
+void *get_index_frame_values(void *frame_ptr, long long base_kind,
+                            long long base_index, void *base_const,
+                            long long key_kind, long long key_index,
+                            void *key_const, long long is_field) {
+    native_frame *frame = (native_frame *)frame_ptr;
+    auto resolve = [&](long long kind, long long index, void *constant,
+                       struct value_t *&out) -> bool {
+        switch (kind) {
+            case 0:
+                if (!frame || !g_current_proto || index < 0 ||
+                    (std::size_t)index >= g_current_proto->slots.size() ||
+                    (std::size_t)index >= frame->slots.size())
+                    return false;
+                out = frame->slots[(std::size_t)index];
+                return true;
+            case 1:
+                if (!frame || index < 0 ||
+                    (std::size_t)index >= frame->params.size())
+                    return false;
+                out = frame->params[(std::size_t)index];
+                return true;
+            case 2:
+                out = (struct value_t *)constant;
+                return true;
+            default:
+                return false;
+        }
+    };
+    struct value_t *container = nullptr;
+    struct value_t *key = nullptr;
+    if (!resolve(base_kind, base_index, base_const, container) ||
+        !resolve(key_kind, key_index, key_const, key))
+        return nullptr;
+    return ski_vm_read_member_value(container, key, is_field != 0);
+}
+
+void *binary_frame_values(void *frame_ptr, long long left_kind,
+                          long long left_index, void *left_const,
+                          long long right_kind, long long right_index,
+                          void *right_const, long long op) {
+    native_frame *frame = (native_frame *)frame_ptr;
+    auto resolve = [&](long long kind, long long index, void *constant,
+                       struct value_t *&out) -> bool {
+        switch (kind) {
+            case 0:
+                if (!frame || !g_current_proto || index < 0 ||
+                    (std::size_t)index >= g_current_proto->slots.size() ||
+                    (std::size_t)index >= frame->slots.size())
+                    return false;
+                out = frame->slots[(std::size_t)index];
+                return true;
+            case 1:
+                if (!frame || index < 0 ||
+                    (std::size_t)index >= frame->params.size())
+                    return false;
+                out = frame->params[(std::size_t)index];
+                return true;
+            case 2:
+                out = (struct value_t *)constant;
+                return true;
+            default:
+                return false;
+        }
+    };
+    struct value_t *lhs = nullptr;
+    struct value_t *rhs = nullptr;
+    if (!resolve(left_kind, left_index, left_const, lhs) ||
+        !resolve(right_kind, right_index, right_const, rhs))
+        return nullptr;
+    return apply_binary_value((int)op, lhs, rhs);
 }
 
 struct native_frame_pool {
@@ -1265,12 +1443,18 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     frame->handlers.clear();
     frame->scope_depth = 0;
     frame->pushed_function_scope = false;
+    frame->roots_registered = false;
     frame->context = nullptr;
     frame->root_mark = 0;
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
-    for (long long i = 0; i < nparams; ++i)
-        frame->params[(std::size_t)i] =
-            dupval((struct value_t *)args[i]);
+    bool need_roots = false;
+    for (long long i = 0; i < nparams; ++i) {
+        struct value_t *value =
+            dup_value_fast((struct value_t *)args[i]);
+        frame->params[(std::size_t)i] = value;
+        if (value_needs_gc_root(value))
+            need_roots = true;
+    }
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
     frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
@@ -1281,8 +1465,8 @@ void *frame_new(void **args, long long nparams, long long nslots) {
         frame->pushed_function_scope = true;
     }
     frame->context = &active_scope_context();
-    frame->root_mark = gc_roots_push_visitor(*frame->context, frame,
-                                             &visit_native_frame);
+    if (need_roots)
+        ensure_frame_roots(frame);
     g_frame_stack.push_back(frame);
     return frame;
 }
@@ -1291,8 +1475,9 @@ void frame_free(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
         return;
-    if (frame->context)
-        gc_roots_pop(*frame->context, frame->root_mark);
+    if (frame->roots_registered)
+        gc_roots_pop_inline(*frame->context, frame->root_mark);
+    frame->roots_registered = false;
     for (void *handle : frame->iter_handles)
         native_iter_end(handle);
     frame->iter_handles.clear();
@@ -1312,6 +1497,7 @@ void frame_free(void *pointer) {
     frame->handlers.clear();
     frame->scope_depth = 0;
     frame->pushed_function_scope = false;
+    frame->roots_registered = false;
     frame->context = nullptr;
     frame->root_mark = 0;
     if (free_native_frames.size() < 256)
@@ -1324,6 +1510,14 @@ void frame_roots_push(void *pointer, void **values, long long count) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
         return;
+    if (!frame->roots_registered && values) {
+        for (long long i = 0; i < count; ++i) {
+            if (value_needs_gc_root((struct value_t *)values[i])) {
+                ensure_frame_roots(frame);
+                break;
+            }
+        }
+    }
     frame->operand_root_marks.push_back(frame->operand_roots.size());
     if (values && count > 0) {
         frame->operand_roots.reserve(frame->operand_roots.size() +
@@ -1352,8 +1546,10 @@ void *frame_param(void *pointer, long long index) {
 
 void frame_set_param(void *pointer, long long index, void *value) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame && index >= 0)
+    if (frame && index >= 0) {
         frame->params.reset((std::size_t)index, (struct value_t *)value);
+        frame_note_root_value(frame, (struct value_t *)value);
+    }
 }
 
 void *frame_slot(void *pointer, long long index) {
@@ -1365,8 +1561,10 @@ void *frame_slot(void *pointer, long long index) {
 
 void frame_set_slot(void *pointer, long long index, void *value) {
     native_frame *frame = (native_frame *)pointer;
-    if (frame && index >= 0)
+    if (frame && index >= 0) {
         frame->slots.reset((std::size_t)index, (struct value_t *)value);
+        frame_note_root_value(frame, (struct value_t *)value);
+    }
 }
 
 void *compound_op(long long op, void *old_value, void *rhs,
@@ -1487,8 +1685,9 @@ static struct value_t *slot_store_internal(native_frame *frame,
     if (slot.is_const && needs_readonly_thaw(value))
         value_mark_readonly(value);
     if (old != value)
-        freeval(old);
+        release_value_fast(old);
     frame->slots[(std::size_t)index] = value;
+    frame_note_root_value(frame, value);
     return value;
 }
 
@@ -1664,6 +1863,7 @@ void *param_store(void *pointer, long long index, void *input,
         }
     }
     frame->params.reset((std::size_t)index, value);
+    frame_note_root_value(frame, value);
     return dupval(value);
 }
 
@@ -1672,7 +1872,8 @@ void frame_clear_slot(void *pointer, long long index) {
     if (!frame || index < 0 ||
         (std::size_t)index >= frame->slots.size())
         return;
-    frame->upvalues.close_at(&frame->slots[(std::size_t)index]);
+    if (!frame->upvalues.cells().empty())
+        frame->upvalues.close_at(&frame->slots[(std::size_t)index]);
     frame->slots.release_at((std::size_t)index);
 }
 
@@ -2054,10 +2255,10 @@ void *call_value_checked(void *callee, void **args, long long argc,
             !function->def->code->is_generator) {
             bool handled = false;
             try {
-                result = try_native_call(
-                    (struct value_t *)callee,
+                result = try_native_call_def(
+                    function->def.get(),
                     (struct value_t *const *)args, (std::size_t)argc,
-                    nullptr, handled);
+                    nullptr, handled, false);
             } catch (ski::vm::vm_unwind &unwind) {
                 if (unwind.kind != UnwindKind::Fail)
                     throw;
@@ -2572,6 +2773,7 @@ void handler_push_flags(void *pointer, long long kind, long long flags) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
         return;
+    ensure_frame_roots(frame);
     native_frame::native_handler handler;
     handler.kind = kind;
     handler.scope_depth = frame->scope_depth;
@@ -2771,10 +2973,12 @@ void inout_store(void *pointer, long long kind, long long slot,
         case 0:
             frame->slots.reset((std::size_t)index,
                                (struct value_t *)value);
+            frame_note_root_value(frame, (struct value_t *)value);
             break;
         case 1:
             frame->params.reset((std::size_t)index,
                                 (struct value_t *)value);
+            frame_note_root_value(frame, (struct value_t *)value);
             break;
         case 2: {
             struct upvalue_cell *cell = current_upvalue(index);
@@ -2838,6 +3042,7 @@ void defer_push(void *pointer, long long proto_index) {
         (std::size_t)proto_index >= g_current_proto->defer_protos.size() ||
         frame->defer_scopes.empty())
         return;
+    ensure_frame_roots(frame);
     defer_record record;
     record.proto = g_current_proto->defer_protos[(std::size_t)proto_index];
     if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
@@ -2923,6 +3128,7 @@ long long match_pattern(void *pointer, long long index, void *subject,
         }
         if (slot < frame->slots.size()) {
             frame->slots.reset(slot, binding.value);
+            frame_note_root_value(frame, binding.value);
             binding.value = nullptr;
         } else {
             struct symbol *sym = newsym(binding.name);
@@ -3466,6 +3672,16 @@ void *store_global_named(long long slot, const char *data, long long length,
     return store_global_name(slot, data ? data : "", value);
 }
 
+struct field_index_cache_entry {
+    const void *owner = nullptr;
+    const char *data = nullptr;
+    long long length = 0;
+    std::uint64_t registry_generation = 0;
+    int field = -1;
+};
+
+thread_local field_index_cache_entry field_index_cache[64];
+
 void *get_field_named(void *container, const char *data, long long length) {
     if (!container || !data || length <= 0)
         return nullptr;
@@ -3485,7 +3701,25 @@ void *get_field_named(void *container, const char *data, long long length) {
         if (sv->def) {
             if (private_denied(sv->def->package))
                 return nullptr;
-            const int field = structtype_field_index(sv->def, view);
+            const std::uint64_t generation =
+                structtype_registry_generation();
+            const std::size_t slot =
+                ((reinterpret_cast<std::uintptr_t>(sv->def) >> 4) ^
+                 (reinterpret_cast<std::uintptr_t>(data) >> 4)) & 63u;
+            field_index_cache_entry &cached = field_index_cache[slot];
+            int field;
+            if (cached.owner == sv->def && cached.data == data &&
+                cached.length == length &&
+                cached.registry_generation == generation) {
+                field = cached.field;
+            } else {
+                field = structtype_field_index(sv->def, view);
+                cached.owner = sv->def;
+                cached.data = data;
+                cached.length = length;
+                cached.registry_generation = generation;
+                cached.field = field;
+            }
             if (field >= 0 && sv->payload &&
                 (std::size_t)field < sv->payload->fields.size()) {
                 struct value_t *result =
@@ -3502,7 +3736,25 @@ void *get_field_named(void *container, const char *data, long long length) {
                 ev->def->variants[(std::size_t)ev->variant];
             if (private_denied(ev->def->package))
                 return nullptr;
-            const int field = structtype_variant_field_index(&variant, view);
+            const std::uint64_t generation =
+                structtype_registry_generation();
+            const std::size_t slot =
+                ((reinterpret_cast<std::uintptr_t>(&variant) >> 4) ^
+                 (reinterpret_cast<std::uintptr_t>(data) >> 4)) & 63u;
+            field_index_cache_entry &cached = field_index_cache[slot];
+            int field;
+            if (cached.owner == &variant && cached.data == data &&
+                cached.length == length &&
+                cached.registry_generation == generation) {
+                field = cached.field;
+            } else {
+                field = structtype_variant_field_index(&variant, view);
+                cached.owner = &variant;
+                cached.data = data;
+                cached.length = length;
+                cached.registry_generation = generation;
+                cached.field = field;
+            }
             if (field >= 0 && ev->payload &&
                 (std::size_t)field < ev->payload->fields.size()) {
                 struct value_t *result =
@@ -3853,8 +4105,10 @@ long long native_gc_safepoint() {
 
 void *iter_begin_tracked(void *input, long long two_vars) {
     void *handle = native_iter_begin(input, two_vars);
-    if (handle && !g_frame_stack.empty())
+    if (handle && !g_frame_stack.empty()) {
+        ensure_frame_roots(g_frame_stack.back());
         g_frame_stack.back()->iter_handles.push_back(handle);
+    }
     return handle;
 }
 
@@ -4065,6 +4319,7 @@ void *import_module(long long index, long long slot) {
             if (bound.slot >= 0 &&
                 (std::size_t)bound.slot < frame->slots.size()) {
                 frame->slots.reset((std::size_t)bound.slot, bound.value);
+                frame_note_root_value(frame, bound.value);
                 bound.value = nullptr;
             } else if (isrepeated(bound.name.c_str())) {
                 yyerror("import name already exists: %s",
@@ -4090,6 +4345,7 @@ void *import_module(long long index, long long slot) {
     const char *name = resolved.package_binding.c_str();
     if (slot != UINT32_MAX && (std::size_t)slot < frame->slots.size()) {
         frame->slots.reset((std::size_t)slot, resolved.ns);
+        frame_note_root_value(frame, resolved.ns);
         resolved.ns = nullptr;
     } else if (isrepeated(name)) {
         struct symbol *existing = lookupsym(name);
@@ -4455,6 +4711,9 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.compound_slot = &compound_slot;
     helpers.incdec_slot = &incdec_slot;
     helpers.slot_store_discard = &slot_store_discard;
+    helpers.compare_frame_values = &compare_frame_values;
+    helpers.get_index_frame_values = &get_index_frame_values;
+    helpers.binary_frame_values = &binary_frame_values;
 }
 
 
@@ -5939,15 +6198,31 @@ static struct value_t *try_native_call_def(
         }
         effective_type_args = &inferred;
     }
-    const ski::bc::Proto *proto = ski_vm_cached_code_proto_raw(code);
-    if (!proto)
-        return nullptr;
+    const std::size_t cache_slot =
+        (reinterpret_cast<std::uintptr_t>(code) >> 4) & 63u;
+    native_call_cache_entry &cached = native_call_cache[cache_slot];
+    const ski::bc::Proto *proto = nullptr;
+    const ski_aot_entry *entry = nullptr;
+    if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
+        cached.provider == provider) {
+        proto = cached.proto;
+        entry = cached.entry;
+    } else {
+        proto = ski_vm_cached_code_proto_raw(code);
+        if (!proto)
+            return nullptr;
+        entry = find_proto_entry(provider, *proto);
+        if (!entry || !entry->entry)
+            return nullptr;
+        cached.code = code;
+        cached.lifetime_id = code->lifetime_id;
+        cached.provider = provider;
+        cached.proto = proto;
+        cached.entry = entry;
+    }
     if (proto->inout_receiver && g_inout_targets.empty() &&
         g_inout_places.empty() && !def->out_token &&
         !(argc > 0 && args[0] && is_ref_like_value(args[0])))
-        return nullptr;
-    const ski_aot_entry *entry = find_proto_entry(provider, *proto);
-    if (!entry || !entry->entry)
         return nullptr;
     using entry_type = struct value_t *(*)(void *, struct value_t **);
     entry_type native = (entry_type)entry->entry;
@@ -5962,7 +6237,13 @@ static struct value_t *try_native_call_def(
     note_native_call();
     handled = true;
     native_call_scope scope(proto, def);
-    const std::string *caller_source = diag_current_interned_source();
+    diag_runtime_state *hot_diag = diag_current_hot_state();
+    if (!hot_diag->interned_current_source_valid) {
+        hot_diag->interned_current_source = diag_intern_source(
+            diag_current_source_name());
+        hot_diag->interned_current_source_valid = true;
+    }
+    const std::string *caller_source = hot_diag->interned_current_source;
     int frame_line = g_error_line;
     int frame_column = g_error_column;
     if (frame_line <= 0 && code->def_line > 0) {
@@ -5973,14 +6254,15 @@ static struct value_t *try_native_call_def(
         code->name.empty() ? "<anonymous>" : code->name.c_str();
     struct native_diag_frame {
         bool pushed = false;
+        diag_call_stack *stack = nullptr;
         ~native_diag_frame() {
             if (pushed)
-                diag_current_hot_state()->call_stack.pop_back_inline();
+                stack->pop_back_inline();
         }
     } diag_frame;
-    diag_call_stack &diag_stack = diag_current_hot_state()->call_stack;
-    if (diag_stack.size() < 64) {
-        diag_stack.push_back_inline(
+    diag_frame.stack = &hot_diag->call_stack;
+    if (diag_frame.stack->size() < 64) {
+        diag_frame.stack->push_back_inline(
             {frame_name, caller_source, frame_line, frame_column});
         diag_frame.pushed = true;
     }
@@ -6174,6 +6456,9 @@ struct value_t *execute_native_proto(const ski::bc::Proto &proto,
 
 void set_active_native_provider(native_provider *provider) {
     g_active_provider = provider;
+    clear_native_call_cache();
+    for (field_index_cache_entry &entry : field_index_cache)
+        entry = field_index_cache_entry{};
     ski::vm::aot_provider_note_active(provider != nullptr);
 }
 
@@ -6188,6 +6473,34 @@ void note_native_call() {
 std::uint64_t native_call_count() {
     return g_native_calls.load(std::memory_order_relaxed);
 }
+
+namespace {
+
+struct code_source_intern_cache_entry {
+    const function_code *code = nullptr;
+    std::uint64_t lifetime_id = 0;
+    const std::string *interned = nullptr;
+};
+
+thread_local code_source_intern_cache_entry code_source_intern_cache[128];
+
+const std::string *interned_source_for_code(const function_code *code) {
+    if (!code)
+        return nullptr;
+    const std::size_t slot =
+        (reinterpret_cast<std::uintptr_t>(code) >> 4) & 127u;
+    code_source_intern_cache_entry &cached = code_source_intern_cache[slot];
+    if (cached.code == code && cached.lifetime_id == code->lifetime_id &&
+        cached.interned)
+        return cached.interned;
+    const std::string *interned = diag_intern_source(code->source);
+    cached.code = code;
+    cached.lifetime_id = code->lifetime_id;
+    cached.interned = interned;
+    return interned;
+}
+
+} // namespace
 
 native_call_scope::native_call_scope(const ski::bc::Proto *proto,
                                      function_def *def, bool top_level)
@@ -6205,19 +6518,31 @@ native_call_scope::native_call_scope(const ski::bc::Proto *proto,
     } else if (proto) {
         package = &proto->package;
     }
-    if (package && !package->empty() &&
-        *package != diag_current_package_name()) {
-        saved_package_name_ = diag_current_package_name();
-        changed_package_ = true;
-        diag_set_package_name(*package);
+    if (package && !package->empty()) {
+        const std::string &current_package = diag_current_package_name();
+        if (*package != current_package) {
+            saved_package_name_ = new std::string(current_package);
+            changed_package_ = true;
+            diag_set_package_name(*package);
+        }
     }
     if (package)
         current_private_package = package;
-    if (source && !source->empty() &&
-        *source != diag_current_source_name()) {
-        saved_source_name_ = diag_current_source_name();
-        changed_source_ = true;
-        diag_set_source_name(*source);
+    if (source && !source->empty()) {
+        bool same_source = false;
+        if (def && def->code) {
+            const std::string *code_source =
+                interned_source_for_code(def->code.get());
+            same_source =
+                code_source == diag_current_interned_source();
+        } else {
+            same_source = *source == diag_current_source_name();
+        }
+        if (!same_source) {
+            saved_source_name_ = new std::string(diag_current_source_name());
+            changed_source_ = true;
+            diag_set_source_name(*source);
+        }
     }
 }
 
@@ -6226,10 +6551,14 @@ native_call_scope::~native_call_scope() {
     g_current_def = saved_def_;
     g_top_level_call = saved_top_level_;
     current_private_package = saved_private_package_;
-    if (changed_package_)
-        diag_set_package_name(saved_package_name_);
-    if (changed_source_)
-        diag_set_source_name(saved_source_name_);
+    if (changed_package_) {
+        diag_set_package_name(*saved_package_name_);
+        delete saved_package_name_;
+    }
+    if (changed_source_) {
+        diag_set_source_name(*saved_source_name_);
+        delete saved_source_name_;
+    }
 }
 
 void native_thread_state_swap(native_thread_state &state) {

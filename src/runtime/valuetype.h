@@ -143,6 +143,8 @@ struct function_code : std::enable_shared_from_this<function_code> {
      * Stable for this function code across repeated checks, but never reused
      * when an AST is freed and a new function is allocated at the same address. */
     std::uint64_t typecheck_identity = 0;
+    /* Process-unique lifetime identity for runtime-side identity caches. */
+    std::uint64_t lifetime_id = 0;
 };
 
 /* Package whose code is currently executing, used by `_` package-private members. */
@@ -329,6 +331,10 @@ struct string_storage : ski::intrusive_ref_counted<string_storage> {
           hash_valid(other.hash_valid) {}
     string_storage &operator=(const string_storage &) = delete;
 };
+
+/* Cached FNV-1a hash of a storage-backed string.  Shared by dict/set keys
+ * and string equality fast paths. */
+std::uint64_t string_storage_hash(const struct string_storage *storage);
 
 struct string_value_t {
     enum val_type type;
@@ -1196,6 +1202,59 @@ SKI_VALUE_ALWAYS_INLINE void freeintval_fast(int_value_t *integer) {
         return;
     }
     freeval((value_t *)integer);
+}
+
+/* Inline fast paths for AOT/VM helper boundaries.  Float/string/container
+ * values and statistics builds still take the full runtime paths. */
+SKI_VALUE_ALWAYS_INLINE struct value_t *dup_value_fast(struct value_t *v) {
+    if (!v)
+        return nullptr;
+    if (!ski_value_stats_enabled) {
+        switch (v->type) {
+            case T_int:
+                return newintval_fast(
+                    ((const struct int_value_t *)v)->value);
+            case T_bool:
+            case T_byte:
+            case T_null:
+                return v;
+            case T_char:
+                if (((const struct char_value_t *)v)->value < 256)
+                    return v;
+                break;
+            default:
+                break;
+        }
+    }
+    return dupval(v);
+}
+
+SKI_VALUE_ALWAYS_INLINE void release_value_fast(struct value_t *v) {
+    if (!v)
+        return;
+    if (!ski_value_stats_enabled) {
+        switch (v->type) {
+            case T_int: {
+                struct int_value_t *integer =
+                    (struct int_value_t *)v;
+                if (integer->interned)
+                    return;
+                freeintval_fast(integer);
+                return;
+            }
+            case T_bool:
+            case T_byte:
+            case T_null:
+                return;
+            case T_char:
+                if (((const struct char_value_t *)v)->value < 256)
+                    return;
+                break;
+            default:
+                break;
+        }
+    }
+    freeval(v);
 }
 
 /* Print a value in a human-readable form (no trailing newline). */
