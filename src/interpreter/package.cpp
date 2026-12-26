@@ -61,6 +61,7 @@
 #endif
 #include "std_config_source.inc"
 #include "std_test_source.inc"
+#include "std_syntax_source.inc"
 #define SKI_EMBEDDED_SOURCE(symbol) symbol
 #else
 /* CLI-free runtimes load std modules from the application image.  Keep the
@@ -197,6 +198,7 @@ const embedded_package_source kEmbeddedPackages[] = {
 #endif
     {"std.config", SKI_EMBEDDED_SOURCE(kStdConfigSource)},
     {"std.test", SKI_EMBEDDED_SOURCE(kStdTestSource)},
+    {"std.syntax", SKI_EMBEDDED_SOURCE(kStdSyntaxSource)},
 };
 
 const char *find_embedded_source(const std::string &dotted) {

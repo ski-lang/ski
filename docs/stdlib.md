@@ -117,6 +117,7 @@ std.ipc（内嵌 Ski 源码包）
 std.rpc（内嵌 Ski 源码包）
 std.config（内嵌 Ski 源码包）
 std.test（内嵌 Ski 源码包）
+std.syntax（内嵌 Ski 源码包）（实验性）
 ```
 
 高层 Web 框架的 `route` / `web` 包已迁到 `extras/web` module，不再属于
@@ -5835,6 +5836,35 @@ for x in (Range { start: 1, end: 4 }) {
 - `std.meta.implements("list", "Iterable")`、`std.meta.protocols("int")` 等反射入口会看到内置 conformance。
 - `std.meta.implements` 的字符串参数目前不接受 `generator[int]` 这类带类型参数的文本，使用 `type_info` 或值本身查询。
 
+
+#### std.syntax
+
+`std.syntax` is an experimental embedded Ski package for frontend/bootstrap work.
+It provides byte-offset source scanning and structured diagnostics.
+
+```text
+std.syntax.make_source(name, text) -> Source
+std.syntax.make_cursor() -> Cursor
+std.syntax.make_cursor_at(offset, line, col) -> Cursor
+std.syntax.eof(src, cur) -> bool
+std.syntax.peek(src, cur) -> int
+std.syntax.peek_at(src, offset) -> int
+std.syntax.advance(src, cur) -> Cursor
+std.syntax.advance_n(src, cur, n) -> Cursor
+std.syntax.slice_bytes(src, start, end) -> bytes
+std.syntax.slice_text(src, start, end) -> string
+std.syntax.make_span(src, start, end) -> Span
+std.syntax.make_diagnostic(severity, code, message, span) -> Diagnostic
+std.syntax.make_diagnostic_with_notes(severity, code, message, span, notes) -> Diagnostic
+std.syntax.format_diagnostic(diag) -> string
+std.syntax.make_token(kind, text, span) -> Token
+std.syntax.make_node(kind, span, fields) -> Node
+std.syntax.token_to_dict(tok) -> dict
+std.syntax.diagnostic_to_dict(diag) -> dict
+```
+
+Types: `Span`, `Diagnostic`, `Source`, `Cursor`.
+Offsets are byte offsets; line/column are 1-based.
 #### std.test
 
 `std.test` 是内嵌的测试框架，源码位于 `lib/std/test.ski`，配合 `ski test` runner 使用：

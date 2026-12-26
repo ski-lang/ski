@@ -1,0 +1,335 @@
+package syntax {
+  import std;
+
+  // Experimental frontend/bootstrap helpers.  Offsets are byte offsets.
+  // Line/column are 1-based and advance by byte, except newline increments
+  // line and resets column; callers that need Unicode display columns can
+  // layer that later.
+
+  export struct Span {
+    file: string;
+    start_offset: int;
+    end_offset: int;
+    start_line: int;
+    start_col: int;
+    end_line: int;
+    end_col: int;
+  }
+
+  export struct Diagnostic {
+    severity: string;
+    code: string;
+    message: string;
+    span: Span;
+    notes: list[string];
+  }
+
+  export struct Source {
+    name: string;
+    text: string;
+    data: bytes;
+  }
+
+  export struct Cursor {
+    offset: int;
+    line: int;
+    col: int;
+  }
+
+  export struct Token {
+    kind: string;
+    text: string;
+    span: Span;
+  }
+
+  func _require_string(who, value, what) {
+    if (std.type.kind_of(value) != "string") {
+      std.error.fail!(who + " expects " + what + " string, got " +
+                      std.type.kind_of(value));
+    }
+  }
+
+  func _require_int(who, value, what) {
+    if (std.type.kind_of(value) != "int") {
+      std.error.fail!(who + " expects " + what + " int, got " +
+                      std.type.kind_of(value));
+    }
+  }
+
+  func _is_named_struct(value, suffix) {
+    if (std.type.kind_of(value) != "struct") {
+      return false;
+    }
+    let name = std.type.name(value);
+    return name == suffix || std.string.ends_with(name, "." + suffix);
+  }
+
+  func _require_source(who, value) {
+    if (!_is_named_struct(value, "Source")) {
+      std.error.fail!(who + " expects a syntax.Source");
+    }
+  }
+
+  func _require_cursor(who, value) {
+    if (!_is_named_struct(value, "Cursor")) {
+      std.error.fail!(who + " expects a syntax.Cursor");
+    }
+  }
+
+  func _require_span(who, value) {
+    if (!_is_named_struct(value, "Span")) {
+      std.error.fail!(who + " expects a syntax.Span");
+    }
+  }
+
+  func _as_byte(v) {
+    let n = v as int;
+    if (n < 0) {
+      return int(n + 256);
+    }
+    return int(n);
+  }
+
+  export func make_source(name, text) {
+    _require_string("syntax.make_source", name, "a name");
+    _require_string("syntax.make_source", text, "text");
+    return Source {
+      name: name,
+      text: text,
+      data: std.bytes.from_string(text)
+    };
+  }
+
+  export func make_cursor() {
+    return Cursor { offset: 0, line: 1, col: 1 };
+  }
+
+  export func make_cursor_at(offset, line, col) {
+    _require_int("syntax.make_cursor_at", offset, "an offset");
+    _require_int("syntax.make_cursor_at", line, "a line");
+    _require_int("syntax.make_cursor_at", col, "a column");
+    if (offset < 0 || line < 1 || col < 1) {
+      std.error.fail!("syntax.make_cursor_at expects non-negative offset and 1-based line/column");
+    }
+    return Cursor { offset: offset, line: line, col: col };
+  }
+
+  export func eof(src, cur) {
+    _require_source("syntax.eof", src);
+    _require_cursor("syntax.eof", cur);
+    return cur.offset >= (src.data).length();
+  }
+
+  export func peek(src, cur) {
+    _require_source("syntax.peek", src);
+    _require_cursor("syntax.peek", cur);
+    if (cur.offset < 0 || cur.offset >= (src.data).length()) {
+      return -1;
+    }
+    return _as_byte(src.data[cur.offset]);
+  }
+
+  export func peek_at(src, offset) {
+    _require_source("syntax.peek_at", src);
+    _require_int("syntax.peek_at", offset, "an offset");
+    if (offset < 0 || offset >= (src.data).length()) {
+      return -1;
+    }
+    return _as_byte(src.data[offset]);
+  }
+
+  export func advance(src, cur) {
+    _require_source("syntax.advance", src);
+    _require_cursor("syntax.advance", cur);
+    if (cur.offset < 0 || cur.offset >= (src.data).length()) {
+      return cur;
+    }
+    let b = _as_byte(src.data[cur.offset]);
+    let line = cur.line;
+    let col = cur.col + 1;
+    if (b == 10) {
+      line = cur.line + 1;
+      col = 1;
+    }
+    return Cursor { offset: cur.offset + 1, line: line, col: col };
+  }
+
+  export func advance_n(src, cur, n) {
+    _require_source("syntax.advance_n", src);
+    _require_cursor("syntax.advance_n", cur);
+    _require_int("syntax.advance_n", n, "a count");
+    if (n < 0) {
+      std.error.fail!("syntax.advance_n expects a non-negative count");
+    }
+    let out = cur;
+    let i = 0;
+    while (i < n) {
+      let next = advance(src, out);
+      if (next.offset == out.offset) {
+        return out;
+      }
+      out = next;
+      i = i + 1;
+    }
+    return out;
+  }
+
+  export func slice_bytes(src, start, end) {
+    _require_source("syntax.slice_bytes", src);
+    _require_int("syntax.slice_bytes", start, "a start offset");
+    _require_int("syntax.slice_bytes", end, "an end offset");
+    if (start < 0 || end < start || end > (src.data).length()) {
+      std.error.fail!("syntax.slice_bytes range is out of bounds");
+    }
+    return std.bytes.slice(src.data, start, end - start);
+  }
+
+  export func slice_text(src, start, end) {
+    _require_source("syntax.slice_text", src);
+    _require_int("syntax.slice_text", start, "a start offset");
+    _require_int("syntax.slice_text", end, "an end offset");
+    if (start < 0 || end < start || end > (src.data).length()) {
+      std.error.fail!("syntax.slice_text range is out of bounds");
+    }
+    return std.bytes.to_string(std.bytes.slice(src.data, start, end - start));
+  }
+
+  export func make_span(src, start, end) {
+    _require_source("syntax.make_span", src);
+    _require_cursor("syntax.make_span", start);
+    _require_cursor("syntax.make_span", end);
+    if (end.offset < start.offset) {
+      std.error.fail!("syntax.make_span expects end offset >= start offset");
+    }
+    return Span {
+      file: src.name,
+      start_offset: start.offset,
+      end_offset: end.offset,
+      start_line: start.line,
+      start_col: start.col,
+      end_line: end.line,
+      end_col: end.col
+    };
+  }
+
+  export func make_diagnostic(severity, code, message, sp) {
+    _require_string("syntax.make_diagnostic", severity, "a severity");
+    _require_string("syntax.make_diagnostic", code, "a code");
+    _require_string("syntax.make_diagnostic", message, "a message");
+    _require_span("syntax.make_diagnostic", sp);
+    return Diagnostic {
+      severity: severity,
+      code: code,
+      message: message,
+      span: sp,
+      notes: []
+    };
+  }
+
+  export func make_diagnostic_with_notes(severity, code, message, sp, notes) {
+    _require_string("syntax.make_diagnostic_with_notes", severity, "a severity");
+    _require_string("syntax.make_diagnostic_with_notes", code, "a code");
+    _require_string("syntax.make_diagnostic_with_notes", message, "a message");
+    _require_span("syntax.make_diagnostic_with_notes", sp);
+    if (std.type.kind_of(notes) != "list") {
+      std.error.fail!("syntax.make_diagnostic_with_notes expects notes list");
+    }
+    let i = 0;
+    while (i < (notes).length()) {
+      _require_string("syntax.make_diagnostic_with_notes", notes[i], "a note");
+      i = i + 1;
+    }
+    return Diagnostic {
+      severity: severity,
+      code: code,
+      message: message,
+      span: sp,
+      notes: notes
+    };
+  }
+
+  export func format_diagnostic(diag) {
+    if (!_is_named_struct(diag, "Diagnostic")) {
+      std.error.fail!("syntax.format_diagnostic expects a syntax.Diagnostic");
+    }
+    let sp = diag.span;
+    let out = sp.file + ":" + str(sp.start_line) + ":" + str(sp.start_col) +
+              ": " + diag.severity + "[" + diag.code + "]: " + diag.message;
+    let i = 0;
+    while (i < (diag.notes).length()) {
+      out = out + "\n  note: " + diag.notes[i];
+      i = i + 1;
+    }
+    return out;
+  }
+
+  export func make_token(kind, text, sp) {
+    _require_string("syntax.make_token", kind, "a kind");
+    _require_string("syntax.make_token", text, "text");
+    _require_span("syntax.make_token", sp);
+    return Token {
+      kind: kind,
+      text: text,
+      span: sp
+    };
+  }
+
+  export struct Node {
+    kind: string;
+    span: Span;
+    fields: dict[string, any];
+  }
+
+  export func make_node(kind, sp, fields) {
+    _require_string("syntax.make_node", kind, "a kind");
+    _require_span("syntax.make_node", sp);
+    if (std.type.kind_of(fields) != "dict") {
+      std.error.fail!("syntax.make_node expects fields dict");
+    }
+    return Node {
+      kind: kind,
+      span: sp,
+      fields: fields
+    };
+  }
+
+  export func token_to_dict(tok) {
+    if (!_is_named_struct(tok, "Token")) {
+      std.error.fail!("syntax.token_to_dict expects a syntax.Token");
+    }
+    return {
+      "kind": tok.kind,
+      "text": tok.text,
+      "span": {
+        "file": tok.span.file,
+        "startOffset": tok.span.start_offset,
+        "endOffset": tok.span.end_offset,
+        "startLine": tok.span.start_line,
+        "startCol": tok.span.start_col,
+        "endLine": tok.span.end_line,
+        "endCol": tok.span.end_col
+      }
+    };
+  }
+
+  export func diagnostic_to_dict(diag) {
+    if (!_is_named_struct(diag, "Diagnostic")) {
+      std.error.fail!("syntax.diagnostic_to_dict expects a syntax.Diagnostic");
+    }
+    return {
+      "severity": diag.severity,
+      "code": diag.code,
+      "message": diag.message,
+      "span": {
+        "file": diag.span.file,
+        "startOffset": diag.span.start_offset,
+        "endOffset": diag.span.end_offset,
+        "startLine": diag.span.start_line,
+        "startCol": diag.span.start_col,
+        "endLine": diag.span.end_line,
+        "endCol": diag.span.end_col
+      },
+      "notes": diag.notes
+    };
+  }
+}

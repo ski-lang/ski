@@ -1,0 +1,78 @@
+import std;
+import std.syntax;
+import std.test as check;
+
+check.test("syntax source cursor and slicing", func() {
+  let src = std.syntax.make_source("main.ski", "ab\ncd");
+  let cur = std.syntax.make_cursor();
+  check.is_false(std.syntax.eof(src, cur));
+  check.same(std.syntax.peek(src, cur), 97);
+  check.same(std.syntax.peek_at(src, 2), 10);
+
+  let c1 = std.syntax.advance(src, cur);
+  check.same(c1.offset, 1);
+  check.same(c1.line, 1);
+  check.same(c1.col, 2);
+
+  let c2 = std.syntax.advance(src, c1);
+  let c3 = std.syntax.advance(src, c2);
+  check.same(c3.offset, 3);
+  check.same(c3.line, 2);
+  check.same(c3.col, 1);
+  check.same(std.syntax.peek(src, c3), 99);
+
+  let end = std.syntax.advance_n(src, cur, 5);
+  check.is_true(std.syntax.eof(src, end));
+  check.same(std.bytes.to_string(std.syntax.slice_bytes(src, 0, 2)), "ab");
+  check.same(std.syntax.slice_text(src, 3, 5), "cd");
+});
+
+check.test("syntax spans and diagnostics", func() {
+  let src = std.syntax.make_source("demo.ski", "let x = 1;");
+  let start = std.syntax.make_cursor();
+  let mid = std.syntax.advance_n(src, start, 3);
+  let stop = std.syntax.advance_n(src, start, 4);
+  let sp = std.syntax.make_span(src, start, stop);
+  check.equal(sp.file, "demo.ski");
+  check.same(sp.start_offset, 0);
+  check.same(sp.end_offset, 4);
+  check.same(sp.start_line, 1);
+  check.same(sp.start_col, 1);
+  check.same(sp.end_line, 1);
+  check.same(sp.end_col, 5);
+
+  let diag = std.syntax.make_diagnostic("error", "E0001", "unexpected token", sp);
+  let text = std.syntax.format_diagnostic(diag);
+  check.same(text, "demo.ski:1:1: error[E0001]: unexpected token");
+
+  let noted = std.syntax.make_diagnostic_with_notes(
+    "warning", "W0001", "unused value", sp, ["first", "second"]);
+  check.same((noted.notes).length(), 2);
+  check.equal(noted.notes[0], "first");
+});
+
+check.test("syntax rejects invalid ranges", func() {
+  let src = std.syntax.make_source("x.ski", "ok");
+  check.error(func() { return std.syntax.slice_bytes(src, 1, 0); }, "range");
+  check.error(func() { return std.syntax.advance_n(src, std.syntax.make_cursor(), -1); }, "non-negative");
+  check.error(func() { return std.syntax.make_cursor_at(-1, 1, 1); }, "non-negative");
+});
+
+
+check.test("syntax token and dict export", func() {
+  let src = std.syntax.make_source("t.ski", "let");
+  let start = std.syntax.make_cursor();
+  let stop = std.syntax.advance_n(src, start, 3);
+  let sp = std.syntax.make_span(src, start, stop);
+  let tok = std.syntax.make_token("keyword", "let", sp);
+  let d = std.syntax.token_to_dict(tok);
+  check.equal(d["kind"], "keyword");
+  check.equal(d["text"], "let");
+  check.same(d["span"]["endCol"], 4);
+
+  let diag = std.syntax.make_diagnostic("error", "E1", "msg", sp);
+  let dd = std.syntax.diagnostic_to_dict(diag);
+  check.equal(dd["severity"], "error");
+  check.equal(dd["code"], "E1");
+});
+std.sys.exit(check.finish());

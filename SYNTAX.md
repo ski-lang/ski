@@ -4036,6 +4036,7 @@ std.ipc（内嵌 Ski 源码包）
 std.rpc（内嵌 Ski 源码包）
 std.config（内嵌 Ski 源码包）
 std.test（内嵌 Ski 源码包）
+std.syntax（内嵌 Ski 源码包）（实验性）
 ```
 
 `std.test` 是内嵌测试框架：`std.test.test` / `std.test.only` /

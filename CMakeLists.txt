@@ -1487,6 +1487,7 @@ set(SKI_EMBEDDED_SOURCES
   rpc.ski:kStdRpcSource:std_rpc_source.inc
   config.ski:kStdConfigSource:std_config_source.inc
   test.ski:kStdTestSource:std_test_source.inc
+  syntax.ski:kStdSyntaxSource:std_syntax_source.inc
 )
 if(SKI_ENABLE_TENSOR)
   list(APPEND SKI_EMBEDDED_SOURCES
