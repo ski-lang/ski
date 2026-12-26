@@ -4299,6 +4299,7 @@ enum class tiny_direct_kind : std::uint8_t {
     ReturnConst = 2,
     ParamBinary = 3,
     ParamUpvalueBinary = 4,
+    ParamConstBinary = 5,
 };
 
 struct tiny_direct_info {
@@ -4313,6 +4314,8 @@ struct tiny_direct_info {
     std::uint8_t upvalue = 0;
     std::uint8_t param_count = 0;
     char op = 0;
+    long long const_int = 0;
+    bool param_left = true;
     const struct value_t *constant = nullptr;
     std::uint8_t param_tags[kMaxParams] = {};
 };
@@ -4485,6 +4488,42 @@ lookup_tiny_direct_info_slow(const function_code *code) {
     }
     if (ops.size() == 4 && op_at(3) == ski::bc::Op::Return) {
         int param_pos = -1;
+        int const_pos = -1;
+        if (op_at(0) == ski::bc::Op::LoadParam && op_at(1) == ski::bc::Op::LoadConst) {
+            param_pos = 0; const_pos = 1;
+        } else if (op_at(0) == ski::bc::Op::LoadConst && op_at(1) == ski::bc::Op::LoadParam) {
+            param_pos = 1; const_pos = 0;
+        }
+        if (param_pos >= 0) {
+            const ski::bc::Op bop = op_at(2);
+            char op = 0;
+            if (bop == ski::bc::Op::Add) op = '+';
+            else if (bop == ski::bc::Op::Sub) op = '-';
+            else if (bop == ski::bc::Op::Mul) op = '*';
+            else if (bop == ski::bc::Op::BitAnd) op = '&';
+            else if (bop == ski::bc::Op::BitOr) op = '|';
+            else if (bop == ski::bc::Op::BitXor) op = '^';
+            else if (bop == ski::bc::Op::Shl) op = 's';
+            else if (bop == ski::bc::Op::Shr) op = 'r';
+            else if (bop == ski::bc::Op::Ushr) op = 'z';
+            const ski::bc::Instr &pins = ops[(std::size_t)param_pos];
+            const ski::bc::Instr &cins = ops[(std::size_t)const_pos];
+            if (op && pins.b < proto.nparams && cins.b < proto.consts.size()) {
+                const ski::bc::Constant &c = proto.consts[cins.b];
+                if (c.kind == ski::bc::ConstantKind::Value && c.value &&
+                    c.value->type == T_int) {
+                    cached.kind = tiny_direct_kind::ParamConstBinary;
+                    cached.lhs_param = static_cast<std::uint8_t>(pins.b);
+                    cached.const_int = ((struct int_value_t *)c.value.get())->value;
+                    cached.param_left = (param_pos == 0);
+                    cached.op = op;
+                    return cached;
+                }
+            }
+        }
+    }
+    if (ops.size() == 4 && op_at(3) == ski::bc::Op::Return) {
+        int param_pos = -1;
         int up_pos = -1;
         if (op_at(0) == ski::bc::Op::LoadParam &&
             op_at(1) == ski::bc::Op::LoadUpvalue) {
@@ -4594,22 +4633,53 @@ static struct value_t *try_tiny_direct_call(
             return nullptr;
         a = ((const struct int_value_t *)param)->value;
         b = ((const struct int_value_t *)up)->value;
+    } else if (info.kind == tiny_direct_kind::ParamConstBinary) {
+        if (info.lhs_param >= argc)
+            return nullptr;
+        struct value_t *param = args[info.lhs_param];
+        if (!param || param->type != T_int)
+            return nullptr;
+        const long long pv = ((const struct int_value_t *)param)->value;
+        if (info.param_left) { a = pv; b = info.const_int; }
+        else { a = info.const_int; b = pv; }
     } else {
         return nullptr;
     }
-    __int128 computed = 0;
-    if (info.op == '+')
-        computed = (__int128)a + b;
-    else if (info.op == '-')
-        computed = (__int128)a - b;
-    else if (info.op == '*')
-        computed = (__int128)a * b;
-    else
+    long long result_i = 0;
+    if (info.op == '+') {
+        __int128 computed = (__int128)a + b;
+        if (computed < (__int128)std::numeric_limits<long long>::min() ||
+            computed > (__int128)std::numeric_limits<long long>::max())
+            return nullptr;
+        result_i = (long long)computed;
+    } else if (info.op == '-') {
+        __int128 computed = (__int128)a - b;
+        if (computed < (__int128)std::numeric_limits<long long>::min() ||
+            computed > (__int128)std::numeric_limits<long long>::max())
+            return nullptr;
+        result_i = (long long)computed;
+    } else if (info.op == '*') {
+        __int128 computed = (__int128)a * b;
+        if (computed < (__int128)std::numeric_limits<long long>::min() ||
+            computed > (__int128)std::numeric_limits<long long>::max())
+            return nullptr;
+        result_i = (long long)computed;
+    } else if (info.op == '&') {
+        result_i = a & b;
+    } else if (info.op == '|') {
+        result_i = a | b;
+    } else if (info.op == '^') {
+        result_i = a ^ b;
+    } else if (info.op == 's' || info.op == 'r' || info.op == 'z') {
+        if (b < 0 || b > 63)
+            return nullptr;
+        if (info.op == 's') result_i = (long long)((unsigned long long)a << (unsigned)b);
+        else if (info.op == 'r') result_i = a >> b;
+        else result_i = (long long)((unsigned long long)a >> (unsigned)b);
+    } else {
         return nullptr;
-    if (computed < (__int128)std::numeric_limits<long long>::min() ||
-        computed > (__int128)std::numeric_limits<long long>::max())
-        return nullptr;
-    struct value_t *result = newintval_fast((long long)computed);
+    }
+    struct value_t *result = newintval_fast(result_i);
     if (!result || !tiny_direct_return_ok(info, result)) {
         if (result)
             freeval(result);
