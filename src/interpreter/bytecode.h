@@ -258,6 +258,10 @@ struct IndexDesc {
      */
     SourceLoc read_loc;
     bool has_read_loc = false;
+    /* Optional compiler field-index hint (1-based) for a constant-name
+     * field read.  Runtime consumers verify the field name at that index and
+     * fall back to the full lookup when it is zero or does not match. */
+    uint16_t field_hint = 0;
 };
 
 struct ImportSelectionDesc {

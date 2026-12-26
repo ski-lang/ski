@@ -216,9 +216,16 @@ struct ski_aot_helpers {
     void *(*boxed_direct_call_handle)(void *, void **, long long, void **);
     void (*boxed_direct_prepare_frame)(void *, long long, long long,
                                        long long);
+    /* Guarded field-index hint from the compiler's static type inference;
+     * the runtime verifies the field name at that index before reading. */
+    void *(*get_field_hint)(void *, long long, const char *, long long);
+    /* Fused LoadSlot/LoadParam/LoadConst + GetFieldName path: read a field
+     * from a borrowed frame operand without boxing the container. */
+    void *(*get_field_frame_hint)(void *, long long, long long, void *,
+                                  long long, const char *, long long);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 75;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 77;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

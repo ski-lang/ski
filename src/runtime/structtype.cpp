@@ -22,6 +22,8 @@
 constinit thread_local SKI_STRUCT_TLS_MODEL uint64_t
     g_structtype_method_generation = 0;
 
+std::atomic<uint64_t> g_structtype_registry_generation{1};
+
 namespace {
 
 std::unordered_map<std::string, std::unique_ptr<struct_def>> struct_types;
@@ -37,7 +39,6 @@ std::unordered_map<std::string, std::unique_ptr<type_instance>>
     type_instances;
 /* Bumped when the registry is cleared, invalidating per-thread caches. */
 std::atomic<uint64_t> type_instance_generation{1};
-std::atomic<uint64_t> type_registry_generation{1};
 /* Single-entry per-thread cache: hot loops instantiate the same literal
  * type over and over, which would otherwise rebuild the key and take the
  * registry lock every time. */
@@ -66,7 +67,7 @@ thread_local method_protocol_cache tls_method_protocol;
 
 void invalidate_protocol_conformance_cache() {
     ++protocol_conformance_epoch;
-    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
+    g_structtype_registry_generation.fetch_add(1, std::memory_order_relaxed);
 }
 
 /*
@@ -483,10 +484,6 @@ static bool named_type_visible_impl(const char *source, const char *name) {
 }
 
 } // namespace
-
-uint64_t structtype_registry_generation() {
-    return type_registry_generation.load(std::memory_order_relaxed);
-}
 
 bool named_type_visible(const char *source, const char *name) {
     return named_type_visible_impl(source, name);
@@ -1587,7 +1584,7 @@ bool structtype_prepare_struct(const char *source, const char *package,
     out = def.get();
     logical_structs.emplace(logical_key, out);
     struct_types.emplace(type_key(source, name), std::move(def));
-    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
+    g_structtype_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -1631,7 +1628,7 @@ bool structtype_finalize_struct(struct_def *def,
     def->field_index.reserve(def->fields.size());
     for (size_t i = 0; i < def->fields.size(); ++i)
         def->field_index.emplace(def->fields[i].name, (int)i);
-    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
+    g_structtype_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -1985,7 +1982,7 @@ bool structtype_prepare_enum(const char *source, const char *package,
     out = def.get();
     logical_enums.emplace(logical_key, out);
     enum_types.emplace(type_key(source, name), std::move(def));
-    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
+    g_structtype_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 
@@ -2031,7 +2028,7 @@ bool structtype_finalize_enum(enum_def *def, std::vector<variant_def> variants,
         for (size_t j = 0; j < variant.fields.size(); ++j)
             variant.field_index.emplace(variant.fields[j].name, (int)j);
     }
-    type_registry_generation.fetch_add(1, std::memory_order_relaxed);
+    g_structtype_registry_generation.fetch_add(1, std::memory_order_relaxed);
     return true;
 }
 

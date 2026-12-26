@@ -300,6 +300,29 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - **验证**：`aot_probe_test` 增加 boxed direct 回归（非标量返回重绑定、闭包调用、递归、异常 recover、参数求值失败残留 handle）；`aot_probe_test`、`native_strict_scan_test`（0 skip / 0 VM fallback）、`proto_codec_test`、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan `scalar_stress_*`、TSan `scalar_stress_tsan_test` 通过；`aot_probe_test` 在 `ASAN_OPTIONS=detect_leaks=0` 下通过；compiler / micro / native IPC 基线 `--check` 通过。
 - **后续**：P3 非标量直接调用、方法 / 闭包快路径与引用计数 / 无装箱收敛已落地；剩余为 Windows 实机验证、长期固定机器相对门禁，以及进入 P4 真实前端原型 / Native IPC 收口。helper 版本升至 75，旧镜像继续按现有 manifest / helper 版本策略拒绝。
 
+#### P3 补充优化：静态字段提示与小结构体构造缓存（2026-12-26）
+
+- **静态字段索引提示**：
+  - 编译器为已知返回类型的直接调用补全静态类型推断（`ufncall::scalar_direct_code` 的 annotated / inferred 返回类型，仅用于编译期 hint；`infer_type_is_runtime_safe` 保持普通调用不改变 runtime slot type 约束）；
+  - 为 `GetFieldName` 与 `GetIndexBaseCached` 的常量字符串字段读取写入 1-based `IndexDesc::field_hint`；`proto_codec` 追加 `field_hint` 字段并把 `kProtoAbiVersion` 增至 `3010`（旧字节码因版本拒绝，缺省 0 时回退完整字段名查找）；
+  - helper 表追加 `get_field_hint`（146）与 `get_field_frame_hint`（147），`kSkiAotHelpersVersion = 77`；AOT 对 `LoadSlot/LoadParam/LoadConst + GetFieldName` 做借用 base 的融合读取，`GetIndexBaseCached` 的 Slot/Param base 直接走 `get_field_frame_hint`，避免容器 `dup_value` / `frame_slot` 开销；
+  - runtime 对 hint 校验 `struct_def`、字段名和 registry generation（线程局部字段提示缓存避免每次 `memcmp`），校验失败回退 `get_field_named`；`get_field_named_slow` 标记 noinline，热路径保持小栈帧；`structtype_registry_generation()` 改为头文件内联 relaxed atomic 读取。
+- **小结构体构造快路径**：
+  - `new_construct` 增加按 `(Proto, ConstructDesc*, source/name, registry generation)` 校验的线程局部构造缓存，缓存 `struct_def` 与字段 expected kind 表；命中且字段类型匹配时直接分配 payload + `newstructval`，跳过 `runtime_resolve_type_args`、struct 名称解析、字段名比较与通用 `build_struct_value_fields`；
+  - 不满足条件、存在 spread / is_ref / 泛型 / 字段类型不符时转入 noinline `new_construct_slow`，保持原有 coercion / 默认值 / 错误清理语义；provider 切换时清理构造与字段提示缓存；
+  - 新增 `proto_codec_test` 的 `field_hint` round-trip 校验与 `aot_probe_test` 的字段 hint / 小结构体构造 AOT 回归。
+- **结果**（Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新）：
+
+  | 负载 | 补充优化前 AOT(ms) | 当前 AOT(ms) | 当前 VM(ms) | 当前 JIT(ms) | AOT/JIT | 相对前基线 |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | `frontend_lex_bench` | 56 | 55 | 203 | 57 | 0.96× | -1.8% |
+  | `frontend_parse_bench` | 49 | 44 | 150 | 28 | 1.57× | -10.2% |
+  | `frontend_typecheck_bench` | 84 | 83 | 229 | 113 | 0.73× | -1.2% |
+  | `runtime_mixed_bench` | 84 | 82 | 267 | 49 | 1.67× | -2.4% |
+
+- **微基准**（`--suite micro --repeats 3 --rss`，基线已更新）：`micro_struct_bench` AOT 从 39ms 降到 32ms（-17.9%），`micro_method_bench` 70ms、`micro_global_bench` 119ms、`micro_list_bench` 53ms、`micro_slot_bench` 55ms；其余微基准在测量噪声范围内。Native IPC `entry_bytes=298`、`image_bytes=69419`、`repeat_p50_ms≈0.83`、`worker_rss_mb≈23.5`，仍满足体积 / 延迟门禁。
+- **验证**：`aot_probe_test`（含字段 hint + 小结构体构造回归）、`proto_codec_test`（含 `field_hint` round-trip）、`native_strict_scan_test`（0 skip / 0 VM fallback）、`ipc_native_protocol_test`、`native_ipc_test`、`vm_differential_test`、`backend_switches_test`、`jit_smoke_test`、`jit_differential_test`、`ski_tests`、`ski_vm_tests`、`gc_stress_test`、`scalar_stress_test`、`value_stats_test`、`docs_sync_test`、`boundary_check_test` 通过；ASan/UBSan + LSan、TSan 通过；compiler / micro / native IPC 基线 `--check` 通过。
+
 ### P4：真实前端原型与 Native IPC 收口
 
 1. **真实前端原型验证**

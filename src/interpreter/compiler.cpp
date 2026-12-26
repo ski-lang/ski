@@ -415,6 +415,20 @@ struct Compiler {
         return copy;
     }
 
+    static const struct type_constraint *resolved_call_return_type(
+        const struct ufncall *call) {
+        if (!call || !call->scalar_direct_code)
+            return nullptr;
+        const function_code *callee = call->scalar_direct_code;
+        const struct type_constraint *type =
+            callee->ret_type ? callee->ret_type.get()
+                             : callee->inferred_ret_type.get();
+        if (!type || type->kind == TYPE_ANY ||
+            type_constraint_mentions_var(type))
+            return nullptr;
+        return type;
+    }
+
     bool infer_decl_type(ast *value, struct type_constraint &out) {
         if (!value)
             return false;
@@ -498,6 +512,11 @@ struct Compiler {
         if (value->nodetype != 'C')
             return false;
         struct ufncall *call = (struct ufncall *)value;
+        if (const struct type_constraint *ret =
+                resolved_call_return_type(call)) {
+            out = *ret;
+            return true;
+        }
         std::string path;
         if (!ski::ast_analysis::ast_name_path(call->callee, path))
             return false;
@@ -548,11 +567,26 @@ struct Compiler {
 
     static bool infer_type_is_runtime_safe(ast *value) {
         /* Struct/ref literals and constructors were already installed as
-         * runtime slot types before the static-hint maps existed.  Scalars and
-         * container literals stay hints so runtime type checks do not
-         * change. */
-        return value && (value->nodetype == 'y' ||
-                         value->nodetype == 'C');
+         * runtime slot types before the static-hint maps existed.  Scalars,
+         * container literals and ordinary call return types stay hints so
+         * runtime type checks do not change. */
+        if (!value)
+            return false;
+        if (value->nodetype == 'y')
+            return true;
+        if (value->nodetype != 'C')
+            return false;
+        const struct ufncall *call = (const struct ufncall *)value;
+        std::string path;
+        if (!ski::ast_analysis::ast_name_path(call->callee, path))
+            return false;
+        if (path == "ref" || path == "weak")
+            return true;
+        static const char kNewSuffix[] = ".new";
+        constexpr std::size_t suffix_len = sizeof(kNewSuffix) - 1;
+        return path.size() > suffix_len &&
+               path.compare(path.size() - suffix_len, suffix_len,
+                            kNewSuffix) == 0;
     }
 
     uint32_t add_decl(struct symdef *decl) {
@@ -2598,7 +2632,9 @@ struct Compiler {
                 size_t jump_null = emit_jump(Op::JumpIfTrue, here);
                 const char *field = literal_string(chain->r);
                 uint32_t name = add_name(field ? field : "");
-                emit(Op::GetFieldName, 0, 0, name, here);
+                uint32_t hint = field_index_hint(chain->l, field);
+                emit(Op::GetFieldName, 0, static_cast<uint16_t>(hint),
+                     name, here);
                 size_t jump_end = emit_jump(Op::Jump, here);
                 patch(jump_null, proto.code.size());
                 emit(Op::Pop, 0, 0, 0, here);
@@ -2679,6 +2715,9 @@ struct Compiler {
                                 add_index(base, fields, kind, base_index);
                             proto.index_ops[desc].read_cache =
                                 add_index_read_cache();
+                            proto.index_ops[desc].field_hint =
+                                static_cast<uint16_t>(
+                                    field_index_hint(node->l, field));
                             value_t *key = newstrval(field);
                             proto.index_ops[desc].const_key =
                                 add_value(key);
@@ -2692,7 +2731,9 @@ struct Compiler {
                 if (!ok) return;
                 if (field) {
                     uint32_t name = add_name(field);
-                    emit(Op::GetFieldName, 0, 0, name, here);
+                    uint32_t hint = field_index_hint(node->l, field);
+                    emit(Op::GetFieldName, 0, static_cast<uint16_t>(hint),
+                         name, here);
                     return;
                 }
                 compile(node->r);
@@ -4257,6 +4298,11 @@ struct Compiler {
                 return nullptr;
             return type_from_constraint(&def->fields[(size_t)index].type);
         }
+        if (node->nodetype == 'C') {
+            const struct type_constraint *ret =
+                resolved_call_return_type((const struct ufncall *)node);
+            return ret ? type_from_constraint(ret) : nullptr;
+        }
         if (node->nodetype == NODE_REF_TARGET) {
             /* `r.*` keeps the ref type here; method lookup unwraps it. */
             return receiver_type(node->l);
@@ -4278,6 +4324,24 @@ struct Compiler {
             }
         }
         return nullptr;
+    }
+
+    /* Optional guarded field index hint for GET_FIELD_NAME.  The runtime
+     * verifies the struct field name at this index and falls back to the
+     * full lookup on any mismatch, so stale inference stays safe. */
+    uint32_t field_index_hint(ast *base, const char *field) {
+        if (!base || !field || !*field)
+            return 0;
+        const TypeNode *type = unwrap_ref_node(receiver_type(base));
+        if (!type || type->kind != TYPE_NAMED)
+            return 0;
+        struct_def *def = resolve_named_struct(type);
+        if (!def)
+            return 0;
+        int index = structtype_field_index(def, field);
+        if (index < 0 || index >= 0xFFFF)
+            return 0;
+        return static_cast<uint32_t>(index + 1);
     }
 
     /* Borrow the runtime value of a simple field chain for compile-time

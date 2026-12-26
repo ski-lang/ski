@@ -2388,6 +2388,78 @@ bool run_from_source() {
             ok = false;
         }
     }
+    if (ok) {
+        struct value_t *hint_fn = nullptr;
+        std::string hint_error;
+        const bool made = script_eval(
+            "struct FieldHintBox { a: int; b: int; }\n"
+            "func use_field_hint(n: int): int {\n"
+            "  let box = FieldHintBox { a: n, b: n + 1 };\n"
+            "  return box.a * 10 + box.b;\n"
+            "}\n"
+            "use_field_hint\n",
+            options, hint_fn, hint_error);
+        bool good = made && hint_fn && hint_fn->type == T_func;
+        if (!good)
+            std::fprintf(stderr, "field hint probe compile failed: %s\n",
+                         hint_error.c_str());
+        ski::intrusive_ptr<function_def> hint_def;
+        ski::bc::ProtoPtr hint_proto;
+        if (good) {
+            hint_def = ((struct func_value_t *)hint_fn)->def;
+            hint_proto = ski_vm_prepare_function_body(hint_def);
+            good = hint_proto != nullptr;
+        }
+        bool has_hint = false;
+        if (good) {
+            for (const ski::bc::IndexDesc &index : hint_proto->index_ops) {
+                if (index.fields.size() == 1 && index.fields[0] &&
+                    index.field_hint > 0)
+                    has_hint = true;
+            }
+            if (!has_hint) {
+                std::fprintf(stderr,
+                             "field hint probe missing index field hint\n");
+                good = false;
+            }
+        }
+        compiled_provider compiled;
+        if (good) {
+            good = compile_provider({hint_proto.get()}, compiled,
+                                    hint_error);
+            if (!good)
+                std::fprintf(stderr,
+                             "field hint probe lowering failed: %s\n",
+                             hint_error.c_str());
+        }
+        if (good) {
+            struct value_t *vm_result =
+                call_value_args(hint_fn, {newintval(7)});
+            good = vm_result && vm_result->type == T_int &&
+                   ((struct int_value_t *)vm_result)->value == 78;
+            freeval(vm_result);
+            ski::aot::set_active_native_provider(compiled.provider.get());
+            struct value_t *aot_result =
+                call_value_args(hint_fn, {newintval(7)});
+            const bool match =
+                aot_result && aot_result->type == T_int &&
+                ((struct int_value_t *)aot_result)->value == 78;
+            freeval(aot_result);
+            ski::aot::set_active_native_provider(nullptr);
+            if (!match) {
+                std::fprintf(stderr,
+                             "field hint probe AOT result mismatch\n");
+                good = false;
+            }
+            std::error_code ec;
+            std::filesystem::remove_all(compiled.directory, ec);
+        }
+        freeval(hint_fn);
+        if (!good) {
+            std::fprintf(stderr, "field hint probe failed\n");
+            ok = false;
+        }
+    }
     eval_run_root_defers();
     donescope();
     set_active_eval_context(nullptr);

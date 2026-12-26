@@ -359,6 +359,7 @@ bool write_proto_meta(writer &out, const ski::bc::Proto &proto,
         out.u32(index.base_index);
         out.u32(index.read_cache);
         out.u32(index.const_key);
+        out.u16(index.field_hint);
     }
 
     out.u32((uint32_t)proto.store_back_descs.size());
@@ -853,12 +854,15 @@ bool read_proto_meta(reader &in,
             }
             index.slices.push_back(slice != 0);
         }
+        uint16_t field_hint = 0;
         if (!in.u8(kind) || !in.u32(index.base_index) ||
-            !in.u32(index.read_cache) || !in.u32(index.const_key)) {
+            !in.u32(index.read_cache) || !in.u32(index.const_key) ||
+            !in.u16(field_hint)) {
             error = in.error;
             return false;
         }
         index.base_kind = (ski::bc::IndexBaseKind)kind;
+        index.field_hint = field_hint;
         proto->index_ops.push_back(std::move(index));
     }
 

@@ -2892,13 +2892,115 @@ void *declare_impl(long long index) {
     return newnull();
 }
 
-void *new_construct(long long index, void **items, long long count,
-                    long long is_enum) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->constructs.size())
+struct construct_fast_cache_entry {
+    const ski::bc::Proto *proto = nullptr;
+    const ski::bc::ConstructDesc *desc = nullptr;
+    const char *source_data = nullptr;
+    const char *name_data = nullptr;
+    std::uint64_t registry_generation = 0;
+    struct_def *def = nullptr;
+    std::vector<std::uint8_t> field_kinds;
+};
+
+thread_local construct_fast_cache_entry construct_fast_cache[32];
+
+static std::uint8_t construct_field_kind(
+    const struct type_constraint &type) {
+    if (type.nullable)
+        return 0;
+    switch (type.kind) {
+        case TYPE_INT: return 1;
+        case TYPE_FLOAT: return 2;
+        case TYPE_BOOL: return 3;
+        case TYPE_CHAR: return 4;
+        case TYPE_BYTE: return 5;
+        case TYPE_STRING: return 6;
+        default: return 0;
+    }
+}
+
+static SKI_VALUE_ALWAYS_INLINE std::uint8_t construct_value_kind(
+    const struct value_t *value) {
+    if (!value)
+        return 0;
+    switch (value->type) {
+        case T_int: return 1;
+        case T_float: return 2;
+        case T_bool: return 3;
+        case T_char: return 4;
+        case T_byte: return 5;
+        case T_string: return 6;
+        default: return 0;
+    }
+}
+
+static struct_def *resolve_construct_struct(const char *source,
+                                            const char *name) {
+    if (!name)
         return nullptr;
-    const ski::bc::ConstructDesc &desc =
-        g_current_proto->constructs[(std::size_t)index];
+    const std::string &current_source = diag_current_source_name();
+    const std::string &package = diag_current_package_name();
+    const char *importers[] = {source ? source : "", current_source.c_str(),
+                               package.c_str()};
+    structtype_lookup_result result;
+    std::string error;
+    for (const char *importer : importers) {
+        if (!importer || !*importer)
+            continue;
+        if (structtype_lookup_type(importer, package.c_str(), name, result,
+                                   error) == STRUCTTYPE_LOOKUP_FOUND &&
+            result.kind == STRUCTTYPE_LOOKUP_STRUCT)
+            return result.structure;
+    }
+    return nullptr;
+}
+
+static bool construct_fast_eligible(const ski::bc::ConstructDesc &desc,
+                                    const struct_def *def,
+                                    long long count,
+                                    std::vector<std::uint8_t> &kinds) {
+    if (!def || desc.is_ref || !desc.type_args.empty() ||
+        count != static_cast<long long>(desc.fields.size()) ||
+        desc.fields.size() != def->fields.size() ||
+        !def->generic_params.empty())
+        return false;
+    kinds.clear();
+    kinds.reserve(desc.fields.size());
+    for (std::size_t i = 0; i < desc.fields.size(); ++i) {
+        const std::uint8_t kind = construct_field_kind(def->fields[i].type);
+        if ((i < desc.spread.size() && desc.spread[i]) ||
+            desc.fields[i] != def->fields[i].name || kind == 0)
+            return false;
+        kinds.push_back(kind);
+    }
+    return true;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void refresh_construct_fast_cache(
+    const ski::bc::Proto *proto, const ski::bc::ConstructDesc &desc,
+    long long count, construct_fast_cache_entry &cached) {
+    cached.proto = proto;
+    cached.desc = &desc;
+    cached.source_data = desc.source.c_str();
+    cached.name_data = desc.name.c_str();
+    cached.registry_generation = structtype_registry_generation();
+    cached.def = nullptr;
+    cached.field_kinds.clear();
+    struct_def *def =
+        resolve_construct_struct(desc.source.c_str(), desc.name.c_str());
+    if (construct_fast_eligible(desc, def, count, cached.field_kinds))
+        cached.def = def;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void *new_construct_slow(const ski::bc::ConstructDesc &desc,
+                                void **items, long long count,
+                                long long is_enum) {
     const std::vector<std::shared_ptr<const struct type_constraint>>
         type_args = runtime_resolve_type_args(desc.type_args);
     struct value_t *result = nullptr;
@@ -2917,6 +3019,57 @@ void *new_construct(long long index, void **items, long long count,
     return result;
 }
 
+void *new_construct(long long index, void **items, long long count,
+                    long long is_enum) {
+    const ski::bc::Proto *proto = g_current_proto;
+    if (!proto || index < 0 ||
+        (std::size_t)index >= proto->constructs.size())
+        return nullptr;
+    const ski::bc::ConstructDesc &desc =
+        proto->constructs[(std::size_t)index];
+    if (!is_enum && items) {
+        const std::uint64_t generation =
+            structtype_registry_generation();
+        const std::size_t slot =
+            ((reinterpret_cast<std::uintptr_t>(proto) >> 4) ^
+             (reinterpret_cast<std::uintptr_t>(&desc) >> 4) ^
+             static_cast<std::size_t>(index)) &
+            31u;
+        construct_fast_cache_entry &cached = construct_fast_cache[slot];
+        const bool hit =
+            cached.proto == proto && cached.desc == &desc &&
+            cached.source_data == desc.source.c_str() &&
+            cached.name_data == desc.name.c_str() &&
+            cached.registry_generation == generation;
+        if (!hit)
+            refresh_construct_fast_cache(proto, desc, count, cached);
+        if (cached.def &&
+            static_cast<std::size_t>(count) == cached.field_kinds.size()) {
+            const std::size_t field_count =
+                static_cast<std::size_t>(count);
+            const std::uint8_t *kinds = cached.field_kinds.data();
+            bool matches = true;
+            for (std::size_t i = 0; i < field_count; ++i) {
+                if (construct_value_kind((struct value_t *)items[i]) !=
+                    kinds[i]) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) {
+                std::shared_ptr<struct_payload> payload =
+                    make_struct_payload();
+                payload->fields.resize(field_count);
+                for (std::size_t i = 0; i < field_count; ++i) {
+                    payload->fields[i] = (struct value_t *)items[i];
+                    items[i] = nullptr;
+                }
+                return newstructval(cached.def, std::move(payload));
+            }
+        }
+    }
+    return new_construct_slow(desc, items, count, is_enum);
+}
 void handler_push_flags(void *pointer, long long kind, long long flags) {
     native_frame *frame = (native_frame *)pointer;
     if (!frame)
@@ -3953,7 +4106,11 @@ struct field_index_cache_entry {
 
 thread_local field_index_cache_entry field_index_cache[64];
 
-void *get_field_named(void *container, const char *data, long long length) {
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static void *get_field_named_slow(void *container, const char *data,
+                                  long long length) {
     if (!container || !data || length <= 0)
         return nullptr;
     const std::string_view view(data, static_cast<std::size_t>(length));
@@ -4039,6 +4196,140 @@ void *get_field_named(void *container, const char *data, long long length) {
     probe.type = T_string;
     probe.value = const_cast<char *>(data);
     return ski_vm_read_member_value(value, (struct value_t *)&probe, true);
+}
+
+void *get_field_named(void *container, const char *data, long long length) {
+    if (!container || !data || length <= 0)
+        return nullptr;
+    struct value_t *value = (struct value_t *)container;
+    if (value->type == T_struct && data[0] != '_') {
+        struct struct_value_t *sv = (struct struct_value_t *)value;
+        if (sv->def) {
+            const std::uint64_t generation =
+                structtype_registry_generation();
+            const std::size_t slot =
+                ((reinterpret_cast<std::uintptr_t>(sv->def) >> 4) ^
+                 (reinterpret_cast<std::uintptr_t>(data) >> 4)) & 63u;
+            field_index_cache_entry &cached = field_index_cache[slot];
+            int field;
+            if (cached.owner == sv->def && cached.data == data &&
+                cached.length == length &&
+                cached.registry_generation == generation) {
+                field = cached.field;
+            } else {
+                field = structtype_field_index(
+                    sv->def, std::string_view(
+                                data, static_cast<std::size_t>(length)));
+                cached.owner = sv->def;
+                cached.data = data;
+                cached.length = length;
+                cached.registry_generation = generation;
+                cached.field = field;
+            }
+            if (field >= 0 && sv->payload &&
+                (std::size_t)field < sv->payload->fields.size()) {
+                struct value_t *result = dup_value_fast(
+                    sv->payload->fields[(std::size_t)field]);
+                value_propagate_readonly_fast(value, result);
+                return result;
+            }
+        }
+    }
+    return get_field_named_slow(container, data, length);
+}
+
+struct field_hint_cache_entry {
+    const void *def = nullptr;
+    const char *data = nullptr;
+    long long length = 0;
+    long long hint = 0;
+    std::uint64_t registry_generation = 0;
+    std::size_t field = 0;
+};
+
+thread_local field_hint_cache_entry field_hint_cache[64];
+
+static SKI_VALUE_ALWAYS_INLINE bool get_field_hint_fast(
+    struct value_t *value, long long hint, const char *data,
+    long long length, struct value_t *&out) {
+    if (!value || value->type != T_struct || hint <= 0 || !data ||
+        length <= 0 || data[0] == '_')
+        return false;
+    struct struct_value_t *sv = (struct struct_value_t *)value;
+    if (!sv->def || !sv->payload)
+        return false;
+    const std::uint64_t generation = structtype_registry_generation();
+    const std::size_t slot =
+        ((reinterpret_cast<std::uintptr_t>(sv->def) >> 4) ^
+         (reinterpret_cast<std::uintptr_t>(data) >> 4) ^
+         static_cast<std::size_t>(hint)) & 63u;
+    field_hint_cache_entry &cached = field_hint_cache[slot];
+    const std::size_t wanted = static_cast<std::size_t>(hint - 1);
+    std::size_t field;
+    if (cached.def == sv->def && cached.data == data &&
+        cached.length == length && cached.hint == hint &&
+        cached.registry_generation == generation) {
+        field = cached.field;
+    } else {
+        if (wanted >= sv->def->fields.size())
+            return false;
+        const std::string &field_name = sv->def->fields[wanted].name;
+        if (field_name.size() != static_cast<std::size_t>(length) ||
+            std::memcmp(field_name.data(), data,
+                        static_cast<std::size_t>(length)) != 0)
+            return false;
+        cached.def = sv->def;
+        cached.data = data;
+        cached.length = length;
+        cached.hint = hint;
+        cached.registry_generation = generation;
+        cached.field = wanted;
+        field = wanted;
+    }
+    if (field >= sv->payload->fields.size())
+        return false;
+    struct value_t *result =
+        dup_value_fast(sv->payload->fields[field]);
+    value_propagate_readonly_fast(value, result);
+    out = result;
+    return true;
+}
+
+void *get_field_hint(void *container, long long hint, const char *data,
+                     long long length) {
+    struct value_t *result = nullptr;
+    if (get_field_hint_fast((struct value_t *)container, hint, data, length,
+                            result))
+        return result;
+    return get_field_named(container, data, length);
+}
+
+void *get_field_frame_hint(void *frame_ptr, long long kind, long long index,
+                           void *constant, long long hint, const char *data,
+                           long long length) {
+    native_frame *frame = (native_frame *)frame_ptr;
+    struct value_t *container = nullptr;
+    switch (kind) {
+        case 0:
+            if (frame && index >= 0 &&
+                (std::size_t)index < frame->slots.size())
+                container = frame->slots[(std::size_t)index];
+            break;
+        case 1:
+            if (frame && index >= 0 &&
+                (std::size_t)index < frame->params.size())
+                container = frame->params[(std::size_t)index];
+            break;
+        case 2:
+            container = (struct value_t *)constant;
+            break;
+        default:
+            break;
+    }
+    struct value_t *result = nullptr;
+    if (get_field_hint_fast(container, hint, data, length, result))
+        return result;
+    return get_field_named(container, data, length);
 }
 
 void *get_field_or_enum(long long index) {
@@ -5051,6 +5342,8 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.boxed_direct_prepare = &boxed_direct_prepare;
     helpers.boxed_direct_call_handle = &boxed_direct_call_handle;
     helpers.boxed_direct_prepare_frame = &boxed_direct_prepare_frame;
+    helpers.get_field_hint = &get_field_hint;
+    helpers.get_field_frame_hint = &get_field_frame_hint;
 }
 
 
@@ -6831,6 +7124,10 @@ void set_active_native_provider(native_provider *provider) {
     clear_native_call_cache();
     for (field_index_cache_entry &entry : field_index_cache)
         entry = field_index_cache_entry{};
+    for (construct_fast_cache_entry &entry : construct_fast_cache)
+        entry = construct_fast_cache_entry{};
+    for (field_hint_cache_entry &entry : field_hint_cache)
+        entry = field_hint_cache_entry{};
     ski::vm::aot_provider_note_active(provider != nullptr);
 }
 

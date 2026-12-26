@@ -4,6 +4,7 @@
 #include "symbol.h"
 #include "valuetype.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -462,8 +463,11 @@ inline uint64_t structtype_method_generation() {
 }
 /* Monotonic epoch for type declarations / registry resets.  Used by hot
  * runtime lookup caches; any type creation, finalization, or rollback bumps
- * it. */
-uint64_t structtype_registry_generation();
+ * it.  Keep the atomic load inline for field/method inline caches. */
+extern std::atomic<uint64_t> g_structtype_registry_generation;
+inline uint64_t structtype_registry_generation() {
+    return g_structtype_registry_generation.load(std::memory_order_relaxed);
+}
 std::vector<std::string> structtype_method_names(const type_def *def);
 ski::intrusive_ptr<function_def> structtype_protocol_default(
     const protocol_def *protocol, const std::string &name);

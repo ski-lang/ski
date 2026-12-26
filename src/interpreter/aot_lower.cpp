@@ -433,9 +433,16 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         int op_char = 0;
         std::uint32_t binary_pc = 0;
     };
+    struct fused_field_desc {
+        fused_operand_desc base;
+        std::uint32_t field_pc = 0;
+        std::uint32_t name_index = 0;
+        long long hint = 0;
+    };
     std::unordered_map<std::uint32_t, fused_compare_desc> fused_compares;
     std::unordered_map<std::uint32_t, fused_index_desc> fused_indexes;
     std::unordered_map<std::uint32_t, fused_binary_desc> fused_binaries;
+    std::unordered_map<std::uint32_t, fused_field_desc> fused_fields;
     {
         auto fusable_load = [&](const ski::bc::Instr &ins,
                                 fused_operand_desc &out) -> bool {
@@ -581,6 +588,26 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             desc.op_char = (int)(unsigned char)*op_char;
             desc.binary_pc = (std::uint32_t)(pc + 2);
             fused_binaries.emplace((std::uint32_t)pc, desc);
+        }
+        for (std::size_t pc = 0; pc + 1 < proto.code.size(); ++pc) {
+            if (targets.count((std::uint32_t)(pc + 1)))
+                continue;
+            const ski::bc::Instr &field_ins = proto.code[pc + 1];
+            if ((ski::bc::Op)field_ins.op != ski::bc::Op::GetFieldName)
+                continue;
+            if (field_ins.b >= proto.consts.size() ||
+                proto.consts[field_ins.b].kind !=
+                    ski::bc::ConstantKind::Name)
+                continue;
+            fused_operand_desc base;
+            if (!fusable_load(proto.code[pc], base))
+                continue;
+            fused_field_desc desc;
+            desc.base = base;
+            desc.field_pc = (std::uint32_t)(pc + 1);
+            desc.name_index = field_ins.b;
+            desc.hint = (long long)field_ins.a;
+            fused_fields.emplace((std::uint32_t)pc, desc);
         }
     }
 
@@ -3006,10 +3033,37 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     const std::string data = text ? text : "";
                     const std::string global = intern_string(data);
                     const std::string reg = "%v" + std::to_string(next++);
-                    body += "  " + reg +
-                            " = call ptr %get_field_named(ptr " + base +
-                            ", ptr " + global + ", i64 " +
-                            std::to_string(data.size()) + ")\n";
+                    const bool frame_base =
+                        desc.base_kind == ski::bc::IndexBaseKind::Slot ||
+                        desc.base_kind == ski::bc::IndexBaseKind::Param;
+                    if (frame_base) {
+                        body += "  " + reg +
+                                " = call ptr %get_field_frame_hint(ptr %frame, i64 " +
+                                (desc.base_kind ==
+                                         ski::bc::IndexBaseKind::Slot
+                                     ? "0"
+                                     : "1") +
+                                ", i64 " +
+                                std::to_string(desc.base_index) +
+                                ", ptr null, i64 " +
+                                std::to_string(
+                                    (long long)desc.field_hint) +
+                                ", ptr " + global + ", i64 " +
+                                std::to_string(data.size()) + ")\n";
+                    } else if (desc.field_hint > 0) {
+                        body += "  " + reg +
+                                " = call ptr %get_field_hint(ptr " + base +
+                                ", i64 " +
+                                std::to_string(
+                                    (long long)desc.field_hint) +
+                                ", ptr " + global + ", i64 " +
+                                std::to_string(data.size()) + ")\n";
+                    } else {
+                        body += "  " + reg +
+                                " = call ptr %get_field_named(ptr " + base +
+                                ", ptr " + global + ", i64 " +
+                                std::to_string(data.size()) + ")\n";
+                    }
                     if (base_owned)
                         body += "  call void %release_value(ptr " + base +
                                 ")\n";
@@ -3274,9 +3328,19 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                 const std::string &name = proto.consts[instruction.b].name;
                 const std::string global = intern_string(name);
                 const std::string reg = "%v" + std::to_string(next++);
-                body += "  " + reg + " = call ptr %get_field_named(ptr " +
-                        container.reg + ", ptr " + global + ", i64 " +
-                        std::to_string(name.size()) + ")\n";
+                if (instruction.a > 0) {
+                    body += "  " + reg +
+                            " = call ptr %get_field_hint(ptr " +
+                            container.reg + ", i64 " +
+                            std::to_string(instruction.a) + ", ptr " +
+                            global + ", i64 " +
+                            std::to_string(name.size()) + ")\n";
+                } else {
+                    body += "  " + reg +
+                            " = call ptr %get_field_named(ptr " +
+                            container.reg + ", ptr " + global + ", i64 " +
+                            std::to_string(name.size()) + ")\n";
+                }
                 if (container.owned)
                     body += "  call void %release_value(ptr " +
                             container.reg + ")\n";
@@ -4119,6 +4183,46 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             skip_until_pc = pc + 3;
             continue;
         }
+        auto field_it = fused_fields.find((std::uint32_t)pc);
+        if (field_it != fused_fields.end()) {
+            const fused_field_desc &desc = field_it->second;
+            const ski::bc::SourceLoc field_loc =
+                desc.field_pc < proto.locs.size()
+                    ? proto.locs[desc.field_pc]
+                    : ski::bc::SourceLoc{};
+            if (field_loc.line > 0 &&
+                (field_loc.line != emitted_loc_line ||
+                 field_loc.column != emitted_loc_column)) {
+                body += "  call void %set_location(i64 " +
+                        std::to_string(field_loc.line) + ", i64 " +
+                        std::to_string(field_loc.column) + ")\n";
+                emitted_loc_line = field_loc.line;
+                emitted_loc_column = field_loc.column;
+            }
+            long long base_kind = desc.base.kind;
+            long long base_index =
+                desc.base.kind == 2 ? 0 : (long long)desc.base.index;
+            std::string base_const = "null";
+            if (desc.base.kind == 2) {
+                auto found = cached_constants.find(desc.base.index);
+                if (found != cached_constants.end())
+                    base_const = found->second;
+            }
+            const std::string &name =
+                proto.consts[desc.name_index].name;
+            const std::string global = intern_string(name);
+            const std::string reg = "%v" + std::to_string(next++);
+            body += "  " + reg +
+                    " = call ptr %get_field_frame_hint(ptr %frame, i64 " +
+                    std::to_string(base_kind) + ", i64 " +
+                    std::to_string(base_index) + ", ptr " + base_const +
+                    ", i64 " + std::to_string(desc.hint) + ", ptr " +
+                    global + ", i64 " + std::to_string(name.size()) +
+                    ")\n";
+            stack.push_back({reg, true});
+            skip_until_pc = pc + 2;
+            continue;
+        }
         auto index_it = fused_indexes.find((std::uint32_t)pc);
         if (index_it != fused_indexes.end()) {
             const fused_index_desc &desc = index_it->second;
@@ -4547,6 +4651,8 @@ bool lower_function_generic(const ski::bc::Proto &proto,
         {"boxed_direct_prepare", 143},
         {"boxed_direct_call_handle", 144},
         {"boxed_direct_prepare_frame", 145},
+        {"get_field_hint", 146},
+        {"get_field_frame_hint", 147},
     };
     function_out = globals;
     function_out += "define ptr @" + symbol + "(ptr %table, ptr %args) {\n";

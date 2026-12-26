@@ -109,6 +109,13 @@ std::shared_ptr<Proto> make_root() {
         (std::uint8_t)ski::bc::ScalarKind::Int,
         (std::uint8_t)ski::bc::ScalarKind::Byte};
     root->call_descs.push_back(std::move(direct));
+    ski::bc::IndexDesc field_read;
+    field_read.base_name = "box";
+    field_read.fields.push_back(true);
+    field_read.base_kind = ski::bc::IndexBaseKind::Slot;
+    field_read.base_index = 0;
+    field_read.field_hint = 2;
+    root->index_ops.push_back(std::move(field_read));
     return root;
 }
 
@@ -175,6 +182,11 @@ bool run() {
         decoded->call_descs[0].scalar_param_kinds[1] !=
             (std::uint8_t)ski::bc::ScalarKind::Byte)
         return fail("scalar direct-call descriptor was not restored");
+    if (decoded->index_ops.size() != 1 ||
+        decoded->index_ops[0].field_hint != 2 ||
+        decoded->index_ops[0].fields.size() != 1 ||
+        !decoded->index_ops[0].fields[0])
+        return fail("index field hint was not restored");
     if (ski::bc::disassemble(*decoded) != ski::bc::disassemble(*root))
         return fail("disassembly differs after round-trip");
 
