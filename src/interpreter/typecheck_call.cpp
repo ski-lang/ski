@@ -161,6 +161,52 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
         return true;
     }
     refine_generator_send(expr, expected);
+    /* Unresolved std.ops operator constraints: check concrete operator
+     * support at call site. */
+    if (expected->kind == TYPE_NAMED && expected->source == "std.ops") {
+        const std::string &op = expected->name;
+        auto method_for = [&]() -> const char * {
+            if (op == "Add") return "op_add";
+            if (op == "Sub") return "op_sub";
+            if (op == "Mul") return "op_mul";
+            if (op == "Div") return "op_div";
+            if (op == "Mod") return "op_mod";
+            if (op == "Neg") return "op_neg";
+            if (op == "Pow") return "op_pow";
+            if (op == "ReversePow") return "op_rpow";
+            if (op == "BitAnd") return "op_bitand";
+            if (op == "BitOr") return "op_bitor";
+            if (op == "BitXor") return "op_bitxor";
+            if (op == "Shl") return "op_shl";
+            if (op == "Shr") return "op_shr";
+            if (op == "Ushr") return "op_ushr";
+            return nullptr;
+        };
+        const char *method = method_for();
+        if (method) {
+            const TypeNode *actual = infer(expr, env);
+            auto is_number_like = [&](const TypeNode *t) {
+                return t && (t->kind == TYPE_INT ||
+                             t->kind == TYPE_FLOAT ||
+                             t->kind == TYPE_NUMBER ||
+                             t->kind == TYPE_BYTE);
+            };
+            if (!actual || actual->kind == TYPE_ANY || actual->kind == TYPE_VAR)
+                return true;
+            if (is_number_like(actual) ||
+                has_user_operator_method(actual, method) ||
+                protocol_with_method(actual, method))
+                return true;
+            /* Add/Mul have non-numeric builtin overloads; be conservative. */
+            if (op == "Add" || op == "Mul")
+                return true;
+            char message[512];
+            std::snprintf(message, sizeof(message), "expected %s, got %s",
+                          type_display(expected), type_display(actual));
+            report_error(line, column, message);
+            return false;
+        }
+    }
     if (needs_static_check(expected))
         return check_coerced_expr(expr, expected, env, true);
 
@@ -615,13 +661,53 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             !bind_type(actual_types[i], pattern, bindings)) {
             const TypeNode *expected_pattern =
                 instantiate_type(pattern, bindings);
-            char message[512];
-            std::snprintf(message, sizeof(message),
-                          "expected %s, got %s",
-                          type_display(expected_pattern),
-                          type_display(actual_types[i]));
-            report_error(arg->line, arg->column, message);
-            return false;
+            bool op_ok = false;
+            if (expected_pattern && expected_pattern->kind == TYPE_NAMED &&
+                expected_pattern->source == "std.ops") {
+                const std::string &op = expected_pattern->name;
+                auto method_for = [&]() -> const char * {
+                    if (op == "Add") return "op_add";
+                    if (op == "Sub") return "op_sub";
+                    if (op == "Mul") return "op_mul";
+                    if (op == "Div") return "op_div";
+                    if (op == "Mod") return "op_mod";
+                    if (op == "Neg") return "op_neg";
+                    if (op == "Pow") return "op_pow";
+                    if (op == "ReversePow") return "op_rpow";
+                    if (op == "BitAnd") return "op_bitand";
+                    if (op == "BitOr") return "op_bitor";
+                    if (op == "BitXor") return "op_bitxor";
+                    if (op == "Shl") return "op_shl";
+                    if (op == "Shr") return "op_shr";
+                    if (op == "Ushr") return "op_ushr";
+                    return nullptr;
+                };
+                const char *method = method_for();
+                if (method) {
+                    auto is_number_like = [&](const TypeNode *t) {
+                        return t && (t->kind == TYPE_INT ||
+                                     t->kind == TYPE_FLOAT ||
+                                     t->kind == TYPE_NUMBER ||
+                                     t->kind == TYPE_BYTE);
+                    };
+                    const TypeNode *actual = actual_types[i];
+                    if (!actual || actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
+                        is_number_like(actual) ||
+                        has_user_operator_method(actual, method) ||
+                        protocol_with_method(actual, method) ||
+                        op == "Add" || op == "Mul")
+                        op_ok = true;
+                }
+            }
+            if (!op_ok) {
+                char message[512];
+                std::snprintf(message, sizeof(message),
+                              "expected %s, got %s",
+                              type_display(expected_pattern),
+                              type_display(actual_types[i]));
+                report_error(arg->line, arg->column, message);
+                return false;
+            }
         }
     }
 
@@ -1422,6 +1508,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     if (!b || !e || b->kind == TYPE_ANY ||
                         e->kind == TYPE_ANY || b->kind == TYPE_VAR ||
                         e->kind == TYPE_VAR ||
+                        b->kind == TYPE_NAMED ||
+                        e->kind == TYPE_NAMED ||
                         protocol_with_method(b, "op_pow") ||
                         protocol_with_method(e, "op_rpow") ||
                         has_user_operator_method(b, "op_pow") ||
@@ -1458,17 +1546,30 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         }
         for (std::size_t i = 0; i < 2; ++i) {
             const TypeNode *arg = i == 0 ? base_value : exponent_value;
-            if (number_like(arg))
+            const TypeNode *raw = i == 0 ? base : exponent;
+            if (number_like(arg)) {
                 warn_possibly_null(arg, args[i]->line, args[i]->column,
                                    "a ** operand");
-            if (!number_like(arg)) {
-                char message[256];
-                std::snprintf(message, sizeof(message),
-                              "expected number, got %s",
-                              type_display(i == 0 ? base : exponent));
-                report_error(args[i]->line, args[i]->column, message);
-                return false;
+                continue;
             }
+            /* Open: type vars, any, named/protocol constraints and
+             * overload candidates are checked at call site. */
+            if (!arg || raw->kind == TYPE_ANY || arg->kind == TYPE_ANY ||
+                arg->kind == TYPE_VAR ||
+                arg->kind == TYPE_NAMED ||
+                protocol_with_method(arg, "op_pow") ||
+                protocol_with_method(arg, "op_rpow") ||
+                has_user_operator_method(arg, "op_pow") ||
+                has_user_operator_method(arg, "op_rpow")) {
+                result = type_any();
+                return true;
+            }
+            char message[256];
+            std::snprintf(message, sizeof(message),
+                          "expected number, got %s",
+                          type_display(i == 0 ? base : exponent));
+            report_error(args[i]->line, args[i]->column, message);
+            return false;
         }
         result = pow_result(base_value, exponent_value);
         return true;

@@ -473,16 +473,16 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                       const std::vector<const TypeNode *> &args) {
         const struct protocol_def *declared = nullptr;
         const TypeNode *constraint = nullptr;
+        bool resolved = false;
         for (std::size_t i = 0; i < states.size(); ++i) {
             const std::vector<const struct ast *> &tracked =
                 states[i].*member;
             if (tracked.empty())
                 continue;
-            if (!declared) {
+            if (!resolved) {
                 declared = visible_protocol(oracle, source, protocol);
-                if (!declared)
-                    return;
                 constraint = type_named_generic(source, protocol, args);
+                resolved = true;
             }
             std::vector<use_site> sites;
             sites.reserve(tracked.size());

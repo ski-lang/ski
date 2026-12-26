@@ -498,6 +498,51 @@ bool Checker::type_satisfies_generic_constraint(const TypeNode *arg, const Gener
                 return protocol_constraint_matches(arg, item, lookup,
                                                    type_bindings,
                                                    constraint.implicit);
+            /*
+             * Unresolved std.ops operator protocol constraints: check
+             * concrete operator support at the call site.
+             */
+            if (item->kind == TYPE_NAMED && item->source == "std.ops") {
+                const std::string &op = item->name;
+                auto method_for = [&]() -> const char * {
+                    if (op == "Add") return "op_add";
+                    if (op == "Sub") return "op_sub";
+                    if (op == "Mul") return "op_mul";
+                    if (op == "Div") return "op_div";
+                    if (op == "Mod") return "op_mod";
+                    if (op == "Neg") return "op_neg";
+                    if (op == "Pow") return "op_pow";
+                    if (op == "ReversePow") return "op_rpow";
+                    if (op == "BitAnd") return "op_bitand";
+                    if (op == "BitOr") return "op_bitor";
+                    if (op == "BitXor") return "op_bitxor";
+                    if (op == "Shl") return "op_shl";
+                    if (op == "Shr") return "op_shr";
+                    if (op == "Ushr") return "op_ushr";
+                    return nullptr;
+                };
+                const char *method = method_for();
+                if (method) {
+                    auto is_number_like = [&](const TypeNode *t) {
+                        return t && (t->kind == TYPE_INT ||
+                                     t->kind == TYPE_FLOAT ||
+                                     t->kind == TYPE_NUMBER ||
+                                     t->kind == TYPE_BYTE);
+                    };
+                    if (!arg || arg->kind == TYPE_ANY || arg->kind == TYPE_VAR)
+                        return true;
+                    if (is_number_like(arg))
+                        return true;
+                    if (has_user_operator_method(arg, method) ||
+                        protocol_with_method(arg, method))
+                        return true;
+                    /* Add/Mul have non-numeric builtin overloads
+                     * (string concat/repeat etc.); don't reject here. */
+                    if (op == "Add" || op == "Mul")
+                        return true;
+                    return false;
+                }
+            }
             return match_type(arg, item) == MatchResult::Ok;
         }
     }
