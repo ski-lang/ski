@@ -1914,6 +1914,21 @@ bool lower_function_generic(const ski::bc::Proto &proto,
             result = "%fast_av" + id;
             body += "  " + result + " = " + inst + " i64 " + lv + ", " + rv +
                     "\n";
+        } else if (op == 's' || op == 'r' || op == 'z') {
+            const std::string shok = "Lfast_arith_sh_ok" + id;
+            const std::string neg = "%fast_shneg" + id;
+            const std::string big = "%fast_shbig" + id;
+            const std::string bad = "%fast_shbad" + id;
+            body += "  " + neg + " = icmp slt i64 " + rv + ", 0\n";
+            body += "  " + big + " = icmp sgt i64 " + rv + ", 63\n";
+            body += "  " + bad + " = or i1 " + neg + ", " + big + "\n";
+            body += "  br i1 " + bad + ", label %" + slow_label + ", label %" + shok + "\n";
+            body += shok + ":\n";
+            current_block = shok;
+            const char *inst = op == 's' ? "shl" : (op == 'r' ? "ashr" : "lshr");
+            result = "%fast_av" + id;
+            body += "  " + result + " = " + inst + " i64 " + lv + ", " + rv +
+                    "\n";
         } else {
             body += "  br label %" + slow_label + "\n";
             result = "0";
@@ -1936,7 +1951,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                                const std::function<std::string()> &emit_slow)
         -> std::string {
         if (op != '+' && op != '-' && op != '*' && op != '&' &&
-            op != '|' && op != '^') {
+            op != '|' && op != '^' && op != 's' && op != 'r' && op != 'z') {
             emit_lazy_location();
             return emit_slow();
         }
@@ -1988,6 +2003,21 @@ bool lower_function_generic(const ski::bc::Proto &proto,
                     ", label %" + lbox + "\n";
         } else if (op == '&' || op == '|' || op == '^') {
             const char *inst = op == '&' ? "and" : (op == '|' ? "or" : "xor");
+            result_value = "%fast_bv" + id;
+            body += "  " + result_value + " = " + inst + " i64 " + lv +
+                    ", " + rv + "\n";
+            body += "  br label %" + lbox + "\n";
+        } else if (op == 's' || op == 'r' || op == 'z') {
+            const std::string shok = "Lfast_sh_ok" + id;
+            const std::string neg = "%fast_shneg" + id;
+            const std::string big = "%fast_shbig" + id;
+            const std::string bad = "%fast_shbad" + id;
+            body += "  " + neg + " = icmp slt i64 " + rv + ", 0\n";
+            body += "  " + big + " = icmp sgt i64 " + rv + ", 63\n";
+            body += "  " + bad + " = or i1 " + neg + ", " + big + "\n";
+            body += "  br i1 " + bad + ", label %" + lslow + ", label %" + shok + "\n";
+            body += shok + ":\n";
+            const char *inst = op == 's' ? "shl" : (op == 'r' ? "ashr" : "lshr");
             result_value = "%fast_bv" + id;
             body += "  " + result_value + " = " + inst + " i64 " + lv +
                     ", " + rv + "\n";
@@ -2371,7 +2401,7 @@ bool lower_function_generic(const ski::bc::Proto &proto,
     auto fast_is_simple_int_op = [](int op) {
         const char c = (char)op;
         return c == '+' || c == '-' || c == '*' || c == '&' || c == '|' ||
-               c == '^';
+               c == '^' || c == 's' || c == 'r' || c == 'z';
     };
     auto fast_global_compound_value = [&](const fast_global_site &site,
                                           const std::string &rhs,
