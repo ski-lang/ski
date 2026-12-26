@@ -173,7 +173,7 @@ jobs:
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
           ctest --test-dir build --output-on-failure \
-            -R '^(http1_parser|repl_ui|lexer|static_type|type_text_parser|bytecode_verifier|runtime_link|gc_roots|vm_link|aot_probe|tensor_kernel|engine_c_api|encoding_tables|docs_sync|boundary_check)_test(_vm)?$'
+            -R '^(http1_parser|repl_ui|lexer|static_type|type_text_parser|bytecode_verifier|runtime_link|gc_roots|vm_link|aot_probe|tensor_kernel|engine_c_api|embed_image|embed_engine_bytecode|embed_native_engine|encoding_tables|docs_sync|boundary_check)_test(_vm)?$'
 
       # ASan/UBSan shards cover the language, stdlib, tensor and typecheck
       # suites.  LeakSanitizer shards stay separate: worker std teardown still
@@ -284,7 +284,8 @@ jobs:
       - name: Build fuzzers
         run: |
           cmake --build build --target \
-            fuzz_http1_parser fuzz_type_text_parser fuzz_thread_transfer
+            fuzz_http1_parser fuzz_type_text_parser fuzz_thread_transfer \
+            fuzz_embed_image fuzz_embed_manifest fuzz_proto_store
 
       - name: Smoke fuzz
         run: |
@@ -293,6 +294,10 @@ jobs:
           ./build/fuzz_type_text_parser -runs=2000 \
             -corpus=fuzz/corpus/type_text_parser
           ./build/fuzz_thread_transfer -runs=2000
+          ./build/fuzz_embed_image -runs=2000 \
+            -corpus=fuzz/corpus/embed_image
+          ./build/fuzz_embed_manifest -runs=2000
+          ./build/fuzz_proto_store -runs=2000
 
   windows-mingw:
     runs-on: windows-latest
@@ -350,6 +355,11 @@ jobs:
 
       - name: Run embedded image and SDK tests
         run: ctest --test-dir build --output-on-failure -R embed
+
+      - name: Run Windows JIT and thread regression tests
+        run: |
+          ctest --test-dir build --output-on-failure \
+            -R 'jit_smoke_test|jit_differential_test|thread_stress_test|worker_vm_stress_test'
 
   macos:
     runs-on: macos-latest

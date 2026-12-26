@@ -388,6 +388,10 @@ int main(void) {
   载荷并在解压后的发布包内执行 `ski embed build / inspect / pack / sdk`，
   再用最小 C 宿主通过 `pkg-config` 与 CMake `find_package` 编译运行 SDK
   entry；公开发布面仍只有 `ski_engine.h` 与 `libski_engine` 共享库。
+- E7 增加 `.skie` / AOT provider manifest fuzz target、runtime manifest
+  非法输入拒绝测试与 `tools/bench_embed.py` 体积 / 冷启动基线工具；native
+  嵌入式库运行期不写临时 provider 文件，库内不包含 `provider.*` 动态加载
+  字符串；基线记录见 [`embed-aot-plan.md`](embed-aot-plan.md)。
 
 ### 嵌入式镜像入口 C API
 

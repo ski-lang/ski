@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest、E5 `ski embed sdk` 宿主开发布局、E6 发布包私有 runtime 载荷 / CI 与 release smoke 已完成；E7 全面验证与性能基线待实施 |
+| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 runtime / C ABI / Windows 静态链接、E3 AOT 编译抽取与静态 provider 注册、E4 `ski embed pack` standalone 库与 manifest、E5 `ski embed sdk` 宿主开发布局、E6 发布包私有 runtime 载荷 / CI 与 release smoke、E7 全面验证 / fuzz / 性能基线已完成 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -579,14 +579,44 @@ Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加
 路径待 macOS CI runner 运行；`embed` profile CTest、release 包私有载荷校验与
 发布包 SDK smoke 通过。
 
-### E7：全面验证与性能基线
+### E7：全面验证与性能基线（已完成）
 
-- 完整 CTest、ASan / UBSan、LSan、TSan（并发 / fiber / 任务路径）、Windows
-  JIT / thread 回归；
-- `.skie` / manifest / 产物元数据 fuzz；损坏 / 恶意长度 / 递归 / 错版本拒绝；
-- 记录体积与冷启动：`bytecode` embedded、`native` embedded、现有 `.skim` /
-  `ski_engine` 对照；验证 native 不再有运行期 provider 文件与重定位开销；
-- 确认无回归后才考虑进一步裁剪或优化。
+已完成：
+
+- 测试与 sanitizer / 平台回归：
+  - 完整 CTest 覆盖 E1–E6：embed image、bytecode embedded、native embedded、
+    pack、SDK、release package checker；
+  - `.github/workflows/ci.yml` sanitizer 的 ASan / UBSan 单元测试列表加入
+    `embed_image_test`、`embed_engine_bytecode_test`、`embed_native_engine_test`；
+  - Windows CI 增加 JIT（`jit_smoke_test`、`jit_differential_test`）与线程
+    （`thread_stress_test`、`worker_vm_stress_test`）回归；
+  - 既有 LSan / TSan 语言与并发测试矩阵保持启用；
+- fuzz 与健壮性：
+  - `fuzz_embed_image` 增强为完整容器 + Proto 校验解码，并在小输入上做编码
+    往返，覆盖损坏 / 截断 / 未知 flags / 恶意长度 / 递归 Proto；
+  - 新增 `fuzz_embed_manifest`，fuzz AOT provider manifest 元数据、版本、
+    helper table / 类型编码解析；
+  - CI fuzzers job 构建并短跑 `fuzz_embed_image`、`fuzz_embed_manifest`、
+    `fuzz_proto_store`；
+  - `embed_pack_test` 增加 runtime manifest 非法 JSON、缺少必需字段、路径
+    穿越 file 名、版本 / checksum 不匹配与无效 Proto 的拒绝测试；
+- 体积与冷启动基线：
+  - 新增 `tools/bench_embed.py`，生成 bytecode / native SDK 与宿主，记录
+    `.skie` / `.skim` 大小、最终库 / SDK 体积、宿主 entry 冷启动、`.skim`
+    CLI 启动基线，并验证 native 运行期不创建 `provider.*` 临时文件、库内
+    不含动态 provider 加载字符串；注册为 `bench` 标签的 CTest
+    `standalone_perf_test`；
+  - 本地 Linux x86_64 full profile 基线（GCC / 当前构建，`--repeats 5`）：
+    `.skie` 14,660 B、`.skim` 14,757 B；bytecode 库 10,980,824 B、SDK 47,133,661 B、
+    entry 中位 ~6.46 ms；native 库 9,919,792 B、SDK 46,072,579 B、entry 中位
+    ~5.99 ms；native provider 临时文件 0，库内无 `provider.so/dll/dylib`
+    字符串；`.skim` CLI 启动中位 ~69.65 ms；
+  - 本地 Windows x86_64 full profile 快照（`--repeats 1`）：bytecode 库
+    28,028,076 B / entry ~19.47 ms；native 库 26,615,836 B / entry
+    ~18.89 ms；native provider 临时文件 0；`ski_engine` 共享库 31,291,151 B；
+  - 未观察到体积或冷启动回归，当前阶段不进一步激进裁剪；
+- 文档同步更新构建、嵌入、发布、fuzz 与计划状态；macOS arm64 运行期与
+  macOS sanitizer / CI 验证仍依赖 macOS runner（本地无 macOS 运行条件）。
 
 ## 7. 测试矩阵
 

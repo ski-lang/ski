@@ -1149,6 +1149,12 @@ if(SKI_BUILD_FUZZERS)
     LINK_FLAGS "-fsanitize=fuzzer"
   )
 
+  add_executable(fuzz_embed_manifest fuzz/fuzz_embed_manifest.cpp)
+  target_link_libraries(fuzz_embed_manifest PRIVATE ski_interpreter)
+  set_target_properties(fuzz_embed_manifest PROPERTIES
+    LINK_FLAGS "-fsanitize=fuzzer"
+  )
+
   add_executable(fuzz_thread_transfer fuzz/fuzz_thread_transfer.cpp)
   target_link_libraries(fuzz_thread_transfer PRIVATE ski_interpreter)
   set_target_properties(fuzz_thread_transfer PROPERTIES
@@ -3349,6 +3355,17 @@ if(BUILD_TESTING)
     set_tests_properties(embed_sdk_test PROPERTIES
       LABELS "core"
       TIMEOUT 300
+    )
+    add_test(NAME standalone_perf_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_embed.py
+              --bin $<TARGET_FILE:${PROJECT_NAME}>
+              --cc ${CMAKE_C_COMPILER}
+              --repeats 1)
+    set_tests_properties(standalone_perf_test PROPERTIES
+      LABELS "bench"
+      TIMEOUT 300
+      RUN_SERIAL TRUE
     )
   endif()
 endif()

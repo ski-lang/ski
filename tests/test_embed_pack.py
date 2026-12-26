@@ -362,6 +362,47 @@ def run_cases():
                             "--runtime", bad_hash_dir], cwd=root, expect=1)
             assert "embed.runtime" in bad_hash.stderr
 
+            # Malformed JSON, unsupported format, path traversal and missing
+            # required metadata are rejected before linking.
+            malformed_dir = os.path.join(root, "malformed-runtime")
+            os.makedirs(malformed_dir)
+            with open(os.path.join(malformed_dir, "runtime-manifest.json"),
+                      "w", encoding="utf-8") as handle:
+                handle.write("{ not valid json")
+            malformed = run(["embed", "pack", image, "-o", "malformed",
+                             "--runtime", malformed_dir], cwd=root, expect=1)
+            assert "embed.runtime" in malformed.stderr
+
+            traversal_dir = os.path.join(root, "traversal-runtime")
+            os.makedirs(traversal_dir)
+            with open(os.path.join(payload_dir, "runtime-manifest.json"),
+                      encoding="utf-8") as handle:
+                traversal_manifest = json.load(handle)
+            traversal_manifest["private_files"] = [
+                {"name": "../escape.a", "sha256": "0" * 64}]
+            traversal_manifest["link"] = {"bytecode": [], "native": []}
+            with open(os.path.join(traversal_dir, "runtime-manifest.json"),
+                      "w", encoding="utf-8") as handle:
+                json.dump(traversal_manifest, handle)
+            traversal = run(["embed", "pack", image, "-o", "traversal",
+                             "--runtime", traversal_dir], cwd=root, expect=1)
+            assert "embed.runtime" in traversal.stderr
+
+            missing_target_dir = os.path.join(root, "missing-target-runtime")
+            os.makedirs(missing_target_dir)
+            with open(os.path.join(payload_dir, "runtime-manifest.json"),
+                      encoding="utf-8") as handle:
+                missing_target_manifest = json.load(handle)
+            missing_target_manifest.pop("target", None)
+            with open(os.path.join(missing_target_dir,
+                                   "runtime-manifest.json"), "w",
+                      encoding="utf-8") as handle:
+                json.dump(missing_target_manifest, handle)
+            missing_target = run(["embed", "pack", image, "-o",
+                                  "missing_target", "--runtime",
+                                  missing_target_dir], cwd=root, expect=1)
+            assert "embed.runtime" in missing_target.stderr
+
         # Manifest metadata cross-check for a compressed input.
         _, manifest = check_manifest(root, "compressed_byte", "bytecode",
                                      compressed)

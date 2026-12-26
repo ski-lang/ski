@@ -528,7 +528,7 @@ cpack --config build/CPackConfig.cmake -G TGZ
 
 嵌入式镜像 / standalone / SDK 的交付约定（详见
 [`embed-aot-plan.md`](embed-aot-plan.md) 与 [`embed-aot-spec.md`](embed-aot-spec.md)；
-E1–E6 已实现，全面验证 / 性能基线在 E7 实施）：
+E1–E7 已实现）：
 
 - `ski embed build` 生成的 `.skie` 是 bytecode-only 单文件镜像，不包含 runtime，
   不添加平台字符串；
@@ -549,6 +549,13 @@ E1–E6 已实现，全面验证 / 性能基线在 E7 实施）：
   CMake 在 Windows 默认启用 `SKI_STATIC_RUNTIME_DEPS=ON`，使用静态第三方归档，
   `ski_engine` 共享库以 `-static` 链接 compiler runtime；宿主构建脚本仍可通过
   `-DSKI_STATIC_RUNTIME_DEPS=OFF` 仅用于本地调试（发布 / SDK 不允许关闭）。
+
+嵌入式体积与冷启动基线可用工具记录（生成 bytecode / native SDK 宿主并验证
+native 不创建临时 provider 文件）：
+
+```bash
+python3 tools/bench_embed.py --bin ./build/ski --cc cc --repeats 5
+```
 
 推送 `v*` tag 会触发 `.github/workflows/release.yml`：在 Linux x86_64、
 macOS ARM64、Windows x86_64 上构建包并 smoke test Linux/macOS 压缩包与

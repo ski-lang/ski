@@ -10,7 +10,8 @@ cmake -S . -B build-fuzz -G Ninja \
   -DBUILD_TESTING=OFF \
   -DSKI_BUILD_FUZZERS=ON
 cmake --build build-fuzz --target \
-  fuzz_http1_parser fuzz_type_text_parser fuzz_thread_transfer
+  fuzz_http1_parser fuzz_type_text_parser fuzz_thread_transfer \
+  fuzz_embed_image fuzz_embed_manifest fuzz_proto_store
 ```
 
 Run a target directly; libFuzzer generates and mutates inputs itself:
@@ -30,12 +31,15 @@ Useful options:
 -artifact_prefix=DIR
 ```
 
-The CI `fuzzers` job builds all three and runs a short smoke pass with the
-checked-in corpus:
+The CI `fuzzers` job builds these targets and runs a short smoke pass with
+the checked-in corpus:
 
 ```text
 fuzz/corpus/http1_parser/      HTTP/1 requests, responses, malformed input
 fuzz/corpus/type_text_parser/  builtin, generic, function and ref type text
+fuzz/corpus/embed_image/       valid .skie seed; container, checksum, flags, Proto verification
+fuzz_embed_manifest            AOT provider manifest metadata/version/type parsing
+fuzz_proto_store               Proto store artifact header and section parsing
 ```
 
 `fuzz_thread_transfer` takes encoded entry blobs, so it runs without a

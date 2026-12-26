@@ -145,6 +145,17 @@ int main() {
                               expected, decoded, error, false));
     CHECK(error.kind == embed_error_kind::Truncated);
 
+    /* A structurally valid container whose Proto payload is malformed must
+     * fail verified decoding with embed.payload, never reach execution. */
+    embed_image bad_proto = make_image();
+    bad_proto.modules[0].payload = "not-a-proto";
+    std::string bad_proto_encoded;
+    CHECK(encode_embed_image(bad_proto, false, bad_proto_encoded, error));
+    embed_image rejected;
+    CHECK(!decode_embed_image(bad_proto_encoded, expected, rejected, error,
+                              true));
+    CHECK(error.kind == embed_error_kind::Payload);
+
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "ski_embed_image_test.skie";
     CHECK(write_embed_image_file(path.string(), encoded, error));
