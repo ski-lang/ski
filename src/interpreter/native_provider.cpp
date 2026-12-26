@@ -4057,6 +4057,17 @@ void *get_index(void *container, void *key, long long is_field,
                 value_propagate_readonly_fast(container_value, result);
                 return result;
             }
+        } else if (container_value->type == T_dict &&
+                   key_value->type == T_int) {
+            struct dict_value_t *dv =
+                (struct dict_value_t *)container_value;
+            int found = dict_find_index(dv, key_value);
+            if (found >= 0 && dv->payload) {
+                struct value_t *result = dup_value_fast(
+                    dv->payload->items[(std::size_t)found].second);
+                value_propagate_readonly_fast(container_value, result);
+                return result;
+            }
         }
     }
     if (line > 0) {
