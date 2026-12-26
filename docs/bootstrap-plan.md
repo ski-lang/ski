@@ -129,6 +129,9 @@ parse_source(source_bytes, options)
   （Linux `.so`、macOS `.dylib`、Windows `.dll` + 对应导入库）；
   `.a` / `.lib` 仅可作为发布工具链内部或 CLI 打包阶段的私有中间产物，不进入
   SDK、不作为公开产物文档化，也不承诺可被宿主直接链接。
+- Windows 嵌入式运行时自身静态链接 compiler runtime 与全部启用的第三方库，
+  最终 `.dll` 只依赖 Windows 系统 DLL / UCRT；不得要求宿主或部署目录携带
+  MinGW runtime / 第三方业务 DLL。
 - 嵌入式镜像使用 `.skie`（Ski Embedded Image），与通用应用镜像 `.skim` 区分：
   - `.skim` 是可移植或带 native provider 的应用镜像，不包含 runtime；
   - `.skie` 是面向嵌入式交付的镜像：封装解析完成的模块闭包、入口元数据、
@@ -179,6 +182,8 @@ parse_source(source_bytes, options)
   - 发布资产和 CLI 必须来自同一版本/构建配置，CLI 必须拒绝不匹配的嵌入式产物；
   - AOT 代码不能依赖运行时临时写出 provider 文件，helper table 应在同一库/进程内解析；
   - 共享库内部是唯一 runtime，宿主不再链接第二套 Ski runtime；
+  - Windows 嵌入式运行时自身静态链接 compiler runtime 与启用的第三方库，
+    最终 `.dll` 只允许依赖 Windows 系统 DLL / UCRT，不进入第三方 DLL 目录；
   - 宿主可见边界只暴露 C ABI 与共享库；不要求宿主编译器与 Ski 运行时使用相同
     C++ 标准库 / ABI，也不发布可供宿主静态链接的 runtime 归档；
   - `native` 级别允许打包裁剪源前端 / VM 的 AOT-only 运行时，此时不提供动态源码求值；
@@ -224,7 +229,6 @@ ski embed sdk <input.ski|input.skie> -o <name>
   app_embed-windows-x86_64/
     include/ski/ski_engine.h
     bin/app_embed-windows-x86_64.dll
-    bin/<third-party DLLs>
     lib/app_embed-windows-x86_64.dll.a
     lib/cmake/app_embed/app_embedConfig.cmake
     share/ski/embed-manifest.json

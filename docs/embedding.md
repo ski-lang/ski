@@ -353,22 +353,60 @@ int main(void) {
 }
 ```
 
-## 嵌入式镜像 / AOT / SDK 交付约定（规划）
+## 嵌入式镜像 / AOT / SDK 交付约定
 
-后续嵌入式交付的格式、CLI 与 C ABI 规格见
+嵌入式交付的格式、CLI 与 C ABI 规格见
 [`embed-aot-spec.md`](embed-aot-spec.md) 与 [`embed-aot-plan.md`](embed-aot-plan.md)：
 
 - `.skim` 是通用应用镜像；`.skie` 是 bytecode-only 单文件嵌入式镜像，不包含
   runtime，不插入平台字符串；
 - 宿主交付只使用窄 C ABI 共享库：Linux `.so`、macOS `.dylib`、Windows `.dll`
   + 导入库；不发布供宿主静态链接的 runtime 归档；
+- Windows 嵌入式运行时自身静态链接 MinGW compiler runtime 与启用的第三方库，
+  最终 `.dll` 只允许依赖 Windows 系统 DLL / UCRT；
 - 嵌入式 standalone 最终库支持 `bytecode` 与 `native` 级别；`native` 产物名称带
   `-<os>-<arch>` 平台字符串并直接静态注册 AOT provider，不写临时 provider 文件；
 - 依赖非系统第三方动态库或需要 SDK 开发布局时输出统一平台目录
   `<name>-<os>-<arch>/`；SDK 目录包含头文件、最终库、依赖、导入库和
-  CMake / pkg-config 描述；
-- 新增 C ABI 草案：`ski_engine_run_entry` 与 `ski_engine_embed_info`
-  （`ski_engine_image_info`），不再依赖宿主机上的 `.ski` 源码树。
+  CMake / pkg-config 描述。
+
+### 嵌入式镜像入口 C API
+
+`ski_engine.h` 在原有 `ski_engine_*` API 上新增：
+
+```c
+#define SKI_ENGINE_IMAGE_INFO_VERSION 1u
+typedef struct ski_engine_image_info {
+    size_t size;
+    uint32_t version;
+    uint32_t format_version;
+    uint32_t runtime_abi_hash;
+    uint32_t proto_codec_version;
+    uint32_t std_fingerprint;
+    uint32_t profile;
+    uint32_t level;
+    uint32_t reserved;
+    uint64_t build_id;
+    const char *default_entry;
+    const char *source_name;
+} ski_engine_image_info;
+
+SKI_ENGINE_API ski_status ski_engine_run_entry(
+    ski_engine *engine, const char *entry,
+    const ski_host_function *functions, size_t function_count,
+    ski_value **result);
+
+SKI_ENGINE_API int ski_engine_embed_info(
+    const ski_engine *engine, ski_engine_image_info *out);
+```
+
+- `ski_engine_run_entry` 首次调用 lazy 执行镜像顶层 entry Protos 并建立全局绑定，
+  随后以 host context 调用同名全局 entry；`entry` 为 `NULL` / 空时使用镜像默认
+  entry（`--entry` / `ski_engine_embedded_image.default_entry`）；
+- `ski_engine_embed_info` 返回编译进库的 `.skie` 元数据；调用方需先把
+  `info->size` 设为 `sizeof(ski_engine_image_info)`；
+- 嵌入式 runtime 构建不包含源码前端，`ski_engine_run_file` 返回
+  `engine.unsupported`，不依赖宿主机上的 `.skie` / `.ski` 文件。
 
 现有 `ski_engine` 静态目标仅作为构建内部使用；公开发布与 SDK 只交付共享库。
 

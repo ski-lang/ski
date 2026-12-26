@@ -1,0 +1,7 @@
+import std;
+
+let base = 40;
+
+func main(host) {
+  return host.math.add(base, 2);
+}

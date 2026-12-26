@@ -104,6 +104,26 @@ profile == 当前嵌入式 runtime 构建的 profile
 | `embed.deps` | 第三方依赖收集、RPATH / DLL 布局或 manifest 生成失败 |
 | `embed.output` | 输出路径非法或写入失败 |
 
+### 1.5 Windows 嵌入式运行时静态链接
+
+Windows 平台上的嵌入式运行时（私有 runtime 载荷、最终 standalone `.dll` 与
+SDK 内最终 `.dll`）自身必须静态链接：
+
+- 必须静态链接 MinGW compiler runtime：`libgcc`、`libstdc++`、
+  `libwinpthread`（例如 `-static-libgcc -static-libstdc++` 与静态
+  `libwinpthread` 归档）；
+- 所有启用的第三方库（libuv、PCRE2、zlib、Brotli、OpenSSL、nghttp2、
+  libffi、SQLite 等）必须链接对应静态 `.a` 归档；构建/打包时缺少匹配静态
+  归档直接失败（`embed.toolchain` / `embed.deps`），不允许静默回退动态库；
+- 最终 `.dll` 的导入表只允许 Windows 系统 DLL / UCRT（如 `KERNEL32.dll`、
+  `WS2_32.dll`、`SHELL32.dll`、`api-ms-win-crt-*`）；
+- 不允许依赖 `libgcc_s_seh-1.dll`、`libstdc++-6.dll`、`libwinpthread-1.dll`
+  或任何第三方业务 DLL；因此 Windows 嵌入式运行时默认不需要第三方依赖目录
+  （若启用的 native module / plugin 自身依赖外部 DLL，仍按统一目录规则
+  `<name>-<os>-<arch>/` 交付并记录在 manifest）；
+- 验收使用 `objdump -p` / `llvm-objdump -p` 检查 DLL 导入表，并在清空
+  MSYS2 PATH 的临时目录复制单个 `.dll` 后由宿主加载运行。
+
 ## 2. CLI 命令冻结
 
 ```text
@@ -234,6 +254,10 @@ SKI_ENGINE_API int ski_engine_embed_info(
 }
 ```
 
+Windows 嵌入式运行时静态链接，因此 `dependencies` 应记录非系统外部依赖集合为空
+（native module / plugin 例外）；不得记录 MinGW runtime 或第三方 DLL 作为
+必需运行依赖。
+
 - `target.platform_tag` 与产物文件名 `-<os>-<arch>` 必须一致；
 - `level=native` 时 `target` 必须非空且与 AOT 对象目标一致；
 - 依赖路径必须是产物目录内相对路径；
@@ -259,6 +283,9 @@ engine_api_version
 private_files    [对象 / 归档 / 元数据文件名与 sha256]
 dependencies     [需要随最终库交付的第三方动态库 basename]
 ```
+
+Windows 嵌入式运行时为静态链接：`dependencies` 必须为空（native module 例外），
+并记录 compiler runtime / 第三方库静态归档清单及校验摘要。
 
 任何字段与当前 CLI / 目标 / profile 不匹配时，在创建输出前直接失败
 （`embed.runtime`），不尝试链接不匹配的对象文件。

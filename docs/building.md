@@ -538,7 +538,12 @@ cpack --config build/CPackConfig.cmake -G TGZ
 - `ski embed sdk` 生成宿主开发 SDK 目录，包含 `include/ski/ski_engine.h`、
   最终共享库、第三方依赖、Windows 导入库、CMake / pkg-config 与 manifest；
 - 不向宿主公开静态 runtime 库；`.a` / `.lib` 仅作为 CLI / 发布流程私有中间产物，
-  不进入 SDK，也不要求宿主编译器与 Ski runtime 的 C++ ABI 匹配。
+  不进入 SDK，也不要求宿主编译器与 Ski runtime 的 C++ ABI 匹配；
+- Windows 嵌入式运行时自身静态链接 MinGW compiler runtime 与启用的第三方库，
+  最终 `.dll` 只依赖 Windows 系统 DLL / UCRT，不携带 MinGW/第三方业务 DLL；
+  CMake 在 Windows 默认启用 `SKI_STATIC_RUNTIME_DEPS=ON`，使用静态第三方归档，
+  `ski_engine` 共享库以 `-static` 链接 compiler runtime；宿主构建脚本仍可通过
+  `-DSKI_STATIC_RUNTIME_DEPS=OFF` 仅用于本地调试（发布 / SDK 不允许关闭）。
 
 推送 `v*` tag 会触发 `.github/workflows/release.yml`：在 Linux x86_64、
 macOS ARM64、Windows x86_64 上构建包并 smoke test Linux/macOS 压缩包与

@@ -76,6 +76,25 @@ typedef struct ski_engine_config {
 /* Fill a config with defaults.  Call this before overriding fields. */
 SKI_ENGINE_API void ski_engine_config_init(ski_engine_config *config);
 
+/* Metadata of the image compiled into an embedded engine library. */
+#define SKI_ENGINE_IMAGE_INFO_VERSION 1u
+
+typedef struct ski_engine_image_info {
+    /* Caller initializes this to sizeof(ski_engine_image_info). */
+    size_t size;
+    uint32_t version;             /* SKI_ENGINE_IMAGE_INFO_VERSION */
+    uint32_t format_version;      /* .skie format_version */
+    uint32_t runtime_abi_hash;
+    uint32_t proto_codec_version;
+    uint32_t std_fingerprint;
+    uint32_t profile;             /* 0 = embed, 1 = app, 2 = full */
+    uint32_t level;               /* 0 = bytecode, 1 = native */
+    uint32_t reserved;
+    uint64_t build_id;
+    const char *default_entry;    /* NULL when the library has no default */
+    const char *source_name;      /* NULL when unavailable */
+} ski_engine_image_info;
+
 /* Create an engine.  Returns NULL when the configuration is invalid, another
  * engine already exists on this thread, or setup fails. */
 SKI_ENGINE_API ski_engine *ski_engine_new(const ski_engine_config *config);
@@ -244,6 +263,17 @@ SKI_ENGINE_API ski_status ski_engine_run_file(
     ski_engine *engine, const char *path, const char *entry,
     const ski_host_function *functions, size_t function_count,
     ski_value **result);
+
+/* Run an entry of the .skie image compiled into this engine library.  `entry`
+ * is NULL or empty to use the image/default entry. */
+SKI_ENGINE_API ski_status ski_engine_run_entry(
+    ski_engine *engine, const char *entry,
+    const ski_host_function *functions, size_t function_count,
+    ski_value **result);
+
+/* Query the compiled-in image metadata.  Returns 1 on success, 0 on failure. */
+SKI_ENGINE_API int ski_engine_embed_info(
+    const ski_engine *engine, ski_engine_image_info *out);
 
 #ifdef __cplusplus
 }

@@ -1,16 +1,20 @@
 #include "ski_engine.h"
+#include "ski_engine_embed.h"
 
 #include "ast.h"
 #include "builtins.h"
-#include "compiler.h"
+#include "diagnostics.h"
 #include "dict.h"
+#include "embed_image.h"
 #include "error_report.h"
 #include "eval.h"
 #include "eval_context.h"
 #include "event_loop.h"
 #include "fiber.h"
+#include "gc.h"
 #include "http.h"
 #include "http2.h"
+#include "image_store.h"
 #include "native_async.h"
 #include "net.h"
 #include "package.h"
@@ -20,24 +24,36 @@
 #include "runtime_context.h"
 #include "runtime_state.h"
 #include "scopestack.h"
-#include "script_eval.h"
 #include "source_encoding.h"
 #include "structtype.h"
 #include "task.h"
 #include "typecheck.h"
 #include "valuetype.h"
 #include "vm.h"
-#include "native_async.h"
+#include "vm_internal.h"
+#ifndef SKI_ENGINE_EMBEDDED
+#include "compiler.h"
+#include "script_eval.h"
+#endif
 
 #include <atomic>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <string>
 #include <thread>
 #include <unordered_map>
 #include <vector>
+
+struct embedded_state {
+    ski_engine_embedded_image descriptor{};
+    ski::bc::store::embed_image embed;
+    ski::bc::store::application_image image;
+    bool native_level = false;
+    bool started = false;
+};
 
 struct ski_engine {
     ski_context hooks;
@@ -50,6 +66,7 @@ struct ski_engine {
     std::string source_name;
     std::string source_path;
     std::vector<std::string> package_paths;
+    std::unique_ptr<embedded_state> embedded;
     /* Async host work: ids handed to the host, completed on this thread by
      * posted callbacks. */
     std::mutex task_mutex;
@@ -65,6 +82,57 @@ thread_local ski_engine *engine_active_ptr = nullptr;
 
 std::mutex module_mutex;
 bool modules_ready = false;
+
+std::mutex embedded_registry_mutex;
+ski_engine_embedded_image registered_embedding{};
+bool has_registered_embedding = false;
+
+bool copy_registered_embedding(ski_engine_embedded_image &out) {
+    std::lock_guard<std::mutex> lock(embedded_registry_mutex);
+    if (!has_registered_embedding)
+        return false;
+    out = registered_embedding;
+    return true;
+}
+
+bool prepare_application_image(embedded_state &state) {
+    const ski::bc::store::embed_image &embed = state.embed;
+    ski::bc::store::application_image &image = state.image;
+    image = ski::bc::store::application_image{};
+    image.fingerprint.format_version =
+        static_cast<std::uint32_t>(ski::bc::store::kFormatVersion);
+    image.fingerprint.runtime_abi_hash = embed.runtime_abi_hash;
+    image.fingerprint.proto_codec_version = embed.proto_codec_version;
+    image.fingerprint.std_hash = embed.std_fingerprint;
+    image.fingerprint.typecheck_mode = embed.typecheck_mode;
+    image.fingerprint.build_id = embed.build_id;
+    image.entry.source_name = embed.source_name;
+    image.entry.source = std::string_view();
+    image.entry.source_size = 0;
+    image.entry.line_count = embed.line_count;
+    image.entry.proto_count =
+        static_cast<std::uint32_t>(embed.entry_protos.size());
+    image.entry.protos.reserve(embed.entry_protos.size());
+    for (const std::string &proto : embed.entry_protos)
+        image.entry.protos.push_back(proto);
+    image.modules.reserve(embed.modules.size());
+    for (const ski::bc::store::embed_image_module &module : embed.modules) {
+        ski::bc::store::image_module converted;
+        converted.path = module.path;
+        converted.version = module.version;
+        converted.key = module.key;
+        converted.source_name = module.source_name;
+        converted.payload = module.payload;
+        converted.stored_kind = 1;
+        converted.stored_size =
+            static_cast<std::uint32_t>(module.payload.size());
+        image.modules.push_back(std::move(converted));
+    }
+    image.hermetic = true;
+    image.compressed = false;
+    image.native_provider.clear();
+    return true;
+}
 
 struct value_t *engine_call(struct value_t *callee,
                             std::vector<struct value_t *> args) {
@@ -159,6 +227,8 @@ void shutdown_engine() {
     ast_thread_shutdown();
     process_spawn_shutdown();
     ski_vm_shutdown();
+    ski::bc::store::uninstall_active_image();
+    ski::bc::store::set_active_image_path(std::string());
     structtype_shutdown();
     event_loop_shutdown();
     process_spawn_finish();
@@ -170,6 +240,17 @@ void shutdown_engine() {
 } // namespace
 
 extern "C" {
+
+void ski_embed_register_image(const ski_engine_embedded_image *image) {
+    if (!image || image->version != SKI_ENGINE_EMBEDDED_IMAGE_VERSION ||
+        !image->data || image->size == 0 ||
+        (image->level != SKI_ENGINE_LEVEL_BYTECODE &&
+         image->level != SKI_ENGINE_LEVEL_NATIVE))
+        return;
+    std::lock_guard<std::mutex> lock(embedded_registry_mutex);
+    registered_embedding = *image;
+    has_registered_embedding = true;
+}
 
 void ski_engine_config_init(ski_engine_config *config) {
     if (!config)
@@ -218,8 +299,10 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
                      engine_call_builtin_raw, runtime_error_report};
     ski::native_async::install(&engine->hooks);
     ski_context_set(&engine->hooks);
-    /* Embedding links the frontend; install the compiler seam it provides. */
+#ifndef SKI_ENGINE_EMBEDDED
+    /* Full embedding links the frontend; install the compiler seam. */
     install_frontend_source_hooks();
+#endif
 
     std::string module_error;
     if (!ensure_modules(module_error)) {
@@ -229,10 +312,60 @@ ski_engine *ski_engine_new(const ski_engine_config *config) {
         return nullptr;
     }
 
+    ski_engine_embedded_image descriptor{};
+    if (copy_registered_embedding(descriptor)) {
+        auto state = std::make_unique<embedded_state>();
+        state->descriptor = descriptor;
+        state->native_level =
+            descriptor.level == SKI_ENGINE_LEVEL_NATIVE;
+#ifdef SKI_NATIVE_AOT_RUNTIME
+        if (!state->native_level) {
+            set_error(engine, "engine.embed",
+                      "native embedded runtime requires a native image");
+            ski_context_set(nullptr);
+            delete engine;
+            return nullptr;
+        }
+#else
+        if (state->native_level) {
+            set_error(engine, "engine.embed",
+                      "native embedded image requires a native runtime");
+            ski_context_set(nullptr);
+            delete engine;
+            return nullptr;
+        }
+#endif
+        ski::bc::store::embed_error embed_error;
+        const ski::bc::store::embed_runtime_profile expected =
+            ski::bc::store::current_embed_runtime_profile();
+        if (!ski::bc::store::decode_embed_image(
+                std::string_view(
+                    reinterpret_cast<const char *>(descriptor.data),
+                    descriptor.size),
+                expected, state->embed, embed_error, true)) {
+            set_error(engine,
+                      ski::bc::store::embed_error_kind_name(embed_error.kind),
+                      embed_error.message);
+            ski_context_set(nullptr);
+            delete engine;
+            return nullptr;
+        }
+        prepare_application_image(*state);
+        engine->embedded = std::move(state);
+    }
+
     package_configure(engine->source_path, engine->package_paths);
     set_active_eval_context(&engine->context);
     eval_begin_root_defers();
     initscope();
+    ski_vm_ensure_host();
+    if (engine->embedded) {
+        ski::bc::store::install_active_image(engine->embedded->image);
+        ski::bc::store::set_active_image_path(std::string());
+#ifndef SKI_NATIVE_AOT_RUNTIME
+        ski_vm_set_enabled(true);
+#endif
+    }
     package_install_default_std();
     engine->owner = std::this_thread::get_id();
     engine_active = true;
@@ -266,6 +399,7 @@ const char *ski_engine_last_error_message(const ski_engine *engine) {
     return engine ? engine->last_error_message.c_str() : "";
 }
 
+#ifndef SKI_ENGINE_EMBEDDED
 static ski_status engine_eval(ski_engine *engine, const char *source,
                                ski_value **result) {
     if (result)
@@ -308,6 +442,7 @@ static ski_status engine_eval(ski_engine *engine, const char *source,
         freeval(value);
     return SKI_OK;
 }
+#endif
 
 static ski_status engine_invoke(ski_engine *engine,
                                const ski_value *callee,
@@ -858,6 +993,7 @@ void ski_engine_run_pending(ski_engine *engine) {
     fiber_pump();
 }
 
+#ifndef SKI_ENGINE_EMBEDDED
 ski_status ski_engine_run_file(ski_engine *engine, const char *path,
                                const char *entry,
                                const ski_host_function *functions,
@@ -915,6 +1051,181 @@ ski_status ski_engine_run_file(ski_engine *engine, const char *path,
     ski_engine_value_free(engine, context);
     ski_engine_value_free(engine, callee);
     return call_status;
+}
+#else
+ski_status ski_engine_run_file(ski_engine *engine, const char *path,
+                               const char *entry,
+                               const ski_host_function *functions,
+                               size_t function_count, ski_value **result) {
+    (void)path;
+    (void)entry;
+    (void)functions;
+    (void)function_count;
+    if (result)
+        *result = nullptr;
+    if (!check_engine(engine, "ski_engine_run_file"))
+        return SKI_ERROR;
+    set_error(engine, "engine.unsupported",
+              "source execution is not available in the embedded runtime");
+    return SKI_ERROR;
+}
+#endif
+
+#ifdef SKI_NATIVE_AOT_RUNTIME
+static bool ensure_embedded_started(ski_engine *engine) {
+    (void)engine;
+    set_error(engine, "engine.embed",
+              "native embedded runtime requires a native provider");
+    return false;
+}
+#else
+static bool ensure_embedded_started(ski_engine *engine) {
+    embedded_state *state = engine->embedded.get();
+    if (!state) {
+        set_error(engine, "engine.embed", "engine has no embedded image");
+        return false;
+    }
+    if (state->started)
+        return true;
+    bool ok = true;
+    std::string decode_error;
+    const int diag_before = diag_error_count();
+    eval_capture_snapshot snapshot;
+    eval_capture_begin(snapshot);
+    for (std::string_view payload : state->image.entry.protos) {
+        std::shared_ptr<ski::bc::Proto> proto;
+        if (!ski_vm_decode_proto_payload(payload, proto, decode_error)) {
+            set_error(engine, "embed.payload",
+                      "invalid embedded entry Proto: " + decode_error);
+            ok = false;
+            break;
+        }
+        const int errors_before =
+            active_eval_context().runtime_error_count;
+        value_t *value = ski_vm_execute_proto(*proto);
+        freeval(value);
+        if (eval_control_pending())
+            eval_finish_statement_control();
+        maybe_collect_cycles();
+        if (active_eval_context().runtime_error_count != errors_before ||
+            diag_error_count() != diag_before) {
+            set_error(engine, "script.runtime",
+                      "embedded image entry execution failed");
+            ok = false;
+            break;
+        }
+    }
+    eval_capture_result captured = eval_capture_end(snapshot);
+    if (captured.failed) {
+        if (ok)
+            set_error_from_value(engine, captured.error);
+        ok = false;
+    }
+    freeval(captured.error);
+    if (!ok)
+        return false;
+    state->started = true;
+    return true;
+}
+#endif
+
+ski_status ski_engine_run_entry(ski_engine *engine, const char *entry,
+                                const ski_host_function *functions,
+                                size_t function_count, ski_value **result) {
+    if (result)
+        *result = nullptr;
+    if (!check_engine(engine, "ski_engine_run_entry"))
+        return SKI_ERROR;
+    if (!engine->embedded) {
+        set_error(engine, "engine.embed",
+                  "engine library has no embedded image");
+        return SKI_ERROR;
+    }
+    if (engine->embedded->native_level) {
+        set_error(engine, "engine.embed",
+                  "native embedded runtime is not available in this build");
+        return SKI_ERROR;
+    }
+    if (!ensure_embedded_started(engine))
+        return SKI_ERROR;
+    const char *selected = entry && *entry ? entry : nullptr;
+    if (!selected && !engine->embedded->embed.entry_name.empty())
+        selected = engine->embedded->embed.entry_name.c_str();
+    if (!selected && engine->embedded->descriptor.default_entry &&
+        *engine->embedded->descriptor.default_entry)
+        selected = engine->embedded->descriptor.default_entry;
+    if (!selected || !*selected) {
+        set_error(engine, "engine.entry",
+                  "embedded image has no default entry");
+        return SKI_ERROR;
+    }
+    ski_value *callee = engine_lookup_global(engine, selected);
+    if (!callee) {
+        set_error(engine, "engine.entry",
+                  std::string("entry function not found: ") + selected);
+        return SKI_ERROR;
+    }
+    ski_value *context =
+        ski_engine_host_context(engine, functions, function_count);
+    if (!context) {
+        ski_engine_value_free(engine, callee);
+        return SKI_ERROR;
+    }
+    const ski_value *args[1] = {context};
+    const ski_status call_status =
+        engine_invoke(engine, callee, args, 1, result);
+    ski_engine_value_free(engine, context);
+    ski_engine_value_free(engine, callee);
+    return call_status;
+}
+
+int ski_engine_embed_info(const ski_engine *const_engine,
+                          ski_engine_image_info *out) {
+    if (!const_engine)
+        return 0;
+    ski_engine *engine = const_cast<ski_engine *>(const_engine);
+    if (!check_engine(engine, "ski_engine_embed_info"))
+        return 0;
+    if (!out) {
+        set_error(engine, "engine.argument",
+                  "ski_engine_embed_info output must not be null");
+        return 0;
+    }
+    if (out->size < sizeof(*out)) {
+        set_error(engine, "engine.argument",
+                  "ski_engine_image_info size is too small");
+        return 0;
+    }
+    if (!engine->embedded) {
+        set_error(engine, "engine.embed",
+                  "engine library has no embedded image");
+        return 0;
+    }
+    const embedded_state &state = *engine->embedded;
+    out->size = sizeof(*out);
+    out->version = SKI_ENGINE_IMAGE_INFO_VERSION;
+    out->format_version = state.embed.format_version;
+    out->runtime_abi_hash = state.embed.runtime_abi_hash;
+    out->proto_codec_version = state.embed.proto_codec_version;
+    out->std_fingerprint = state.embed.std_fingerprint;
+    out->profile = state.embed.profile;
+    out->level = state.native_level ? 1u : 0u;
+    out->reserved = 0;
+    out->build_id = state.embed.build_id;
+    if (!state.embed.entry_name.empty())
+        out->default_entry = state.embed.entry_name.c_str();
+    else if (state.descriptor.default_entry &&
+             *state.descriptor.default_entry)
+        out->default_entry = state.descriptor.default_entry;
+    else
+        out->default_entry = nullptr;
+    if (!state.embed.source_name.empty())
+        out->source_name = state.embed.source_name.c_str();
+    else if (state.descriptor.source_name && *state.descriptor.source_name)
+        out->source_name = state.descriptor.source_name;
+    else
+        out->source_name = nullptr;
+    return 1;
 }
 
 } // extern "C"

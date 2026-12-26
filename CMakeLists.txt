@@ -234,11 +234,26 @@ option(SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV
 option(SKI_STATIC_CORE_DEPS
   "Link the required third-party libraries (libuv, PCRE2, zlib, Boost.Context) statically"
   OFF)
-if(WIN32 AND SKI_STATIC_CORE_DEPS)
-  # Required libraries are baked into the binaries; optional ones (OpenSSL,
-  # nghttp2, libffi, SQLite, Brotli, ...) keep their dynamic import libraries.
+if(WIN32)
+  set(_ski_static_runtime_default ON)
+else()
+  set(_ski_static_runtime_default OFF)
+endif()
+option(SKI_STATIC_RUNTIME_DEPS
+  "Link all enabled third-party runtime dependencies statically (Windows embedded runtime)"
+  ${_ski_static_runtime_default})
+set(_ski_win_static_deps FALSE)
+if(WIN32 AND (SKI_STATIC_CORE_DEPS OR SKI_STATIC_RUNTIME_DEPS))
+  set(_ski_win_static_deps TRUE)
+endif()
+if(_ski_win_static_deps)
+  # Prefer static archives for every dependency lookup on Windows.  Required
+  # libraries and all optional third-party libraries are baked into the
+  # embedded runtime; no MinGW or third-party DLL is needed at deployment.
   set(Boost_USE_STATIC_LIBS ON)
   set(ZLIB_USE_STATIC_LIBS ON)
+  set(OPENSSL_USE_STATIC_LIBS TRUE)
+  set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
   # Cached dynamic lookup results would otherwise win over the static search.
   unset(ZLIB_LIBRARY CACHE)
   unset(ZLIB_LIBRARY_RELEASE CACHE)
@@ -302,7 +317,40 @@ add_custom_target(ski_generated_parser
   DEPENDS ${BISON_MyParser_OUTPUTS} ${FLEX_MyScanner_OUTPUTS})
 
 find_package(PkgConfig QUIET)
-if(WIN32 AND SKI_STATIC_CORE_DEPS)
+function(ski_pkg_static_target prefix target)
+  if(NOT ${prefix}_FOUND)
+    return()
+  endif()
+  set(_libs)
+  set(_saved_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
+  set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
+  foreach(_lib IN LISTS ${prefix}_STATIC_LIBRARIES)
+    find_library(_ski_found_${prefix}_${_lib}
+      NAMES ${_lib} "lib${_lib}"
+      PATHS ${${prefix}_STATIC_LIBRARY_DIRS} ${${prefix}_LIBRARY_DIRS}
+      NO_DEFAULT_PATH)
+    if(NOT _ski_found_${prefix}_${_lib})
+      find_library(_ski_found_${prefix}_${_lib}
+        NAMES ${_lib} "lib${_lib}")
+    endif()
+    if(NOT _ski_found_${prefix}_${_lib})
+      set(CMAKE_FIND_LIBRARY_SUFFIXES "${_saved_suffixes}")
+      message(FATAL_ERROR
+        "static library for ${_lib} (${prefix}) was not found")
+    endif()
+    list(APPEND _libs "${_ski_found_${prefix}_${_lib}}")
+  endforeach()
+  set(CMAKE_FIND_LIBRARY_SUFFIXES "${_saved_suffixes}")
+  if(NOT _libs)
+    message(FATAL_ERROR "${prefix} has no static libraries")
+  endif()
+  add_library(${target} INTERFACE IMPORTED)
+  set_target_properties(${target} PROPERTIES
+    INTERFACE_INCLUDE_DIRECTORIES
+      "${${prefix}_STATIC_INCLUDE_DIRS};${${prefix}_INCLUDE_DIRS}"
+    INTERFACE_LINK_LIBRARIES "${_libs}")
+endfunction()
+if(_ski_win_static_deps)
   # Prefer the static archive for the required libraries.
   set(_ski_saved_library_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
   set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
@@ -371,7 +419,7 @@ else()
     "libuv UV_TCP_REUSEPORT: unavailable; servers use the dispatch strategy")
 endif()
 
-if(WIN32 AND SKI_STATIC_CORE_DEPS)
+if(_ski_win_static_deps)
   # keep the static suffix preference from the libuv lookup
 elseif(PKG_CONFIG_FOUND)
   pkg_check_modules(PCRE2 QUIET IMPORTED_TARGET libpcre2-8)
@@ -1057,6 +1105,14 @@ else()
   )
   target_link_libraries(ski_engine PUBLIC ski_builtins ski_interpreter)
 endif()
+if(WIN32 AND MINGW)
+  if(SKI_BUILD_SHARED_ENGINE)
+    # Embedded runtime is self-contained on Windows: statically link the
+    # MinGW compiler runtime (libgcc/libstdc++/libwinpthread) as well as the
+    # third-party libraries selected by SKI_STATIC_RUNTIME_DEPS.
+    target_link_options(ski_engine PRIVATE -static)
+  endif()
+endif()
 
 if(SKI_BUILD_FUZZERS)
   add_executable(fuzz_http1_parser
@@ -1289,6 +1345,36 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
   endforeach()
   add_dependencies(${PROJECT_NAME} ski_bytecode_runtime ski_native_runtime)
 
+  # Embedded engine object targets reuse the CLI-free exec-host objects above
+  # (no source frontend); only ski_engine.cpp needs an embedded-specific build.
+  set(SKI_EMBED_ENGINE_INCLUDE_DIRS
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/engine
+    ${CMAKE_CURRENT_SOURCE_DIR}/backends/common/include
+    ${SKI_RUNTIME_TARGET_INCLUDE_DIRS}
+  )
+  add_library(ski_embed_engine_bytecode_objects OBJECT
+    src/engine/ski_engine.cpp
+  )
+  target_include_directories(ski_embed_engine_bytecode_objects PRIVATE
+    ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
+  target_compile_definitions(ski_embed_engine_bytecode_objects PRIVATE
+    SKI_ENGINE_EMBEDDED=1
+    SKI_NO_SOURCE_FALLBACK=1)
+  set_target_properties(ski_embed_engine_bytecode_objects PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+
+  add_library(ski_embed_engine_native_objects OBJECT
+    src/engine/ski_engine.cpp
+  )
+  target_include_directories(ski_embed_engine_native_objects PRIVATE
+    ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
+  target_compile_definitions(ski_embed_engine_native_objects PRIVATE
+    SKI_ENGINE_EMBEDDED=1
+    SKI_NO_SOURCE_FALLBACK=1
+    SKI_NATIVE_AOT_RUNTIME=1)
+  set_target_properties(ski_embed_engine_native_objects PROPERTIES
+    POSITION_INDEPENDENT_CODE ON)
+
 if(WIN32)
   target_sources(${PROJECT_NAME} PRIVATE src/app/ski.rc)
   if(TARGET ski_bytecode_runtime)
@@ -1474,7 +1560,12 @@ if(SKI_ENABLE_COMPRESSION)
   endif()
   if(BROTLIDEC_FOUND)
     target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_BROTLI=1)
-    target_link_libraries(ski_builtins PUBLIC PkgConfig::BROTLIDEC)
+    set(_ski_brotli_target PkgConfig::BROTLIDEC)
+    if(_ski_win_static_deps)
+      ski_pkg_static_target(BROTLIDEC ski_brotlidec_static)
+      set(_ski_brotli_target ski_brotlidec_static)
+    endif()
+    target_link_libraries(ski_builtins PUBLIC ${_ski_brotli_target})
   else()
     message(STATUS "brotli decoder not found; br decompression is disabled")
   endif()
@@ -1493,9 +1584,17 @@ if(SKI_ENABLE_HTTP2)
       src/builtins/http2_server.cpp
       src/builtins/http2_client.cpp)
     target_compile_definitions(ski_builtins PRIVATE SKI_ENABLE_HTTP2=1)
+    if(_ski_win_static_deps)
+      target_compile_definitions(ski_builtins PRIVATE NGHTTP2_STATICLIB=1)
+    endif()
     target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_HTTP2=1)
     target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_HTTP2=1)
-    target_link_libraries(ski_builtins PUBLIC PkgConfig::NGHTTP2)
+    set(_ski_http2_target PkgConfig::NGHTTP2)
+    if(_ski_win_static_deps)
+      ski_pkg_static_target(NGHTTP2 ski_nghttp2_static)
+      set(_ski_http2_target ski_nghttp2_static)
+    endif()
+    target_link_libraries(ski_builtins PUBLIC ${_ski_http2_target})
   else()
     message(STATUS "nghttp2 not found; HTTP/2 client support is disabled")
   endif()
@@ -1524,7 +1623,12 @@ if(SKI_ENABLE_FFI)
     target_compile_definitions(ski_frontend PRIVATE SKI_ENABLE_FFI=1)
     target_compile_definitions(ski_exec_host PRIVATE SKI_ENABLE_FFI=1)
     target_compile_definitions(${PROJECT_NAME} PRIVATE SKI_ENABLE_FFI=1)
-    target_link_libraries(ski_builtins PUBLIC PkgConfig::LIBFFI)
+    set(_ski_ffi_target PkgConfig::LIBFFI)
+    if(_ski_win_static_deps)
+      ski_pkg_static_target(LIBFFI ski_libffi_static)
+      set(_ski_ffi_target ski_libffi_static)
+    endif()
+    target_link_libraries(ski_builtins PUBLIC ${_ski_ffi_target})
   else()
     message(STATUS "libffi not found; std.ffi is disabled")
   endif()
@@ -1715,6 +1819,32 @@ if(TARGET ski_bytecode_runtime_objects OR TARGET ski_native_runtime_objects)
       ski_std_fingerprint
     )
   endif()
+  if(TARGET ski_embed_engine_bytecode_objects)
+    if(_ski_eh_definitions)
+      target_compile_definitions(ski_embed_engine_bytecode_objects PRIVATE
+        ${_ski_eh_definitions})
+    endif()
+    add_dependencies(ski_embed_engine_bytecode_objects
+      ski_generated_parser
+      ski_embedded_sources
+      ski_private_embedded_sources
+      ski_included_embedded_sources
+      ski_std_fingerprint)
+  endif()
+  if(TARGET ski_embed_engine_native_objects)
+    if(_ski_eh_definitions)
+      set(_ski_embed_native_definitions ${_ski_eh_definitions})
+      list(REMOVE_ITEM _ski_embed_native_definitions "SKI_ENABLE_JIT=1")
+      target_compile_definitions(ski_embed_engine_native_objects PRIVATE
+        ${_ski_embed_native_definitions})
+    endif()
+    add_dependencies(ski_embed_engine_native_objects
+      ski_generated_parser
+      ski_embedded_sources
+      ski_private_embedded_sources
+      ski_included_embedded_sources
+      ski_std_fingerprint)
+  endif()
   if(TARGET ski_native_runtime_objects)
     if(_ski_eh_definitions)
       set(_ski_native_runtime_definitions ${_ski_eh_definitions})
@@ -1739,6 +1869,10 @@ endif()
 
 if(WIN32)
   target_link_libraries(ski_builtins PUBLIC ws2_32 shell32)
+  if(_ski_win_static_deps)
+    # Static OpenSSL / Windows libraries need the system crypto providers.
+    target_link_libraries(ski_builtins PUBLIC bcrypt crypt32)
+  endif()
 endif()
 
 if(APPLE)
@@ -2034,6 +2168,49 @@ if(BUILD_TESTING)
   endif()
   add_test(NAME embed_image_test COMMAND embed_image_test)
   set_tests_properties(embed_image_test PROPERTIES LABELS "core")
+
+  if(TARGET ski_embed_engine_bytecode_objects)
+    set(SKI_EMBED_ENGINE_TEST_IMAGE
+      ${CMAKE_CURRENT_BINARY_DIR}/embed_engine_test.skie)
+    add_custom_command(
+      OUTPUT ${SKI_EMBED_ENGINE_TEST_IMAGE}
+      COMMAND $<TARGET_FILE:${PROJECT_NAME}> embed build
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/embed_engine_app.ski
+        --entry main -o ${SKI_EMBED_ENGINE_TEST_IMAGE}
+      DEPENDS
+        ${PROJECT_NAME}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/embed_engine_app.ski
+      VERBATIM)
+    add_custom_target(ski_embed_engine_test_image
+      DEPENDS ${SKI_EMBED_ENGINE_TEST_IMAGE})
+    add_executable(embed_engine_bytecode_test
+      tests/test_embed_engine.cpp)
+    target_include_directories(embed_engine_bytecode_test PRIVATE
+      ${SKI_EMBED_ENGINE_INCLUDE_DIRS})
+    target_sources(embed_engine_bytecode_test PRIVATE
+      $<TARGET_OBJECTS:ski_embed_engine_bytecode_objects>
+      $<TARGET_OBJECTS:ski_bytecode_runtime_objects>)
+    target_link_libraries(embed_engine_bytecode_test PRIVATE
+      ski_builtins
+      ski_vm
+      ski_bytecode
+      ski_value_runtime
+      ski_runtime
+      ${SKI_LIBUV_TARGET}
+      Boost::context)
+    if(ZLIB_FOUND)
+      target_link_libraries(embed_engine_bytecode_test PRIVATE ZLIB::ZLIB)
+    endif()
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+      target_compile_options(embed_engine_bytecode_test PRIVATE -Wall -Wextra)
+    endif()
+    add_dependencies(embed_engine_bytecode_test ski_embed_engine_test_image)
+    add_test(NAME embed_engine_bytecode_test
+      COMMAND embed_engine_bytecode_test ${SKI_EMBED_ENGINE_TEST_IMAGE})
+    set_tests_properties(embed_engine_bytecode_test PROPERTIES
+      LABELS "core"
+      ENVIRONMENT "SKI_VM=1")
+  endif()
 
   add_executable(proto_codec_test
     tests/test_proto_codec.cpp

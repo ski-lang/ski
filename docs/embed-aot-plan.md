@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | E0 规格冻结已完成（[`embed-aot-spec.md`](embed-aot-spec.md)）；E1 `.skie` 格式与 `ski embed build/inspect` 已实现；E2 起待实施 |
+| 状态 | E0 规格冻结（[`embed-aot-spec.md`](embed-aot-spec.md)）、E1 `.skie` 格式与 `ski embed build/inspect`、E2 嵌入式 bytecode runtime / C ABI / Windows 静态链接已完成；E3 native provider 静态注册待实施 |
 | 目标 | 落地 `.skie` 嵌入式镜像、嵌入式 bytecode / native 运行时、`ski embed` 系列 CLI、宿主 SDK 目录以及发布 / CI 产物 |
 | 关联 | [`embed-aot-spec.md`](embed-aot-spec.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md)、[`embedding.md`](embedding.md)、[`building.md`](building.md) |
 
@@ -36,6 +36,11 @@
   可单文件交付。
 - 单个最终库内只能有一套 runtime；不重复打包 `libski_engine.so/.dll/.dylib`，
   不留运行期临时 provider 文件。
+- Windows 平台的嵌入式运行时自身必须静态链接：最终 `.dll` / 私有 runtime 载荷
+  不得依赖 MinGW 运行时 DLL（`libgcc`、`libstdc++`、`libwinpthread`）或第三方
+  动态库 DLL（libuv、PCRE2、OpenSSL、nghttp2、libffi、SQLite、Brotli、zlib 等），
+  只允许 Windows 系统 DLL / UCRT；缺少匹配静态归档时构建或打包直接失败，不静默
+  回退动态库。
 - 镜像构建期与打包期可以依赖 `opt` / `llc` 等 LLVM 工具，但默认构建、安装和
   运行期不依赖 LLVM；缺失工具时显式报错，不静默降级。
 - 保持现有值语义、COW、`ref` / `weak`、GC、fiber、thread 隔离与
@@ -231,6 +236,8 @@ SKI_ENGINE_API int ski_engine_embed_info(
 - bytecode 库：初始化内嵌 `.skie` 镜像后走 VM/JIT；native 库：只通过链接期
   静态 provider 执行，缺失 native entry / body 时返回明确错误，不回退 VM。
 - 库卸载 / 销毁时释放 fiber、任务、GC 根和线程上下文，不遗留临时文件。
+- Windows 引擎 / 最终库自身静态链接 MinGW compiler runtime 与全部启用的第三方
+  库，只依赖 Windows 系统 DLL / UCRT；不要求部署目录携带 MinGW/第三方 DLL。
 - 完整源码构建仍保留 `ski_engine_run_file` 与源码求值；嵌入式库不暴露动态
   `eval` / `run_file` 源码 fallback。
 
@@ -274,10 +281,12 @@ SKI_ENGINE_API int ski_engine_embed_info(
    `<name>-<os>-<arch>.so` / `.dylib` / `.dll`（或内部导入库），校验只导出
    `ski_engine_*`；
 5. 扫描非系统动态库依赖：
-   - 无第三方动态依赖：可交付单文件共享库（或平台单文件）；
+   - 无第三方动态依赖：可交付单文件共享库（Windows 静态链接 runtime 后仅依赖
+     系统 DLL，默认属于此类）；
    - 有第三方动态依赖：生成 `<name>-<os>-<arch>/`，放最终库、依赖库、manifest；
      Linux RPATH `$ORIGIN/ski`（legacy `--disable-new-dtags` 视依赖链需要）、
-     macOS `@loader_path/ski` + `@rpath`、Windows 依赖 DLL 放库同目录；
+     macOS `@loader_path/ski` + `@rpath`、Windows native module / plugin 自带
+     的动态库放库同目录；
 6. 生成 `embed-manifest.json`：CLI / runtime 版本、目标 `os-arch`、profile、
    level、入口、ABI / helper / manifest 版本、库名、依赖清单、导出 C API、
    镜像 hash；缺失或损坏依赖直接失败。
@@ -303,7 +312,6 @@ app_embed-linux-x86_64/
 app_embed-windows-x86_64/
   include/ski/ski_engine.h
   bin/app_embed-windows-x86_64.dll
-  bin/<third-party DLLs>
   lib/app_embed-windows-x86_64.dll.a
   lib/cmake/app_embed/app_embedConfig.cmake
   share/ski/embed-manifest.json
@@ -313,8 +321,9 @@ app_embed-windows-x86_64/
 - 不复制原始 runtime 归档 / 公共静态库 / 中间 provider / 第二份 runtime。
 - CMake / pkg-config 目标暴露 `ski_engine_*` C API，宿主只需
   `#include <ski/ski_engine.h>` + 链接最终共享库。
-- Windows 导入库只服务 DLL 链接；Linux / macOS 的第三方依赖与 RPATH 与 standalone
-  布局共用同一依赖收集函数，避免两套实现。
+- Windows 导入库只服务 DLL 链接；嵌入式 runtime 自身静态链接，目录默认不包含
+  第三方 DLL（native module 例外）。Linux / macOS 的第三方依赖与 RPATH 与
+  standalone 布局共用同一依赖收集函数，避免两套实现。
 - SDK manifest 额外记录 include 路径、库文件名、导入库路径和 pkg-config/CMake
   描述文件，供后续工具或宿主构建系统校验。
 
@@ -384,17 +393,40 @@ app_embed-windows-x86_64/
 - `.skie` 在嵌入式无前端 runtime 中的加载与执行集成（E2）；
 - 包 manifest 元数据与 `.skie` 的协作方式需在 E2 本地包用例中验证。
 
-### E2：嵌入式 runtime 目标与 C ABI
+### E2：嵌入式 runtime 目标与 C ABI（bytecode / C ABI / Windows 静态链接已完成）
 
-- 增加 bytecode / native 嵌入式引擎对象目标与私有 runtime 载荷元数据；
-- 在 `ski_engine` 上实现 `run_entry` / `embed_info` 与内嵌镜像加载；
-- `embed` profile 无前端；native 目标无 VM / JIT / 前端；
-- 链接期镜像描述符 / 数据节不依赖宿主文件系统；
-- 验证 engine 创建 / 释放、线程、fiber、GC 根、异步 task、错误处理。
+已完成：
 
-验收：C API 测试在 bytecode 与 native 两套 runtime 上通过；`nm` / `objdump`
-确认 runtime 无源码前端符号（native 同时无 VM / JIT 符号）；不产生临时
-provider 文件。
+- 新增内部对象目标 `ski_embed_engine_bytecode_objects` 与
+  `ski_embed_engine_native_objects`（`SKI_ENGINE_EMBEDDED` +
+  `SKI_NO_SOURCE_FALLBACK`，native 另加 `SKI_NATIVE_AOT_RUNTIME`），复用已有
+  CLI-free exec-host 对象，不复制源码前端；
+- `src/engine/ski_engine_embed.h` 定义生成绑定对象调用的隐藏注册入口
+  `ski_embed_register_image` 与只读镜像 descriptor；
+- `ski_engine.h` / `ski_engine.cpp` 实现并验证：
+  - `ski_engine_run_entry`：首次调用执行镜像 entry Protos（顶层绑定/函数定义），
+    随后调用全局 entry；`NULL` / 空 entry 使用镜像或 descriptor 默认入口；
+  - `ski_engine_embed_info`：返回 `ski_engine_image_info`（format / profile /
+    level / ABI / 默认 entry 等）；
+  - 嵌入式运行时内嵌 `.skie` 通过 `embed_image` 解码并转换为 active
+    `application_image`；运行期不读取磁盘 `.skie`；引擎释放时卸载 active image；
+  - `SKI_ENGINE_EMBEDDED` 构建不包含源码前端，`ski_engine_run_file` 返回
+    `engine.unsupported`；native 目标的 `run_entry` 在 E3 provider 接入前返回
+    `engine.embed`；
+- 新增 `tests/test_embed_engine.cpp` 与 `tests/embed_engine_app.ski`：覆盖
+  engine / 错误线程 / embed info / 默认 entry / 重复引擎 / 源码执行拒绝；
+- Windows：新增 `SKI_STATIC_RUNTIME_DEPS`（Windows 默认 ON），全部启用的第三方
+  库使用静态 `.a` 归档，`ski_engine` 共享库使用 `-static` 静态链接 MinGW
+  compiler runtime；验证 `libski_engine.dll` 导入表仅剩 Windows 系统 DLL / UCRT
+  （无 MinGW / libuv / PCRE2 / OpenSSL / SQLite / nghttp2 / libffi 等 DLL）；
+- 在 full profile Linux/WSL 构建验证 `embed_engine_bytecode_test` 通过；
+  `engine_c_api_test` 在 VM on/off 下保持通过。
+
+后续（E3 / E4）：
+
+- native 静态 provider 注册与 `ski_engine_run_entry` native 路径；
+- 生成并安装带 `runtime-manifest.json` 的私有 embedded runtime 载荷，供
+  `ski embed pack` 链接（E4）。
 
 ### E3：AOT 编译复用工具体系与静态 provider 注册
 
@@ -418,7 +450,8 @@ manifest 版本不匹配稳定失败。
 - 补 smoke：C 宿主编译、链接、运行 entry；`ldd` / `otool -L` / DLL 依赖检查。
 
 验收：`ski embed pack --level=bytecode|native` 均能运行嵌入式 entry；
-产物只导出 `ski_engine_*`；单文件 / 目录规则符合命名规范；不交付公共静态库。
+产物只导出 `ski_engine_*`；单文件 / 目录规则符合命名规范；不交付公共静态库；
+Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加载。
 
 ### E5：`ski embed sdk` 与宿主开发布局
 
