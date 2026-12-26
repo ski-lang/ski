@@ -5,6 +5,203 @@ func is_alpha(b) { return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 
 func is_digit(b) { return b >= 48 && b <= 57; }
 func is_alnum(b) { return is_alpha(b) || is_digit(b); }
 func is_space(b) { return b == 32 || b == 9 || b == 13; }
+func is_hex(b) {
+  return is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+}
+
+func peek2(src, cur) {
+  let c1 = std.syntax.peek(src, cur);
+  let c2 = std.syntax.peek_at(src, cur.offset + 1);
+  return [c1, c2];
+}
+
+func lex_string(src, start) {
+  let cur = std.syntax.advance(src, start);
+  let done = false;
+  let ok = true;
+  while (!done) {
+    let d = std.syntax.peek(src, cur);
+    if (d == -1 || d == 10) {
+      done = true;
+      ok = false;
+    } else {
+      if (d == 92) {
+        cur = std.syntax.advance(src, cur);
+        if (std.syntax.peek(src, cur) != -1) {
+          cur = std.syntax.advance(src, cur);
+        }
+      } else {
+        if (d == 34) {
+          cur = std.syntax.advance(src, cur);
+          done = true;
+        } else {
+          cur = std.syntax.advance(src, cur);
+        }
+      }
+    }
+  }
+  let text = std.syntax.slice_text(src, start.offset, cur.offset);
+  let kind = "string";
+  if (!ok) { kind = "error"; }
+  return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
+}
+
+func lex_char(src, start) {
+  let cur = std.syntax.advance(src, start);
+  let done = false;
+  let ok = true;
+  while (!done) {
+    let d = std.syntax.peek(src, cur);
+    if (d == -1 || d == 10) {
+      done = true;
+      ok = false;
+    } else {
+      if (d == 92) {
+        cur = std.syntax.advance(src, cur);
+        if (std.syntax.peek(src, cur) != -1) {
+          cur = std.syntax.advance(src, cur);
+        }
+      } else {
+        if (d == 39) {
+          cur = std.syntax.advance(src, cur);
+          done = true;
+        } else {
+          cur = std.syntax.advance(src, cur);
+        }
+      }
+    }
+  }
+  let text = std.syntax.slice_text(src, start.offset, cur.offset);
+  let kind = "char";
+  if (!ok) { kind = "error"; }
+  return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
+}
+
+func lex_number(src, start) {
+  let cur = start;
+  let c = std.syntax.peek(src, cur);
+  let kind = "int";
+  if (c == 48 && (std.syntax.peek_at(src, cur.offset + 1) == 120 || std.syntax.peek_at(src, cur.offset + 1) == 88)) {
+    cur = std.syntax.advance(src, cur);
+    cur = std.syntax.advance(src, cur);
+    while (is_hex(std.syntax.peek(src, cur))) {
+      cur = std.syntax.advance(src, cur);
+    }
+    return std.syntax.make_token(kind, std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+  }
+  while (is_digit(std.syntax.peek(src, cur))) {
+    cur = std.syntax.advance(src, cur);
+  }
+  if (std.syntax.peek(src, cur) == 46 && is_digit(std.syntax.peek_at(src, cur.offset + 1))) {
+    kind = "float";
+    cur = std.syntax.advance(src, cur);
+    while (is_digit(std.syntax.peek(src, cur))) {
+      cur = std.syntax.advance(src, cur);
+    }
+  }
+  let e = std.syntax.peek(src, cur);
+  if (e == 101 || e == 69) {
+    let n = std.syntax.peek_at(src, cur.offset + 1);
+    let n2 = std.syntax.peek_at(src, cur.offset + 2);
+    let has_exp = is_digit(n) || ((n == 43 || n == 45) && is_digit(n2));
+    if (has_exp) {
+      kind = "float";
+      cur = std.syntax.advance(src, cur);
+      let s = std.syntax.peek(src, cur);
+      if (s == 43 || s == 45) { cur = std.syntax.advance(src, cur); }
+      while (is_digit(std.syntax.peek(src, cur))) { cur = std.syntax.advance(src, cur); }
+    }
+  }
+  return std.syntax.make_token(kind, std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+}
+
+func lex_ident(src, start) {
+  let cur = start;
+  while (is_alnum(std.syntax.peek(src, cur))) {
+    cur = std.syntax.advance(src, cur);
+  }
+  let text = std.syntax.slice_text(src, start.offset, cur.offset);
+  let kind = "ident";
+  if (text == "let" || text == "func" || text == "return" || text == "import" || text == "struct" || text == "export" || text == "if" || text == "else" || text == "while" || text == "for" || text == "in" || text == "true" || text == "false" || text == "null" || text == "break" || text == "continue" || text == "match" || text == "enum" || text == "impl" || text == "proto" || text == "package" || text == "const" || text == "defer" || text == "async" || text == "await") {
+    kind = "keyword";
+  }
+  return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
+}
+
+func lex_line_comment(src, start) {
+  let cur = start;
+  while (std.syntax.peek(src, cur) != -1 && std.syntax.peek(src, cur) != 10) {
+    cur = std.syntax.advance(src, cur);
+  }
+  return std.syntax.make_token("comment", std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+}
+
+func lex_block_comment(src, start) {
+  let cur = std.syntax.advance(src, start); // /
+  cur = std.syntax.advance(src, cur); // *
+  let done = false;
+  let ok = true;
+  while (!done) {
+    let c = std.syntax.peek(src, cur);
+    if (c == -1) {
+      done = true;
+      ok = false;
+    } else {
+      if (c == 42 && std.syntax.peek_at(src, cur.offset + 1) == 47) {
+        cur = std.syntax.advance(src, cur);
+        cur = std.syntax.advance(src, cur);
+        done = true;
+      } else {
+        cur = std.syntax.advance(src, cur);
+      }
+    }
+  }
+  let kind = "comment";
+  if (!ok) { kind = "error"; }
+  return std.syntax.make_token(kind, std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
+}
+
+func two_char_kind(c1, c2) {
+  if (c1 == 61 && c2 == 61) { return "eqeq"; }
+  if (c1 == 33 && c2 == 61) { return "neq"; }
+  if (c1 == 60 && c2 == 61) { return "lte"; }
+  if (c1 == 62 && c2 == 61) { return "gte"; }
+  if (c1 == 38 && c2 == 38) { return "andand"; }
+  if (c1 == 124 && c2 == 124) { return "oror"; }
+  if (c1 == 45 && c2 == 62) { return "arrow"; }
+  if (c1 == 61 && c2 == 62) { return "fat_arrow"; }
+  if (c1 == 58 && c2 == 58) { return "coloncolon"; }
+  if (c1 == 43 && c2 == 61) { return "pluseq"; }
+  if (c1 == 45 && c2 == 61) { return "minuseq"; }
+  if (c1 == 42 && c2 == 61) { return "stareq"; }
+  if (c1 == 47 && c2 == 61) { return "slasheq"; }
+  return "";
+}
+
+func one_char_kind(c) {
+  if (c == 61) { return "eq"; }
+  if (c == 59) { return "semi"; }
+  if (c == 40) { return "lparen"; }
+  if (c == 41) { return "rparen"; }
+  if (c == 123) { return "lbrace"; }
+  if (c == 125) { return "rbrace"; }
+  if (c == 44) { return "comma"; }
+  if (c == 58) { return "colon"; }
+  if (c == 46) { return "dot"; }
+  if (c == 43) { return "plus"; }
+  if (c == 45) { return "minus"; }
+  if (c == 42) { return "star"; }
+  if (c == 47) { return "slash"; }
+  if (c == 60) { return "lt"; }
+  if (c == 62) { return "gt"; }
+  if (c == 33) { return "bang"; }
+  if (c == 91) { return "lbracket"; }
+  if (c == 93) { return "rbracket"; }
+  if (c == 37) { return "percent"; }
+  if (c == 124) { return "pipe"; }
+  if (c == 38) { return "amp"; }
+  return "symbol";
+}
 
 func lex_one(src, cur) {
   let c = std.syntax.peek(src, cur);
@@ -20,67 +217,23 @@ func lex_one(src, cur) {
     let end = std.syntax.advance(src, cur);
     return std.syntax.make_token("newline", "\n", std.syntax.make_span(src, start, end));
   }
-  if (is_alpha(c)) {
-    while (is_alnum(std.syntax.peek(src, cur))) {
-      cur = std.syntax.advance(src, cur);
-    }
-    let text = std.syntax.slice_text(src, start.offset, cur.offset);
-    let kind = "ident";
-    if (text == "let" || text == "func" || text == "return" || text == "import" || text == "struct" || text == "export" || text == "if" || text == "else" || text == "while" || text == "true" || text == "false" || text == "null") {
-      kind = "keyword";
-    }
-    return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
-  }
-  if (is_digit(c)) {
-    while (is_digit(std.syntax.peek(src, cur))) {
-      cur = std.syntax.advance(src, cur);
-    }
-    return std.syntax.make_token("int", std.syntax.slice_text(src, start.offset, cur.offset), std.syntax.make_span(src, start, cur));
-  }
-  if (c == 34) { // "
-    cur = std.syntax.advance(src, cur);
-    let done = false;
-    let ok = true;
-    while (!done) {
-      let d = std.syntax.peek(src, cur);
-      if (d == -1 || d == 10) {
-        done = true;
-        ok = false;
-      } else {
-        if (d == 92) { // backslash
-          cur = std.syntax.advance(src, cur);
-          if (std.syntax.peek(src, cur) != -1) {
-            cur = std.syntax.advance(src, cur);
-          }
-        } else {
-          if (d == 34) {
-            cur = std.syntax.advance(src, cur);
-            done = true;
-          } else {
-            cur = std.syntax.advance(src, cur);
-          }
-        }
-      }
-    }
-    let text = std.syntax.slice_text(src, start.offset, cur.offset);
-    let kind = "string";
-    if (!ok) { kind = "error"; }
-    return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, cur));
-  }
+  if (is_alpha(c)) { return lex_ident(src, start); }
+  if (is_digit(c)) { return lex_number(src, start); }
+  if (c == 34) { return lex_string(src, start); }
+  if (c == 39) { return lex_char(src, start); }
+  if (c == 47 && std.syntax.peek_at(src, cur.offset + 1) == 47) { return lex_line_comment(src, start); }
+  if (c == 47 && std.syntax.peek_at(src, cur.offset + 1) == 42) { return lex_block_comment(src, start); }
 
+  let c2 = std.syntax.peek_at(src, cur.offset + 1);
+  let k2 = two_char_kind(c, c2);
+  if (k2 != "") {
+    let mid = std.syntax.advance(src, cur);
+    let end = std.syntax.advance(src, mid);
+    return std.syntax.make_token(k2, std.syntax.slice_text(src, start.offset, end.offset), std.syntax.make_span(src, start, end));
+  }
   let end = std.syntax.advance(src, cur);
   let text = std.syntax.slice_text(src, start.offset, end.offset);
-  let kind = "symbol";
-  if (text == "=") { kind = "eq"; }
-  if (text == ";") { kind = "semi"; }
-  if (text == "(") { kind = "lparen"; }
-  if (text == ")") { kind = "rparen"; }
-  if (text == "{") { kind = "lbrace"; }
-  if (text == "}") { kind = "rbrace"; }
-  if (text == ",") { kind = "comma"; }
-  if (text == ":") { kind = "colon"; }
-  if (text == ".") { kind = "dot"; }
-  return std.syntax.make_token(kind, text, std.syntax.make_span(src, start, end));
+  return std.syntax.make_token(one_char_kind(c), text, std.syntax.make_span(src, start, end));
 }
 
 func lex_all(source_name, text) {
