@@ -4300,6 +4300,7 @@ enum class tiny_direct_kind : std::uint8_t {
     ParamBinary = 3,
     ParamUpvalueBinary = 4,
     ParamConstBinary = 5,
+    ParamConstCmp = 6,
 };
 
 struct tiny_direct_info {
@@ -4520,6 +4521,25 @@ lookup_tiny_direct_info_slow(const function_code *code) {
                     return cached;
                 }
             }
+            char cmp = 0;
+            if (bop == ski::bc::Op::CmpEq) cmp = '=';
+            else if (bop == ski::bc::Op::CmpNe) cmp = '!';
+            else if (bop == ski::bc::Op::CmpLt) cmp = '<';
+            else if (bop == ski::bc::Op::CmpLe) cmp = 'l';
+            else if (bop == ski::bc::Op::CmpGt) cmp = '>';
+            else if (bop == ski::bc::Op::CmpGe) cmp = 'g';
+            if (cmp && pins.b < proto.nparams && cins.b < proto.consts.size()) {
+                const ski::bc::Constant &c = proto.consts[cins.b];
+                if (c.kind == ski::bc::ConstantKind::Value && c.value &&
+                    c.value->type == T_int) {
+                    cached.kind = tiny_direct_kind::ParamConstCmp;
+                    cached.lhs_param = static_cast<std::uint8_t>(pins.b);
+                    cached.const_int = ((struct int_value_t *)c.value.get())->value;
+                    cached.param_left = (param_pos == 0);
+                    cached.op = cmp;
+                    return cached;
+                }
+            }
         }
     }
     if (ops.size() == 4 && op_at(3) == ski::bc::Op::Return) {
@@ -4642,6 +4662,32 @@ static struct value_t *try_tiny_direct_call(
         const long long pv = ((const struct int_value_t *)param)->value;
         if (info.param_left) { a = pv; b = info.const_int; }
         else { a = info.const_int; b = pv; }
+    } else if (info.kind == tiny_direct_kind::ParamConstCmp) {
+        if (info.lhs_param >= argc)
+            return nullptr;
+        struct value_t *param = args[info.lhs_param];
+        if (!param || param->type != T_int)
+            return nullptr;
+        const long long pv = ((const struct int_value_t *)param)->value;
+        const long long lhs = info.param_left ? pv : info.const_int;
+        const long long rhs = info.param_left ? info.const_int : pv;
+        bool ok = false;
+        switch (info.op) {
+            case '=': ok = lhs == rhs; break;
+            case '!': ok = lhs != rhs; break;
+            case '<': ok = lhs < rhs; break;
+            case 'l': ok = lhs <= rhs; break;
+            case '>': ok = lhs > rhs; break;
+            case 'g': ok = lhs >= rhs; break;
+            default: return nullptr;
+        }
+        struct value_t *result = newboolval(ok);
+        if (!result || !tiny_direct_return_ok(info, result)) {
+            if (result) freeval(result);
+            return nullptr;
+        }
+        handled = true;
+        return result;
     } else {
         return nullptr;
     }
