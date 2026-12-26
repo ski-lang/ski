@@ -1261,7 +1261,7 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
             source = type.enumeration->source;
             exported = type.enumeration->exported;
         } else if (type.kind == RESOLVED_PROTOCOL && type.protocol) {
-            kind = "BytecodeIr";
+            kind = "Proto";
             name = type.protocol->name;
             package = type.protocol->package;
             module = type.protocol->module;
@@ -1377,7 +1377,7 @@ struct value_t *typeinfo_generic_info(const char *importer_source,
         source = type.enumeration->source;
         exported = type.enumeration->exported;
     } else if (type.kind == RESOLVED_PROTOCOL) {
-        kind = "BytecodeIr";
+        kind = "Proto";
         package = type.protocol->package;
         module = type.protocol->module;
         source = type.protocol->source;
