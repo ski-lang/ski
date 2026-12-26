@@ -1110,8 +1110,8 @@ int build_image(const std::vector<std::string> &args,
     for (const std::string &flag : forwarded)
         lint_args.push_back(flag);
     lint_args.push_back(entry);
-    std::vector<std::string> entry_protos;
-    ski_vm_begin_statement_record(entry_protos);
+    std::vector<std::string> entry_irs;
+    ski_vm_begin_statement_record(entry_irs);
     const int status = run_lint_tool(lint_args, program);
     ski_vm_end_statement_record();
     if (status != 0) {
@@ -1119,13 +1119,13 @@ int build_image(const std::vector<std::string> &args,
         return status;
     }
 
-    /* Entry Protos are slices of these owners as well.  A deque never
+    /* Entry IR payloads are slices of these owners as well.  A deque never
      * relocates its elements, so the views stay valid for the whole build. */
-    std::deque<std::string> entry_proto_owners;
-    for (std::string &ir : entry_protos)
-        entry_proto_owners.push_back(std::move(ir));
-    for (const std::string &ir : entry_proto_owners)
-        image.entry.irs.push_back(ir);
+    std::deque<std::string> entry_ir_owners;
+    for (std::string &payload : entry_irs)
+        entry_ir_owners.push_back(std::move(payload));
+    for (const std::string &payload : entry_ir_owners)
+        image.entry.irs.push_back(payload);
     std::string entry_source;
     if (!platform_read_file(entry, entry_source, error)) {
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
@@ -1326,7 +1326,7 @@ int verify_image(const std::vector<std::string> &args,
         std::fprintf(stderr, "%s: %s\n", program.c_str(), error.c_str());
         return 1;
     }
-    std::size_t entry_protos = 0;
+    std::size_t entry_irs = 0;
     for (std::string_view payload : image.entry.irs) {
         std::shared_ptr<ski::bc::BytecodeIr> ir;
         if (!ski_vm_decode_proto_payload(payload, ir, error)) {
@@ -1334,7 +1334,7 @@ int verify_image(const std::vector<std::string> &args,
                          error.c_str());
             return 1;
         }
-        ++entry_protos;
+        ++entry_irs;
     }
     std::size_t module_protos = 0;
     for (const ski::bc::store::image_module &module : image.modules) {
@@ -1349,7 +1349,7 @@ int verify_image(const std::vector<std::string> &args,
         ++module_protos;
     }
     std::printf("verified %zu entry BytecodeIr(s), %zu module BytecodeIr(s)\n",
-                entry_protos, module_protos);
+                entry_irs, module_protos);
     return 0;
 }
 

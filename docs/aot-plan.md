@@ -31,8 +31,8 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分级（A
 
 | 级别 | 产物 | 省掉什么 | 仍依赖 |
 | --- | --- | --- | --- |
-| A0 字节码缓存 | 版本化 Proto 字节流 | lex / parse / typecheck / 编译 | VM |
-| A1 应用镜像 | 全部模块 Proto + 包表 + 源映射 | 模块发现、读取、编译 | VM |
+| A0 字节码缓存 | 版本化 BytecodeIr 字节流 | lex / parse / typecheck / 编译 | VM |
+| A1 应用镜像 | 全部模块 BytecodeIr + 包表 + 源映射 | 模块发现、读取、编译 | VM |
 | A2 原生代码缓存（仅运行时内部优化） | JIT 机器码 + 重定位表 | 需要原生能力时直接走 A3 | VM + runtime |
 | A3 原生 AOT | 目标文件 / 可执行文件 | VM 分派 | runtime |
 
@@ -40,15 +40,15 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分级（A
 
 1. 动态语言的优化依赖运行时类型反馈，离线编译拿不到这些信息；JIT 在热代码上有严格更好的信息。
 2. JIT 生成代码已烘焙绝对地址（见 `src/jit/jit.cpp` 中的 `mov r11, imm(address)`），A2 需要先做 GOT / 位置无关重构；实测 JIT 编译占比低（`compile_ms` 指标），因此 A2 不推进，需要原生能力时直接走 A3。
-3. Proto 缓存是任何后续原生 AOT 的输入基础，先做不会挡路；反过来则会被 JIT 现状拖住。
+3. BytecodeIr 缓存是任何后续原生 AOT 的输入基础，先做不会挡路；反过来则会被 JIT 现状拖住。
 4. 无 JIT 平台（如未开 JIT 的构建）仍能靠 A0 缩短启动，靠 VM 保证正确性。
 
 ## 3. 现状约束
 
 - 语义重心在运行时：值语义 + COW、引用计数 + 环收集器、`ref` / `weak`、upvalue cell、handler / defer、generator / fiber、渐进类型。任何 AOT 都不能绕过 `value_t` 运行时。
-- `Proto` 不是纯数据：常量池含 `value_t`、`type_constraint`、`function_code`，还有可变的内联缓存（`name_ic` / `member_ic` / `index_read_ic` / `call_method_ic`），见 `src/interpreter/bytecode.h`。
-- 已有 Proto 编解码：`src/interpreter/thread_transfer_serialize.cpp`（`write_proto` / `read_proto`），服务于线程入口传输与 `std.entry.encode`。它拒绝带嵌套 package 的 Proto，也不序列化可变 IC。
-- 已有校验器：`bc::verify()`（`src/interpreter/verifier.cpp`）校验 opcode、跳转、栈深、各类索引与 Proto 图环。
+- `BytecodeIr` 不是纯数据：常量池含 `value_t`、`type_constraint`、`function_code`，还有可变的内联缓存（`name_ic` / `member_ic` / `index_read_ic` / `call_method_ic`），见 `src/interpreter/bytecode.h`。
+- 已有 BytecodeIr 编解码：`src/interpreter/thread_transfer_serialize.cpp`（`write_proto` / `read_proto`），服务于线程入口传输与 `std.entry.encode`。它拒绝带嵌套 package 的 BytecodeIr，也不序列化可变 IC。
+- 已有校验器：`bc::verify()`（`src/interpreter/verifier.cpp`）校验 opcode、跳转、栈深、各类索引与 BytecodeIr 图环。
 - 已有产物校验先例：`src/interpreter/native_artifact.cpp` 用 `artifact.meta` 记录 source hash、编译器版本、构建命令 hash、产物 hash，并在加载时校验。
 - 已有缓存与锁设施：`file_lock`、`modfile::cache_path`、`modfile::dirhash`、`modfile::native_build_dir`。
 - JIT 无法直接复用为 AOT：生成代码烘焙绝对地址与进程内指针，asmjit 也不是目标文件生成器。
@@ -58,13 +58,13 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分级（A
 
 ## 4. 总体决策
 
-- **D1**：AOT 首先编译成 Proto，而不是机器码。
+- **D1**：AOT 首先编译成 BytecodeIr，而不是机器码。
 - **D2**：缓存永远是纯优化。未命中、损坏、版本不符都静默回退源码编译，不报错、不改变语义。
 - **D3**：缓存 key 使用依赖闭包 hash，而不是单文件 hash。模块的编译结果受导入模块的导出类型影响。
 - **D4**：`RuntimeProfile` 精确匹配（build id / ABI hash），不做跨版本兼容，不做 semver 范围。
 - **D5**：运行时可以作为独立部署单元，但不是稳定 ABI 的共享库；优先自包含可执行文件。
 - **D6**：「0 依赖」定义为不需要 Ski 专用环境（无运行时安装、无 stdlib 目录、无模块缓存、无环境变量）。libc 等系统基线允许；可选完全静态 musl。
-- **D7**：`.skibc` 字节码缓存按平台（arch / OS / ABI / 编译器）隔离，不跨架构共享；`.skim` 应用镜像只校验可移植字段（格式、Proto ABI 版本、std 内容指纹），因此可在任意平台生成并运行。
+- **D7**：`.skibc` 字节码缓存按平台（arch / OS / ABI / 编译器）隔离，不跨架构共享；`.skim` 应用镜像只校验可移植字段（格式、BytecodeIr ABI 版本、std 内容指纹），因此可在任意平台生成并运行。
 - **D8**：JIT 是运行时的能力位，不是独立发布的依赖；A2 若实现只作为运行时内部优化，不增加打包级别；原生能力走 A3（仅 standalone）。
 - **D9**：v1 standalone 携带完整前端；运行时裁剪（7.6）是后续目标，不阻塞 A0/A1。
 
@@ -95,7 +95,7 @@ hash32       compiler_hash
 string       platform_key        // 例如 linux-x86_64-gcc，参照 modfile.cpp
 u32          section_count
 [section table: id, offset, size]
-sections:    strings / types / constants / protos / package table / source map
+sections:    strings / types / constants / irs / package table / source map
 trailer      SHA-256(header..sections)
 ```
 
@@ -124,7 +124,7 @@ trailer      SHA-256(header..sections)
 1. 跑 `bc::verify()`，失败即丢弃；
 2. 清空并重建全部可变 IC 表；
 3. 重建全局槽位、包 / 模块命名空间绑定、`function_code` 的模块归属；
-4. 用同一张图表处理主 Proto、defer 子 Proto、默认参数、pattern 之间的共享与环；
+4. 用同一张图表处理主 BytecodeIr、defer 子 BytecodeIr、默认参数、pattern 之间的共享与环；
 5. 常量中的容器值按每次使用克隆（或只读 + COW），禁止跨执行共享可变 payload。
 
 ### 5.5 安全
@@ -136,7 +136,7 @@ trailer      SHA-256(header..sections)
 
 ### 5.6 集成点
 
-- 模块加载：`src/interpreter/package.cpp` / `package_eval.cpp` 的「源码 → Proto」入口；
+- 模块加载：`src/interpreter/package.cpp` / `package_eval.cpp` 的「源码 → BytecodeIr」入口；
 - 编译缓存：`src/interpreter/vm_bridge.cpp` 的 `execution_cache` / `default_cache`；
 - 指标：`startup_profile.*`（`SKI_STARTUP_STATS=1`）增加 `bc_cache_hit/miss/bytes/load_ms/save_ms`；
 - 开关：`SKI_BC_CACHE=off|read|readwrite`，默认 `off`，由数据决定是否改默认。
@@ -158,7 +158,7 @@ trailer SHA-256
 - 命令形态：`ski image build app.ski -o app.skim`、`ski image run app.skim`、`ski image inspect`。
 - 不需要源码树、`ski.mod`、模块缓存即可运行。
 - 动态 import / eval：镜像内模块优先从镜像解析；镜像外仍走现有文件系统回退，无源码树时按正常的“package not found”失败。v1 不提供 `--no-source-fallback`。
-- 诊断：默认内嵌入口源文本；`--strip-source` 可移除入口源文本，Proto 指令位置与入口行数即行表，`file:line:column` 保持不变。`module.ski` 清单仍需源码。
+- 诊断：默认内嵌入口源文本；`--strip-source` 可移除入口源文本，BytecodeIr 指令位置与入口行数即行表，`file:line:column` 保持不变。`module.ski` 清单仍需源码。
 - 不冻结镜像 ABI；按 `RuntimeProfile` 整体失效。
 
 ## 7. 运行时 profile 与 0 依赖打包
@@ -220,7 +220,7 @@ platform_key             // os-arch-compiler
 
 ### 7.6 运行时裁剪：frontend vs exec host（后续目标，v1 不裁剪）
 
-**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** 默认构建与安装都会产出 `ski`、`ski_bytecode_runtime`（字节码版）与 `ski_native_runtime`（native 版）；两个 runtime 都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译字节码加载。`ski_native_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern Proto 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/Proto，源码 include、宏导入和动态 source fallback 会明确失败。
+**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** 默认构建与安装都会产出 `ski`、`ski_bytecode_runtime`（字节码版）与 `ski_native_runtime`（native 版）；两个 runtime 都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译字节码加载。`ski_native_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern BytecodeIr 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/BytecodeIr，源码 include、宏导入和动态 source fallback 会明确失败。
 
 裁剪现状（2026-12-24）：两个 runtime target 的链接中均无 `libski_frontend.a`，`yyparse`、`yylex`、`eval(ast*)`、compiler/optimizer、`user_macros`、formatter、`ski_compile_statement` 均为 0；剩余 `ski::typecheck::` 符号来自运行期类型关系/类型文本解析/类型匹配（已随 `typecheck_types.cpp` 等并入 `ski_exec_host`），属于运行时类型内核，不再视为编译器前端。
 
@@ -244,12 +244,12 @@ platform_key             // os-arch-compiler
 
 独立运行时目标链接 `ski_runtime` + `ski_value_runtime` + `ski_bytecode` + `ski_vm` + 可选 `ski_jit` + `ski_exec_host` + 拆分后的 builtins。工具链 `ski` 仍然链接全部。
 
-- 必须保留：Proto / verifier、VM、JIT、值 / GC、builtins、镜像加载、pattern 运行时、structeval、fiber 等并发设施、错误报告与源映射、运行时类型文本解析。
+- 必须保留：BytecodeIr / verifier、VM、JIT、值 / GC、builtins、镜像加载、pattern 运行时、structeval、fiber 等并发设施、错误报告与源映射、运行时类型文本解析。
 - 可以裁剪：parser、AST 节点与 AST 求值器、宏、typechecker、编译器、formatter、REPL / 补全、lint / LSP 工具、watch。
 
 约束：
 
-- std 仍以内嵌源码形式加载。如果镜像不包含 std 的 Proto，就必须保留 parser / typechecker / compiler。彻底裁剪要求 std 也预编译进镜像，这会触碰 roadmap 的「不预编译 stdlib」决策。
+- std 仍以内嵌源码形式加载。如果镜像不包含 std 的 BytecodeIr，就必须保留 parser / typechecker / compiler。彻底裁剪要求 std 也预编译进镜像，这会触碰 roadmap 的「不预编译 stdlib」决策。
 - 动态 import 源码、`std.eval`、REPL、用户宏展开都会把 frontend 拉回来，必须由 profile 开关显式关闭（例如 `--no-source-fallback`）。
 - 镜像构建时，任何模块回退 AST 都应直接失败，而不是留到运行时才发现。
 - 用 target / source 选择裁剪，而不是在单体 target 里堆 `#ifdef`；`--gc-sections` 只能兜底，不能保证（包加载路径仍可能引用 parser）。
@@ -284,7 +284,7 @@ platform_key             // os-arch-compiler
 
 ### 8.2 A3：原生 AOT（LLVM 可选后端）
 
-定位：A3 在 `.skim` 镜像构建期把镜像内 Proto lowering 为 native provider 并嵌入镜像；只有显式 `--level=native` 才需要 LLVM 工具链，默认构建与字节码镜像不依赖 LLVM。当前覆盖编译器生成的全部字节码 opcode 与调用、索引、inout 写回形态；损坏或非法字节码在构建期直接报错。原生 provider 绑定目标平台 / ABI，因此带 provider 的 `.skim` 不再是跨平台产物。三种交付物的对照（`.skim` 应用镜像包、字节码版 standalone、native 版 standalone）见 [`building.md`](building.md)。
+定位：A3 在 `.skim` 镜像构建期把镜像内 BytecodeIr lowering 为 native provider 并嵌入镜像；只有显式 `--level=native` 才需要 LLVM 工具链，默认构建与字节码镜像不依赖 LLVM。当前覆盖编译器生成的全部字节码 opcode 与调用、索引、inout 写回形态；损坏或非法字节码在构建期直接报错。原生 provider 绑定目标平台 / ABI，因此带 provider 的 `.skim` 不再是跨平台产物。三种交付物的对照（`.skim` 应用镜像包、字节码版 standalone、native 版 standalone）见 [`building.md`](building.md)。
 
 | 产物 | 生成 | 内容 | 失败策略 |
 | --- | --- | --- | --- |
@@ -292,7 +292,7 @@ platform_key             // os-arch-compiler
 | 字节码版 standalone | `ski image pack ... --level=bytecode` | `ski_bytecode_runtime`（VM + 可选 JIT）+ 追加镜像 | 字节码镜像走 VM/JIT；native 镜像缺 native provider / entry 直接报错，不回退 VM |
 | native 版 standalone | `ski image pack ... --level=native` | `ski_native_runtime`（无 VM / JIT / 前端）+ 追加镜像 | 无 VM 回退；缺 native provider / entry / body 直接报错 |
 
-当前实现：原生 provider 从镜像内全部字节码 Proto 生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）。运行时由 `ski_native_runtime` / `ski_bytecode_runtime` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 接收源码或镜像：输入 `.ski` 且 `--level=native` 时内部完成 native 镜像构建；输出为目录 `<dir>-<os>-<arch>/<dir>` 可执行文件与同目录非系统共享库，输入 `.skim` 省略 `--level` 时按镜像头自动选择宿主。`ski_native_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端；`ski_bytecode_runtime` 带 VM（及按构建决定的 JIT），用于字节码镜像。native 镜像默认禁止 VM 回退；`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 保留给严格语料扫描做诊断。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
+当前实现：原生 provider 从镜像内全部字节码 BytecodeIr 生成 LLVM IR，经 `opt`、`llc` 生成可重定位对象并嵌入 `.skim`；native 镜像文件名自动带 `<os>-<arch>` 平台标记（如 `app-linux-x86_64.skim`）。运行时由 `ski_native_runtime` / `ski_bytecode_runtime` 内置的 ELF 对象加载器映射并应用重定位，不调用 `ld.lld` 或系统链接器。`ski image pack` 接收源码或镜像：输入 `.ski` 且 `--level=native` 时内部完成 native 镜像构建；输出为目录 `<dir>-<os>-<arch>/<dir>` 可执行文件与同目录非系统共享库，输入 `.skim` 省略 `--level` 时按镜像头自动选择宿主。`ski_native_runtime` 只链接 `ski_vm_support` + builtins + 值 / 字节码运行时，不链接 `ski_vm` / JIT / 前端；`ski_bytecode_runtime` 带 VM（及按构建决定的 JIT），用于字节码镜像。native 镜像默认禁止 VM 回退；`SKI_AOT_STRICT=report` / `tools/native_strict_scan.py` 保留给严格语料扫描做诊断。JIT 代码缓存不是级别：若将来实现，只作为 runtime 内部优化。
 
 初步数据（2026-12-23，Linux x64）：对 `work(300)`（while 循环、槽位、复合赋值）预热后各调用 300 次，VM/JIT 约 61.0 µs/call，原生 provider 约 28.7 µs/call（约 2.1×）。这是微基准，不代表所有负载，但说明朴素的 helper 式原生代码已能胜过 VM/JIT。
 
@@ -300,7 +300,7 @@ LLVM 是**可选的构建期依赖**：
 
 - 默认构建与字节码 `.skim` 不要求 LLVM；执行 `ski image build --level=native` / `ski image pack --level=native` 时要求 `PATH` 中有 `opt`、`llc`，缺失时给出明确错误，不静默降级；不需要第三方链接器；
 - 原生 provider 随 `.skim` 嵌入并由 `ski_bytecode_runtime` / `ski_native_runtime` 加载；provider 采用显式 helper 函数指针表调用动态操作，不依赖可执行文件导出的动态符号；
-- 镜像构建期要求全部 Proto 可 lowering（编译器生成的字节码路径已全部覆盖），损坏或非法字节码直接报错；运行时缺 native entry 或 provider 加载失败时直接报错，不静默回退 VM。`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志。
+- 镜像构建期要求全部 BytecodeIr 可 lowering（编译器生成的字节码路径已全部覆盖），损坏或非法字节码直接报错；运行时缺 native entry 或 provider 加载失败时直接报错，不静默回退 VM。`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志。
 
 触发条件（任一）：
 
@@ -350,10 +350,10 @@ LLVM 是**可选的构建期依赖**：
 
 ### P1 抽取 `bytecode_ir_codec`
 
-- 新建 `src/interpreter/bytecode_ir_codec.{h,cpp}`，把 `thread_transfer_serialize.cpp` 中的 Proto 编解码迁出；
+- 新建 `src/interpreter/bytecode_ir_codec.{h,cpp}`，把 `thread_transfer_serialize.cpp` 中的 BytecodeIr 编解码迁出；
 - 线程传输作为第一个客户端，行为不变；
 - 增加对象表以保持共享与环的确定性输出；
-- 支持嵌套 package（`Proto::packages` / `PackageDesc::body`）；
+- 支持嵌套 package（`BytecodeIr::packages` / `PackageDesc::body`）；
 - 验收：现有线程传输测试全过；encode → decode → disassemble 与原始一致；golden 文件稳定。
 
 ### P2 只读字节码缓存
@@ -377,7 +377,7 @@ LLVM 是**可选的构建期依赖**：
 
 ### P5 A1 镜像（主体已完成）
 
-已完成：容器与指纹、可选压缩、`image build / inspect / run`、入口按记录 Proto 执行、
+已完成：容器与指纹、可选压缩、`image build / inspect / run`、入口按记录 BytecodeIr 执行、
 `--strip-source`、默认 hermetic（`--allow-source` 可关闭）、std 按需打包、
 `module.ski` 清单物化、`.skim` 扩展名、`inspect --json` 与镜像解析 fuzz 目标。
 
@@ -421,7 +421,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 静态链接第三方库；平台链接策略；
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
   - 现状：hello 级镜像已在 `env -i`、无源码树的目录中通过。使用 `std.test` 的较大测试脚本从镜像运行时仍会在 `PendingCase` cast 处报类型身份不一致（同名 struct 的两份实例），属于镜像 std 模块与运行时 std 的类型身份问题，待单独处理。
-  - std 模块打包现状：镜像只能携带编译成 Proto 的 std 模块（envelope 记录在 package 语句上）。`std.nn` 已合并为单文件，`std.adapter` / `std.linalg` / `std.complex` / `std.test` / `std.nn` 等都会进入镜像；镜像模块现在保存编译时的 source 身份（`image_module.source_name`），执行其 Proto 时会恢复该身份，因此 import 别名和 struct 声明注册到同一模块。使用 `std.nn` / `std.tensor` / `std.json` / `std.math` / `std.linalg` 的脚本已验证可在 `env -i` 下由 CLI 镜像和 packed standalone 运行。
+  - std 模块打包现状：镜像只能携带编译成 BytecodeIr 的 std 模块（envelope 记录在 package 语句上）。`std.nn` 已合并为单文件，`std.adapter` / `std.linalg` / `std.complex` / `std.test` / `std.nn` 等都会进入镜像；镜像模块现在保存编译时的 source 身份（`image_module.source_name`），执行其 BytecodeIr 时会恢复该身份，因此 import 别名和 struct 声明注册到同一模块。使用 `std.nn` / `std.tensor` / `std.json` / `std.math` / `std.linalg` 的脚本已验证可在 `env -i` 下由 CLI 镜像和 packed standalone 运行。
   - 已修复：类型编解码现在以结构化类型图保存每个节点的 kind/name/source（替换原来的 display 文本重建），解码后的 named type 与原始类型解析到同一 package；`PendingCase` cast 问题已消除（`kProtoAbiVersion` 与 thread payload 版本已递增）。
 - 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。
 
@@ -445,10 +445,10 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 ## 11. 风险与开放问题
 
 - **ROI 风险**：启动优化已做过（内嵌 std 跳过类型检查、AST arena、内存输入 fast path 等）。如果 std 仍是冷启动大头，而 std 又被排除在缓存之外，A0 收益可能有限。P0 必须先量化。
-- **std Proto 入镜像（已解决）**：默认参数现在以编译后的 Proto 传输，并在目标侧调用时求值；镜像构建可以选择性缓存应用实际使用的内嵌 std 模块。
+- **std BytecodeIr 入镜像（已解决）**：默认参数现在以编译后的 BytecodeIr 传输，并在目标侧调用时求值；镜像构建可以选择性缓存应用实际使用的内嵌 std 模块。
 - **常量可变性**：常量池中的容器若跨执行共享，会破坏值语义 / COW。必须固定克隆或只读策略并用差分测试覆盖。
 - **依赖 hash 漏失效**：单文件 hash 会漏掉依赖变化，必须用闭包 hash。
-- **Proto ABI 变动频繁**：不做兼容是唯一可持续策略；版本号 + 指纹必须完整。
+- **BytecodeIr ABI 变动频繁**：不做兼容是唯一可持续策略；版本号 + 指纹必须完整。
 - **裁剪与 std 的冲突**：std 仍以内嵌源码加载时无法真正移除前端；要么接受保留 parser，要么把 std 预编译进镜像（需要重新决策）。
 - **Linux arm64 暂不发布**：macOS arm64 已覆盖 A64 代码路径；Linux arm64 当前不进入发布矩阵，若未来恢复需先补齐交叉构建与 QEMU 测试。
 - **静态链接合规**：OpenSSL、libpq、MariaDB、libffi 等的静态链接许可与系统 CA 行为需要确认。
@@ -475,10 +475,10 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 ## 13. 参考
 
 - [`roadmap.md`](roadmap.md)：AOT / 字节码缓存的待决策状态与触发条件
-- [`bytecode.md`](bytecode.md)：Proto、指令集、VM 现状
+- [`bytecode.md`](bytecode.md)：BytecodeIr、指令集、VM 现状
 - [`architecture.md`](architecture.md)：分层、内部 / 外部 ABI
 - [`native-frame-plan.md`](native-frame-plan.md)：完整原生帧与零回退迁移计划
-- `src/interpreter/thread_transfer_serialize.cpp`：现有 Proto 编解码
+- `src/interpreter/thread_transfer_serialize.cpp`：现有 BytecodeIr 编解码
 - `src/interpreter/native_artifact.cpp`：产物元数据与校验先例
 - `src/interpreter/verifier.cpp`：字节码校验器
 - `src/platform/startup_profile.h`：启动 profiling

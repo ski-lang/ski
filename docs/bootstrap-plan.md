@@ -98,7 +98,7 @@ parse_source(source_bytes, options)
 - 诊断批量返回，避免按 token / AST 节点回调宿主；
 - 数据所有权明确：输入由宿主复制进引擎，输出由引擎分配并提供对应的释放接口；
 - 过渡期 C++ typechecker 若仍需消费 AST，使用可序列化的交换格式；
-- 后续中端也迁入 Ski 后，统一输出现有 Proto / bytecode 格式供 C++ AOT 后端消费。
+- 后续中端也迁入 Ski 后，统一输出现有 BytecodeIr / bytecode 格式供 C++ AOT 后端消费。
 
 ## 5. 自包含共享库与 AOT 打包
 
@@ -136,7 +136,7 @@ parse_source(source_bytes, options)
   - `.skim` 是可移植或带 native provider 的应用镜像，不包含 runtime；
   - `.skie` 是面向嵌入式交付的镜像：封装解析完成的模块闭包、入口元数据、
     目标平台 / profile / ABI / runtime 摘要；
-  - `.skie` 固定使用 `bytecode` 级别：单文件、跨平台可复用，内嵌 Proto / 字节码，
+  - `.skie` 固定使用 `bytecode` 级别：单文件、跨平台可复用，内嵌 BytecodeIr / 字节码，
     由嵌入式 VM / JIT 执行，不携带平台相关原生代码；`native` 编译只用于
     standalone 交付或现有 `.skim` 镜像级别；
   - `.skie` 是 Ski 自有格式，不是可直接链接的共享库；CI 打包和后续

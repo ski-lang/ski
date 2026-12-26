@@ -9,7 +9,7 @@
 
 已完成：
 
-- `&self` 三后端写回、proto `&self`、协议分派、嵌套/尾返回/异常/挂起；
+- `&self` 三后端写回、ir `&self`、协议分派、嵌套/尾返回/异常/挂起；
 - ref 可指向任意非 ref/weak/null 值，支持字段/下标读写、只读与可变方法分派、
   weak 升级、GC；
 - `std.inplace` 与原生 `_in_place` 方法：list reverse/append、dict delete、

@@ -76,7 +76,7 @@ struct embed_image {
     std::string source_name;
     std::string entry_name;
     std::uint32_t line_count = 0;
-    std::vector<std::string> entry_protos;
+    std::vector<std::string> entry_irs;
     std::vector<embed_image_module> modules;
     /* Owns every embed_image_module::payload slice. */
     std::unique_ptr<std::string> payload_storage;

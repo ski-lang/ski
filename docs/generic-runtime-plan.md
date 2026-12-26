@@ -27,7 +27,7 @@
 struct / enum 值          type_instance（def + 实参）
 ref / weak 句柄           实例（目标失效后仍保留）
 函数代码                  generic_params + generic_constraints
-Proto（跨线程）           完整类型文本、类型变量名、泛型参数与约束
+BytecodeIr（跨线程）           完整类型文本、类型变量名、泛型参数与约束
 调用帧                    TypeLevel TypeEnv（接收者实例 + 显式实参）
 闭包                      定义帧 TypeEnv 快照（当前帧；调用时在 callee 绑定之下恢复）
 存储边界                  T 解析后的运行时检查
@@ -141,15 +141,15 @@ VM / AST / JIT 下都被 `Hashable` 约束拒绝，`forward[string]` / `forward[
 
 ### G5：传输完整性
 
-- 函数代码：`ret_type`、`generic_constraints` 随 Proto 传输；
+- 函数代码：`ret_type`、`generic_constraints` 随 BytecodeIr 传输；
 - 函数值：实例实参与捕获的绑定可序列化；
 - 非 struct 目标的 ref：保留泛型类型文本或约束；
 - 接收端无法解析时明确拒绝，而不是静默退化。
 
-**已覆盖可行部分**：struct / enum 实例实参与 Proto 的 `generic_params` /
+**已覆盖可行部分**：struct / enum 实例实参与 BytecodeIr 的 `generic_params` /
 `generic_constraints` 已经随传输序列化（`thread_transfer_codec.cpp`、
 `thread_transfer_serialize.cpp`）；函数值与 ref 句柄的传输是运行时有意的
-限制，接收端会明确拒绝并给出说明，而不是静默退化。`Proto` 没有 `ret_type`
+限制，接收端会明确拒绝并给出说明，而不是静默退化。`BytecodeIr` 没有 `ret_type`
 字段（返回类型在 `function_code` 上），函数代码本身不跨线程序列化，因此该条
 不适用。
 

@@ -293,8 +293,8 @@ bool compile_embed_image_to_native(const ski::bc::store::embed_image &image,
     error.clear();
 #ifndef SKI_NATIVE_AOT_RUNTIME
     std::vector<std::string_view> entries;
-    entries.reserve(image.entry_protos.size());
-    for (const std::string &payload : image.entry_protos)
+    entries.reserve(image.entry_irs.size());
+    for (const std::string &payload : image.entry_irs)
         entries.push_back(payload);
     std::vector<std::string_view> modules;
     modules.reserve(image.modules.size());

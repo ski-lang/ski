@@ -4,8 +4,8 @@
 
 语法细节查 [SYNTAX.md](../SYNTAX.md)，标准库 API 查 [标准库指南](stdlib.md)，只想快速浏览语言特性可以看 [README](../README.md)。
 
-协议声明关键字为 `proto`，属于全局保留字。反射
-kind 字符串为 `"proto"`。
+协议声明关键字为 `ir`，属于全局保留字。反射
+kind 字符串为 `"ir"`。
 
 ## 本教程内容
 
@@ -152,7 +152,7 @@ if (name == null) {
 - `Ctrl-C` 取消当前输入，或中断正在执行的程序；
 - `Ctrl-D` 退出解释器；
 - 上一次非 `null` 结果保存为 `ans`，也可以使用 `_` 引用；
-- 交互顶层的普通表达式、赋值和 `x++` 可以省略结尾分号；带尾块的宏调用作为语句时也可以省略；`let` / `const` / `import` / `include` / `defer` / `return` / `break` / `continue` / `goto` 必须写分号；`if` / `while` / `for` / `switch` / `func` / `struct` / `enum` / `proto` / `macro` 等块语句不需要；
+- 交互顶层的普通表达式、赋值和 `x++` 可以省略结尾分号；带尾块的宏调用作为语句时也可以省略；`let` / `const` / `import` / `include` / `defer` / `return` / `break` / `continue` / `goto` 必须写分号；`if` / `while` / `for` / `switch` / `func` / `struct` / `enum` / `ir` / `macro` 等块语句不需要；
 - 脚本文件中的 `do { ... }` 和 `on error(e) { ... }` 表达式语句必须写结尾 `;`；交互顶层按普通表达式规则可省略；
 - `else` / `else if` 和 `do ... while` 的 `while` 推荐紧接在 `}` 后面，`fmt` 会输出成该形式；
 - 如果只是想开一个局部作用域，写裸 `{ ... }`；`do { ... }` 是块表达式，不要用它代替作用域块；
@@ -367,7 +367,7 @@ T? / 包含 null 的 union → null
 非空 union    → 按声明顺序取第一个有默认值的成员
 ```
 
-- `tensor`、`function`、`builtin`、`Callable` / proto、`userdata`、`result`、`error`、`task`、`generator`、非可空 `ref T` / `weak T`、资源句柄，以及包含不可默认必需字段的 `struct` / `enum` / `pair` / `tuple` / `union` 都必须提供初始值；`std.array.Array` 与 `std.matrix.Vector` / `Matrix` 等包装类型因必需 `tensor` 字段同样没有默认值，可空形式 `T?` 仍默认 `null`；
+- `tensor`、`function`、`builtin`、`Callable` / ir、`userdata`、`result`、`error`、`task`、`generator`、非可空 `ref T` / `weak T`、资源句柄，以及包含不可默认必需字段的 `struct` / `enum` / `pair` / `tuple` / `union` 都必须提供初始值；`std.array.Array` 与 `std.matrix.Vector` / `Matrix` 等包装类型因必需 `tensor` 字段同样没有默认值，可空形式 `T?` 仍默认 `null`；
 - 类型标注是写入约束，实际值类型由初始值/写入值决定；`const` 也可以带类型，例如 `const x: int = 1;`；
 - 普通类型标注只约束变量绑定，不约束容器内部元素，例如 `let a: list = [0]; a[0] = "x";` 仍允许；
 - `for` 的初始化部分也支持类型标注：`for (let i: int = 0; i < 3; i++)`。
@@ -401,7 +401,7 @@ let first = (raw as list[int])[0];  // 对 cast 结果取下标要加括号
 ```
 
 - 支持 `list[T]` / `dict[K,V]` / `set[T]` / `deque[T]` / `heap[T]` / `task[T]` / `generator[T]` / `generator[T, S]` / `pair[A, B]` / `tuple[A, B, ...]` / `union[A, B, ...]`（`A | B` 是语法糖），支持嵌套和可空形式；
-- 支持内建容器类型参数，也支持用户自定义泛型 `struct` / `enum` / `proto` / 函数，见下文“用户自定义泛型”；
+- 支持内建容器类型参数，也支持用户自定义泛型 `struct` / `enum` / `ir` / 函数，见下文“用户自定义泛型”；
 - 用户类型可以作为参数，例如 `list[Point]`；`list` 仍然表示无元素约束；
 - 检查初始化（字面量、`from_list`、构造字段、函数参数、默认值）和插入（下标赋值、`append`、`+=`、`set.add`、`push`、`merge`）；
 - 运行时只检查外层容器类型，不扫描元素；动态路径仍可通过 `any` 绕过；
@@ -422,13 +422,13 @@ let first = (raw as list[int])[0];  // 对 cast 结果取下标要加括号
 
 #### 用户自定义泛型
 
-`struct`、`enum`、`proto` 和自由函数都可以声明类型参数：
+`struct`、`enum`、`ir` 和自由函数都可以声明类型参数：
 
 ```text
 struct Box[T any] { value: T; }
 enum Option[T any] { None; Some { value: T; } }
 
-proto Keyed[K any] {
+ir Keyed[K any] {
   func key(self): K;
 }
 
@@ -443,7 +443,7 @@ func identity[T any](x: T): T {
 [T any]
 [T = any]                 // 默认类型实参
 [K int | string]     // 具体类型集合
-[V Drawable]        // proto 组
+[V Drawable]        // ir 组
 [T Hashable]
 [T Iterable]
 [T Hashable & Drawable]
@@ -451,7 +451,7 @@ func identity[T any](x: T): T {
 ```
 
 约束直接写类型或协议名：`[K int | string]` 是具体类型集合，`[V Drawable]` 按协议匹配，`[T Hashable & Drawable]` 要求同时满足多个协议。`&` 优先级高于 `|`，两类分支可以混合，例如 `[T Drawable & Keyed | int]`。`T` 默认只表示值类型，`[T]`（等价于 `[T any]`）也一样：需要接受 ref 时写 `[T any | ref any]` 或对具体协议写 `[T Hashable | ref Hashable]`；参数类型写 `ref T` 会把 `T` 绑定为内层类型，未标注类型的参数在隐式泛型推导时等价于 `[T any | ref any | weak any]`。类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`。`Hashable`、`Iterable[T]`、`Callable`
-都是默认导入的 prelude proto；内置容器自动满足 `Hashable` / `Iterable`，用户类型通过
+都是默认导入的 prelude ir；内置容器自动满足 `Hashable` / `Iterable`，用户类型通过
 `dict_hash` / `iter(self): generator[T]` 满足。
 
 默认类型参数：
@@ -495,7 +495,7 @@ g(1);
 - 泛型 struct 支持递归字段，例如 `next: Node[T]?`；
 - `impl Box` 中的方法使用 struct 的类型参数。
 
-泛型 proto 按结构式签名匹配：
+泛型 ir 按结构式签名匹配：
 
 ```text
 func need[T Keyed](x: T): T { return x; }
@@ -509,7 +509,7 @@ x is Keyed[int]   // 错误
 ```
 
 `std.ops` 提供 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Pow` / `BitAnd` / `BitOr` / `BitXor` / `Shl` / `Shr` / `Ushr` / `Neg` / `Equatable` / `Comparable`
-以及组合协议 `Arithmetic` / `Ordered` 等结构式 proto，可用于泛型约束。对应的 `op_*`
+以及组合协议 `Arithmetic` / `Ordered` 等结构式 ir，可用于泛型约束。对应的 `op_*`
 方法也已接入运算符：静态已知的用户 struct/enum 定义方法后，`+` / `-` / `*` / `/` / `%`
 与一元 `-` 使用对应的算术或 `op_neg` 方法，`&` / `|` / `^` / `<<` / `>>` / `>>>` 使用
 `op_bitand` / `op_bitor` / `op_bitxor` / `op_shl` / `op_shr` / `op_ushr`，`==` / `!=` 使用 `op_eq`，`<` / `<=` / `>` /
@@ -688,7 +688,7 @@ struct Handler {
 - 支持稳定字段路径收窄，例如 `if (b.value is int) { b.value + 1; }`，包括嵌套字段；
 - 对字段/变量的写入、接收者方法调用会撤销相关路径收窄；`||` 只做安全的负向收窄；
 - 收窄绑定在发生赋值后回退到声明类型，避免在分支中继续使用过期的窄化类型；
-- `A & B` 表示交集：值必须同时满足所有成员，用于要求参数、字段或返回值同时实现多个 proto，例如 `func render(x: Drawable & Keyed)`；`&` 优先级高于 `|`，`A & B | C` 等价于 `(A & B) | C`，交集可作为 `union` 成员，如 `union[Drawable & Keyed, int]`；
+- `A & B` 表示交集：值必须同时满足所有成员，用于要求参数、字段或返回值同时实现多个 ir，例如 `func render(x: Drawable & Keyed)`；`&` 优先级高于 `|`，`A & B | C` 等价于 `(A & B) | C`，交集可作为 `union` 成员，如 `union[Drawable & Keyed, int]`；
 - `pair` / `tuple` / `union` 是静态类型：pair/tuple 在运行时仍是 list，但 tuple/pair 字面量以及 `zip`、`dict.items`、`iter.enumerate` 产生的 pair 是不可变 list，不能索引赋值，打印为 `(a, b)`；union / intersection 注解在运行时按成员检查（泛型实参和 ref 内层类型仍是静态-only）；包含 `null` 的 union 归一化为可空类型；
 - 带 `pair` / `tuple` 注解的变量、参数、字段和返回值在运行时会校验值是不可变 tuple，且元素数量与注解一致；
 - tuple/pair 可以作为 `dict` key 或 `set` 元素，前提是所有元素递归地属于合法 key 类型（`int/float/bool/string/char/byte/bytes/null`、嵌套 tuple/pair、可哈希 struct/enum）；含可变 list/dict、NaN 等元素的 tuple 不能作为 key；
@@ -1079,7 +1079,7 @@ let sum = match point {
 - 支持字面量、绑定、`_`、dict（开放匹配 + `...rest`）、list（定长 + `...rest`）、tuple（固定长度，只匹配 pair/tuple，禁止 `...rest`）、struct（按字段）；
 - 支持 or-pattern：`case 1 | 2 | 3`、`case E.A | E.B`；
 - 支持整数范围模式：`case 1..9`（包含两端）；
-- `case is Type` 是类型模式，例如 `case is int`、`case is Point`、`case is Callable`；`Callable` 是默认导入的 prelude proto；
+- `case is Type` 是类型模式，例如 `case is int`、`case is Point`、`case is Callable`；`Callable` 是默认导入的 prelude ir；
 - `x is not T` 是表达式；需要在 `match` 中排除类型时写在守卫里，例如 `case x if x is not int => ...`；
 - enum 匹配在没有 `default` 且缺少变体时报告 `match is not exhaustive`；
 - `case pattern as name` 把整个匹配值绑定到 `name`；
@@ -1301,7 +1301,7 @@ apply(std.math.sqrt, 16)
 ```
 
 - 语法为 `参数名: 类型`，不写类型表示 `any`；
-- 支持 `any`、`int`、`float`、`number`、`bool`、`string`、`char`、`byte`、`bytes`、`list`、`dict`、`function`、`builtin`、`null`、`userdata`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`、`union`，以及 `std.traits.Callable` 等 proto；
+- 支持 `any`、`int`、`float`、`number`、`bool`、`string`、`char`、`byte`、`bytes`、`list`、`dict`、`function`、`builtin`、`null`、`userdata`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`、`union`，以及 `std.traits.Callable` 等 ir；
 - 调用时做运行时检查；标量参数允许隐式扩宽转换（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须显式 `byte()` / `char()` / `int()`；
 - 类型错误不会进入函数体；
 - 逻辑运算和比较运算都返回 `bool`。
@@ -1348,7 +1348,7 @@ offset(10);              // 11
 - 默认值可以引用更早的参数，例如 `b = a + 1`；
 - 默认值不能引用后面的参数，否则报 `parameter ... is used before it is initialized`；
 - 方法中的默认值可以引用 `self`，但 `self` 本身不能有默认值；
-- proto 方法声明不能有默认值，`impl` 方法可以额外提供默认值；
+- ir 方法声明不能有默认值，`impl` 方法可以额外提供默认值；
 - 可变参数必须最后，且不能有默认值。
 
 函数是一等值，可以保存到变量、列表或字典中，并通过任意表达式调用：
@@ -1470,7 +1470,7 @@ sum(1, 2, 3)    // 6
 - 类型标注表示每个额外参数的类型，例如 `...nums: number`；
 - 固定参数不足会报错；
 - 方法也可以使用，`self` 仍然是第一个固定参数；
-- proto 方法暂不支持可变参数。
+- ir 方法暂不支持可变参数。
 
 调用点可以用 `...` 展开列表：
 
@@ -1490,9 +1490,9 @@ sum(0, ...xs)    // 6
 
 ### 2.7 类型声明
 
-#### 结构体、impl 与 proto
+#### 结构体、impl 与 ir
 
-结构体、`impl` 与 `proto`：
+结构体、`impl` 与 `ir`：
 
 ```text
 
@@ -1540,8 +1540,8 @@ p.sum()
 - 方法可以修改 `self` 的字段和下标；结构体是值类型，修改只作用于方法内的接收者副本，调用方原值不变。需要保留修改时返回新结构体，例如 `return self`；
 - 方法接收者默认是只读 `self`；需要修改成员时声明 `&self`（inout），正常返回后写回接收者；支持变量 / 参数 / 全局名和静态类型已知的字段、下标；非位置接收者会报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；异常路径不写回；闭包捕获、容器保存或 `ref(self)` 得到的 self 在方法返回后不再写回；`self = ...` 禁止（替换 ref 目标请用 `self.* = v`）；`&self` 方法不能是 generator；不支持 `impl ref T` 形式；
 - 普通值不能提取 `&self` 方法值；`ref T` 接收者可以；
-- `proto` 方法可以声明 `&self`；inout proto 要求实现也是 `&self`，无类型 self 的 proto 接受普通或 `&self` 实现；
-- `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对强 ref 检查目标（普通类型、结构 proto、`Iterable`、`Callable`、`Hashable`），但收窄结果是 `T`，可能丢失 ref 信息；ref 的 `Hashable` 表示目标可哈希，ref 作 key 时按目标值快照；`weak T` 需要先升级；
+- `ir` 方法可以声明 `&self`；inout ir 要求实现也是 `&self`，无类型 self 的 ir 接受普通或 `&self` 实现；
+- `x is ref T` 检查 `x` 是否为 `ref T` 并在分支内收窄为 `ref T`；`x is T` 对强 ref 检查目标（普通类型、结构 ir、`Iterable`、`Callable`、`Hashable`），但收窄结果是 `T`，可能丢失 ref 信息；ref 的 `Hashable` 表示目标可哈希，ref 作 key 时按目标值快照；`weak T` 需要先升级；
 - 结构体是值语义，赋值和作为参数传递时使用 copy-on-write；
 - 结构体类型可以用在变量和参数类型标注中：`let p: Point = Point { x: 1, y: 2 }`、`func f(p: Point)`；所有必需字段都可默认时 `let p: Point;` 可直接构造默认值，含 `tensor` 等不可默认字段时变量必须显式初始化；
 - 字段类型必须是已声明的类型；支持自引用，例如 `struct Node { value: int; next: Node?; }`；
@@ -1575,12 +1575,12 @@ let c = Config { ...a, port: 9090 };
 ```
 
 - 不支持继承、动态添加方法或静态方法；算术、相等与比较运算符可通过
-  `std.ops` 对应的 `op_*` 方法重载；泛型 struct/enum/proto/函数见“用户自定义泛型”，内建容器类型参数见变量类型标注章节。
+  `std.ops` 对应的 `op_*` 方法重载；泛型 struct/enum/ir/函数见“用户自定义泛型”，内建容器类型参数见变量类型标注章节。
 
-`proto` 定义结构式接口：
+`ir` 定义结构式接口：
 
 ```text
-proto Drawable {
+ir Drawable {
   func draw(self);
 }
 
@@ -1598,26 +1598,26 @@ func render(x: Drawable) {
 render(DrawPoint { x: 1 })
 ```
 
-- `proto` 可以包含方法签名和默认方法体，不包含字段或 proto 继承；
+- `ir` 可以包含方法签名和默认方法体，不包含字段或 ir 继承；
 - 一致性是结构式的：方法名、参数个数、参数类型、`self` 接收者和返回类型都要匹配，不需要声明实现关系；
-- 没有默认体的 proto 方法必须由 inline 方法或 `impl Type` 方法匹配，否则不满足 proto；
-- inline 方法和 `impl Type` 的同名方法都覆盖 proto 默认方法；多个 proto
+- 没有默认体的 ir 方法必须由 inline 方法或 `impl Type` 方法匹配，否则不满足 ir；
+- inline 方法和 `impl Type` 的同名方法都覆盖 ir 默认方法；多个 ir
   提供同名默认方法而类型没有自己的实现时报冲突，需要在 `struct` 中直接实现，
   或在 `impl Type` 中显式实现；
-- proto 方法声明不能有默认值；inline 方法和 `impl` 方法可以额外提供默认值；
-- 未标注类型的方法调用按值的运行时能力查找；proto 标注和 `is Proto` 是结构式契约；
+- ir 方法声明不能有默认值；inline 方法和 `impl` 方法可以额外提供默认值；
+- 未标注类型的方法调用按值的运行时能力查找；ir 标注和 `is BytecodeIr` 是结构式契约；
 - enum 上的方法名不能与任意变体字段重名；
-- struct、enum 和 proto 名称共享类型命名空间，不能在同一个包中重名；
-- 类型名按包注册，一个包对应一个源文件；不同包可以定义同名结构体或 proto；
+- struct、enum 和 ir 名称共享类型命名空间，不能在同一个包中重名；
+- 类型名按包注册，一个包对应一个源文件；不同包可以定义同名结构体或 ir；
 - 类型默认不跨包可见；`export struct` / `export enum` 后可以按包路径使用；
-- proto 名称按包解析，不使用 `export` 建立实现关系；
-- `trait`、`impl Proto for Type`、`export proto`、`struct Name with Proto` / `enum Name with Proto` 简写均已移除，没有兼容别名；`with` 仍是普通标识符；
+- ir 名称按包解析，不使用 `export` 建立实现关系；
+- `trait`、`impl BytecodeIr for Type`、`export ir`、`struct Name with BytecodeIr` / `enum Name with BytecodeIr` 简写均已移除，没有兼容别名；`with` 仍是普通标识符；
 - 导入之后用 `aa.Point`、`lib.Drawable` 这样的限定名引用：
 
 默认方法示例：
 
 ```text
-proto Drawable {
+ir Drawable {
   func draw(self) { print("default draw"); }
   func area(self);
 }
@@ -1625,7 +1625,7 @@ proto Drawable {
 struct Point {
   x: int;
   func area(self) { return self.x; }
-  // draw 使用 proto 默认实现
+  // draw 使用 ir 默认实现
 }
 
 Point { x: 3 }.draw();
@@ -1634,7 +1634,7 @@ Point { x: 3 }.draw();
 ```text
 // package aa
 export struct P { x: int; }
-proto D { func d(self); }
+ir D { func d(self); }
 
 // main
 import aa;
@@ -1645,7 +1645,7 @@ import aa as lib;
 let q: lib.P = lib.make();
 ```
 
-- 其他包的类型只要方法签名匹配就满足导入的 proto，不需要声明实现关系：
+- 其他包的类型只要方法签名匹配就满足导入的 ir，不需要声明实现关系：
 
 ```text
 // main
@@ -1776,7 +1776,7 @@ Point { x: 3, y: 4 }.area()      // enter / exit / 12
 - 装饰器在 `struct` / `impl` 声明执行时应用一次，不随方法调用重复执行；
 - 装饰器是普通高阶函数，不需要专门的定义语法；
 - 装饰器收到 unbound function，`self` 是第一个参数；推荐用 `...args` 转发；
-- 支持 inline 结构体方法和 `impl Type` 方法；调用点、方法值提取和 proto
+- 支持 inline 结构体方法和 `impl Type` 方法；调用点、方法值提取和 ir
   默认方法查找不变；
 - 默认值由生成的 wrapper 解析，装饰器看到的是补全后的参数；
 - 装饰器必须返回 callable；不支持类型声明装饰器和解构参数方法；
@@ -1802,7 +1802,7 @@ let result = c.get("/api");
 - 方法可以调用会挂起的 API；调用方在普通函数或 task 中都会在当前 fiber 挂起；
 - 方法支持默认参数、可变参数、`defer` 和递归；
 - `self` 是接收者副本；共享 userdata 句柄正常共享，普通字段修改不会回写调用方；
-- enum 方法和 proto 默认方法同样适用，所有方法语义一致；
+- enum 方法和 ir 默认方法同样适用，所有方法语义一致；
 - 需要显式 task 句柄时使用 `launch c.get(...)`，再 `task.wait()`；
 - 装饰器包装的是普通方法；如果被包装方法会挂起，wrapper 调用它时也会在当前 fiber 挂起。
 
@@ -1836,7 +1836,7 @@ match (a) {
 - copy-with 目前只支持 struct，不支持 enum；
 - 载荷字段只读，字段访问按当前变体校验；
 - 方法只能写在 `impl Event` 中；enum 方法内 `self` 只读，修改状态时返回新 enum；
-- enum 方法按结构式规则满足 proto：只要 `impl Event` 的方法签名匹配即可；`Event` 也能用于 `is` 和类型标注；
+- enum 方法按结构式规则满足 ir：只要 `impl Event` 的方法签名匹配即可；`Event` 也能用于 `is` 和类型标注；
 - 方法名不能与任意变体的字段重名；
 - `std.type.kind_of(e)` 是 `"enum"`，`std.type.name(e)` 是枚举名；
 - `match` 支持变体模式、字段模式和守卫；
@@ -1895,7 +1895,7 @@ for (let value in values) {
 }
 ```
 
-`is` 只接受类型名或 proto 名作为右操作数，并按结构式签名匹配做运行时检查；类型名按包解析。
+`is` 只接受类型名或 ir 名作为右操作数，并按结构式签名匹配做运行时检查；类型名按包解析。
 `is` 是 contextual keyword：只在 `expr is T` / `expr is not T` / `case is T` 右侧接类型时作为运算符；
 其他位置仍是普通标识符，可作变量、字段、类型名或宏名。函数类型签名仍不允许作为右操作数。
 `x is not T` 等价于 `!(x is T)`，并可用于条件收窄（then/else 分支的收窄方向互换）。
@@ -3032,9 +3032,9 @@ thread.id
 entry     默认 "main"
 ```
 
-`spawn_source` 直接接收脚本文本，内部写入当前线程工作目录下的临时文件，等待子线程解析完成后删除；相对导入按当前线程 cwd 解析，仍会在子线程重新解析源码。需要复用 Proto/bytecode 时使用 `func` 或 `std.thread.spawn_function`。
+`spawn_source` 直接接收脚本文本，内部写入当前线程工作目录下的临时文件，等待子线程解析完成后删除；相对导入按当前线程 cwd 解析，仍会在子线程重新解析源码。需要复用 BytecodeIr/bytecode 时使用 `func` 或 `std.thread.spawn_function`。
 
-Proto 入口：
+BytecodeIr 入口：
 
 ```ski
 func worker(ctx) {
@@ -3051,18 +3051,18 @@ let t = std.thread.spawn_function(worker, std.thread.Message.from({"n": 4}));
 
 - 任何满足入口签名的函数都可以作为线程入口，不需要额外声明标记；
 - 入口签名要求固定的单个参数；入口内可以使用嵌套函数和 `defer`；捕获的 upvalue 在 spawn 时按值做 data-only 快照；
-- 函数体在父线程编译成不可变 Proto，子线程克隆后通过 VM 执行，不再解析源码；
-- 函数体可使用参数、语言 builtin、自动注入的基础 `std`、捕获的 upvalue 和父线程全局数据值；父线程函数值会按 Proto 传递，并递归带上其捕获值与依赖的全局数据/函数；
-- 嵌套函数和 `defer` 以 Proto/声明元数据传递，子线程在自身栈帧上重新捕获局部变量；用户 `import` 会在父线程加载并把命名空间快照传入子线程，子线程通过路径种子复用命名空间，不再要求模块源码存在；模块导出需能按 data/function 规则传递；
-- `std.thread.spawn_function` 可直接传入满足条件的普通函数，作为低层 Proto 入口；
-- `std.entry.encode(fn)` 把入口及依赖图（Proto、upvalue、全局、模块命名空间）序列化为 `bytes`；`std.thread.spawn_entry(bytes, Message)` 可在另一个进程反序列化并启动线程：
+- 函数体在父线程编译成不可变 BytecodeIr，子线程克隆后通过 VM 执行，不再解析源码；
+- 函数体可使用参数、语言 builtin、自动注入的基础 `std`、捕获的 upvalue 和父线程全局数据值；父线程函数值会按 BytecodeIr 传递，并递归带上其捕获值与依赖的全局数据/函数；
+- 嵌套函数和 `defer` 以 BytecodeIr/声明元数据传递，子线程在自身栈帧上重新捕获局部变量；用户 `import` 会在父线程加载并把命名空间快照传入子线程，子线程通过路径种子复用命名空间，不再要求模块源码存在；模块导出需能按 data/function 规则传递；
+- `std.thread.spawn_function` 可直接传入满足条件的普通函数，作为低层 BytecodeIr 入口；
+- `std.entry.encode(fn)` 把入口及依赖图（BytecodeIr、upvalue、全局、模块命名空间）序列化为 `bytes`；`std.thread.spawn_entry(bytes, Message)` 可在另一个进程反序列化并启动线程：
 - `std.entry.encode_value(value)` / `decode_value(bytes)` 是 data-only 值的二进制编解码（bytes、struct、enum、容器），用于跨进程管道或文件保存类型完整的值；
   ```ski
   std.fs.write_bytes("entry.bin", std.entry.encode(worker));
   # 另一个进程：
   let t = std.thread.spawn_entry(std.fs.read_bytes("entry.bin"), msg);
   ```
-  当前可序列化的 Proto 支持入口内的局部 `struct` / `enum` / `proto` / `impl` 声明、嵌套函数和 `defer`；结构/枚举字段默认值、struct inline 方法和 impl 方法会随声明元数据传递，局部方法参数默认值当前仍受限。data 值支持 null/bool/int/float/char/byte/string/bytes/error/result/list/dict/set/deque、struct/enum（字段/variant 元数据随 payload 注册；字段默认值，以及带默认/模式/可变参数、数据捕获和全局数据依赖的方法也会传输；方法若捕获函数/heap/命名空间，当前会给出明确诊断并拒绝）以及 builtin 函数常量。`list` / `dict` / `set` / `deque` 现在会递归携带嵌套值，因此可以跨线程/进程传递函数表、heap 容器和多层混合容器；LRU 是普通 struct，遵循 struct 的传输规则，不能嵌套函数 / heap 等特殊值。
+  当前可序列化的 BytecodeIr 支持入口内的局部 `struct` / `enum` / `ir` / `impl` 声明、嵌套函数和 `defer`；结构/枚举字段默认值、struct inline 方法和 impl 方法会随声明元数据传递，局部方法参数默认值当前仍受限。data 值支持 null/bool/int/float/char/byte/string/bytes/error/result/list/dict/set/deque、struct/enum（字段/variant 元数据随 payload 注册；字段默认值，以及带默认/模式/可变参数、数据捕获和全局数据依赖的方法也会传输；方法若捕获函数/heap/命名空间，当前会给出明确诊断并拒绝）以及 builtin 函数常量。`list` / `dict` / `set` / `deque` 现在会递归携带嵌套值，因此可以跨线程/进程传递函数表、heap 容器和多层混合容器；LRU 是普通 struct，遵循 struct 的传输规则，不能嵌套函数 / heap 等特殊值。
 
 线程入口接收一个 Message：
 
@@ -3232,7 +3232,7 @@ guard.release();
   `predicate`，满足返回 `true`，超时返回 `false`；
 - `set()` 不会自动唤醒等待者；改变 predicate 依赖状态后调用 `notify()` / `notify_all()`；
 - guard 未释放时销毁会自动解锁；常见写法是 `acquire()` 加 `defer guard.release()`；
-- `Lockable` 是默认导入的结构式 prelude proto（任何实现 `lock(self, fn)` 的值都满足），
+- `Lockable` 是默认导入的结构式 prelude ir（任何实现 `lock(self, fn)` 的值都满足），
   可用于 `[T Lockable]` 泛型约束；`Locked[T]` 运行时满足 `Lockable`；
 - `Locked[T]` 只在同一进程的线程间共享；跨进程互斥使用 `std.ipc.shared_value` / `std.ipc.lock`。
 
@@ -3545,7 +3545,7 @@ std.process.result(process[, timeout_ms]) → envelope
 - `run_function` / `spawn_function` 内部先执行 `std.entry.encode(function)`；
 - `blob` 来自 `std.entry.encode(entry)`；
 - Message payload 以 data-only 值序列化后通过 stdin 发送；
-- 子进程用 `--run-entry` 读取请求、反序列化 Proto 入口并执行；
+- 子进程用 `--run-entry` 读取请求、反序列化 BytecodeIr 入口并执行；
 - 返回值为 `{"ok": bool, ...}` envelope；
 - `options` 支持 `env`、`cwd`、`stderr`、`timeout_ms`；
 - 子进程不依赖入口源码，也不需要重新解析脚本；
@@ -4053,7 +4053,7 @@ include "shared/helpers.ski";
 
 - 只允许在声明层（顶层或 `package {}` 内），函数体内报错；
 - 只导入声明类语句：`import`、`include`、`func`、`struct`、`enum`、
-  `proto`、`impl`、`let` / `const`；
+  `ir`、`impl`、`let` / `const`；
 - 被包含文件可以 `import std`；相对 import 以被包含文件目录为基准；
 - 被包含文件不能声明 `package` / `module`，不能包含顶层可执行代码；
 - 默认 include-once：按 `(package, module, 规范化路径)` 去重；

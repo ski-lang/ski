@@ -14,7 +14,7 @@ VM 仍是参考实现，但不是镜像函数的执行路径。
 **非目标**
 
 - 删除 VM 或 AST 后端；
-- 让 `proto` 级别零回退；
+- 让 `ir` 级别零回退；
 - 冻结内部 C++ ABI；
 - 把 C++ 内建函数改写成原生代码。
 
@@ -23,7 +23,7 @@ VM 仍是参考实现，但不是镜像函数的执行路径。
 已有：
 
 - 叶子原生帧：参数/槽位存储、作用域 push/pop、helper 表；
-- provider 注册表（Proto 指纹 → 原生入口）；
+- provider 注册表（BytecodeIr 指纹 → 原生入口）；
 - VM `CALL` / `CALL_METHOD` 的 provider 查询；
 - 大量值/帧内 opcode 的 lowering；
 - 运行时类型匹配、比较、下标读取等共享服务。
@@ -140,7 +140,7 @@ struct frame_services {
 
 ### F6：strict 零回退
 
-- native-AOT 默认启用 strict 零回退：native 镜像构建要求镜像内全部 Proto 可 lowering（当前编译器生成的字节码路径已全部覆盖），损坏或非法字节码在构建期报错；运行期在 VM `execute_proto` 边界检查，有原生 provider 时任何 Proto 落入 VM 即报错，缺 native provider / entry 同样直接报错；`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志；
+- native-AOT 默认启用 strict 零回退：native 镜像构建要求镜像内全部 BytecodeIr 可 lowering（当前编译器生成的字节码路径已全部覆盖），损坏或非法字节码在构建期报错；运行期在 VM `execute_proto` 边界检查，有原生 provider 时任何 BytecodeIr 落入 VM 即报错，缺 native provider / entry 同样直接报错；`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志；
 - 完整 `tests/ski/*.ski` 语料（73 个脚本）已通过 native-AOT strict 扫描：73/73 ok、静态 lowering skip 0、运行期回退 0；5 个外部环境依赖脚本在配置 Redis、MySQL、PostgreSQL、tensor plugin 与 OpenBLAS plugin 后同样通过；
 - `tools/native_strict_scan.py` 对静态 skip、运行期回退、构建/运行失败和环境 skip（除非显式 `--allow-env-skip`）返回非零状态；CTest `native_strict_scan_test` 与 CI 持续执行该门禁（CI 中 `SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV=ON`）；
 - 记录性能与体积基线。
@@ -188,6 +188,6 @@ struct frame_services {
 - helper 调用开销可能抵消原生收益；
 - ABI 漂移与跨构建不兼容。
 
-- `&self` 接收者是下标 lvalue 时的写回已统一到 inout token：调用点创建 caller-owned token，原生 body 填充 `function_def::out_token`，`StoreBackPlace` 消费 token 后按 index 描述符（含动态下标槽）写回；镜像/字节码解码必须从 `Proto::inout_receiver` 恢复参数的 `&self` 标记。基址已覆盖 slot / param / upvalue / global / name，动态下标槽也走 `index_write`；切片 place 已按 `slice_range` / `set_slice_range` 协议写回（内建 list 的中间切片本来就不可赋值，运行期报错）；`r.*` 这类 ref target 通过快照接收者 + `B_ref_set` 写回。handler 入口会按压栈时记录的 mark 丢弃失败区域内发布的 inout token；原生 fiber 切换会整体交换 native helper 状态（帧栈、当前 Proto / function_def、top-level 标记），交错挂起的 `&self` 写回已用差分用例覆盖。残留风险是新增直接 resume 路径时遗漏状态交换，以及更多嵌套 lvalue 的差分覆盖。
+- `&self` 接收者是下标 lvalue 时的写回已统一到 inout token：调用点创建 caller-owned token，原生 body 填充 `function_def::out_token`，`StoreBackPlace` 消费 token 后按 index 描述符（含动态下标槽）写回；镜像/字节码解码必须从 `BytecodeIr::inout_receiver` 恢复参数的 `&self` 标记。基址已覆盖 slot / param / upvalue / global / name，动态下标槽也走 `index_write`；切片 place 已按 `slice_range` / `set_slice_range` 协议写回（内建 list 的中间切片本来就不可赋值，运行期报错）；`r.*` 这类 ref target 通过快照接收者 + `B_ref_set` 写回。handler 入口会按压栈时记录的 mark 丢弃失败区域内发布的 inout token；原生 fiber 切换会整体交换 native helper 状态（帧栈、当前 BytecodeIr / function_def、top-level 标记），交错挂起的 `&self` 写回已用差分用例覆盖。残留风险是新增直接 resume 路径时遗漏状态交换，以及更多嵌套 lvalue 的差分覆盖。
 
 每一项都必须有差分测试与回退开关。

@@ -132,7 +132,7 @@ bool encode_embed_image(const embed_image &image, bool compress,
                     "unsupported .skie image format version");
     if (image.profile > (std::uint8_t)embed_profile::Full)
         return fail(error, embed_error_kind::Format, "invalid .skie profile");
-    if (image.entry_protos.size() > kEmbedMaxCount ||
+    if (image.entry_irs.size() > kEmbedMaxCount ||
         image.modules.size() > kEmbedMaxCount)
         return fail(error, embed_error_kind::Limit,
                     "embedded image table is too large");
@@ -172,9 +172,9 @@ bool encode_embed_image(const embed_image &image, bool compress,
     if (!write_string(out, image.entry_name, error, "embedded image entry"))
         return false;
     out.u32(image.line_count);
-    out.u32((std::uint32_t)image.entry_protos.size());
-    for (const std::string &ir : image.entry_protos) {
-        if (!write_string(out, ir, error, "embedded image entry payload"))
+    out.u32((std::uint32_t)image.entry_irs.size());
+    for (const std::string &payload : image.entry_irs) {
+        if (!write_string(out, payload, error, "embedded image entry payload"))
             return false;
     }
     out.u32((std::uint32_t)image.modules.size());
@@ -301,12 +301,12 @@ bool decode_embed_image(std::string_view data,
     if (entry_ir_count > kEmbedMaxCount)
         return fail(error, embed_error_kind::Limit,
                     "embedded image entry table is too large");
-    image.entry_protos.reserve(entry_ir_count);
+    image.entry_irs.reserve(entry_ir_count);
     for (std::uint32_t i = 0; i < entry_ir_count; ++i) {
         std::string ir;
         if (!read_string(ir, "embedded image entry payload"))
             return false;
-        image.entry_protos.push_back(std::move(ir));
+        image.entry_irs.push_back(std::move(ir));
     }
 
     std::uint32_t module_count = 0;
@@ -384,7 +384,7 @@ bool decode_embed_image(std::string_view data,
 
     if (verify_protos) {
 #ifndef SKI_NATIVE_AOT_RUNTIME
-        for (const std::string &proto_payload : image.entry_protos) {
+        for (const std::string &proto_payload : image.entry_irs) {
             std::shared_ptr<ski::bc::BytecodeIr> ir;
             std::string decode_error;
             if (!ski_vm_decode_proto_payload(proto_payload, ir,

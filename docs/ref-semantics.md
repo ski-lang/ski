@@ -43,7 +43,7 @@ ref 存入 union 目标时：若 union 有成员直接接受句柄（例如 `ref
 
 | 协议 | `ref T` 的匹配方式 |
 |---|---|
-| 用户自定义 `proto` | 解包目标 |
+| 用户自定义 `ir` | 解包目标 |
 | `Lockable` / `RpcClient` / `RpcJob` / `RpcServer` | 解包目标 |
 | `Iterable` | 解包目标 |
 | `Hashable` | 解包目标（纯 hash 能力）；ref 作 key 时按目标值快照 |
@@ -66,7 +66,7 @@ ref 存入 union 目标时：若 union 有成员直接接受句柄（例如 `ref
 ## 5. `is` 与模式
 
 - `x is T`：
-  - 普通类型（`int` / `list` / struct / 结构式 proto / `Lockable` 等）检查目标；
+  - 普通类型（`int` / `list` / struct / 结构式 ir / `Lockable` 等）检查目标；
   - `Hashable` 检查目标；
   - `Iterable` / `Callable` 检查目标；
   - `x is ref T` / `x is weak T` 检查句柄本身。

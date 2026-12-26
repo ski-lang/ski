@@ -45,11 +45,11 @@
 | JIT / VM 与 GC（M4） | 优化冻结 | moving GC 与 AOT / 字节码缓存均已确认不做；已完成记录见第 3 节 |
 | 文件 / stream / console / kv / watch API 归一化（P0–P2.5） | 已完成 | `std.fs` 路径与错误归一化、文件型配置字段统一为 `*_path`、标准流异步能力补齐、控制台辅助迁至 `std.console`、`std.kv` 协议与 task 补齐、`std.fs.watch` OS 原生监听；`std.config.watch` 已基于它提供配置自动重载，后续 P3 见 file-api-refactor.md（历史设计文档已删除） |
 | 长尾能力与体验（M5） | 按需 | 旧编码、HTTP/2 CONNECT、QUIC / HTTP3（按需实现）、REPL / LSP 体验、LevelDB / RocksDB |
-| 对象抽象 / `proto` / `ref` / Channel 模型（M8） | 功能已完成 | Channel 端点对、结构化 `proto`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；文档同步完成，仅剩 Windows x64 MinGW/MSVC CI 发布门槛 |
-| 用户自定义泛型（M9） | 已完成 | 泛型 struct/enum/函数/proto、显式实例化、约束、默认类型参数、裸 `Box` 补全、递归、VM/JIT 擦除、`std.meta` 泛型入口和 JSON envelope 已完成；通用二进制值格式不在当前范围，按需再评估 |
+| 对象抽象 / `ir` / `ref` / Channel 模型（M8） | 功能已完成 | Channel 端点对、结构化 `ir`、struct 内联方法、`_` 包私有成员，以及 `ref` / `weak` / GC / channel payload 拒绝已落地；文档同步完成，仅剩 Windows x64 MinGW/MSVC CI 发布门槛 |
+| 用户自定义泛型（M9） | 已完成 | 泛型 struct/enum/函数/ir、显式实例化、约束、默认类型参数、裸 `Box` 补全、递归、VM/JIT 擦除、`std.meta` 泛型入口和 JSON envelope 已完成；通用二进制值格式不在当前范围，按需再评估 |
 | 断言与内置语法宏（M10） | 已完成 | 第一批已完成：`std.assert` / `std.log.enabled` 与 assert、日志、`capture!` 内置 AST 宏已落地并通过全量验证；`list!` / `dict!` / `try!` 已决定不实现；用户自定义宏不在 M10 |
-| 用户自定义宏与保留字清理（M11，P1 / P2 / P3.1 / P4 含跨包 / P5.1–P5.5 / G1–G6 已完成） | 已完成 | AST 级静态模板、受限片段、hygienic、声明先于使用。`proto`、`import {name} from pkg`、`std` 默认根绑定与保留的裸构造器、`fail!` / `recover!` / `pass!` / `wait!` 宏、`launch` / `wait` / `await` 表达式起始 contextual、用户宏 v1 与跨包 `export macro` / `import {name!} from pkg;`，以及 `on` / `error` handler-scoped contextual、`as` / `ref` / `weak` / `is` contextual 均已落地；G1–G6 完成泛型实参 AST 化、受限 `type` 片段、占位符泛型实参、定义期边界强化、formatter / lint / LSP / VM-JIT 同步与核心约束验收；设计见 macros_user_defined.md（历史设计文档已删除） |
-| 操作符重载（O0–O4） | O0–O4 已完成 | 自引用 proto 约束、`std.ops` 协议、算术/相等/比较运算符重写，以及标准库算法接入 `Comparable` 均已落地，见 2.9 |
+| 用户自定义宏与保留字清理（M11，P1 / P2 / P3.1 / P4 含跨包 / P5.1–P5.5 / G1–G6 已完成） | 已完成 | AST 级静态模板、受限片段、hygienic、声明先于使用。`ir`、`import {name} from pkg`、`std` 默认根绑定与保留的裸构造器、`fail!` / `recover!` / `pass!` / `wait!` 宏、`launch` / `wait` / `await` 表达式起始 contextual、用户宏 v1 与跨包 `export macro` / `import {name!} from pkg;`，以及 `on` / `error` handler-scoped contextual、`as` / `ref` / `weak` / `is` contextual 均已落地；G1–G6 完成泛型实参 AST 化、受限 `type` 片段、占位符泛型实参、定义期边界强化、formatter / lint / LSP / VM-JIT 同步与核心约束验收；设计见 macros_user_defined.md（历史设计文档已删除） |
+| 操作符重载（O0–O4） | O0–O4 已完成 | 自引用 ir 约束、`std.ops` 协议、算术/相等/比较运算符重写，以及标准库算法接入 `Comparable` 均已落地，见 2.9 |
 | 标准库 API 清理（P0–P4 与旧入口移除） | 已完成 | `kv.StoreApi`、`std.ops` 组合协议、`kv` 的 dict 选项（原 `kv.OpenOptions` 已移除）、`graph` 的 `result` envelope 与 `fsm.MachineApi` 门面已落地；`std.string.split_ws`、`fsm` 包级旧入口、`len` / `iter!` 与多余 prelude 裸名已移除，统一使用 `std.*` 规范路径与 `length()` / `iter()` 方法 |
 | `std.cache`（M7）/ `std.kv` | 已完成 | 维护；Valkey 独立 CI 服务可按需补 |
 | `std.config` 格式矩阵 | 按需 | JSON 已内置；TOML / YAML / INI 未来按需求通过注册式 format handler 接入，YAML 仅支持受限子集；XML 单列独立计划，不进入默认格式矩阵 |
@@ -63,7 +63,7 @@
 - `std.cache` Redis / Valkey 客户端与共享 Session / 限流 store
 - SQLite 单文件 `std.kv`
 - 启动 profiling、AST arena、内存输入 fast path
-- P1 / P2 / P3.1：`proto`、selective import、`std` 默认根绑定与 `list` / `dict` 构造器、`fail!` / `recover!` / `pass!` / `wait!` 宏，以及 `launch` / `wait` / `await` contextual keyword
+- P1 / P2 / P3.1：`ir`、selective import、`std` 默认根绑定与 `list` / `dict` 构造器、`fail!` / `recover!` / `pass!` / `wait!` 宏，以及 `launch` / `wait` / `await` contextual keyword
 - P4：用户自定义宏 v1（四种片段、hygiene、嵌套调用、递归禁止）与跨包
   `export macro` / `import {name!}`（parse-only 包读取、宏命名空间隔离、循环检测）
 - P5.1：`on` / `error` handler-scoped contextual；`std.log.log!` / 用户宏走普通宏路径，`type error` / `.error` 不受影响
@@ -88,9 +88,9 @@
 2. M1 只剩 macOS `flock` 验证（暂缓）和交叉编译（按需）。
 3. 公共生态已确认暂缓；M3 先支持私有/本地生态，SumDB / proxy / 私有认证
    按私有需求推进。
-4. M8 已确认只保留 `proto` 并直接删除 `trait`，且以 duplex 端点对作为
+4. M8 已确认只保留 `ir` 并直接删除 `trait`，且以 duplex 端点对作为
    唯一 Channel 模型并删除旧共享队列；阶段 1（端点对）、阶段 2（结构化
-   proto）、阶段 3（`ref` / `weak` / GC / channel payload 拒绝）、struct
+   ir）、阶段 3（`ref` / `weak` / GC / channel payload 拒绝）、struct
    内联方法与 `_` 包私有成员均已完成；文档同步完成，仅剩 Windows x64
    MinGW/MSVC CI 发布门槛。
 5. M4 的 GC root 审计、热点 opcode / frame 分配、字符串拼接、
@@ -328,9 +328,9 @@ REPL / 工具链体验：
 - 模糊补全排序
 - 多行历史条目
 
-### 2.6 对象抽象、`proto` 与引用模型（M8；阶段 3 已完成）
+### 2.6 对象抽象、`ir` 与引用模型（M8；阶段 3 已完成）
 
-状态：结构化 `proto`、直接删除 `trait`、struct 内联 `func` 方法、`_`
+状态：结构化 `ir`、直接删除 `trait`、struct 内联 `func` 方法、`_`
 前缀包私有成员，以及 `ref` / `weak` / GC 接入与 channel payload 拒绝均已
 实现；顶层 `impl Type` 保留为补充方法容器。文档同步已完成，剩余工作仅为
 Windows x64 MinGW/MSVC CI 发布门槛。
@@ -338,18 +338,18 @@ Windows x64 MinGW/MSVC CI 发布门槛。
 背景与问题：
 
 - 未标注调用按运行时能力工作；原 `trait` 名义式契约设计已移除，当前只保留
-  结构化 `proto`，文档已同步修正“动态类型”与鸭子类型的混淆；
+  结构化 `ir`，文档已同步修正“动态类型”与鸭子类型的混淆；
 - 可选自引用字段可以表达形状，例如 `next: Node?`，但 `struct` 是 COW
   值类型，`a.next = b; b.next = a;` 仍会报
   `recursive value would create a cycle`；
 - 普通值互递归 struct 字段仍不支持（`struct A { b: B? }` 会报未知类型名并提示改用
   `ref B?` / `weak B?`）；`ref` / `weak` 字段支持前向互引用；
-- `SYNTAX.md` 对 proto 默认方法的描述已统一：支持默认方法和冲突规则；此前
+- `SYNTAX.md` 对 ir 默认方法的描述已统一：支持默认方法和冲突规则；此前
   trait 默认方法的前后矛盾已随 trait 删除一并修正。
 
 产品方向：
 
-- 已确认只保留结构化 `proto`，移除用户层 `trait` / `impl Trait for
+- 已确认只保留结构化 `ir`，移除用户层 `trait` / `impl Trait for
   Type`；`impl Type` 保留为具体类型写方法的机制；
 - 不把现有 `trait` 直接改成结构化语义，否则会破坏显式契约和已有诊断；
 - 不提供 deprecated alias；`trait` 与 `impl Trait for Type` 直接删除，一次性迁移；
@@ -357,11 +357,11 @@ Windows x64 MinGW/MSVC CI 发布门槛。
   等价于紧随 struct 的隐式 `impl Type`，因此后续顶层 `impl Type` 可以添加
   方法但不能覆盖同名方法，重名仍报 `method repeated <name>`。
 
-`proto` 语义（已实现）：
+`ir` 语义（已实现）：
 
 ```ski
 import std;
-proto Drawable {
+ir Drawable {
   func draw(self);
   func describe(self) { std.console.write("drawable"); }
 }
@@ -382,11 +382,11 @@ render(Point {});   // 有匹配的 draw(self)，自动满足
 - 结构化匹配方法名、参数数量、参数类型、`self` 和返回类型；
 - 不需要 `impl Drawable for Point`；
 - 默认方法保留，具体类型写了同名方法则覆盖；
-- 多个 proto 提供同名默认方法且具体类型未覆盖时报错，要求显式写方法；
-- `is Proto` 做结构化运行时检查；
+- 多个 ir 提供同名默认方法且具体类型未覆盖时报错，要求显式写方法；
+- `is BytecodeIr` 做结构化运行时检查；
 - `std.meta.protocols(type)` / `std.meta.implements(type, name)` 同步改为
   结构化语义；
-- 如果 `T` 满足 proto，则 `ref T` 也自动满足。
+- 如果 `T` 满足 ir，则 `ref T` 也自动满足。
 
 `ref` / `weak` 语义（已实现）：
 
@@ -462,10 +462,10 @@ GC 接入（已实现）：
    被拒绝，channel 发送 `ref` / weak（含嵌套）报错且 snapshot 可发送，
    `SKI_GC_STRESS` 无漏根，JIT/VM 差分与语言核心测试稳定。
 
-阶段 2 验收已通过：结构化签名匹配、默认方法覆盖与冲突、`is Proto`、
+阶段 2 验收已通过：结构化签名匹配、默认方法覆盖与冲突、`is BytecodeIr`、
 `std.meta.protocols` / `implements`，以及 AST/VM/JIT 与线程 transfer 差分均稳定。
 
-阶段 3 验收已通过：`ref` 别名与替换、ref 方法、proto 转发、`?.`、
+阶段 3 验收已通过：`ref` 别名与替换、ref 方法、ir 转发、`?.`、
 强环 sweep / weak 失效、普通值环拒绝、channel 嵌套拒绝与 snapshot 发送，
 在 AST / VM / JIT 与 `SKI_GC_STRESS` 下一致。
 
@@ -514,7 +514,7 @@ let got = parent.recv();
   `pool.submit` / `join` 不变；
 - 删除旧 `thread_channel` 共享队列 userdata、旧 `unbounded_channel` 等兼容
   名，以及 `thread_duplex` 独立类型名；脚本可见类型统一为一种 endpoint；
-- `proto` 落地后可定义通用 `Endpoint` 协议（`send` / `recv` / `try_*`），
+- `ir` 落地后可定义通用 `Endpoint` 协议（`send` / `recv` / `try_*`），
   但不是合并类型的必经步骤；
 - 与 `ref` 边界一致：`validate_data_value()` 继续拒绝 `ref` / weak payload
   （含嵌套），channel / endpoint 句柄只放在 `handles`。
@@ -538,9 +538,9 @@ keyword（`in` / `export` / `import` / `package` / `include`）已完成。其�
 
 阶段：
 
-1. **P1.1（已完成）** 协议声明关键字 `protocol` 重命名为 `proto`，作为全局保留字；
-   泛型约束列表里的 `proto` / `type` 保持 contextual 标记，反射 kind 字符串同步改为
-   `"proto"`；不保留 `"protocol"` 别名。
+1. **P1.1（已完成）** 协议声明关键字 `protocol` 重命名为 `ir`，作为全局保留字；
+   泛型约束列表里的 `ir` / `type` 保持 contextual 标记，反射 kind 字符串同步改为
+   `"ir"`；不保留 `"protocol"` 别名。
 2. **P1.2（已完成）** 值/类型的 selective import：`import {name} from pkg;`，
    `from` 为 contextual keyword；formatter / lint / LSP、文档与测试已同步，
    check-only 工具不执行被导入的包。
@@ -591,14 +591,14 @@ M11 继续保持“宏不替代泛型声明”的边界。当前可用组合是�
 2. **G2 受限 `type` 片段（已完成）**：在现有 `expr` / `ident` / `expr...` / `block` 之外
    增加只出现在类型位置的 `T: type`；片段按类型命名空间解析并参与 hygiene：
    调用点传入的名字保留调用点拼写与 import 别名，模板内字面类型名按定义点解析。
-   `proto` 名称（`Drawable`、`pkg.Keyed`）作为类型命名空间实体一并支持：可用于
-    类型标注与 `is #T`；`[V proto Drawable]` 在普通源码继续可用。G2 自身不引入
+   `ir` 名称（`Drawable`、`pkg.Keyed`）作为类型命名空间实体一并支持：可用于
+    类型标注与 `is #T`；`[V ir Drawable]` 在普通源码继续可用。G2 自身不引入
     泛型实参片段，`Box[#P]` / `f[#T](...)` 在 G6 中按类型位置替换规则放开。
-    `Hashable` / `Iterable` 等 proto 约束仍需专用约束片段，不混入 `type` 片段。
+    `Hashable` / `Iterable` 等 ir 约束仍需专用约束片段，不混入 `type` 片段。
      复合类型实参用显式 `type(...)` 包装（`type(list[int])`、`type((int) -> int)`）；
      它只切换 parser 到类型语法，不扩展为表达式包装或编译期执行。
 3. **G3 宏类型参数边界（已完成）**：在定义期固化“宏不替代泛型声明”的边界，不新增
-   语法。模板体不得生成 `struct` / `enum` / `proto` / `impl` 或具名 `func` 声明
+   语法。模板体不得生成 `struct` / `enum` / `ir` / `impl` 或具名 `func` 声明
    （`macro template cannot generate declarations`）。字面显式泛型应用
    （`f[int](...)` / `let g = f[int]` / `Box[int] { ... }`）允许，实参由 parser 在
    定义点捕获并通过 AST clone 复制。此时 `type` 片段放进泛型实参仍被拒绝，
@@ -619,7 +619,7 @@ M11 继续保持“宏不替代泛型声明”的边界。当前可用组合是�
 5. **G5 保持核心约束（已完成）**：继续 parse-before-typecheck、AST 级受限模板、
    hygienic、声明先于使用；不引入文本宏、编译期任意执行、反射/类型内省、一等宏值
    或宏递归。新增负例确认字符串/注释里的宏调用文本不会被替换、未调用模板既不会
-   执行也不会触发类型检查、宏名不能作为一等值使用，并补齐 `enum` / `proto`
+   执行也不会触发类型检查、宏名不能作为一等值使用，并补齐 `enum` / `ir`
    声明、`type_name` 反射入口与片段位置误用；与已有的 hygiene、声明先于使用、
    递归禁止、模板声明与非法泛型语法禁止、类型片段非法位置测试一起构成 G5 验收矩阵。
 6. **G6 `type` 片段进入泛型实参（已完成）**：宏模板可以把调用点已有的类型名放进
@@ -636,14 +636,14 @@ M11 继续保持“宏不替代泛型声明”的边界。当前可用组合是�
 标准库默认排序与 `min` / `max` 也会使用 `Comparable.op_cmp`。本节记录已确认的
 分阶段设计。
 
-方向：先补 proto 约束基础设施和标准协议，再把运算符在 typecheck 期重写为普通方法
+方向：先补 ir 约束基础设施和标准协议，再把运算符在 typecheck 期重写为普通方法
 调用。保持 parser 的优先级/结合性不变，不新增 AST 节点或 opcode；AST eval、VM、JIT
 复用现有 `CallMethod` 分派。
 
 已确认决策：
 
-- 从 proto 约束开始，不采用新语法或宏 `operator` 片段；
-- 标准协议放在新包 `std.ops`，都是普通结构式 proto，不设置 `builtin_kind`；
+- 从 ir 约束开始，不采用新语法或宏 `operator` 片段；
+- 标准协议放在新包 `std.ops`，都是普通结构式 ir，不设置 `builtin_kind`；
 - 方法名用 `op_add` / `op_sub` / … / `op_eq` / `op_cmp`，不复用 `key_eq`；
 - `Comparable` 用单一 `func op_cmp(self, rhs: R): int`，不拆成四个比较方法；
 - `std.ops.Equatable` 与算术协议同批定义，但相等/比较运算符晚于算术运算符接线；
@@ -658,11 +658,11 @@ M11 继续保持“宏不替代泛型声明”的边界。当前可用组合是�
 
 阶段：
 
-1. **O0 自引用 proto 约束（已完成）**：`[T proto Add[T, T]]` / `[T proto Keyed[T]]` 已生效。
+1. **O0 自引用 ir 约束（已完成）**：`[T ir Add[T, T]]` / `[T ir Keyed[T]]` 已生效。
    parser 在解析泛型参数约束时把当前参数名识别为类型变量；typecheck 在函数调用、
    泛型实例化、显式类型实参和默认类型校验时用实际 bindings 替换约束里的类型变量。
    不改运算符语义，只补正例/负例测试。
-2. **O1 标准 operator proto（已完成）**：新增 `std.ops`，定义
+2. **O1 标准 operator ir（已完成）**：新增 `std.ops`，定义
    `Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]`，以及
    `Equatable[R]`（`std.ops.Equatable`）的 `op_eq` 与 `Comparable[R]` 的 `op_cmp`。
    协议通过显式 import 进入泛型约束；只定义协议和文档，不改任何表达式行为。
@@ -1064,8 +1064,8 @@ RelWithDebInfo 下空脚本 `main()` 约 0.4 ms，`import std` 约 0.85 ms，
   defer / iterator / handler 清理（AST/VM）；已实现函数级 label 唯一性、
   重复 label 报错、未使用 label warning、生成器函数禁止 goto，以及同块内
   跨越 `let` / `const` 的检查。
-- 对象抽象方向（2026-11-25 已确认，P1.1 后关键字重命名为 `proto`）：只保留结构化
-  `proto`，移除用户层 `trait` / `impl Trait for Type`；`impl Type` 保留为具体类型
+- 对象抽象方向（2026-11-25 已确认，P1.1 后关键字重命名为 `ir`）：只保留结构化
+  `ir`，移除用户层 `trait` / `impl Trait for Type`；`impl Type` 保留为具体类型
   方法容器。
 - `trait` 过渡策略（2026-11-25，已确认）：不提供 deprecated alias，直接删除
   `trait` 与 `impl Trait for Type`，迁移一次性完成。
@@ -1222,7 +1222,7 @@ SKI_VM_STATS=1 SKI_JIT_DEBUG=1 ./build/ski <script>
 - Tensor T2 逐元素数学 SIMD：连续 `f32`/`f64` 的 `floor/ceil/round/trunc/sign`、`minimum/maximum`、`reciprocal/rsqrt/exp2/log2/log10` 接入 AVX2/NEON 向量内核并复用 `tensor_simd` wrapper 的线程分块，`fmod/remainder` 保持标量；保留标量参考与 `SKI_SIMD_LEVEL=scalar`/`SKI_SIMD=OFF` 回退。
 - Tensor T1 比较/逻辑/mask SIMD：连续 `f32`/`f64` 的 `eq/ne/lt/le/gt/ge`、`logical_and/or/not`、`isnan/isinf/isfinite` 与连续 `u8` mask 的 `logical_and/or/not` 接入 AVX2/NEON 内核并复用线程分块，保留标量参考与 SIMD 关闭回退。
 - Tensor T3 any/all/count_nonzero SIMD：连续 `f32`/`f64` 的全量归约与任意轴归约、连续 `u8` 的全量及末轴归约使用 AVX2/NEON 计数值内核，`any/all` 由非零计数派生；保留标量参考与 SIMD 关闭回退。
-- LSP / 工具体验增强：check-only 分析结果附带函数完整签名（含推断参数/返回类型与 `T: Constraint` 泛型约束）以及 struct / enum / proto 声明成员；hover 与 completion 展示函数、方法、字段和类型签名，支持按接收者推断类型解析成员并修复未知标识符因 fallback 误显示为 keyword；新增 `textDocument/signatureHelp`（`(` / `,` 触发，方法跳过隐式 `self` 槽位），并在工作区索引中保存导出符号签名。
+- LSP / 工具体验增强：check-only 分析结果附带函数完整签名（含推断参数/返回类型与 `T: Constraint` 泛型约束）以及 struct / enum / ir 声明成员；hover 与 completion 展示函数、方法、字段和类型签名，支持按接收者推断类型解析成员并修复未知标识符因 fallback 误显示为 keyword；新增 `textDocument/signatureHelp`（`(` / `,` 触发，方法跳过隐式 `self` 槽位），并在工作区索引中保存导出符号签名。
 - 发布打包与用户安装：新增 `ski --version`（版本 / 平台架构 / JIT 状态）；CPack 包名统一为 `ski-<version>-<os>-<arch>` 并包含 `THIRD_PARTY_NOTICES.md`；Windows 以 NSIS `setup.exe` 为主安装包、ZIP 为便携包；Linux / macOS 提供 `tar.gz` + `tools/install.sh` 安装到 `~/.ski`；`v*` tag 触发 `.github/workflows/release.yml` 构建、smoke test、生成 `SHA256SUMS` 并发布 GitHub Release，详见 [`releasing.md`](releasing.md)。
 - 延迟类型检查的 generator 摘要补齐：未注解顶层 generator、泛型 generator、方法、顶层装饰器函数及装饰器生成的 wrapper 的 yield 元素与 send 类型纳入依赖图/SCC 预推断并写入 `function_code` 摘要，前向调用、自递归 generator 与普通函数前置调用 lint/LSP 均得到精确类型；裸 `callable` 标注保留已推断函数签名，内联 `struct` 装饰器方法在 check-only 模式也完成类型登记；LSP hover / completion 展示推断后的 `generator[element, send]`；诊断抑制预推断仍发布安全摘要，实际声明按序复检。
 - `&self` / `ref` 挂起风险静态诊断：lint/LSP 通过函数级 `may_suspend` / `may_write_receiver` 依赖固定点检查 `&self` 方法跨挂起点并传播装饰器隐藏 body、`self` 方法调用、局部/直接 lambda 与回调参数；识别 task 的 `.wait()`（`task_wait` 标记）避免自定义 `wait` 误报；`ref` / `weak` 参数、局部别名或结构字段按基本块/分支路径做读后写跨度分析，纯只读或互斥分支不误报；支持 `SKI_SUSPEND_LINT=0` 关闭与 `SKI_SUSPEND_LINT=error` 升级。
@@ -1258,7 +1258,7 @@ SKI_VM_STATS=1 SKI_JIT_DEBUG=1 ./build/ski <script>
 - 位运算：新增逻辑右移 `>>>` / `>>>=`；`>>` 保持算术右移，`>>>` 按 64 位无符号位模式右移，`x >>> 0` 保留原位模式
 - `as ref T` 是静态断言：要求值已是 `ref T`，不会包装；包装用 `ref(value)`
 - `is ref T`：运行时检查 ref 并在分支内收窄为 `ref T`
-- Inout receiver：方法可声明 `&self`，修改成员并在正常返回后写回接收者；普通 `self` 只读；支持变量、参数、全局名和静态类型已知的字段/下标；`&self` 方法可实现 proto 方法，`impl ref T` 明确不做
+- Inout receiver：方法可声明 `&self`，修改成员并在正常返回后写回接收者；普通 `self` 只读；支持变量、参数、全局名和静态类型已知的字段/下标；`&self` 方法可实现 ir 方法，`impl ref T` 明确不做
 - Tensor `u8` dtype：新增无符号 8 位存储（`std.tensor.DType.U8`，别名 `uint8`），值域 `0..255`，越界报 `tensor.overflow`；elementwise、归约、`astype`、`from_bytes` / `to_bytes`、`matmul`（u8 × u8 → i32）和 `std.array` 已支持
 - Tensor `u16` / `u32` dtype：新增无符号 16 / 32 位存储（`U16` / `U32`，别名 `uint16` / `uint32`），脚本侧仍以非负 `int` 读写并做范围检查；`u64` 暂不提供
 - 无符号整数 SIMD：u8 / u16 / u32 的 sum / min / max 归约与 u8 × u8 matmul 增加 AVX2 kernel，`SKI_SIMD_LEVEL=scalar` 时回退标量且结果一致

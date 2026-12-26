@@ -5,7 +5,7 @@
 - struct / enum / protocol 类型注册表
 - 类型方法表
 - 跨线程方法传输
-- VM proto / inline cache / JIT 缓存
+- VM ir / inline cache / JIT 缓存
 
 ## 结论
 
@@ -13,7 +13,7 @@
 - 方法表读使用共享锁，声明/附加使用独占锁。
 - 跨线程传输的方法安装为**接收线程的本地覆盖**，不修改共享类型定义。
 - 函数 bytecode cache 和 inline cache 按线程隔离。
-- 跨线程继承的 proto 会在接收线程复制，inline cache 不共享。
+- 跨线程继承的 ir 会在接收线程复制，inline cache 不共享。
 - JIT 环境开关使用 `std::call_once` 初始化。
 - `ref` / `weak` 对象注册表严格线程本地，不跨线程共享，也不需要锁。
 - TSan 覆盖线程压力、key 语义、worker VM、env/FFI 和网络测试。
@@ -125,9 +125,9 @@ finalize 后视为只读。
 这是当前审计中保留的主要假设。若未来允许运行时动态修改类型字段，需要为
 类型定义增加独立的读写锁或不可变快照。
 
-## VM proto 与 inline cache
+## VM ir 与 inline cache
 
-`bc::Proto` 含有可变 inline cache：
+`bc::BytecodeIr` 含有可变 inline cache：
 
 - `name_ic`
 - `member_ic`
@@ -139,9 +139,9 @@ finalize 后视为只读。
 
 `function_vm_cache` 存在 thread-local `vm_caches` 中：
 
-- 每个线程有独立的 proto cache 和 JIT 状态；
-- `function_code::vm_cache` 只作为跨线程 proto 交接的只读来源；
-- 接收线程复制 proto 并清空 inline cache；
+- 每个线程有独立的 ir cache 和 JIT 状态；
+- `function_code::vm_cache` 只作为跨线程 ir 交接的只读来源；
+- 接收线程复制 ir 并清空 inline cache；
 - `cache_transfer_mutex` 保护 `function_code::vm_cache` 的交接和释放；
 - 释放 cache 时只清理属于当前线程的指针。
 

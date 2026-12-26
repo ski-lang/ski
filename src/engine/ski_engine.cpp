@@ -121,14 +121,14 @@ bool prepare_application_image(embedded_state &state) {
     image.entry.source_size = 0;
     image.entry.line_count = embed.line_count;
     image.entry.ir_count =
-        static_cast<std::uint32_t>(embed.entry_protos.size());
-    image.entry.irs.reserve(embed.entry_protos.size());
-    for (const std::string &ir : embed.entry_protos)
+        static_cast<std::uint32_t>(embed.entry_irs.size());
+    image.entry.irs.reserve(embed.entry_irs.size());
+    for (const std::string &ir : embed.entry_irs)
         image.entry.irs.push_back(ir);
     const ski_engine_embedded_native_provider *native =
         state.native_level ? state.descriptor.native_provider : nullptr;
     if (native && native->entry_code_ids &&
-        native->entry_code_count == embed.entry_protos.size()) {
+        native->entry_code_count == embed.entry_irs.size()) {
         image.entry.native_code_ids.resize(native->entry_code_count);
         for (std::size_t i = 0; i < native->entry_code_count; ++i) {
             std::memcpy(image.entry.native_code_ids[i].data(),

@@ -50,13 +50,13 @@
 
 已有可复用基础：
 
-- `.skim` 应用镜像：`src/interpreter/image_store.*`（magic `SKIIMG`、Proto 模块
-  表、entry Proto、可选 native provider、压缩与 SHA-256 trailer）。
+- `.skim` 应用镜像：`src/interpreter/image_store.*`（magic `SKIIMG`、BytecodeIr 模块
+  表、entry BytecodeIr、可选 native provider、压缩与 SHA-256 trailer）。
 - 独立 runtime target：`ski_bytecode_runtime` 与 `ski_native_runtime`
   （`SKI_NO_SOURCE_FALLBACK=1`，native runtime 带 `SKI_NATIVE_AOT_RUNTIME=1`），
   已覆盖无源码树启动与 `--image` 路径。
 - AOT lowering 原型：`src/app/tools/image_tool.cpp` 的
-  `collect_native_provider()` 把镜像内 Proto lower 为 LLVM IR，经 `opt`、`llc`
+  `collect_native_provider()` 把镜像内 BytecodeIr lower 为 LLVM IR，经 `opt`、`llc`
   生成可重定位对象并嵌入镜像；`src/interpreter/native_provider.*` 负责加载
   helper table / manifest / entry table。
 - 嵌入式引擎 C API：`src/engine/ski_engine.{h,cpp}`，以及 CMake
@@ -90,7 +90,7 @@
 | 宿主 SDK 目录 | `ski embed sdk` 或 `ski embed pack --layout=sdk` | bytecode / native | `<name>-<os>-<arch>/` 多文件目录 | 目录内包含库、头文件、依赖、描述文件 |
 
 `.skie` 的 bytecode 载荷可跨 OS / 架构迁移，但必须匹配 runtime 版本 / profile /
-Proto ABI / std 指纹；最终共享库本身仍按目标平台生成。
+BytecodeIr ABI / std 指纹；最终共享库本身仍按目标平台生成。
 
 ## 4. CLI 设计
 
@@ -143,7 +143,7 @@ ski embed inspect <file.skie|library> [--json]
 ### 5.1 `.skie` 嵌入式镜像格式
 
 新增 `src/interpreter/embed_image.{h,cpp}`（或 `embed_store.*`），与
-`image_store` 共享底层 `transfer_codec`、Proto 编解码与 SHA-256，但使用独立
+`image_store` 共享底层 `transfer_codec`、BytecodeIr 编解码与 SHA-256，但使用独立
 容器头和严格校验：
 
 ```text
@@ -165,24 +165,24 @@ header:
   u32 entry_ir_count
   string entry_proto[entry_ir_count]
   u32 module_count
-  module: path, version, key, source_name, u32 payload_size（>0，全为 Proto）
+  module: path, version, key, source_name, u32 payload_size（>0，全为 BytecodeIr）
 payload:
-  按 module 表顺序拼接的 Proto payload；flags.bit0 时可整体 zlib 压缩
+  按 module 表顺序拼接的 BytecodeIr payload；flags.bit0 时可整体 zlib 压缩
 trailer:
   SHA-256(header || 存储态 payload)
 ```
 
 格式约束：
 
-- 只允许 bytecode / Proto 载荷；没有 native provider 字段、没有 ABI 绑定指针
+- 只允许 bytecode / BytecodeIr 载荷；没有 native provider 字段、没有 ABI 绑定指针
   宽度的字段；不嵌入源码文本；`platform_key` 不参与跨平台兼容判断。
 - 兼容判断只比较 `format_version`、`bytecode_ir_codec_version`、`std_fingerprint`
   与 `profile`；细节和上限见 [`embed-aot-spec.md`](embed-aot-spec.md)。
-- 加载时校验：magic、格式版本、flags、长度上限、兼容指纹、Proto 解码、
+- 加载时校验：magic、格式版本、flags、长度上限、兼容指纹、BytecodeIr 解码、
   `bc::verify()`、SHA-256；损坏 / 截断 / 版本不符返回结构化错误。
 - 入口执行强制 hermetic：只解析镜像内模块；用户模块、内嵌 std 模块、动态
   import 的静态闭包在构建期全部进入镜像；源码树回退必须被禁止。
-- `.skie` 不携带源码文本，诊断依赖 Proto 位置表和 `line_count`。
+- `.skie` 不携带源码文本，诊断依赖 BytecodeIr 位置表和 `line_count`。
 - `.skie` 不执行 native provider；`ski_embed_build` 遇到需要 native module 的
   项目时明确报错并提示使用 `ski embed pack --level=native` / SDK。
 
@@ -246,7 +246,7 @@ SKI_ENGINE_API int ski_engine_embed_info(
 把 AOT 生成逻辑从 `src/app/tools/image_tool.cpp` 抽取到可复用模块
 `src/interpreter/aot_compile.{h,cpp}`（或等价名称）：
 
-1. 输入 `.skie` / 源码镜像、目标平台与 profile；校验所有 Proto 可 lower；
+1. 输入 `.skie` / 源码镜像、目标平台与 profile；校验所有 BytecodeIr 可 lower；
 2. 复用 `native_module_builder` / `aot_scalar_lower` 生成 LLVM IR；
 3. 通过受控工具链调用 `opt` / `llc` 生成 PIC 可重定位对象；
 4. 生成独立的静态 provider 描述符对象：
@@ -334,8 +334,8 @@ app_embed-windows-x86_64/
   AOT 对象绑定目标平台，元数据记录 target。
 - CLI 在打包前拒绝：
   - 运行时版本 / profile / target / ABI / helper table 不匹配；
-  - `.skie` format_version / Proto ABI / std 指纹不匹配；
-  - native 编译目标不受支持、LLVM 工具缺失、Proto 无法 lower；
+  - `.skie` format_version / BytecodeIr ABI / std 指纹不匹配；
+  - native 编译目标不受支持、LLVM 工具缺失、BytecodeIr 无法 lower；
   - 期望单文件但检测到外部第三方动态依赖未处理。
 - 不做跨版本二进制 ABI 兼容承诺；不匹配直接失败，不静默降级。
 
@@ -377,7 +377,7 @@ app_embed-windows-x86_64/
 已完成：
 
 - 新增 `src/interpreter/embed_image.{h,cpp}`：按规格实现 `.skie` v1 编解码、
-  SHA-256 / 压缩 / 上限 / 指纹校验、Proto 解码校验与结构化 `embed.*` 错误；
+  SHA-256 / 压缩 / 上限 / 指纹校验、BytecodeIr 解码校验与结构化 `embed.*` 错误；
 - 新增 `src/app/tools/embed_tool.{h,cpp}` 与 `ski embed build` / `inspect`
   CLI：源码闭包内存捕获、无源码文本、默认 `.skie` 扩展名、`--entry` /
   `--compress` / typecheck / package path 参数；
@@ -389,7 +389,7 @@ app_embed-windows-x86_64/
 
 后续（E2 联调时补充）：
 
-- 递归 Proto 图 / 恶意模块表更完整的 fuzz 语料；
+- 递归 BytecodeIr 图 / 恶意模块表更完整的 fuzz 语料；
 - `.skie` 在嵌入式无前端 runtime 中的加载与执行集成（E2）；
 - 包 manifest 元数据与 `.skie` 的协作方式需在 E2 本地包用例中验证。
 
@@ -592,14 +592,14 @@ Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加
     （`thread_stress_test`、`worker_vm_stress_test`）回归；
   - 既有 LSan / TSan 语言与并发测试矩阵保持启用；
 - fuzz 与健壮性：
-  - `fuzz_embed_image` 增强为完整容器 + Proto 校验解码，并在小输入上做编码
-    往返，覆盖损坏 / 截断 / 未知 flags / 恶意长度 / 递归 Proto；
+  - `fuzz_embed_image` 增强为完整容器 + BytecodeIr 校验解码，并在小输入上做编码
+    往返，覆盖损坏 / 截断 / 未知 flags / 恶意长度 / 递归 BytecodeIr；
   - 新增 `fuzz_embed_manifest`，fuzz AOT provider manifest 元数据、版本、
     helper table / 类型编码解析；
   - CI fuzzers job 构建并短跑 `fuzz_embed_image`、`fuzz_embed_manifest`、
     `fuzz_bytecode_ir_store`；
   - `embed_pack_test` 增加 runtime manifest 非法 JSON、缺少必需字段、路径
-    穿越 file 名、版本 / checksum 不匹配与无效 Proto 的拒绝测试；
+    穿越 file 名、版本 / checksum 不匹配与无效 BytecodeIr 的拒绝测试；
 - 体积与冷启动基线：
   - 新增 `tools/bench_embed.py`，生成 bytecode / native SDK 与宿主，记录
     `.skie` / `.skim` 大小、最终库 / SDK 体积、宿主 entry 冷启动、`.skim`
@@ -625,7 +625,7 @@ Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加
 | 单元 | `.skie` header / 校验 / 长度上限 / manifest / 命名去重 / 平台 tag |
 | 集成 | `ski embed build → inspect → pack (bytecode/native) → sdk`，源码与 `.skie` 两种输入 |
 | 差分 | VM vs bytecode embedded vs native embedded 执行结果、错误、GC / fiber / 宿主回调 |
-| 安全 / 健壮性 | 损坏 / 截断 / 未知 flags / 超大 count / 递归 Proto / 版本不匹配 / 错误 manifest |
+| 安全 / 健壮性 | 损坏 / 截断 / 未知 flags / 超大 count / 递归 BytecodeIr / 版本不匹配 / 错误 manifest |
 | 宿主链接 | C 与 C++ 宿主、pkg-config、CMake `find_package`、Windows 导入库、Linux/macOS RPATH |
 | 平台 | Linux x86_64、macOS arm64、Windows x86_64 UCRT64 GCC；目标不匹配明确报错 |
 | 打包 / 发布 | 单文件与目录规则、平台字符串去重、无公开静态库、依赖 `ldd` / `otool` / DLL 检查 |
@@ -665,7 +665,7 @@ Windows `.dll` 无 MinGW / 第三方动态 DLL 依赖，可脱离 MSYS2 PATH 加
   编译器 / ABI / target 标签，错误信息必须明确，不能把内部静态归档暴露给宿主。
 - **第三方依赖闭包**：Linux 传递依赖与 RPATH、macOS `@rpath` / codesign、
   Windows DLL 同目录规则需复用现有发布脚本行为并覆盖测试。
-- **`.skie` 与 `.skim` 代码复用**：共享 Proto / 容器编码基础，但保持不同 magic
+- **`.skie` 与 `.skim` 代码复用**：共享 BytecodeIr / 容器编码基础，但保持不同 magic
   与校验，避免误用和版本联动；避免过度抽象影响现有 `.skim` 行为。
 - **profile 优先级**：先交付 `embed` profile 与 Linux / macOS / Windows 三个
   目标；`app` / `full` 与交叉编译在骨架稳定后再扩展，不在首阶段承诺。

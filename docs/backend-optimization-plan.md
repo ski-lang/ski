@@ -23,7 +23,7 @@
 - 不实现完整 V8 式多级 JIT、类型反馈推测优化、OSR / deopt / per-pc liveness；
 - 不引入 moving / compacting GC；
 - 第一阶段不重写全局 `value_t` 表示（不做 NaN-boxing / 全量 tagged union 改造）；
-- 不冻结字节码 / Proto ABI，不预编译 stdlib；
+- 不冻结字节码 / BytecodeIr ABI，不预编译 stdlib；
 - 不改变用户可见语法、类型规则或公共 API；
 - 不优化 AST 解释器；AST 仅作为语义对照路径保留；
 - 不承诺达到 C / Rust 级别性能；以可复现基准和回归门限验收。
@@ -33,10 +33,10 @@
 ### 2.1 已有基础
 
 - **静态类型事实**：`src/interpreter/static_type.h` 的 `TypeNode`、`typecheck_facts`、`exact_reference_trust`、`static_exact` / `static_enforced_exact` 已在类型检查阶段记录精确类型信任；
-- **Proto 元数据**：`Proto::param_types`、`return_type`、`returns_exact`、`SlotDesc::type`、`kInstrFlagStoreExact`、`kInstrFlagReturnExact`、`CallDesc::static_args` 已存在，但还没有按函数 / 槽位 / 指令组织的统一标量计划；
+- **BytecodeIr 元数据**：`BytecodeIr::param_types`、`return_type`、`returns_exact`、`SlotDesc::type`、`kInstrFlagStoreExact`、`kInstrFlagReturnExact`、`CallDesc::static_args` 已存在，但还没有按函数 / 槽位 / 指令组织的统一标量计划；
 - **VM**：已有 fast frame、`slots_direct_safe` / `params_direct`、`LoadParam` / `StoreParam` / `BinarySlots` / `BinarySlotConst` 等字节码路径；槽位和参数仍是 `value_t*`，算术主要经共享 `apply_binary_value` / `do_compare` 路径；
 - **JIT**：`src/jit/jit.cpp` 使用 asmjit 在 x86-64 和 AArch64 上做逐 opcode 基线翻译；已有静态快路径、字段 / 下标 / 调用 IC、tiny leaf call、直接调用快路；帧槽位在内存中，很多操作调用 C++ helper；按调用阈值触发，不覆盖的方法 / 控制流回退 VM；
-- **AOT**：`src/interpreter/aot_lower.cpp` 将 Proto lowering 为 LLVM IR，经 `opt` / `llc` 生成可重定位对象并嵌入镜像；`ski_native_runtime` 无 VM / JIT / 前端，严格零回退；目前是 helper 风格 lowering，函数参数和返回值仍以 `value_t*` 进出；
+- **AOT**：`src/interpreter/aot_lower.cpp` 将 BytecodeIr lowering 为 LLVM IR，经 `opt` / `llc` 生成可重定位对象并嵌入镜像；`ski_native_runtime` 无 VM / JIT / 前端，严格零回退；目前是 helper 风格 lowering，函数参数和返回值仍以 `value_t*` 进出；
 - **运行时契约**：`src/interpreter/value_runtime.cpp` 的 `apply_binary_value` / `do_compare` / `new_int_checked` 是现有多后端共用的语义基准；AOT helper 表版本化，`kSkiAotHelpersVersion = 60`。
 
 ### 2.2 关键约束
@@ -54,10 +54,10 @@
 
 ## 3. 核心决策
 
-- **D1 单一事实源**：静态标量事实由类型检查 + 编译器计算并写入 `Proto`；VM / JIT / AOT 不再各自重新推断类型。JIT 未来若加入运行时反馈，反馈只作为额外 guard 信息，不覆盖静态事实。
+- **D1 单一事实源**：静态标量事实由类型检查 + 编译器计算并写入 `BytecodeIr`；VM / JIT / AOT 不再各自重新推断类型。JIT 未来若加入运行时反馈，反馈只作为额外 guard 信息，不覆盖静态事实。
 - **D2 共享语义契约**：`int` / `float` / `bool` 的运算、溢出、除零、取模、移位、比较、NaN / 负零、char / byte 边界、错误消息全部由一个共享契约和慢路径 helper 定义；各后端只生成快路径，慢路径必须回到同一语义入口。
 - **D3 保守特化**：仅特化已证明的精确闭合标量类型（初始 `int`、`float`、`bool`；`char` / `byte` 在 U4 后评估）；`any`、union / intersection、泛型参数、nullable、`ref` / `weak`、未标注且无法证明的表达式一律保持通用路径。
-- **D4 不急于新增字节码 opcode**：优先在 `Proto` 增加按函数 / 槽位 / 参数 / pc 的只读 side table（下称 `ScalarPlan`），由各后端读取；只有实测证明 VM 必须专用 superinstruction 且收益明显时，才讨论新 opcode，并同步 verifier、序列化与三后端。
+- **D4 不急于新增字节码 opcode**：优先在 `BytecodeIr` 增加按函数 / 槽位 / 参数 / pc 的只读 side table（下称 `ScalarPlan`），由各后端读取；只有实测证明 VM 必须专用 superinstruction 且收益明显时，才讨论新 opcode，并同步 verifier、序列化与三后端。
 - **D5 先保边界，再做内部调用 ABI**：第一阶段函数对外仍保持现有 `value_t*` 调用边界；在函数入口 guard + 解箱，在函数内部未装箱执行，出口装箱。等 U7 再对已证明的 scalar→scalar 直接调用引入未装箱内部调用 ABI。
 - **D6 AOT 先行，JIT 次之，VM 选择性跟进**：LLVM 端没有解释器帧 / deopt / OSR 状态，最适合验证 `ScalarPlan` 和共享契约；JIT 只做受限标量快路径，不恢复完整 JIT 优化；VM 保持参考语义，只做低风险快路。
 - **D7 通用路径必须永远可用**：每个特化函数保留 generic entry / 通用 lowering；入口 guard 失败、类型不匹配、溢出、除零、不支持的 opcode、handler / defer / generator 等情况走 generic 路径或现有错误处理。native runtime 的 generic 路径仍是 native 代码，不回退 VM。
@@ -88,9 +88,9 @@ enum class ScalarKind : uint8_t {
 - 后续可扩展 `Char` / `Byte`，但必须先验证其与 `int` 的混合运算、比较、存储转换和诊断语义；
 - 不把可空 `int | null`、union、容器、struct、ref 纳入首版标量计划。
 
-### 4.2 Proto 侧表
+### 4.2 BytecodeIr 侧表
 
-计划在 `Proto` 增加版本化只读计划（字段名在 U1 落地时确定，以下为逻辑结构）：
+计划在 `BytecodeIr` 增加版本化只读计划（字段名在 U1 落地时确定，以下为逻辑结构）：
 
 ```cpp
 struct ScalarParamInfo {
@@ -130,7 +130,7 @@ struct ScalarPlan {
 - 槽位未被闭包 / upvalue / `defer` 捕获，未被按名字动态访问；
 - 首版排除 `handler` / `defer` / `yield` / 动态 `Call` / `CallSpread` / `Import` 等控制流；U4 再评估如何通过边界装箱或整体 fallback 扩大范围；
 - 生成计划后由 verifier / 分析 pass 复核：任何不符合条件的函数直接 `eligible = false`，不报错；
-- **deferred typecheck**：顶层语句 re-record 或函数体重新编译后必须重新生成或清除计划，禁止复用旧 Proto 的计划。
+- **deferred typecheck**：顶层语句 re-record 或函数体重新编译后必须重新生成或清除计划，禁止复用旧 BytecodeIr 的计划。
 
 ### 4.4 指令级事实
 
@@ -223,7 +223,7 @@ struct ScalarPlan {
 | 阶段 | 内容 | 主要产出 | 验收 |
 | --- | --- | --- | --- |
 | **U0 基线与契约冻结** | 编译器类 / 数值 / 容器 / 调用基准；采集 VM/JIT/AOT 与 C/Rust 对照基线；冻结标量语义表和开关命名 | benchmark 脚本与基线记录；契约表；统计接口草案 | 同一机器可重复；基线纳入计划文档；现有测试不回退 |
-| **U1 `ScalarPlan` 元数据** | 编译器 / 类型检查产出保守计划；Proto 编码、cache key、镜像指纹版本递增；deferred recheck 失效；verifier 校验 | `Bytecode`/`Proto` 侧表、序列化与缓存更新、round-trip 测试 | 关闭开关行为完全不变；Proto/线程传输/镜像 round-trip 一致；损坏/旧版本安全回退 |
+| **U1 `ScalarPlan` 元数据** | 编译器 / 类型检查产出保守计划；BytecodeIr 编码、cache key、镜像指纹版本递增；deferred recheck 失效；verifier 校验 | `Bytecode`/`BytecodeIr` 侧表、序列化与缓存更新、round-trip 测试 | 关闭开关行为完全不变；BytecodeIr/线程传输/镜像 round-trip 一致；损坏/旧版本安全回退 |
 | **U2 共享标量契约实现** | 在共享 runtime 层实现标量快路原语与慢路径入口；AOT helper 表 append-only + 版本递增；语义差分 / fuzz | 共享运算 / 转换 helper；AOT helper 表更新 | 快路径与 `apply_binary_value` 等参考路径在边界用例上完全一致 |
 | **U3 AOT 函数内标量特化 MVP** | LLVM 生成入口 guard/unbox、标量槽位与算术比较、循环和条件跳转、出口 box；保留 generic native entry | `aot_lower.cpp`、provider ABI、AOT 测试 | `native_strict_scan` 通过；AOT 数值 / 编译器类基准有稳定正收益；generic 回退正确 |
 | **U4 AOT 覆盖扩展** | `CompoundSlot` / `IncDecSlot` / 融合比较 / 更多指令；评估 handler/defer/closure/upvalue 边界；char/byte 评估 | AOT 扩展、边界规则文档化 | 四后端差分通过；溢出/错误/控制流用例通过；无 VM 回退 |
@@ -250,7 +250,7 @@ U8 完成后，native AOT 至少应满足：
 - 编译器类 Ski 负载相对 U0 有明显加速，且无某类编译器热路径退化；
 - 标量参数 / 局部槽位 / 返回值 / 算术比较不依赖 per-op helper；
 - 脚本冷启动 / REPL 前端性能测试框架可用（待自举前端原型接入后可测量）；
-- U1 元数据和 U2 契约稳定，可作为自举编译器生成 Proto / IR 的共享规范。
+- U1 元数据和 U2 契约稳定，可作为自举编译器生成 BytecodeIr / IR 的共享规范。
 
 这不等于“自举已可开始”：前端 / 中端迁移仍按 roadmap 的独立条件推进；本计划只提供其性能与语义基础设施。
 
@@ -263,7 +263,7 @@ U8 完成后，native AOT 至少应满足：
 | 类型关闭 / 动态 | `--typecheck=off`、`any`、union、`as`、动态重定义、动态调用、typecheck 后 re-record |
 | 控制流 | handler / defer / recover / pass / `&self` / generator / fiber / tail call / 异常 unwinding |
 | 所有权 / 内存 | `SKI_GC_STRESS=1`、ASan + UBSan、LSan；泄漏 / 重复释放 / 悬垂检查 |
-| 序列化 / 缓存 | Proto codec round-trip、线程传输、`.skibc` 失效、镜像 build/verify/run、损坏元数据拒绝 |
+| 序列化 / 缓存 | BytecodeIr codec round-trip、线程传输、`.skibc` 失效、镜像 build/verify/run、损坏元数据拒绝 |
 | 后端开关 | `SKI_SCALAR_FASTPATH=0`、各后端单独关闭、`SKI_STATIC_FASTPATH=0`、`SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0`、`SKI_JIT=0` |
 | 架构 / 平台 | Linux x86-64、macOS arm64（AArch64 JIT/AOT 编译至少 smoke/differential）、Windows x86-64 构建回归 |
 | 性能 | U0 基准相对回归、helper 调用计数、ID 统计、启动 / 构建时间、二进制 / provider 大小、RSS |
@@ -292,7 +292,7 @@ CI 策略：
 
 ## 10. 涉及文件与组件（预估）
 
-- **类型事实与 Proto**：
+- **类型事实与 BytecodeIr**：
   - `src/interpreter/bytecode.h` / `bytecode.cpp`（`ScalarPlan` 结构、版本、verifier 辅助）
   - `src/interpreter/static_type.h`、`typecheck_facts.*`、`typecheck_assign.cpp`、`typecheck_stmt.cpp`、`typecheck_expr.cpp`、`typecheck_call.cpp`
   - `src/interpreter/compiler.cpp`、`compiler_analysis.*`（生成 / 清理计划）
@@ -406,7 +406,7 @@ CI 策略：
     | `lexer_byte_bench` | 8.0 | 9.15 | 0.87× |
 
     注：单机中位数波动仍存在；`lexer_byte_bench` 在本轮优化后达到 C 同量级。`scalar_loop_bench` / `compiler_state_bench` 的剩余差距主要来自必须保留的整数溢出/错误语义与装箱边界；
-  - scalar→scalar 直接调用快路径暂缓：当前 callee 是运行时栈上的函数值（例如 `LoadGlobal` / `LoadName` 后的 `Call`），AOT provider 入口表仅暴露 boxed `value_t*` ABI，需先在 U7 设计跨 Proto 的未装箱调用 ABI / guard 回退，暂不把函数内调用纳入 `ScalarPlan`；
+  - scalar→scalar 直接调用快路径暂缓：当前 callee 是运行时栈上的函数值（例如 `LoadGlobal` / `LoadName` 后的 `Call`），AOT provider 入口表仅暴露 boxed `value_t*` ABI，需先在 U7 设计跨 BytecodeIr 的未装箱调用 ABI / guard 回退，暂不把函数内调用纳入 `ScalarPlan`；
   - 测试：`aot_probe_test` / `scalar_contract_test` / `bytecode_ir_codec_test` 全部通过。
 - **U5 主要落地（JIT 未装箱标量帧与标量快路径）**
   - JIT 新增 `ski_jit_scalar_binary` helper，x86-64 / AArch64 的标量二元 opcode 在 `ScalarPlan` eligible 时把 `lhs_kind / rhs_kind / result_kind` 打包传入 helper，避免通用 `apply_binary_value` 动态分派，失败时仍回退 generic；
@@ -449,15 +449,15 @@ CI 策略：
 - **U7 部分落地（AOT / JIT / VM 标量自递归 / tail self-call 未装箱内部调用 + AOT / JIT / VM 跨函数标量直接调用 / direct tail）**
   - 类型检查器在静态解析到 callee 函数代码等于当前正在检查函数时记录 `ufncall::scalar_self_call`，在函数体内解析到其他静态已知函数时记录 `ufncall::scalar_direct_code`；编译器为普通非 tail 与 return 位置的 tail 调用（无 spread / type-args / launch / raw-async 的简单命名调用）在 callee load（`LoadGlobal` / `LoadName`）与 `Call` / `TailCall` 上写入 `kInstrFlagScalarSelfCall = 0x20` 或 `kInstrFlagScalarDirectCall = 0x40`，并为非 self 直接调用附加 `CallDesc` scalar 参数 / 返回 kind 元数据；`CallDesc` 编码字段追加，`kProtoAbiVersion` 递增到 7，bytecode / verifier / 通用后端忽略未知标记并保持原动态调用语义；
   - `compute_scalar_plan` 识别成对标记：`LoadGlobal/LoadName` 作为内部 callee token，self `Call` / `TailCall` 要求 argc 与当前函数参数个数一致、每个实参的静态 scalar kind 与参数类型匹配并以函数 `return_kind` 推导；direct `Call` / `TailCall` 从 `CallDesc` 校验参数 kind 并取得静态返回 kind，`Call` 继续栈类型推导，`TailCall` 作为终止控制流不 fallthrough；普通调用 / 混合参数 / 动态 callee 仍使函数保持 ineligible 并走通用路径；
-  - AOT scalar lowering 对每个 scalar-plan Proto 生成 boxed wrapper + 内部未装箱 ABI：
+  - AOT scalar lowering 对每个 scalar-plan BytecodeIr 生成 boxed wrapper + 内部未装箱 ABI：
     - 对外 `@symbol` boxed wrapper：保留原 entry guard / unpack / box 边界，新增入口 self-binding guard（`scalar_self_guard`）与直接目标 guard（`scalar_direct_guard`，递归校验目标及其可达 scalar direct-call graph、目标签名与 provider 内部 ABI 注册），失败回退 generic native entry（仍零 VM 回退）；随后以 raw i64 参数数组调用内部 ABI 并装箱结果；
     - 内部 `@symbol_scalar_abi(ptr table, ptr raw_args, ptr out)`：参数 / 槽位 / 操作数栈 / 返回值全部未装箱，`i32` 状态返回（1 成功，0 错误）；自递归调用直接传递 raw args 数组并接收 raw 结果，避免每次递归的参数装箱 / 解箱、函数值加载与通用 call helper；慢路径错误保持共享 `scalar_contract` 诊断位置，并通过 `scalar_call_enter` / `scalar_call_leave` helper 维护调用诊断栈；AOT helper 表追加 `scalar_direct_resolve` / `scalar_direct_guard` / `scalar_direct_call_enter`（`kSkiAotHelpersVersion = 66`），provider entry table 升至版本 2 并携带 `scalar_abi` 指针；
     - tail self-call 在内部 ABI 中直接复制新参数到参数槽、清空局部槽位并跳转 `L0`，复用当前未装箱帧，不增加递归深度；
     - 跨函数直接 `Call`（同闭包 / 同 package / 同 source 的静态已知 scalar 目标）：内部入口 prologue 每个 direct call site 通过 `scalar_direct_resolve` 解析一次目标 `_scalar_abi` 指针到 SSA；调用点直接 pack raw args、经 `scalar_direct_call_enter` / `scalar_call_leave` 维护目标诊断帧后间接调用未装箱 ABI，目标不 eligible / 签名不符 / 不可注册 / 动态绑定不兼容时 wrapper guard 失败回退 generic AOT；同签名 scalar 目标重绑定按当前绑定直接调用；直接 `TailCall` 通过 helper 表新增 `scalar_tail_request` / `scalar_tail_take_entry` / `scalar_tail_args`（`kSkiAotHelpersVersion = 67`）写入线程局部 raw 参数与目标 ABI 后返回状态 2，wrapper 与每个内部调用点用 trampoline loop 继续调用目标内部 ABI，跨函数 tail 链路不增加原生栈 / 逻辑帧，diag 帧保持调用者帧名与 VM 参考行为一致；跨模块 / 动态目标仍走 boxed wrapper；
   - 全局绑定在函数执行期间被重绑定时入口 guard 失败自动退回 generic AOT 路径，保持动态调用 / 重新赋值语义；`SKI_AOT_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 仍完整回退 generic lowering；
-  - JIT scalar lowering 对每个 scalar-plan Proto 在同一 CodeHolder 内生成 boxed 公共 wrapper + 内部未装箱入口 `(thread_state*, function_def*, uint64_t* raw_args, uint64_t* out) -> i32 status`（`JitCode` 暴露内部入口指针供直接调用）：wrapper 复用原 entry guard，新增 JIT helper `ski_jit_scalar_self_guard` 检查标记的自绑定仍指向当前函数，并新增 `ski_jit_scalar_direct_guard` 校验每个 direct 目标签名 / 可达 direct-call graph（目标须同闭包 / 同 package / 同 source、`ScalarPlan` eligible、已编译为标量内部 ABI；目标缺失 / 不 eligible / 签名不符或重绑定到不兼容函数时 wrapper 跳转 generic compiled entry，保持动态重绑定语义）；随后把 boxed 参数解箱到 raw i64 数组，调用内部入口并装箱 / 校验返回结果；内部入口直接由 raw 数组加载参数到未装箱帧，沿用 `ski_jit_enter_frame` / `ski_jit_finish_frame` 维护递归深度、诊断调用栈与 GC 状态；自递归调用点把错误位置设为调用点后直接相对调用内部入口；跨函数直接 `Call` 在内部入口 prologue 通过 VM bridge 安装的 `ski_jit_scalar_direct_resolve` 回调为每个 direct site 解析一次目标内部入口指针与目标 `function_def*`（必要时惰性编译目标标量 JIT），调用点打包 raw 参数后设置调用点诊断位置并间接调用目标内部 ABI，结果直接写回未装箱操作数栈；同签名 scalar 目标重绑定按当前绑定直接调用；直接 `TailCall` 把目标内部入口、目标 `function_def*` 与 raw 参数写入 `thread_state::scalar_tail` 并返回状态 2，wrapper 与每个内部调用点用 trampoline loop 消费 pending 目标并继续调用其内部 ABI，跨函数 tail 链路不增加原生栈，诊断帧在 tail 交接时复用调用者帧（与 VM scalar direct tail 输出一致）；target plan 不 eligible / 跨模块 / 动态目标回退 generic JIT；tail self-call 直接更新参数 / 清空槽位后跳回 `labels[0]` 并把循环头纳入 poll；x86-64 与 AArch64 实现保持同步，`SKI_JIT_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 仍完整回退 generic JIT；
-  - VM 标量 side buffer 现在也支持带自递归标记的 Proto：在入口一次性检查标记的 `LoadGlobal` / `LoadName` 绑定仍指向当前函数，不匹配时保持 frame 未改动并回退 generic VM；标量循环内用显式标量帧栈（参数 / 槽位 / 操作数栈复用池）直接执行同 Proto 自递归，子帧返回只回传 raw 标量位，不逐次装箱 / 解箱或经过通用调用 helper；递归深度、诊断调用栈、错误清理与中断 / GC stress 检查沿用 VM 语义，顶层返回仍只装箱一次并走 `fast_frame_return` / coerce 路径；tail self-call 直接更新当前标量帧参数、清空槽位 / 操作数栈并回到 `pc = 0`，不增加 `vm_call_depth`；同时修复无局部槽位标量函数被错误要求 `direct_slots_` 而无法进入 VM 标量帧的问题，并让通用 VM `try_tail_call` 不再为每次 tail 迭代累积诊断帧；
-  - VM 跨函数标量直接调用（同闭包 / 同 package / 同 source 的静态已知 scalar 函数）：入口通过 DFS 校验当前帧可达的所有 self / direct 绑定，按线性 Load/Call 栈配对 `CallDesc` 与目标 `ScalarPlan` 的参数 / 返回 kind，目标 plan 不 eligible、签名不符、绑定被重绑到不兼容函数或跨模块 / 动态目标时保持 frame 未改动并回退 generic VM（同签名 scalar 重绑定仍按当前绑定直接调用，保持动态语义）；标量循环为 direct Call / TailCall 复用参数 / 槽位 / 操作数栈池与共享 target 列表，direct Call 走未装箱跨 Proto 帧、维护深度与诊断栈，direct TailCall 切换当前标量帧上下文复用深度，嵌套返回恢复父帧 proto / def / target 列表；AOT / JIT / VM 同步覆盖静态同闭包 / 同模块 non-tail 与 tail 直接 scalar 调用，跨模块 / 动态目标仍保守回退 boxed wrapper / generic 后端；
+  - JIT scalar lowering 对每个 scalar-plan BytecodeIr 在同一 CodeHolder 内生成 boxed 公共 wrapper + 内部未装箱入口 `(thread_state*, function_def*, uint64_t* raw_args, uint64_t* out) -> i32 status`（`JitCode` 暴露内部入口指针供直接调用）：wrapper 复用原 entry guard，新增 JIT helper `ski_jit_scalar_self_guard` 检查标记的自绑定仍指向当前函数，并新增 `ski_jit_scalar_direct_guard` 校验每个 direct 目标签名 / 可达 direct-call graph（目标须同闭包 / 同 package / 同 source、`ScalarPlan` eligible、已编译为标量内部 ABI；目标缺失 / 不 eligible / 签名不符或重绑定到不兼容函数时 wrapper 跳转 generic compiled entry，保持动态重绑定语义）；随后把 boxed 参数解箱到 raw i64 数组，调用内部入口并装箱 / 校验返回结果；内部入口直接由 raw 数组加载参数到未装箱帧，沿用 `ski_jit_enter_frame` / `ski_jit_finish_frame` 维护递归深度、诊断调用栈与 GC 状态；自递归调用点把错误位置设为调用点后直接相对调用内部入口；跨函数直接 `Call` 在内部入口 prologue 通过 VM bridge 安装的 `ski_jit_scalar_direct_resolve` 回调为每个 direct site 解析一次目标内部入口指针与目标 `function_def*`（必要时惰性编译目标标量 JIT），调用点打包 raw 参数后设置调用点诊断位置并间接调用目标内部 ABI，结果直接写回未装箱操作数栈；同签名 scalar 目标重绑定按当前绑定直接调用；直接 `TailCall` 把目标内部入口、目标 `function_def*` 与 raw 参数写入 `thread_state::scalar_tail` 并返回状态 2，wrapper 与每个内部调用点用 trampoline loop 消费 pending 目标并继续调用其内部 ABI，跨函数 tail 链路不增加原生栈，诊断帧在 tail 交接时复用调用者帧（与 VM scalar direct tail 输出一致）；target plan 不 eligible / 跨模块 / 动态目标回退 generic JIT；tail self-call 直接更新参数 / 清空槽位后跳回 `labels[0]` 并把循环头纳入 poll；x86-64 与 AArch64 实现保持同步，`SKI_JIT_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 仍完整回退 generic JIT；
+  - VM 标量 side buffer 现在也支持带自递归标记的 BytecodeIr：在入口一次性检查标记的 `LoadGlobal` / `LoadName` 绑定仍指向当前函数，不匹配时保持 frame 未改动并回退 generic VM；标量循环内用显式标量帧栈（参数 / 槽位 / 操作数栈复用池）直接执行同 BytecodeIr 自递归，子帧返回只回传 raw 标量位，不逐次装箱 / 解箱或经过通用调用 helper；递归深度、诊断调用栈、错误清理与中断 / GC stress 检查沿用 VM 语义，顶层返回仍只装箱一次并走 `fast_frame_return` / coerce 路径；tail self-call 直接更新当前标量帧参数、清空槽位 / 操作数栈并回到 `pc = 0`，不增加 `vm_call_depth`；同时修复无局部槽位标量函数被错误要求 `direct_slots_` 而无法进入 VM 标量帧的问题，并让通用 VM `try_tail_call` 不再为每次 tail 迭代累积诊断帧；
+  - VM 跨函数标量直接调用（同闭包 / 同 package / 同 source 的静态已知 scalar 函数）：入口通过 DFS 校验当前帧可达的所有 self / direct 绑定，按线性 Load/Call 栈配对 `CallDesc` 与目标 `ScalarPlan` 的参数 / 返回 kind，目标 plan 不 eligible、签名不符、绑定被重绑到不兼容函数或跨模块 / 动态目标时保持 frame 未改动并回退 generic VM（同签名 scalar 重绑定仍按当前绑定直接调用，保持动态语义）；标量循环为 direct Call / TailCall 复用参数 / 槽位 / 操作数栈池与共享 target 列表，direct Call 走未装箱跨 BytecodeIr 帧、维护深度与诊断栈，direct TailCall 切换当前标量帧上下文复用深度，嵌套返回恢复父帧 ir / def / target 列表；AOT / JIT / VM 同步覆盖静态同闭包 / 同模块 non-tail 与 tail 直接 scalar 调用，跨模块 / 动态目标仍保守回退 boxed wrapper / generic 后端；
   - `SKI_VM_SCALAR_FASTPATH=0` / `SKI_SCALAR_FASTPATH=0` 及 `SKI_VM_PARAM_POOL=0` / `SKI_VM_SLOT_POOL=0` 仍回退通用 VM；
   - 新增 `benchmarks/scalar_call_bench.ski`（typed 递归 `fib(30)`）及 C `-O3` 对照；本机 `--backends vm,jit,aot,c --benchmarks scalar_call_bench --repeats 2 --c-reference --check`，另以 `SKI_VM_SCALAR_FASTPATH=0` / `SKI_JIT_SCALAR_FASTPATH=0` / `SKI_AOT_SCALAR_FASTPATH=0` 测 generic 基线：
 

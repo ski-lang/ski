@@ -156,7 +156,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   - `call_builtin_inner` 由线性扫描 `kBuiltinDispatch` 改为按 `functype` 的静态 O(1) dispatch 表；
   - `find_builtin_method` 改为按 receiver 分组的 `string_view` hash 索引；
   - `read_member_value` 对 `builtin_receiver::none` 的接收者（struct / enum / scalar 等）跳过 builtin 方法解析。
-- **AOT block scope 裁剪**：对没有 block-scope names / defers / handlers / patterns / iterators 的 slot-backed Proto，省略 `PushScope` / `PopScope` helper 调用，匹配 VM fast-frame 的 `block_scopes` 规则。
+- **AOT block scope 裁剪**：对没有 block-scope names / defers / handlers / patterns / iterators 的 slot-backed BytecodeIr，省略 `PushScope` / `PopScope` helper 调用，匹配 VM fast-frame 的 `block_scopes` 规则。
 - **结果**（固定机器 Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；新基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
 
   | 负载 | P0 AOT(ms) | P1 AOT(ms) | P1 VM(ms) | P1 JIT(ms) | AOT 变化 |
@@ -193,7 +193,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - `frontend_lex_bench` / `frontend_typecheck_bench` AOT ≤ 1.5× JIT；
 - `frontend_parse_bench` / `runtime_mixed_bench` AOT ≤ 2.5× JIT，且相对基线下降 ≥ 50%；
 - 容器 COW、边界错误、GC stress、ASan / LSan / TSan、native strict scan 全部通过；
-- 新增 / 修改的 Proto / manifest / helper 版本测试与 round-trip 测试通过。
+- 新增 / 修改的 BytecodeIr / manifest / helper 版本测试与 round-trip 测试通过。
 
 #### P2 实施记录（2026-12-25）
 
@@ -205,7 +205,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   - `set_location_helper` 直接写 TLS 错误位置并声明 initial-exec TLS；`LoadSlot` / `LoadConst` / `LoadParam` / `LoadUpvalue` / `Dup` / `Swap` / `Pop` 等不会抛运行时错误的 op 跳过位置更新；`compare_values` 增加 int / string 快路径（string 相等比较先用已知长度过滤），`apply_binary_value` 增加 int/int 顶部快路径，绕过 operator 方法探测与通用数值分派；
   - `slot_store_internal` 对 primitive 槽位跳过不必要的 readonly thaw / 标记，对 `TYPE_ANY` 的纯标量赋值跳过通用约束路径并直接替换槽位；`frame_new` 直接写入参数槽位；`native_frame` 池化并修正池化帧析构，避免进程退出时泄漏 / TLS 析构顺序问题；`operand_roots` 由 `vector<vector>` 改为扁平缓冲 + mark 栈，消除每次 root push 的临时 vector 分配；
   - 无 scope 需求的函数跳过 closure scope（`native_proto_needs_scope`）；无 `function_def` 的手工 / 顶层探针保持保守建 scope；
-  - 直接 struct / enum 方法分派改为按 `(owner, variant, name, registry/method generation)` 缓存字段冲突与方法解析结果，并经内部 `try_native_call_def` 直接进入 native entry；新增 `ski_vm_cached_code_proto_raw` 借用缓存 Proto，去掉热调用路径上的 `shared_ptr` 引用计数；`try_native_call` 的内联诊断帧直接使用 `diag_call_stack::push_back_inline` / `pop_back_inline`；
+  - 直接 struct / enum 方法分派改为按 `(owner, variant, name, registry/method generation)` 缓存字段冲突与方法解析结果，并经内部 `try_native_call_def` 直接进入 native entry；新增 `ski_vm_cached_code_proto_raw` 借用缓存 BytecodeIr，去掉热调用路径上的 `shared_ptr` 引用计数；`try_native_call` 的内联诊断帧直接使用 `diag_call_stack::push_back_inline` / `pop_back_inline`；
   - `read_member_value` 对 struct / enum 字段用字符串已知长度做 `string_view` 查找；dict 读路径去掉重复的 `dict_key_allowed`，dict key 相等 / 允许判断增加标量快路径；`compare_values` / `get_field_named` 等避免无谓 `strlen`。
 - **结果**（本机 Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
 
@@ -255,7 +255,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   - `string_storage` 复用 FNV-1a hash，字符串相等比较先按 storage 指针 / 长度 / hash 过滤，减少 `strcmp`，同时用于 dict key equality；
 - **调用 / 帧 / GC 维护快路径**：
   - `native_call_scope` 同 package / source 路径不再构造临时 `std::string`，改为按需分配保存的旧名；新增按 `function_code` 生命周期 ID 校验的源码 intern 缓存，调用时以 interned 指针比较代替长路径字符串比较；
-  - `try_native_call_def` 增加按 `function_code* + lifetime_id + provider` 校验的 Proto / entry 线程局部缓存，避免每次调用重新查 VM cache / manifest；`call_value_checked` 直接进入内部 native call 路径，诊断调用栈和 interned source 复用一个 hot state 指针；
+  - `try_native_call_def` 增加按 `function_code* + lifetime_id + provider` 校验的 BytecodeIr / entry 线程局部缓存，避免每次调用重新查 VM cache / manifest；`call_value_checked` 直接进入内部 native call 路径，诊断调用栈和 interned source 复用一个 hot state 指针；
   - `native_frame` GC root 注册改为惰性：仅参数、槽位、operand roots、iterator / handler / defer 中出现可能参与循环收集的值时注册 visitor；标量参数 / 标量槽位帧（例如闭包 `bias`）不再执行 `gc_roots_push_visitor`；`frame_free` 仅在已注册时 pop；GC root push/pop 增加内联快路径；
   - `frame_clear_slot` 在无 upvalue 时跳过 `close_at`，`frame_roots_push` 先检查新的 operand root 是否值得注册后一次性挂入扁平缓冲；native frame 池化帧在进程 / 线程退出时析构，避免 TLS 池泄漏。
 - **结果**（Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新到 `benchmarks/bench_compiler_baseline.json`）：
@@ -275,7 +275,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 #### P3 实施记录（第二阶段，2026-12-26）
 
 - **非标量直接调用 boxed direct wrapper**：
-  - 复用现有 `CallDesc` 字段标记静态解析的非标量 non-tail 直接调用：`scalar_direct = true`、`scalar_return_kind = 0`、`scalar_param_kinds` 为空，并在 callee load 与 `Call` 上设置 `kInstrFlagScalarDirectCall`；不修改 Proto codec 布局，既有 scalar verifier 将该标记视为非标量计划候选并按原策略拒绝；
+  - 复用现有 `CallDesc` 字段标记静态解析的非标量 non-tail 直接调用：`scalar_direct = true`、`scalar_return_kind = 0`、`scalar_param_kinds` 为空，并在 callee load 与 `Call` 上设置 `kInstrFlagScalarDirectCall`；不修改 BytecodeIr codec 布局，既有 scalar verifier 将该标记视为非标量计划候选并按原策略拒绝；
   - helper 表 append-only 增加 `boxed_direct_prepare` / `boxed_direct_call_handle` / `boxed_direct_prepare_frame`（索引 143–145，`kSkiAotHelpersVersion = 75`）；
   - AOT lowering 预扫描配对 flagged `LoadGlobal` / `LoadName` 与 non-tail `Call`，并保守配对 `LoadSlot` / `LoadParam` 作为 callee 的闭包 / 函数变量调用；使用 `stack_depth` 与跳转目标校验保证 callee 在参数求值前入栈位置和栈形状不变，跳过 callee load 并生成 frame 级 handle，调用点优先经 `try_native_call_def` 进入 native entry，跨模块 / 签名不符 / 非 native 目标回退 `call_value_checked`；
   - handle 在 load 点捕获 callee 绑定（`dupval` 保留值并兼容重绑定 / 参数求值期间槽位改写），调用期间保持在 frame 的 `direct_call_handles` 中由 GC visitor 标记 closure / upvalue，调用结束由 RAII 弹出并释放；参数求值异常被同帧 handler 捕获时残留 handle 在 frame teardown 清理，不泄漏 / 不串位。
@@ -308,7 +308,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
   - helper 表追加 `get_field_hint`（146）与 `get_field_frame_hint`（147），`kSkiAotHelpersVersion = 77`；AOT 对 `LoadSlot/LoadParam/LoadConst + GetFieldName` 做借用 base 的融合读取，`GetIndexBaseCached` 的 Slot/Param base 直接走 `get_field_frame_hint`，避免容器 `dup_value` / `frame_slot` 开销；
   - runtime 对 hint 校验 `struct_def`、字段名和 registry generation（线程局部字段提示缓存避免每次 `memcmp`），校验失败回退 `get_field_named`；`get_field_named_slow` 标记 noinline，热路径保持小栈帧；`structtype_registry_generation()` 改为头文件内联 relaxed atomic 读取。
 - **小结构体构造快路径**：
-  - `new_construct` 增加按 `(Proto, ConstructDesc*, source/name, registry generation)` 校验的线程局部构造缓存，缓存 `struct_def` 与字段 expected kind 表；命中且字段类型匹配时直接分配 payload + `newstructval`，跳过 `runtime_resolve_type_args`、struct 名称解析、字段名比较与通用 `build_struct_value_fields`；
+  - `new_construct` 增加按 `(BytecodeIr, ConstructDesc*, source/name, registry generation)` 校验的线程局部构造缓存，缓存 `struct_def` 与字段 expected kind 表；命中且字段类型匹配时直接分配 payload + `newstructval`，跳过 `runtime_resolve_type_args`、struct 名称解析、字段名比较与通用 `build_struct_value_fields`；
   - 不满足条件、存在 spread / is_ref / 泛型 / 字段类型不符时转入 noinline `new_construct_slow`，保持原有 coercion / 默认值 / 错误清理语义；provider 切换时清理构造与字段提示缓存；
   - 新增 `bytecode_ir_codec_test` 的 `field_hint` round-trip 校验与 `aot_probe_test` 的字段 hint / 小结构体构造 AOT 回归。
 - **结果**（Linux x86-64 Release，`--suite compiler --repeats 3 --rss`；基线已更新）：
@@ -388,7 +388,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 验收：
 
 - 真实前端原型性能达到约定门槛（目标：AOT 编译耗时与 C++ 前端差距可解释且不阻塞自举立项）；
-- Native IPC 基线无回归，entry 仍不含 Proto / 字节码 / 源码；
+- Native IPC 基线无回归，entry 仍不含 BytecodeIr / 字节码 / 源码；
 - 文档、基准与 CI smoke 同步。
 
 ## 5. 测试与回归矩阵

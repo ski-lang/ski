@@ -9,7 +9,7 @@
 ## 1. `.skie` 嵌入式镜像格式 v1
 
 所有整数均为小端；`string` 为 `u32 length + length bytes`；无对齐填充。
-文件中不存在源码文本字段；诊断只依赖 Proto 中的位置表与 `line_count`。
+文件中不存在源码文本字段；诊断只依赖 BytecodeIr 中的位置表与 `line_count`。
 
 ```text
 file:
@@ -42,7 +42,7 @@ header:
     u32  payload_size      必须 > 0
 
 payload:
-  依次拼接每个 module 的 Proto payload，顺序与 module table 一致；
+  依次拼接每个 module 的 BytecodeIr payload，顺序与 module table 一致；
   flags.bit0 = 1 时整个 payload 为 zlib 压缩流
 
 checksum:
@@ -68,7 +68,7 @@ checksum:
 
 ```text
 format_version == 2
-bytecode_ir_codec_version == 当前 runtime 的 Proto ABI 版本
+bytecode_ir_codec_version == 当前 runtime 的 BytecodeIr ABI 版本
 std_fingerprint == 当前 runtime 的 std 指纹
 profile == 当前嵌入式 runtime 构建的 profile
 ```
@@ -95,8 +95,8 @@ profile == 当前嵌入式 runtime 构建的 profile
 | `embed.truncated` | 输入截断、长度越界、模块 / entry 表不完整 |
 | `embed.limit` | 超过上表计数 / 字符串 / payload 上限 |
 | `embed.checksum` | SHA-256 或压缩流校验失败 |
-| `embed.fingerprint` | Proto ABI / std 指纹 / profile 不兼容 |
-| `embed.payload` | Proto 解码或 `bc::verify()` 失败 |
+| `embed.fingerprint` | BytecodeIr ABI / std 指纹 / profile 不兼容 |
+| `embed.payload` | BytecodeIr 解码或 `bc::verify()` 失败 |
 | `embed.native_unsupported` | `.skie` 构建遇到 native module 或 native 字段 |
 | `embed.toolchain` | `opt` / `llc` / 链接器缺失或目标不支持 |
 | `embed.runtime` | 私有 runtime 载荷缺失、版本 / ABI / target 不匹配 |

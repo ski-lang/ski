@@ -43,7 +43,7 @@ embed_image make_image() {
     image.source_name = "main.ski";
     image.entry_name = "main";
     image.line_count = 7;
-    image.entry_protos.push_back("entry-ir");
+    image.entry_irs.push_back("entry-ir");
     embed_image_module first;
     first.path = "std.adapter";
     first.version = "std";
@@ -84,8 +84,8 @@ int main() {
     CHECK(decoded.source_name == "main.ski");
     CHECK(decoded.entry_name == "main");
     CHECK(decoded.line_count == 7);
-    CHECK(decoded.entry_protos.size() == 1 &&
-          decoded.entry_protos[0] == "entry-ir");
+    CHECK(decoded.entry_irs.size() == 1 &&
+          decoded.entry_irs[0] == "entry-ir");
     CHECK(decoded.modules.size() == 2);
     CHECK(decoded.modules[0].path == "std.adapter" &&
           decoded.modules[0].payload == "module-ir-1");

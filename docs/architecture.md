@@ -483,7 +483,7 @@ typedef struct {
 - `ski_bytecode` 只依赖 runtime，不依赖 interpreter/builtins；
 - `ski_value_runtime` 只依赖 runtime，不依赖 AST/evaluator；
 - `ski_vm` 只依赖 bytecode + value runtime，不依赖 interpreter/builtins；
-- `vm_link_test` 只链接 VM 执行器依赖并执行最小 Proto；
+- `vm_link_test` 只链接 VM 执行器依赖并执行最小 BytecodeIr；
 - `ski_interpreter` 只依赖 runtime + bytecode + value runtime + platform + libuv/Boost；
 - `ski_builtins` 依赖 interpreter，但 interpreter 不反向依赖 builtins；
 - 关闭所有可选模块后，core + interpreter + CLI 仍可构建并通过核心测试；

@@ -22,7 +22,7 @@
   `Shared[T]` / `Locked[T]` 描述符持有强引用，可独立于发送方存活。
 - `Shared[T].get()` / `load()` 从不可变快照解码新的私有副本，无锁；`Locked[T]` 保存 data-only
   共享值并提供显式锁、guard、条件等待与 `Lockable`/`lock!` 语义。
-- heap 比较器以编译 Proto 随 payload 快照传输，解码端重建为接收线程私有函数值，避免共享
+- heap 比较器以编译 BytecodeIr 随 payload 快照传输，解码端重建为接收线程私有函数值，避免共享
   发送线程的作用域。比较器必须是自包含函数：不能捕获闭包、嵌套函数、非 `std.*`
   全局或 import；引用外部全局/模块在 `Message.from` / `Shared` / `Locked` 构造时直接拒绝。
 - `Shared` / `Locked` / Channel / Endpoint 等能力句柄只能通过 `Message.from(..., handles)` 传递，
@@ -60,14 +60,14 @@
 ```text
 magic "STTH" / payload version / 字节序标记
 类型元数据（source、package、module、name、泛型、字段、变体、方法索引）
-函数 Proto 表
-每个函数的 captures / defaults / pattern Proto
+函数 BytecodeIr 表
+每个函数的 captures / defaults / pattern BytecodeIr
 入口函数索引
 globals 表
 modules 表（key、path、base、值）
 ```
 
-payload 版本是格式的一部分，任何布局变化都会递增；不支持旧版本。当前实现拒绝带嵌套 package 的 Proto。
+payload 版本是格式的一部分，任何布局变化都会递增；不支持旧版本。当前实现拒绝带嵌套 package 的 BytecodeIr。
 
 ### 3.2 Message payload
 
@@ -122,7 +122,7 @@ payload 类型表由父进程运行时从 payload 值收集，包含类型形状
 
 ## 8. 代码位置
 
-- `src/interpreter/thread_transfer_serialize.cpp`：entry 编解码、类型表、Proto 序列化；
+- `src/interpreter/thread_transfer_serialize.cpp`：entry 编解码、类型表、BytecodeIr 序列化；
 - `src/interpreter/thread_transfer_codec.cpp`：值编解码与边界检查；
 - `src/builtins/thread_spawn.cpp`：entry 解码/执行、进程请求解析；
 - `src/builtins/process_spawn.cpp`：进程请求生成；

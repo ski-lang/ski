@@ -41,7 +41,7 @@ examples/      模型与数据集示例
 ### 3.1 数据集协议
 
 ```ski
-proto Dataset[T any] {
+ir Dataset[T any] {
   func length(self): int;
   func get(self, index: int): T;
 }
@@ -163,7 +163,7 @@ train.evaluate(loader, parameters, loss_fn) -> dict
 D1 验收记录：
 
 - 模块 `std.train`（compute 层，`lib/std/train.ski`）已注册；
-- 实现 `Dataset` proto、`TensorDataset`（含 `iter`）、`batch`、`shuffle`
+- 实现 `Dataset` ir、`TensorDataset`（含 `iter`）、`batch`、`shuffle`
   （确定性 LCG + Fisher–Yates）、`map`、`stack`、`collate`；
 - `tests/ski/train.ski` 6 个用例覆盖数据集越界、batch 保留/丢弃最后一批、
   seed 可复现、惰性 map、stack shape、dict/list 嵌套 collate；

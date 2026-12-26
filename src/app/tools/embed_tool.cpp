@@ -275,7 +275,7 @@ int embed_inspect(const std::vector<std::string> &args,
         std::printf("  \"line_count\": %u,\n",
                     (unsigned)image.line_count);
         std::printf("  \"entry_ir_count\": %zu,\n",
-                    image.entry_protos.size());
+                    image.entry_irs.size());
         std::printf("  \"module_count\": %zu,\n", image.modules.size());
         std::printf("  \"modules\": [");
         for (std::size_t i = 0; i < image.modules.size(); ++i) {
@@ -305,7 +305,7 @@ int embed_inspect(const std::vector<std::string> &args,
     std::printf("build id: %llu\n", (unsigned long long)image.build_id);
     std::printf("source: %s\n", image.source_name.c_str());
     std::printf("entry name: %s\n", image.entry_name.c_str());
-    std::printf("entry irs: %zu\n", image.entry_protos.size());
+    std::printf("entry irs: %zu\n", image.entry_irs.size());
     std::printf("entry lines: %u\n", (unsigned)image.line_count);
     std::printf("modules: %zu\n", image.modules.size());
     for (const ski::bc::store::embed_image_module &module : image.modules) {
@@ -478,15 +478,15 @@ int build_image_memory(const std::string &entry, const std::string &entry_name,
     for (const std::string &flag : forwarded)
         lint_args.push_back(flag);
     lint_args.push_back(entry);
-    std::vector<std::string> entry_protos;
-    ski_vm_begin_statement_record(entry_protos);
+    std::vector<std::string> entry_irs;
+    ski_vm_begin_statement_record(entry_irs);
     const int status = run_lint_tool(lint_args, "ski");
     ski_vm_end_statement_record();
     if (status != 0) {
         out.status = status;
         return status;
     }
-    image.entry_protos = std::move(entry_protos);
+    image.entry_irs = std::move(entry_irs);
 
     std::string entry_source;
     std::string read_error;

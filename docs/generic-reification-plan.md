@@ -91,7 +91,7 @@
 - [x] 元素写入 / `append` 按写入方法的参数类型解包强 ref（检查器改写为
   `r.*`），用户 `set_at` 与内置 list / deque 一致；
 - [x] JIT Return 在 epilogue 内、`TypeEnv` 截断前按返回类型校验结果
-  （`Proto::checks_return_type`），嵌套直接调用与顶层桥接行为一致；
+  （`BytecodeIr::checks_return_type`），嵌套直接调用与顶层桥接行为一致；
 - [x] ref / weak 句柄冗余保存 intern 实例：创建、weak 转换、快照与替换目标时
   同步；目标失效后句柄仍保留，供 `is` 与 `std.meta.type_args` 使用；
 - [x] `launch f[int](...)` 与 raw async 的 AST / VM 入口携带显式类型实参，

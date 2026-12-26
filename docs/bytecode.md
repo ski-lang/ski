@@ -5,9 +5,9 @@
 ## 1. 当前状态
 
 - 新增 L2 组件：
-  - `src/interpreter/bytecode.*`：`Instr`、`Proto`、常量池、反汇编；
+  - `src/interpreter/bytecode.*`：`Instr`、`BytecodeIr`、常量池、反汇编；
   - `src/interpreter/compiler.*`：AST → 字节码；
-  - `src/interpreter/vm.*`：栈式执行器、函数体接入、函数 Proto 缓存。
+  - `src/interpreter/vm.*`：栈式执行器、函数体接入、函数 BytecodeIr 缓存。
 - VM 默认启用；`--no-vm` 或 `SKI_VM=0` 可切换到 AST 后端。
 - AST 解释器作为差分测试的参考实现保留。
 - `ctest` 同时运行 AST 与 VM 两套用例（`ski_tests` 与
@@ -89,7 +89,7 @@ python3 tests/vm_differential.py ./build/ski --fuzz-seconds 60
 
 ```text
 顶层语句
-  → 编译为 Proto
+  → 编译为 BytecodeIr
   → 成功则执行
   → 编译失败时区分：
       semantic：编译器已报告源码错误，不回退 AST
@@ -97,8 +97,8 @@ python3 tests/vm_differential.py ./build/ski --fuzz-seconds 60
 
 函数定义
   → 仍由现有 AST 路径创建 function_code（保留验证与默认参数语义）
-  → 首次调用时把函数体编译为 Proto
-  → 后续调用复用缓存的 Proto
+  → 首次调用时把函数体编译为 BytecodeIr
+  → 后续调用复用缓存的 BytecodeIr
   → 函数体编译失败时使用同一分类：
       semantic：已报告错误，不执行 AST 函数体
       fallback：整个函数体回退 AST
@@ -138,7 +138,7 @@ python3 tests/vm_differential.py ./build/ski --fuzz-seconds 60
   跳过 symbol 分配/`savesym`；`SKI_VM_SLOT_POOL=0` 可关闭）
 - 局部变量 slot fast path（`DEFINE_SLOT` / `LOAD_SLOT` / `STORE_SLOT` / `COMPOUND_SLOT` / `INCDEC_SLOT` / `CLEAR_SLOT`；for-in/match/bind/import/声明等已支持 direct frame slot；defer 和 handler 帧也使用 direct frame slot，defer 通过显式 upvalue cell 捕获）
 - 参数 destructuring pattern（编译为 `PatternDesc`，调用绑定时原生匹配）
-- 默认参数表达式（编译为独立 Proto，调用时执行）
+- 默认参数表达式（编译为独立 BytecodeIr，调用时执行）
 - 函数调用（普通函数、builtin、方法值、spread 参数）
 - VM fast frame（普通函数直接压帧，支持 handler / defer / iterator；
   `RETURN` 恢复调用者帧，不再创建 `Executor`）
@@ -153,18 +153,18 @@ python3 tests/vm_differential.py ./build/ski --fuzz-seconds 60
 - 索引/字段赋值、复合赋值、自增自减（含 COW 与循环引用检查）
 - `is` 类型检查
 - struct / enum 字面量构造
-- struct（含 inline 方法）/ enum / proto / impl 声明
+- struct（含 inline 方法）/ enum / ir / impl 声明
 - package 声明
 - `fail`
 - `on error` / `recover` / `pass`（handler 栈 + 局部 unwind）
-- `defer`（独立 Proto + 显式 upvalue cell，在 scope exit/unwind 时执行；
+- `defer`（独立 BytecodeIr + 显式 upvalue cell，在 scope exit/unwind 时执行；
   引用后续声明的局部会在编译期被拒绝）
 - `yield`
 - `import`
 - 块作用域（`PUSH_SCOPE` / `POP_SCOPE`）
 - 自增/自减、复合赋值（变量目标）
 - 名字查找的内联缓存（`LOAD_NAME` / `STORE_NAME` 等）；全局名字使用
-  Proto 级缓存，跨 `Executor` 复用，并以 global scope + generation 校验
+  BytecodeIr 级缓存，跨 `Executor` 复用，并以 global scope + generation 校验
 - 局部 name cache 使用 scope epoch：作用域退出只递增 epoch，
   缓存条目在下次访问时惰性失效
 - 显式全局槽位：函数体内已解析的全局名使用
@@ -181,9 +181,9 @@ python3 tests/vm_differential.py ./build/ski --fuzz-seconds 60
 `RUNTIME_ERROR` 指令原生抛出，不再经过 AST。
 
 VM 的 `match` pattern 已经编译为 `PatternDesc` 描述树，不再在运行时遍历
-pattern AST；literal pattern 的表达式会编译为独立 Proto 执行。
+pattern AST；literal pattern 的表达式会编译为独立 BytecodeIr 执行。
 
-参数 destructuring pattern 已经编译为 `PatternDesc`：函数体 Proto 在
+参数 destructuring pattern 已经编译为 `PatternDesc`：函数体 BytecodeIr 在
 `param_patterns` 中记录每个参数的 pattern 根，并在编译期分配 binding
 slots。VM fast frame 和 JIT frame 进入时直接把匹配结果写入 slot；AST
 调用路径从已绑定的 scope 复制到 slot。`ski_vm_match_parameter_pattern()`
@@ -192,8 +192,8 @@ slots。VM fast frame 和 JIT frame 进入时直接把匹配结果写入 slot；
 仍使用 AST 的运行时代码：
 
 - 函数体 AST（编译失败、`--no-vm` 或 `SKI_KEEP_AST=1` 时保留）；
-- 默认参数 AST（默认参数 Proto 编译失败时用于回退）；
-- 参数 pattern AST（始终保留：函数体 Proto 编译和 AST 回退都可能用到）。
+- 默认参数 AST（默认参数 BytecodeIr 编译失败时用于回退）；
+- 参数 pattern AST（始终保留：函数体 BytecodeIr 编译和 AST 回退都可能用到）。
 
 `function_code` 与 `symlist` 本身不再包含 AST 指针。函数体、默认参数和
 参数 pattern 的 AST 分别保存在 `ast.cpp` 的 `function_bodies` 和
@@ -201,16 +201,16 @@ slots。VM fast frame 和 JIT frame 进入时直接把匹配结果写入 slot；
 AST，参数 pattern AST 保留；`symlist::has_default` / `has_pattern` 仍保留
 签名语义。
 
-默认参数表达式已经编译为独立 Proto，由 `fill_default_arguments` 在调用时
+默认参数表达式已经编译为独立 BytecodeIr，由 `fill_default_arguments` 在调用时
 通过 VM 执行，并复用参数 fast path。
 
-函数体成功编译为 Proto 后会释放 side table 中的函数体 AST（除非设置了
+函数体成功编译为 BytecodeIr 后会释放 side table 中的函数体 AST（除非设置了
 `SKI_KEEP_AST=1`）。`let` / `const` 的 `DEFINE_NAME` 元数据已迁移到
-`Proto::decls` 的 `DeclDesc`，不再借用 `symdef*`。
+`BytecodeIr::decls` 的 `DeclDesc`，不再借用 `symdef*`。
 
 每个 `function_code` 记录定义时的模块名，函数体、默认参数和参数 pattern
 的懒编译都使用该模块，而不是调用点所在模块；编译嵌套函数时会继承父
-Proto 的模块名。`vm_compile_failed` 与
+BytecodeIr 的模块名。`vm_compile_failed` 与
 `function_code` 同生命周期；源码重新解析或函数重新定义会创建新的
 `function_code`，从而自然清除失败缓存。
 
@@ -275,7 +275,7 @@ struct Instr {
 };
 ```
 
-`b` 用于常量索引、跳转目标或参数个数；`Proto::locs` 为每条指令保存
+`b` 用于常量索引、跳转目标或参数个数；`BytecodeIr::locs` 为每条指令保存
 源码行列，用于保持现有诊断输出。
 
 `CALL_METHOD` 用于 `obj.method(args)`：栈上是 receiver 和实参，`a` 保存参数
@@ -302,14 +302,14 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
 缓存，避免重新分配后悬空。非 string 操作数回退到普通 `+`。JIT 通过
 `ski_jit_string_append_self` helper 执行。
 
-每个 Proto 编译完成后会经过 `ski::bc::verify()`：
+每个 BytecodeIr 编译完成后会经过 `ski::bc::verify()`：
 
 - 校验 opcode、跳转目标、栈下溢和 CFG 汇合处的栈深；
 - 校验 slot / 参数 / 常量 / declaration / pattern / iterator /
   construct / import / call descriptor 索引；
 - 校验 handler、handler body 和 defer 标志；
-- 递归校验 package、defer 和 pattern 子 Proto，检测 Proto 图环；
-- 计算并写入 `Proto::max_stack`。
+- 递归校验 package、defer 和 pattern 子 BytecodeIr，检测 BytecodeIr 图环；
+- 计算并写入 `BytecodeIr::max_stack`。
 
 验证失败时整条语句/函数回退 AST；运行时 `invalid bytecode ...`
 检查仍作为防御性兜底保留。
@@ -334,7 +334,7 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
 - 默认参数 / 参数 pattern AST 保存在 `ast.cpp` 的
   `symlist_metadata_map` side table，`symlist` 只保留
   `has_default` / `has_pattern` 等签名元数据；
-- 函数体 Proto、参数 pattern 和默认参数 Proto 保存在 `vm.cpp` 的
+- 函数体 BytecodeIr、参数 pattern 和默认参数 BytecodeIr 保存在 `vm.cpp` 的
   `execution_cache` / `default_cache` 中，`function_code` 本身不再持有
   VM 执行缓存；
 - 所有 AST 回退都复用现有 `eval()`，因此值语义、错误捕获、defer、fiber
@@ -357,9 +357,9 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
   仍受 C++ 递归和每帧分配拖累。
 - 常规语法结构已经全部有字节码路径，编译失败时整条语句/函数回退 AST。
 - 函数体 AST 在成功编译后释放；默认参数表达式成功编译后也会释放对应
-  AST。参数 destructuring pattern 的 AST 保留，供函数体 Proto 编译和 AST
+  AST。参数 destructuring pattern 的 AST 保留，供函数体 BytecodeIr 编译和 AST
   回退使用。`function_code` / `symlist` 不再持有 AST 指针，回退用的 AST
-  保存在 L2 side table；`function_code->sl` 只保留参数/proto 签名元数据。
+  保存在 L2 side table；`function_code->sl` 只保留参数/ir 签名元数据。
 - fast frame 支持普通函数以及 handler、defer、iterator，参数 pattern 在
   编译期得到 binding slot 后同样进入 fast frame；generator、默认参数、
   variadic 和 method 调用仍回退 `call_value_args` / C++ 递归。
@@ -369,8 +369,8 @@ list 和实参，`a` 是参数个数。运行时确认 callee 仍是内建 `std.
   `GET_INDEX_CACHED` per-site 缓存；索引写入使用 `IndexDesc` 中已解析的
   slot / param / upvalue / global 基址；默认参数、variadic、method 等
   非 fast path 调用仍有 per-call 分配开销。
-- 顶层块内函数、方法闭包仍使用名字查找；默认参数子 Proto 暂未使用
-  upvalue 索引；defer 子 Proto 已改为显式 upvalue 索引。
+- 顶层块内函数、方法闭包仍使用名字查找；默认参数子 BytecodeIr 暂未使用
+  upvalue 索引；defer 子 BytecodeIr 已改为显式 upvalue 索引。
 - TCO 当前只覆盖无 spread 的普通尾调用；有 defer / handler / iterator
   时回退普通调用。诊断调用栈最多保留 64 层尾调用帧。
 - AST 参考后端调用深度默认 1000，可用 `SKI_MAX_CALL_DEPTH` 调整；

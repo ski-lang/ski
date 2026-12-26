@@ -20,10 +20,10 @@
 |---|---:|---:|
 | `int` 参数 | 26–27 ms | 26–27 ms |
 | `int \| string` 参数 | 30 ms | 28 ms |
-| proto union 参数 | 88–91 ms | 52 ms |
+| ir union 参数 | 88–91 ms | 52 ms |
 | `any` 参数 | 29–30 ms | 29–30 ms |
 
-剩余主要成本在 named / proto 成员的完整匹配：类型名解析、互斥锁、约束构造。
+剩余主要成本在 named / ir 成员的完整匹配：类型名解析、互斥锁、约束构造。
 静态快路径的目标是把已证明匹配的调用点降到接近 `any` 基线（约 30 ms）。
 
 ## 2. 语义与可靠性
@@ -103,7 +103,7 @@ struct ufncall {
   ```cpp
   std::uint64_t static_args = 0;   // bit i: 第 i 个实参静态已匹配
   ```
-  `CallDesc` 已经在 Proto 中按调用点存储，并在线程传输中序列化；新增字段需要
+  `CallDesc` 已经在 BytecodeIr 中按调用点存储，并在线程传输中序列化；新增字段需要
   payload 版本递增。
 - **返回**：`Return` 指令的 flags bit。
 - **字段 / 下标写入**：优先复用 `IndexDesc` / `ConstructDesc` 的保留字段；
@@ -163,13 +163,13 @@ F1 实验结果（已回退）：
   | `let x: int | string = i` | 11–12 ms | 11–12 ms |
 
 - 结论：声明路径没有可测收益，默认开启会略慢 1–2%，因此回退。
-  原因：builtin union 已有 exact mask，proto 一致性也已缓存，跳过 matcher
+  原因：builtin union 已有 exact mask，ir 一致性也已缓存，跳过 matcher
   省下的时间抵不过额外分支。
 
 ### F2：函数参数（CallDesc 携带 per-arg 标记）
 
 > 实验结果（已放弃）：F2a 已完整实现并验证可运行，但没有可测收益。
-> 200k 次 proto union 调用（`--vm`，`SKI_JIT=0`）：
+> 200k 次 ir union 调用（`--vm`，`SKI_JIT=0`）：
 >
 > | 配置 | 耗时 |
 > |---|---:|
@@ -240,7 +240,7 @@ F1 实验结果（已回退）：
 
 验收：
 
-- proto union 参数（20 万次空调用）从约 52 ms 降到 ≤ 35 ms；
+- ir union 参数（20 万次空调用）从约 52 ms 降到 ≤ 35 ms；
 - `int | string` 参数不回归；
 - `any` 实参仍完整检查；
 - spread、默认参数、方法接收者、>64 实参结果正确；
@@ -268,12 +268,12 @@ arg_static 与 param_type 完全相同 -> 跳过 coerce + match，直接转移�
 
 | 维度 | 用例 |
 |---|---|
-| 接受 | `int \| string`、proto union、intersection 参数 |
+| 接受 | `int \| string`、ir union、intersection 参数 |
 | 拒绝 | `any` 来源错误值；静态不匹配仍在调用前报错 |
 | 边界 | spread、默认参数、variadic、方法接收者、>64 实参 |
 | 后端 | AST、VM；JIT 仅一致性 |
 | 开关 | `SKI_STATIC_FASTPATH=0` 结果一致 |
-| 传输 | 含 `CallDesc.static_args` 的 Proto 跨线程往返 |
+| 传输 | 含 `CallDesc.static_args` 的 BytecodeIr 跨线程往返 |
 | 工具 | ASan/UBSan、TSan、docs sync |
 
 #### 风险
@@ -313,7 +313,7 @@ F2c  1 天（可选）
 ### F5：文档、基准与全量验证（已完成：见第 58 节与 roadmap）
 
 - 更新 `SYNTAX.md`、`docs/stdlib.md`、`docs/architecture.md`；
-- 基准：`int | string`、proto union、MLP 训练；
+- 基准：`int | string`、ir union、MLP 训练；
 - 全量 ctest、ASan/UBSan、TSan、docs sync。
 
 ## 6. 测试矩阵
@@ -350,7 +350,7 @@ F4  1–2 天
 F5  1 天
 ```
 
-总计约 1–2 周。F2 是收益最明确的一步；如果 F2 后 proto union 仍高于 35 ms，
+总计约 1–2 周。F2 是收益最明确的一步；如果 F2 后 ir union 仍高于 35 ms，
 再决定是否继续。
 
 ## 9. 验收标准
@@ -445,20 +445,20 @@ F5  1 天
 
 ## 12. 已实现：只读 `&self` 方法跳过接收者写回 token
 
-- **字节码静态分析**：`finalize_proto` 计算 `Proto::inout_self_unchanged`。
+- **字节码静态分析**：`finalize_proto` 计算 `BytecodeIr::inout_self_unchanged`。
   仅当方法是普通 `&self` 主体、参数直达帧、且不含闭包/defer/handler 时，扫描
   最终字节码确认没有写入参数 0 或 `self`：包括 `Store/Compound/IncDecParam 0`、
   以参数 0 或 `self` 为根的 `Assign/Compound/IncDecIndex`、
   `StoreBack/StoreResultBack`（含 place 形式），以及同名 name/global 写入。
   闭包/defer/handler、装饰器 wrapper、非直达参数帧一律保守留在原路径。
-  该标志随 Proto 序列化，线程传输 payload 版本由 `19` 递增到 `20`。
+  该标志随 BytecodeIr 序列化，线程传输 payload 版本由 `19` 递增到 `20`。
 - **VM/JIT 调用点**：值接收者 `&self` 方法的分析结果为真时，不再克隆
   `function_def`、也不分配 `inout_token`。JIT 仍向
   `thread_state::pending_out_tokens` 压入一个空 sentinel，保证嵌套调用的 Return
   不会误消费外层调用的 token，并保持栈平衡。ref 接收者、wrapper 自带 token、
   装饰器 hidden body 的多次调用/延迟调用检查和只读接收者诊断都不变。
 - **调用缓存**：`MethodCallCacheEntry` 缓存编译后的 JIT entry 与
-  `&self` 分析结果，命中时跳过重复的 proto/cache 查找；VM 的
+  `&self` 分析结果，命中时跳过重复的 ir/cache 查找；VM 的
   `MemberCacheEntry` 同样缓存该方法分析结果。VM `CallMethod` 的实参数组
   （`self` + 参数）使用栈上 `std::array`，仅在超过容量或 AST fallback 时才
   分配 `std::vector`。
@@ -471,7 +471,7 @@ F5  1 天
 
 ## 13. 已实现：JIT 帧开销与 `&self` 写回路径优化
 
-- **按帧能力裁剪 prologue/epilogue**：只有包含闭包或 `defer` 的 proto 才调用
+- **按帧能力裁剪 prologue/epilogue**：只有包含闭包或 `defer` 的 ir 才调用
   `ski_jit_push_cell_mark`/`ski_jit_close_cells`；只有 `uses_handlers` 才调用
   handler mark/discard；只有 `uses_defers` 才调用 `ski_jit_run_frame_defers`。
   不影响无这些能力的普通函数帧，同时保留嵌套调用/异常路径的清理语义。
@@ -481,7 +481,7 @@ F5  1 天
 - **调用入口小优化**：`ski_jit_enter` 的参数解冻改为按值类型内联处理，避免为
   `int`/`bool`/`null` 等不可只读值调用外部 helper；`call_save` 仅在
   package/source 实际变化时复制恢复字符串。`function_vm_cache` 缓存
-  `jit_has_tail_call`，直接 JIT 调用不再每次扫描 proto 查找 `TailCall`。
+  `jit_has_tail_call`，直接 JIT 调用不再每次扫描 ir 查找 `TailCall`。
 - **`&self` token 复用与移动**：`scope_context` 增加已消费 token 的空闲列表，
   `inout_token_make` 复用已结束的 call-site token；fiber teardown/adopt 时清空。
   无闭包/defer/handler 的简单 `&self` 帧在 Return 时把 receiver 值直接移入
@@ -546,10 +546,10 @@ F5  1 天
   中断与控制展开检查合并为 `ski_jit_post_call`；`Call`/`CallMethod` 末尾重复的
   `control_needs_unwind` 检查已删除。两种后端同步实现。SIGINT 响应仍由
   `jit_smoke` 的中断用例覆盖（最多延迟 32 次回边）。
-- **直接调用 callsite 缓存**：`Proto::call_ic` 为每个 `CALL` 保存
+- **直接调用 callsite 缓存**：`BytecodeIr::call_ic` 为每个 `CALL` 保存
   `DirectCallCacheEntry`，用 `function_code` 的共享所有权保持目标代码存活，
   命中时校验代码身份与参数（全 `any` 参数函数跳过逐参数约束遍历），并继续用
-  当前 callee 的 `function_def` 传入帧以保留闭包环境；线程转移与 Proto 复制路径
+  当前 callee 的 `function_def` 传入帧以保留闭包环境；线程转移与 BytecodeIr 复制路径
   清空该缓存。
 - **更多赋值结果丢弃**：丢弃检测扩展至 `StoreParam`/`CompoundParam`/`IncDecParam`、
   `StoreGlobal`/`CompoundGlobal`/`IncDecGlobal`、`StoreName`/`CompoundName`/
@@ -612,7 +612,7 @@ F5  1 天
   `ski_jit_finish_frame`，在一次调用内完成进入、GC 根压栈/弹出、GC 压力
   收集和值清理，省去独立的 root mark push/pop 与 cleanup 调用；
   `thread_state::frame_root_mark` 保存帧根标记，AArch64 后端保持相同策略。
-- **缓存生命周期**：`Proto` 复制、线程转移与克隆路径清空新增的
+- **缓存生命周期**：`BytecodeIr` 复制、线程转移与克隆路径清空新增的
   `index_write_ic`（与既有 inline cache 一致），JIT 编译按需要分配缓存数组；
   序列化格式未新增字段，既有 `IndexDesc::const_key` 字段在读取/写入两端继续
   保留，线程转移仍会重建可变缓存。
@@ -702,7 +702,7 @@ F5  1 天
   `payload->fields` 返回结果并释放 receiver 与参数，省去方法帧、token 与
   epilogue；`inout_receiver`、生成器、变参、默认参数、模式参数、闭包、defer、
   handler、names、泛型参数、upvalue 或字段/参数/返回不匹配时回退原 JIT/VM
-  路径。所有方法 proto 都会设置 `may_need_type_env`，但这类简单字段/加法体
+  路径。所有方法 ir 都会设置 `may_need_type_env`，但这类简单字段/加法体
   不查询 type env，因此该标记不阻止微小方法快路。私有字段、只读、COW 和
   `&self` 写回语义保持原样。
 - **字段载荷内联存储**：`struct_field_list` 为 `struct_payload::fields` 提供
@@ -723,7 +723,7 @@ F5  1 天
 - **两槽线程局部缓存**：`cache_for` 增加第二组
   `(function_code*, function_vm_cache*)` thread-local 快槽；命中第二槽时交换
   到首槽，减少交替调用（如模式辅助、直接/方法调用）反复查找 `vm_caches`；
-  `release_vm_cache` 同步失效两个快槽，线程转移/Proto 克隆仍清空可变 inline
+  `release_vm_cache` 同步失效两个快槽，线程转移/BytecodeIr 克隆仍清空可变 inline
   cache。
 - **测试与验证**：通过 `verify_final8.sh` 全量测试、`jit_smoke`、
   `jit_differential`（默认与 `SKI_STATIC_FASTPATH=0` 均 43 例）、
@@ -763,7 +763,7 @@ F5  1 天
   校验/转换 helper。非 `int`、非空旧值、const、exact 标志、类型约束不匹配
   或需 `coerce_store_unconstrained` 的 ref/容器转换仍回退原 helper，保持错误、
   只读和 GC 语义；两种后端同步实现。
-- **`ClearSlot` 无捕获快路**：对不含闭包、defer 及 handler 的 proto，局部 slot
+- **`ClearSlot` 无捕获快路**：对不含闭包、defer 及 handler 的 ir，局部 slot
   不可能被 upvalue cell 捕获；x86-64 与 AArch64 的 `ClearSlot` 改为直接清除
   slot 指针并调用 `ski_jit_free`，对 interned 整数跳过释放调用，不再每次调用
   `ski_jit_clear_slot` 并扫描 `open_cells`。含闭包/defer/handler 的帧保留原
@@ -786,7 +786,7 @@ F5  1 天
   payload id/字段槽指针以及 `field_fast`（仅精确 `int` 字段置位）；通用
   `assign_index_const_symbol` 在字段解析与成功写入后刷新这些信息，且
   `field_fast` 随字段类型变化失效。缓存生命周期与原有 `index_write_ic`
-  一致，仍在线程转移、Proto 克隆与释放时清空。
+  一致，仍在线程转移、BytecodeIr 克隆与释放时清空。
 - **生成代码内联校验 + 专用写回 helper**：x86-64 与 AArch64 的
   `AssignIndex` 常量键字段写入在调用通用 helper 前走生成代码快路：校验
   直接 slot/param 基址非空、容器为 struct、容器非只读、定义匹配
@@ -945,10 +945,10 @@ F5  1 天
   list/dict 字面量循环分别约 `28 -> 23 ms`、`47 -> 43 ms`（300k 次）。
 ## 26. 已实现：P2-1 全局变量读写内联缓存
 
-- **每个全局访问点的符号缓存**：`Proto` 增加 `global_ic`，按字节码 PC 保存
+- **每个全局访问点的符号缓存**：`BytecodeIr` 增加 `global_ic`，按字节码 PC 保存
   `GlobalAccessCacheEntry`（`symbol`、`scope_context::global_scope_raw` 和
-  `global_generation`）；线程转移/Proto 克隆/跨线程 VM 缓存路径清空该缓存，
-  JIT 编译时为每个 Proto 按代码长度扩容。缓存仍通过现有全局 owner 与
+  `global_generation`）；线程转移/BytecodeIr 克隆/跨线程 VM 缓存路径清空该缓存，
+  JIT 编译时为每个 BytecodeIr 按代码长度扩容。缓存仍通过现有全局 owner 与
   generation 校验失效，既覆盖新全局绑定，也覆盖 fiber/task 的隔离全局作用域。
 - **cached helper**：新增 `ski_jit_load_global_cached`、
   `ski_jit_store_global_{exact,consumed,exact_consumed}_cached`，在慢路径
@@ -1064,7 +1064,7 @@ F5  1 天
   `vm_host` 增加对应服务入口，VM `NewStruct`/`NewEnum` 直接传递操作数栈切片，
   JIT `ski_vm_build_struct`/`ski_vm_build_enum` 同步接入。
 - **模式绑定与匹配临时分配**：`pattern_binding::name` 改为非拥有
-  `const char *`（指向活动 AST/Proto 字符串），`bind_pattern_value` 去除每次
+  `const char *`（指向活动 AST/BytecodeIr 字符串），`bind_pattern_value` 去除每次
   绑定的 `std::string` 构造/复制并在比较时先做指针/首字符快判；`Executor`
   增加 `pattern_bindings_scratch_`，`bind_param_patterns` 与 `MatchTest`/
   `MatchBind` 复用同一向量容量，所有退出路径释放值并清空，析构时按 host
@@ -1311,7 +1311,7 @@ F5  1 天
   索引、无跳转目标、无存储精确标志），改写为 RHS 后接 `CompoundGlobal`，
   同样带二元赋值标记并保持错误/求值顺序。
 - **`CompoundGlobal` JIT 整数快路与全局缓存**：x86-64/AArch64 新增加载
-  `proto.global_ic[pc]` 校验全局 owner/generation、符号非 const/未初始化、
+  `ir.global_ic[pc]` 校验全局 owner/generation、符号非 const/未初始化、
   类型为 `TYPE_ANY`/`TYPE_INT`、旧值为 int，再直接读写全局槽位内非 interned
   整数包装（复用旧包装或 RHS 包装，仅在两者均为 interned 时分配新包装）；
   溢出、非 int、其他类型约束、const 与未命中缓存回退新增的
@@ -1876,7 +1876,7 @@ F5  1 天
   （`static_exact`）及编译器强制精确槽位来源（`static_enforced_exact`），
   编译器发出 `Return` 的 `kInstrFlagReturnExact` 标志；`finalize_proto`
   与线程传输 `read_proto` 通过 `proto_returns_exact` 推导派生字段
-  `Proto::returns_exact`（不改变 payload 版本），要求所有 `Return` 均带标志
+  `BytecodeIr::returns_exact`（不改变 payload 版本），要求所有 `Return` 均带标志
   且无 `TailCall`。AST、VM 帧返回与 x86-64/AArch64 JIT epilogue 命中时跳过
   `coerce_return_value`，保留 `checks_return_type` 慢路径以及标量转换、
   ref 解包与未证明返回的完整检查；AST 求值器仍只消费 `static_exact`，

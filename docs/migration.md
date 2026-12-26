@@ -439,16 +439,16 @@ d[Point { x: 1 }];               // 1
 r.x = 2;                         // 目标修改后旧 key 不再匹配
 ```
 
-## 泛型约束移除 `type` / `proto` 标记
+## 泛型约束移除 `type` / `ir` 标记
 
-泛型参数列表不再接受 `type` / `proto` 标记：约束直接写类型或协议名，由类型检查器解析每一项。
+泛型参数列表不再接受 `type` / `ir` 标记：约束直接写类型或协议名，由类型检查器解析每一项。
 
 | 旧写法 | 新写法 |
 | --- | --- |
 | `[T type int \| string]` | `[T int \| string]` |
-| `[V proto Drawable]` | `[V Drawable]` |
-| `[T proto Hashable & Drawable]` | `[T Hashable & Drawable]` |
-| `[T proto Add[T, T]]` | `[T Add[T, T]]` |
+| `[V ir Drawable]` | `[V Drawable]` |
+| `[T ir Hashable & Drawable]` | `[T Hashable & Drawable]` |
+| `[T ir Add[T, T]]` | `[T Add[T, T]]` |
 
 `&` 表示同时满足多个协议，优先级高于 `|`；`|` 分支可以混合具体类型和 `&` 协议组：
 
