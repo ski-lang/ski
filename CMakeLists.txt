@@ -2791,6 +2791,7 @@ if(BUILD_TESTING)
         --bin $<TARGET_FILE:${PROJECT_NAME}>
         --out $<TARGET_FILE_DIR:${PROJECT_NAME}>/native_strict_scan.json
         --serial
+        --exclude tests/ski/openblas_plugin.ski
       )
       if(NOT SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV)
         list(APPEND SKI_NATIVE_STRICT_SCAN_COMMAND --allow-env-skip)
@@ -2812,6 +2813,29 @@ if(BUILD_TESTING)
         LABELS "core;native"
         RUN_SERIAL TRUE
         TIMEOUT 900
+      )
+
+      set(SKI_NATIVE_STRICT_SCAN_OPENBLAS_COMMAND
+        ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tools/native_strict_scan.py
+        --bin $<TARGET_FILE:${PROJECT_NAME}>
+        --out $<TARGET_FILE_DIR:${PROJECT_NAME}>/native_strict_scan_openblas.json
+        --serial
+        --timeout 300
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/ski/openblas_plugin.ski
+      )
+      if(NOT SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV)
+        list(APPEND SKI_NATIVE_STRICT_SCAN_OPENBLAS_COMMAND --allow-env-skip)
+      endif()
+      add_test(
+        NAME native_strict_scan_openblas_plugin_test
+        COMMAND ${SKI_NATIVE_STRICT_SCAN_OPENBLAS_COMMAND}
+      )
+      set_tests_properties(native_strict_scan_openblas_plugin_test PROPERTIES
+        ENVIRONMENT "${SKI_NATIVE_STRICT_SCAN_ENV}"
+        LABELS "core;native"
+        RUN_SERIAL TRUE
+        TIMEOUT 1200
       )
     endif()
     if(NOT SKI_SANITIZE)

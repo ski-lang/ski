@@ -20,6 +20,7 @@ import tempfile
 import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import fnmatch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_RE = re.compile(r"^\[aot\] skip (.*?): (.*)$")
@@ -258,10 +259,36 @@ def main():
             "runtime fallbacks still fail the scan"
         ),
     )
+    parser.add_argument(
+        "--exclude",
+        action="append",
+        default=[],
+        help="file, basename, or glob pattern to exclude (may be repeated)",
+    )
     args = parser.parse_args()
 
     binary = os.path.abspath(args.bin)
     corpus = collect_corpus(args.paths)
+    if args.exclude:
+        excludes = args.exclude
+        filtered = []
+        for path in corpus:
+            base = os.path.basename(path)
+            norm = os.path.normpath(path)
+            excluded = False
+            for ex in excludes:
+                ex_norm = os.path.normpath(ex)
+                ex_base = os.path.basename(ex_norm)
+                if (path == ex or base == ex or norm == ex_norm or
+                    norm.endswith(os.sep + ex_norm) or base == ex_base or
+                    fnmatch.fnmatch(path, ex) or fnmatch.fnmatch(base, ex) or
+                    fnmatch.fnmatch(norm, ex_norm)):
+                    excluded = True
+                    break
+            if excluded:
+                continue
+            filtered.append(path)
+        corpus = filtered
     if not corpus:
         print("no .ski files matched", file=sys.stderr)
         return 2
