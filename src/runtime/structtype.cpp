@@ -1720,7 +1720,7 @@ bool structtype_create_protocol(const char *source, const char *package,
             return false;
         }
         if (!seen.emplace(methods[i].name, true).second) {
-            error = "ir method repeated " + methods[i].name;
+            error = "proto method repeated " + methods[i].name;
             return false;
         }
         for (size_t j = 0; j < methods[i].params.size(); ++j) {
@@ -2305,7 +2305,7 @@ bool protocol_method_signature_matches(
         return false;
     }
     if (sig.variadic || code->variadic) {
-        error = "ir methods cannot be variadic";
+        error = "proto methods cannot be variadic";
         return false;
     }
     if (sig.params.empty() ||

@@ -917,7 +917,7 @@ bool declare_protocol_meta(
                 return false;
             }
             if (param.has_default) {
-                yyerror("ir method %s cannot have default parameter "
+                yyerror("proto method %s cannot have default parameter "
                         "values", method.name.c_str());
                 return false;
             }
