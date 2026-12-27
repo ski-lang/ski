@@ -4,6 +4,7 @@
 #include "package.h"
 #include "scopestack.h"
 #include "source_compile.h"
+#include "typecheck_state.h"
 #include "vm.h"
 
 #include <cstdint>
@@ -2159,6 +2160,15 @@ void treefree(struct ast *a) {
              * example, a duplicate definition error) release them here.
              */
             struct funcdef *f = (struct funcdef *)a;
+            /* Typecheck keeps name -> funcdef* for the currently live AST.
+             * AST nodes are arena-recycled, so a stale entry would silently
+             * resolve to an unrelated function allocated at the same address. */
+            if (f->name && *f->name) {
+                auto gd = ski::typecheck::detail::g_function_defs.find(f->name);
+                if (gd != ski::typecheck::detail::g_function_defs.end() &&
+                    gd->second == f)
+                    ski::typecheck::detail::g_function_defs.erase(gd);
+            }
             if (ast_shutdown_in_progress) {
                 /*
                  * Do not mutate function_codes while ast_thread_shutdown()

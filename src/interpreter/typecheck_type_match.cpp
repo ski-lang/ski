@@ -95,7 +95,11 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
     }
     if (!expected_concrete_protocol &&
         (type_contains_vars(expected) || type_contains_vars(actual))) {
-        if (type_contains_vars(expected) && type_contains_vars(actual))
+        /* A bare type variable against a structured type that mentions it
+         * is a cyclic binding (for example T = list[T]); run bind_type so
+         * its occurs check rejects it. */
+        if (type_contains_vars(expected) && type_contains_vars(actual) &&
+            expected->kind != TYPE_VAR)
             return MatchResult::Unknown;
         TypeBindings bindings;
         if (type_contains_vars(expected)) {

@@ -52,6 +52,10 @@ const TypeNode *builtin_function_type(int functype);
  */
 const TypeNode *builtin_polymorphic_type(const std::string &canonical_path);
 
+/* True for container builtins that mutate an inferred container by inserting
+ * a value whose type may differ from its current element type. */
+bool builtin_mutates_inferred_container(const std::string &path);
+
 } // namespace detail
 } // namespace typecheck
 } // namespace ski

@@ -1767,6 +1767,13 @@ static bool is_active_type_param(const char *name) {
     return false;
 }
 
+static std::unordered_set<std::string> active_type_param_names() {
+    std::unordered_set<std::string> names;
+    for (const auto &scope : g_generic_type_scopes)
+        names.insert(scope.begin(), scope.end());
+    return names;
+}
+
 static void note_generic_decl(struct ast *decl) {
     if (!decl)
         return;
@@ -1992,8 +1999,11 @@ static struct generic_type_arg *capture_generic_type_args(
     int saved_column = g_token_column;
     g_token_line = start_line;
     g_token_column = start_column;
+    std::unordered_set<std::string> active_params =
+        active_type_param_names();
     ski::typecheck::parse_type_list_text(
-        text, diag_current_source_name().c_str(), constraints, error, true);
+        text, diag_current_source_name().c_str(), constraints, error, true,
+        &active_params);
     g_token_line = saved_line;
     g_token_column = saved_column;
 

@@ -281,6 +281,10 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         reused_param_scan = true;
     }
     if (!expected_signature && !reused_param_scan) {
+        auto inferred =
+            ski::typecheck::param_infer::infer_parameters(def, oracle);
+        for (const auto &entry : inferred)
+            scanned_constraints.emplace(entry.first, entry.second.type);
         unsigned implicit_slot = 0;
         std::string implicit_prefix;
         auto implicit_name = [&]() {

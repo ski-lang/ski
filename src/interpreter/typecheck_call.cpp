@@ -1,5 +1,9 @@
 #include "typecheck_checker.h"
 
+#include "ast_analysis.h"
+
+#include <algorithm>
+
 namespace ski {
 namespace typecheck {
 namespace detail {
@@ -164,61 +168,14 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
     /* Unresolved std.ops operator constraints: check concrete operator
      * support at call site. */
     if (expected->kind == TYPE_NAMED && expected->source == "std.ops") {
-        const std::string &op = expected->name;
-        auto method_for = [&]() -> const char * {
-            if (op == "Add") return "op_add";
-            if (op == "Sub") return "op_sub";
-            if (op == "Mul") return "op_mul";
-            if (op == "Div") return "op_div";
-            if (op == "Mod") return "op_mod";
-            if (op == "Neg") return "op_neg";
-            if (op == "Pow") return "op_pow";
-            if (op == "ReversePow") return "op_rpow";
-            if (op == "ReverseSub") return "op_rsub";
-            if (op == "ReverseDiv") return "op_rdiv";
-            if (op == "BitAnd") return "op_bitand";
-            if (op == "BitOr") return "op_bitor";
-            if (op == "BitXor") return "op_bitxor";
-            if (op == "Shl") return "op_shl";
-            if (op == "Shr") return "op_shr";
-            if (op == "Ushr") return "op_ushr";
-            if (op == "Incrementable") return "op_inc";
-            if (op == "Decrementable") return "op_dec";
-            if (op == "Equatable") return "op_eq";
-            if (op == "Comparable") return "op_cmp";
-            if (op == "Indexable") return "at";
-            if (op == "MutableIndexable") return "set_at";
-            if (op == "Sliceable") return "slice_range";
-            if (op == "MutableSliceable") return "set_slice_range";
-            return nullptr;
-        };
-        const char *method = method_for();
-        if (method) {
-            const TypeNode *actual = infer(expr, env);
-            auto is_number_like = [&](const TypeNode *t) {
-                return t && (t->kind == TYPE_INT ||
-                             t->kind == TYPE_FLOAT ||
-                             t->kind == TYPE_NUMBER ||
-                             t->kind == TYPE_BYTE);
-            };
-            if (!actual || actual->kind == TYPE_ANY || actual->kind == TYPE_VAR)
-                return true;
-            if (is_number_like(actual) ||
-                has_user_operator_method(actual, method) ||
-                protocol_with_method(actual, method))
-                return true;
-            /* Add/Mul/Equatable/Comparable/Ordered have broad builtin overloads; be conservative. */
-            if (op == "Add" || op == "Mul" ||
-                op == "Equatable" || op == "Comparable" || op == "Ordered")
-                return true;
-            char message[512];
-            std::snprintf(message, sizeof(message), "expected %s, got %s",
-                          type_display(expected), type_display(actual));
-            report_error(line, column, message);
-            return false;
-        }
-        if (op == "Arithmetic" || op == "Ordered")
+        const TypeNode *actual = infer(expr, env);
+        if (has_operator_capability(actual, expected->name))
             return true;
+        char message[512];
+        std::snprintf(message, sizeof(message), "expected %s, got %s",
+                      type_display(expected), type_display(actual));
+        report_error(line, column, message);
+        return false;
     }
     if (needs_static_check(expected))
         return check_coerced_expr(expr, expected, env, true);
@@ -562,6 +519,11 @@ bool Checker::check_namespace_call(const std::string &path,
     struct func_value_t *function = (struct func_value_t *)value;
     if (!function->def || !function->def->code)
         return false;
+    /* Namespace calls bypass check_builtin, so apply the same dynamic
+     * opening for inferred containers mutated with a possibly different
+     * element type.  Explicitly annotated containers stay fixed. */
+    if (!args.empty() && builtin_mutates_inferred_container(path))
+        degrade_inferred_value(args[0], env);
     FunctionSig sig = signature_from_symlist(function->def->code->sl);
     apply_inferred_param_types(function->def->code.get(), sig);
     sig.result = function->def->code->ret_type
@@ -655,6 +617,27 @@ static const TypeNode *local_infer_return(struct funcdef *callee_def,
         if (!sl->variadic) ++pi;
     }
     return local_expr_type(ret->l, local);
+}
+
+static bool type_has_dynamic_any(const TypeNode *type) {
+    if (!type)
+        return true;
+    if (type->kind == TYPE_ANY)
+        return true;
+    if (type->args.empty() &&
+        (type->kind == TYPE_LIST || type->kind == TYPE_DICT ||
+         type->kind == TYPE_SET || type->kind == TYPE_DEQUE ||
+         type->kind == TYPE_HEAP || type->kind == TYPE_PAIR ||
+         type->kind == TYPE_TUPLE || type->kind == TYPE_FUNCTION ||
+         type->kind == TYPE_CALLABLE))
+        return true;
+    for (const TypeNode *arg : type->args) {
+        if (type_has_dynamic_any(arg))
+            return true;
+    }
+    if (type->rest && type_has_dynamic_any(type->rest))
+        return true;
+    return false;
 }
 
 bool Checker::check_polymorphic_call(const TypeNode *callee_type,
@@ -758,53 +741,8 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             bool op_ok = false;
             if (expected_pattern && expected_pattern->kind == TYPE_NAMED &&
                 expected_pattern->source == "std.ops") {
-                const std::string &op = expected_pattern->name;
-                auto method_for = [&]() -> const char * {
-                    if (op == "Add") return "op_add";
-                    if (op == "Sub") return "op_sub";
-                    if (op == "Mul") return "op_mul";
-                    if (op == "Div") return "op_div";
-                    if (op == "Mod") return "op_mod";
-                    if (op == "Neg") return "op_neg";
-                    if (op == "Pow") return "op_pow";
-                    if (op == "ReversePow") return "op_rpow";
-                    if (op == "ReverseSub") return "op_rsub";
-                    if (op == "ReverseDiv") return "op_rdiv";
-                    if (op == "BitAnd") return "op_bitand";
-                    if (op == "BitOr") return "op_bitor";
-                    if (op == "BitXor") return "op_bitxor";
-                    if (op == "Shl") return "op_shl";
-                    if (op == "Shr") return "op_shr";
-                    if (op == "Ushr") return "op_ushr";
-                    if (op == "Incrementable") return "op_inc";
-                    if (op == "Decrementable") return "op_dec";
-                    if (op == "Equatable") return "op_eq";
-                    if (op == "Comparable") return "op_cmp";
-                    if (op == "Indexable") return "at";
-                    if (op == "MutableIndexable") return "set_at";
-                    if (op == "Sliceable") return "slice_range";
-                    if (op == "MutableSliceable") return "set_slice_range";
-                    return nullptr;
-                };
-                const char *method = method_for();
-                if (method) {
-                    auto is_number_like = [&](const TypeNode *t) {
-                        return t && (t->kind == TYPE_INT ||
-                                     t->kind == TYPE_FLOAT ||
-                                     t->kind == TYPE_NUMBER ||
-                                     t->kind == TYPE_BYTE);
-                    };
-                    const TypeNode *actual = actual_types[i];
-                    if (!actual || actual->kind == TYPE_ANY || actual->kind == TYPE_VAR ||
-                        is_number_like(actual) ||
-                        has_user_operator_method(actual, method) ||
-                        protocol_with_method(actual, method) ||
-                        op == "Add" || op == "Mul" ||
-                        op == "Equatable" || op == "Comparable" || op == "Ordered")
-                        op_ok = true;
-                } else if (op == "Arithmetic" || op == "Ordered") {
-                    op_ok = true;
-                }
+                op_ok = has_operator_capability(actual_types[i],
+                                                expected_pattern->name);
             }
             if (!op_ok) {
                 char message[512];
@@ -881,13 +819,55 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
         }
     }
 
-    /* Instantiate and check body at call site for generic/implicit params. */
-    if (callee_def && callee_def->ast) {
+    /* Instantiate and check body at call site for generic/implicit params.
+     * Only simple bodies (no local declarations) can be re-checked with a
+     * parameter-only environment; richer bodies keep their definition-time
+     * locals and are validated through their inferred return summary. */
+    struct ast *body = nullptr;
+    if (callee_code)
+        body = function_body_ast(
+            const_cast<struct function_code *>(callee_code));
+    if (!body && callee_def)
+        body = callee_def->ast;
+    struct symlist *param_list =
+        callee_code && callee_code->sl
+            ? callee_code->sl
+            : (callee_def ? callee_def->sl : nullptr);
+    const void *body_key =
+        callee_code ? static_cast<const void *>(callee_code)
+                    : static_cast<const void *>(callee_def);
+    bool simple_body = true;
+    if (body) {
+        ski::ast_analysis::walk_ast(
+            body, [&](const struct ast *node) {
+                if (!node)
+                    return ski::ast_analysis::AstWalkAction::Continue;
+                if (node->nodetype == 'D')
+                    simple_body = false;
+                return simple_body
+                           ? ski::ast_analysis::AstWalkAction::Continue
+                           : ski::ast_analysis::AstWalkAction::Stop;
+            });
+    }
+    struct BodyInstantiationGuard {
+        std::unordered_set<const void *> &active;
+        const void *key;
+        bool inserted;
+        BodyInstantiationGuard(std::unordered_set<const void *> &set,
+                               const void *k)
+            : active(set), key(k), inserted(k && set.insert(k).second) {}
+        ~BodyInstantiationGuard() {
+            if (inserted)
+                active.erase(key);
+        }
+    };
+    BodyInstantiationGuard body_guard(instantiating_bodies, body_key);
+    if (body && simple_body && body_guard.inserted) {
         Env local;
         local.parent = &env;
         local.flow_boundary = true;
         std::size_t pi = 0;
-        for (struct symlist *sl = callee_def->sl; sl; sl = sl->next) {
+        for (struct symlist *sl = param_list; sl; sl = sl->next) {
             const char *name = sl->sym && sl->sym->name ? sl->sym->name : "";
             const TypeNode *pt = pi < (std::size_t)count
                                      ? type_function_param(callee_type, pi)
@@ -902,7 +882,7 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
         std::vector<struct ast *> ret_nodes;
         {
             std::vector<struct ast *> walk;
-            walk.push_back(callee_def->ast);
+            walk.push_back(body);
             while (!walk.empty()) {
                 struct ast *n = walk.back();
                 walk.pop_back();
@@ -921,16 +901,25 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                 }
             }
         }
+        std::sort(ret_nodes.begin(), ret_nodes.end(),
+                  [](const struct ast *a, const struct ast *b) {
+                      if (a->line != b->line)
+                          return a->line < b->line;
+                      return a->column < b->column;
+                  });
         int errs_before = diag_error_count();
         if (!ret_nodes.empty()) {
             std::vector<const TypeNode *> rts;
             rts.reserve(ret_nodes.size());
             for (struct ast *rn : ret_nodes)
                 rts.push_back(rn->l ? infer(rn->l, local) : type_builtin(TYPE_NULL));
-            const TypeNode *rt = rts.size() == 1 ? rts[0] : type_container(TYPE_UNION, rts);
+            const TypeNode *rt = nullptr;
+            for (const TypeNode *t : rts)
+                rt = rt ? join_types(rt, t) : t;
             if (rt && rt->kind != TYPE_ANY && rt->kind != TYPE_VAR)
                 result = rt;
-            if (expected && expected->kind != TYPE_ANY) {
+            if (expected && expected->kind != TYPE_ANY &&
+                expected->kind != TYPE_VAR && !type_contains_vars(expected)) {
                 bool any_match = false;
                 for (const TypeNode *t : rts) {
                     if (!t || t->kind == TYPE_ANY || t->kind == TYPE_VAR ||
@@ -963,6 +952,17 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                 : NULL;
         const TypeNode *expected_pattern =
             pattern ? instantiate_type(pattern, bindings) : type_any();
+        /* Lambda/anonymous func arguments were already checked (with the
+         * context signature when available); re-checking them against their
+         * own inferred type can duplicate diagnostics or supply a spurious
+         * return context. */
+        if (args[i] && args[i]->nodetype == 'Z')
+            continue;
+        /* An argument that still contains a dynamic `any` was already
+         * accepted by bind_type; do not narrow it into an implicit-any error
+         * just because a later argument bound an open pattern variable. */
+        if (i < actual_types.size() && type_has_dynamic_any(actual_types[i]))
+            continue;
         if (!check_unwrapped_expr(args[i], expected_pattern, env,
                                   needs_static_check(expected_pattern)))
             return false;
@@ -1028,10 +1028,15 @@ bool Checker::check_explicit_generic_call(
         struct ufncall *call, struct index_node *bracket,
         const std::vector<struct ast *> &args, Env &env,
         const TypeNode *&result){
+    const struct ast *callee_expr = bracket ? bracket->l : call->callee;
+    const int line = bracket ? bracket->line : call->line;
+    const int column = bracket ? bracket->column : call->column;
+    struct generic_type_arg *type_args =
+        bracket ? bracket->type_args : call->type_args;
     std::string name;
-    if (!flatten_path(bracket->l, name) ||
+    if (!flatten_path(callee_expr, name) ||
         name.find('.') != std::string::npos) {
-        report_error(bracket->line, bracket->column,
+        report_error(line, column,
                      "explicit generic instantiation requires a "
                      "function name");
         return false;
@@ -1067,25 +1072,24 @@ bool Checker::check_explicit_generic_call(
         }
     }
     if (generic == g_generic_function_params.end() || !have_signature) {
-        report_error(bracket->line, bracket->column,
+        report_error(line, column,
                      "explicit type arguments require a generic function");
         return false;
     }
 
-    if (bracket->type_args_error) {
-        report_error(bracket->line, bracket->column,
-                     bracket->type_args_error);
+    if (bracket && bracket->type_args_error) {
+        report_error(line, column, bracket->type_args_error);
         return false;
     }
     std::vector<struct type_constraint *> constraints =
-        generic_type_arg_constraints(bracket->type_args);
+        generic_type_arg_constraints(type_args);
     if (constraints.size() != generic->second.params.size()) {
         std::string message =
             "function " + name + " expects " +
             std::to_string(generic->second.params.size()) +
             " type argument(s), got " +
             std::to_string(constraints.size());
-        report_error(bracket->line, bracket->column, message.c_str());
+        report_error(line, column, message.c_str());
         return false;
     }
 
@@ -1093,8 +1097,7 @@ bool Checker::check_explicit_generic_call(
     for (std::size_t i = 0; i < constraints.size(); ++i) {
         const TypeNode *arg = type_from_constraint(constraints[i]);
         bindings[generic->second.params[i]] = arg;
-        if (!check_type_argument_is_type(arg, bracket->line,
-                                         bracket->column))
+        if (!check_type_argument_is_type(arg, line, column))
             return false;
         if (i < generic->second.constraints.size() &&
             !type_satisfies_generic_constraint(
@@ -1102,7 +1105,7 @@ bool Checker::check_explicit_generic_call(
             std::string message =
                 std::string("type argument ") + type_display(arg) +
                 " does not satisfy generic constraint for " + name;
-            report_error(bracket->line, bracket->column,
+            report_error(line, column,
                          message.c_str());
             return false;
         }
@@ -1118,13 +1121,16 @@ bool Checker::check_explicit_generic_call(
         return false;
     result = signature_result_type(sig);
 
-    /* Type arguments are erased from the callee expression, but the runtime
-     * still needs them to bind the callee frame's type parameters. */
-    freegenerictypeargs(call->type_args);
-    call->type_args = bracket->type_args;
-    bracket->type_args = NULL;
-    call->callee = bracket->l;
-    bracket->l = NULL;
+    if (bracket) {
+        /* Type arguments are erased from the callee expression, but the
+         * runtime still needs them to bind the callee frame's type
+         * parameters. */
+        freegenerictypeargs(call->type_args);
+        call->type_args = bracket->type_args;
+        bracket->type_args = NULL;
+        call->callee = bracket->l;
+        bracket->l = NULL;
+    }
     return true;
 }
 
@@ -1132,6 +1138,14 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     const TypeNode *&result){
     struct ufncall *call = (struct ufncall *)expr;
     result = type_any();
+    /* `launch` wraps the callee's result in task[T]; when the surrounding
+     * expectation is task[T], check the callee against T itself. */
+    if (call->launch && expected) {
+        if (expected->kind == TYPE_TASK && !expected->args.empty())
+            expected = expected->args[0];
+        else if (expected->kind != TYPE_ANY && expected->kind != TYPE_VAR)
+            expected = type_any();
+    }
     call->static_args = 0;
     call->static_enforced_args = 0;
     call->scalar_self_call = 0;
@@ -1210,9 +1224,9 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             !call->callee || call->callee->nodetype != 'N')
             return nullptr;
         const struct function_code *resolved = nullptr;
-        if (const VarInfo *binding = env.lookup(path)) {
+        if (const VarInfo *binding = env.lookup(path))
             resolved = binding->function.get();
-        } else {
+        if (!resolved) {
             auto known = function_codes.find(path);
             if (known != function_codes.end()) {
                 resolved = known->second;
@@ -1449,6 +1463,10 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             return check_explicit_generic_call(
                 call, bracket, args, env, result);
     }
+    if (!spread && call->callee && call->callee->nodetype == 'N' &&
+        call->type_args)
+        return check_explicit_generic_call(call, nullptr, args, env,
+                                           result);
 
     int direct_slice_builtin = -1;
     if (!spread && args.size() == 4 &&
@@ -1758,8 +1776,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             }
             /* Open: type vars, any, named/protocol constraints and
              * overload candidates are checked at call site. */
-            if (!arg || raw->kind == TYPE_ANY || arg->kind == TYPE_ANY ||
-                arg->kind == TYPE_VAR ||
+            if (!arg || raw->kind == TYPE_ANY ||
                 arg->kind == TYPE_NAMED ||
                 protocol_with_method(arg, "op_pow") ||
                 protocol_with_method(arg, "op_rpow") ||
@@ -1942,7 +1959,13 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     }
                     struct funcdef *callee_def = nullptr;
                     if (has_path && call->callee && call->callee->nodetype == 'N') {
-                        if (const VarInfo *binding = env.lookup(path)) callee_def = binding->function_def;
+                        if (const VarInfo *binding = env.lookup(path))
+                            callee_def = binding->function_def;
+                        if (!callee_def) {
+                            auto def_it = g_function_defs.find(path);
+                            if (def_it != g_function_defs.end())
+                                callee_def = def_it->second;
+                        }
                     }
                     if (!callee_def && call->callee && call->callee->nodetype == 'j' &&
                         call->callee->l && call->callee->l->nodetype == 'N' &&
@@ -1963,7 +1986,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     }
                     if (!check_polymorphic_call(
                             callee_type, args, env, result,
-                            generic_meta, resolve_callee_code(), expected, nullptr))
+                            generic_meta, resolve_callee_code(), expected,
+                            callee_def))
                         return false;
                     if ((!result || result->kind == TYPE_ANY || result->kind == TYPE_VAR) && callee_def) {
                         std::vector<const TypeNode *> __arg_types; __arg_types.reserve(args.size());
@@ -2122,10 +2146,27 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         const TypeNode *callee_type = infer(call->callee, env);
         in_call_target_ = saved_call_target;
         if (type_is_function_signature(callee_type)) {
-            if (type_contains_vars(callee_type)) {
+            const bool deferred_container_builtin =
+                type_contains_vars(callee_type) && !allow_builtin_check &&
+                (canonical.starts_with("std.list.") ||
+                 canonical.starts_with("std.dict.") ||
+                 canonical.starts_with("std.set.") ||
+                 canonical.starts_with("std.deque.") ||
+                 canonical.starts_with("std.heap."));
+            if (deferred_container_builtin) {
+                /* Preserve historical behavior: direct container builtins
+                 * without static context defer invalid base types to the
+                 * runtime builtin. */
+            } else if (type_contains_vars(callee_type)) {
                 struct funcdef *callee_def = nullptr;
                 if (has_path && call->callee && call->callee->nodetype == 'N') {
-                    if (const VarInfo *binding = env.lookup(path)) callee_def = binding->function_def;
+                    if (const VarInfo *binding = env.lookup(path))
+                        callee_def = binding->function_def;
+                    if (!callee_def) {
+                        auto def_it = g_function_defs.find(path);
+                        if (def_it != g_function_defs.end())
+                            callee_def = def_it->second;
+                    }
                 }
                 if (!callee_def && call->callee && call->callee->nodetype == 'j' &&
                     call->callee->l && call->callee->l->nodetype == 'N' &&
@@ -2161,22 +2202,23 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                     }
                 }
                 return true;
+            } else {
+                FunctionSig sig;
+                int count = type_function_param_count(callee_type);
+                for (int i = 0; i < count; ++i)
+                    sig.params.push_back(type_function_param(
+                        callee_type, static_cast<std::size_t>(i)));
+                sig.result = type_function_result(callee_type);
+                sig.variadic = type_function_is_variadic(callee_type);
+                sig.optional_params =
+                    type_function_optional_params(callee_type);
+                if (sig.variadic)
+                    sig.rest = type_function_rest(callee_type);
+                if (!check_call_args(sig, args, env, true))
+                    return false;
+                result = sig.result ? sig.result : type_any();
+                return true;
             }
-            FunctionSig sig;
-            int count = type_function_param_count(callee_type);
-            for (int i = 0; i < count; ++i)
-                sig.params.push_back(type_function_param(
-                    callee_type, static_cast<std::size_t>(i)));
-            sig.result = type_function_result(callee_type);
-            sig.variadic = type_function_is_variadic(callee_type);
-            sig.optional_params =
-                type_function_optional_params(callee_type);
-            if (sig.variadic)
-                sig.rest = type_function_rest(callee_type);
-            if (!check_call_args(sig, args, env, true))
-                return false;
-            result = sig.result ? sig.result : type_any();
-            return true;
         }
     }
     for (struct ast *arg : args)

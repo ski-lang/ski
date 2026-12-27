@@ -1320,6 +1320,35 @@ bool bind_type(const TypeNode *actual, const TypeNode *pattern,
         return match_type(actual, bound) != MatchResult::Mismatch;
     }
 
+    if (actual->kind == TYPE_VAR) {
+        /* Unknown implicit-generic actual at definition time: defer rather
+         * than rejecting structural patterns (for example list[T]) that can
+         * only be verified once the caller supplies a concrete argument. */
+        auto bind_open_vars = [&](auto &self, const TypeNode *node) -> void {
+            if (!node)
+                return;
+            if (node->kind == TYPE_VAR && !node->name.empty()) {
+                if (bindings.find(node->name) == bindings.end())
+                    bindings[node->name] = type_any();
+                return;
+            }
+            for (const TypeNode *arg : node->args)
+                self(self, arg);
+            self(self, node->rest);
+        };
+        bind_open_vars(bind_open_vars, pattern);
+        return true;
+    }
+
+    if (actual->kind == TYPE_UNION) {
+        /* A nullable container (`dict?`) still matches its container pattern
+         * at runtime when non-null; the null-safety checker warns separately
+         * where dereferencing is actually unsafe. */
+        const TypeNode *base = strip_null_members(actual);
+        if (base && base != actual)
+            return bind_type(base, pattern, bindings);
+    }
+
     if (pattern->kind == TYPE_INTERSECTION) {
         for (const TypeNode *member : pattern->args) {
             if (!bind_type(actual, member, bindings))

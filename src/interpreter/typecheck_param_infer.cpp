@@ -484,6 +484,8 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                 constraint = type_named_generic(source, protocol, args);
                 resolved = true;
             }
+            if (!declared)
+                continue;
             std::vector<use_site> sites;
             sites.reserve(tracked.size());
             for (const struct ast *node : tracked)

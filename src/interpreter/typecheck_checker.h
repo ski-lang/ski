@@ -44,6 +44,9 @@ struct Checker : public BuiltinContext {
     std::unordered_map<std::string, FunctionSig> functions;
     std::unordered_map<std::string, const struct function_code *> function_codes;
     const struct function_code *active_function_code = nullptr;
+    /* Functions whose generic body is currently being instantiated at a call
+     * site; prevents infinite recursion on self-recursive functions. */
+    std::unordered_set<const void *> instantiating_bodies;
     std::unordered_map<std::string, GenericFunctionMeta> generic_functions;
     /* Generic parameter constraints visible while checking a body, innermost
      * scope last.  Type variables resolve member access through these. */
@@ -165,6 +168,11 @@ struct Checker : public BuiltinContext {
      * checks to avoid rewriting protocol-typed operands into calls. */
     const TypeNode *protocol_with_method(const TypeNode *type,
                                          const char *method);
+
+    /* Fallback capability check for an unresolved std.ops.* constraint:
+     * does `type` support the builtin operation or declare its method? */
+    bool has_operator_capability(const TypeNode *type,
+                                 const std::string &op);
 
     /* Resolve a binary operator through a generic constraint on `operand`:
      * binds the protocol input slot from the other operand and returns the

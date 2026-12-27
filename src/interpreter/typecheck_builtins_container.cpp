@@ -148,8 +148,10 @@ bool check_container_builtins(BuiltinCheck &ctx) {
             expected_element(expected, TYPE_LIST, 0);
         if (element->kind == TYPE_ANY)
             element = input_element;
-        /* map/zip input element types are independent from result types. */
-        if (name == "map" || name == "zip")
+        /* map/zip/chunk/window input element types are independent from
+         * result element types (chunk/window return nested lists). */
+        if (name == "map" || name == "zip" || name == "chunk" ||
+            name == "window")
             element = input_element;
         const TypeNode *target_list =
             type_container(TYPE_LIST, {element});
