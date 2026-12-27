@@ -1991,8 +1991,31 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     if (call->callee) {
         const bool saved_call_target = in_call_target_;
         in_call_target_ = true;
-        infer(call->callee, env);
+        const TypeNode *callee_type = infer(call->callee, env);
         in_call_target_ = saved_call_target;
+        if (type_is_function_signature(callee_type)) {
+            if (type_contains_vars(callee_type)) {
+                if (!check_polymorphic_call(callee_type, args, env, result,
+                                            nullptr, nullptr, expected))
+                    return false;
+                return true;
+            }
+            FunctionSig sig;
+            int count = type_function_param_count(callee_type);
+            for (int i = 0; i < count; ++i)
+                sig.params.push_back(type_function_param(
+                    callee_type, static_cast<std::size_t>(i)));
+            sig.result = type_function_result(callee_type);
+            sig.variadic = type_function_is_variadic(callee_type);
+            sig.optional_params =
+                type_function_optional_params(callee_type);
+            if (sig.variadic)
+                sig.rest = type_function_rest(callee_type);
+            if (!check_call_args(sig, args, env, true))
+                return false;
+            result = sig.result ? sig.result : type_any();
+            return true;
+        }
     }
     for (struct ast *arg : args)
         infer(arg, env);
