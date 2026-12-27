@@ -23,7 +23,7 @@ Ski's design is built around four native pillars:
 3. **Efficient COW value types**: `list`, `dict`, `set`, `deque`, `struct`, `enum`, `tensor`, and other types default to copy-on-write value semantics: reads share the underlying storage, writes detach it, and hidden aliasing is avoided.
 4. **GC-managed explicit `ref` types**: ordinary values are not implicitly shared by default; when shared mutable object identity is needed, use `ref T` / `weak T` explicitly. `ref` strong references are managed by reference counting, and strong reference cycles are handled by a cycle collector; this is not a moving tracing GC.
 
-The type system is designed around "safety by default and gradual strictness": scalars remain minimal (the only general-purpose numeric types are 64-bit `int` and IEEE 754 `double` `float`), while gradual checking, structural `ir` protocols, call-site generic instantiation, union/intersection types, and flow-sensitive narrowing together reduce cognitive load; value types and `ref` types are explicitly distinguished at the type level, and errors are handled as values through `result` / `error` / `on error`.
+The type system is designed around "safety by default and gradual strictness": scalars remain minimal (the only general-purpose numeric types are 64-bit `int` and IEEE 754 `double` `float`), while gradual checking, structural `proto` protocols, call-site generic instantiation, union/intersection types, and flow-sensitive narrowing together reduce cognitive load; value types and `ref` types are explicitly distinguished at the type level, and errors are handled as values through `result` / `error` / `on error`.
 
 At runtime, concurrency scheduling is based on **stackful fibers**: ordinary functions can suspend and resume at arbitrary call depths without async function coloring or state machine rewriting. The same semantics run through the AST reference interpreter, bytecode VM, JIT, and native-AOT, and can be delivered via `.skim` / `.skie` bytecode images, a C API, a single-file shared library, an SDK, and an append-based precompiled runtime.
 
@@ -153,7 +153,7 @@ Thus Ski's division of labor is clear: **general-purpose scalars are minimal, de
 Ski takes the functional paradigm as its language core while retaining controlled imperative and side-effect capabilities:
 
 - **Functions are first-class citizens**: supports function types, closures, higher-order functions, anonymous lambdas/rest parameters, named functions and method decorators, `|>` pipelines, and `std.fn.compose/pipe` composition;
-- **Algebraic data types and pattern matching**: `struct` / `enum` (including payload variants) serve as the foundation of data modeling; `match` supports variant patterns, field patterns, sequence/dictionary patterns, guards, and narrowing; generics and structural `ir` protocols provide abstraction capabilities;
+- **Algebraic data types and pattern matching**: `struct` / `enum` (including payload variants) serve as the foundation of data modeling; `match` supports variant patterns, field patterns, sequence/dictionary patterns, guards, and narrowing; generics and structural `proto` protocols provide abstraction capabilities;
 - **Laziness and composition**: generators are fiber-based and are both lazy sequences and coroutines that can receive sent values; `std.iter` and the like provide functional data transformation composition;
 - **Value semantics support functional data flow**: COW containers/tensors and immutable `string` make "return a new value instead of mutating in place" naturally efficient and prevent hidden aliasing from breaking referential transparency;
 - **Side effects are explicit and controllable**: local assignment, loops, I/O, `ref` shared mutable objects, and error paths are all expressed through explicit syntax/types; `ref` / `weak` and `Shared` / `Locked` make sharing boundaries auditable, and errors are handled as values through `result` / `error` / `on error`;
@@ -199,12 +199,12 @@ The goal of type checking is not to replace the runtime, but to move constraints
 - Nullable types `T?`, optional chaining `?.`, and `weak T` upgrade (`upgrade()`) are explicitly expressed in the type system;
 - `ref` / `weak` cannot be passed across threads; cross-thread use requires snapshots or explicit shared capability handles.
 
-### 4.3 Structural `ir` Protocols
+### 4.3 Structural `proto` Protocols
 
-Ski uses `ir` to declare structural contracts:
+Ski uses `proto` to declare structural contracts:
 
 ```ski
-ir Drawable {
+proto Drawable {
   func draw(self);
 }
 
@@ -225,11 +225,11 @@ func render(x: Drawable) {
 - Supports default method bodies; methods without a default body must be implemented by inline/`impl` methods;
 - There is no class inheritance hierarchy, no `trait`/explicit implementation binding;
 - Generic constraints can directly use protocols and combined constraints (such as `[T Hashable & Drawable]`);
-- Method calls on unannotated types are looked up based on runtime capabilities; `x is ir` checks by structural signature.
+- Method calls on unannotated types are looked up based on runtime capabilities; `x is Proto` checks by structural signature.
 
 ### 4.4 Generics and Call-Site Instantiation
 
-- Supports generic `struct` / `enum` / `ir` / free functions, with constraints and default type parameters;
+- Supports generic `struct` / `enum` / `proto` / free functions, with constraints and default type parameters;
 - Implicit generic parameters are inferred and instantiated from actual arguments at the call site; constraints on unannotated parameters are not guessed at definition time;
 - Generic function bodies are instantiated and checked against actual arguments at the call site, and return branches are validated against the expected type with the result type backfilled;
 - Generic lambdas and function values can flow through return values, parameters, assignments, `let` bindings, and unannotated struct fields, preserving their generic signatures;
@@ -435,7 +435,7 @@ Principle: **the core stays general-purpose and predictable; optional third-part
 
 ### 10.1 v0.3.0 Baseline
 
-- Gradual typing, structural `ir`, call-site generic instantiation, control-flow narrowing, and the error model;
+- Gradual typing, structural `proto`, call-site generic instantiation, control-flow narrowing, and the error model;
 - Foundational native `tensor` / `std.linalg` / `std.nn` / `std.grad` / `std.train` capabilities;
 - Web backend networking, HTTP/1, optional HTTP/2, TLS, WebSocket, server, and concurrent runtime;
 - AST/VM/JIT/native-AOT execution chain and `.skim` / `.skie` bytecode images;
@@ -457,7 +457,7 @@ Principle: **the core stays general-purpose and predictable; optional third-part
 | Term | Meaning |
 | --- | --- |
 | **COW** | Copy-on-Write; reads share storage, writes detach |
-| **`ir`** | The keyword for Ski's structural protocol declarations |
+| **`proto`** | The keyword for Ski's structural protocol declarations |
 | **`ref` / `weak`** | Explicit shared mutable reference / non-owning weak observation reference |
 | **BytecodeIr** | Portable bytecode intermediate representation, the basic unit of images and transfer |
 | **`.skim`** | General-purpose application image format (bytecode / native provider tiers) |

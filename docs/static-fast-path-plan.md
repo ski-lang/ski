@@ -20,10 +20,10 @@
 |---|---:|---:|
 | `int` 参数 | 26–27 ms | 26–27 ms |
 | `int \| string` 参数 | 30 ms | 28 ms |
-| ir union 参数 | 88–91 ms | 52 ms |
+| proto union 参数 | 88–91 ms | 52 ms |
 | `any` 参数 | 29–30 ms | 29–30 ms |
 
-剩余主要成本在 named / ir 成员的完整匹配：类型名解析、互斥锁、约束构造。
+剩余主要成本在 named / proto 成员的完整匹配：类型名解析、互斥锁、约束构造。
 静态快路径的目标是把已证明匹配的调用点降到接近 `any` 基线（约 30 ms）。
 
 ## 2. 语义与可靠性
@@ -163,13 +163,13 @@ F1 实验结果（已回退）：
   | `let x: int | string = i` | 11–12 ms | 11–12 ms |
 
 - 结论：声明路径没有可测收益，默认开启会略慢 1–2%，因此回退。
-  原因：builtin union 已有 exact mask，ir 一致性也已缓存，跳过 matcher
+  原因：builtin union 已有 exact mask，proto 一致性也已缓存，跳过 matcher
   省下的时间抵不过额外分支。
 
 ### F2：函数参数（CallDesc 携带 per-arg 标记）
 
 > 实验结果（已放弃）：F2a 已完整实现并验证可运行，但没有可测收益。
-> 200k 次 ir union 调用（`--vm`，`SKI_JIT=0`）：
+> 200k 次 proto union 调用（`--vm`，`SKI_JIT=0`）：
 >
 > | 配置 | 耗时 |
 > |---|---:|
@@ -240,7 +240,7 @@ F1 实验结果（已回退）：
 
 验收：
 
-- ir union 参数（20 万次空调用）从约 52 ms 降到 ≤ 35 ms；
+- proto union 参数（20 万次空调用）从约 52 ms 降到 ≤ 35 ms；
 - `int | string` 参数不回归；
 - `any` 实参仍完整检查；
 - spread、默认参数、方法接收者、>64 实参结果正确；
@@ -268,7 +268,7 @@ arg_static 与 param_type 完全相同 -> 跳过 coerce + match，直接转移�
 
 | 维度 | 用例 |
 |---|---|
-| 接受 | `int \| string`、ir union、intersection 参数 |
+| 接受 | `int \| string`、proto union、intersection 参数 |
 | 拒绝 | `any` 来源错误值；静态不匹配仍在调用前报错 |
 | 边界 | spread、默认参数、variadic、方法接收者、>64 实参 |
 | 后端 | AST、VM；JIT 仅一致性 |
@@ -313,7 +313,7 @@ F2c  1 天（可选）
 ### F5：文档、基准与全量验证（已完成：见第 58 节与 roadmap）
 
 - 更新 `SYNTAX.md`、`docs/stdlib.md`、`docs/architecture.md`；
-- 基准：`int | string`、ir union、MLP 训练；
+- 基准：`int | string`、proto union、MLP 训练；
 - 全量 ctest、ASan/UBSan、TSan、docs sync。
 
 ## 6. 测试矩阵
@@ -350,7 +350,7 @@ F4  1–2 天
 F5  1 天
 ```
 
-总计约 1–2 周。F2 是收益最明确的一步；如果 F2 后 ir union 仍高于 35 ms，
+总计约 1–2 周。F2 是收益最明确的一步；如果 F2 后 proto union 仍高于 35 ms，
 再决定是否继续。
 
 ## 9. 验收标准
@@ -458,7 +458,7 @@ F5  1 天
   不会误消费外层调用的 token，并保持栈平衡。ref 接收者、wrapper 自带 token、
   装饰器 hidden body 的多次调用/延迟调用检查和只读接收者诊断都不变。
 - **调用缓存**：`MethodCallCacheEntry` 缓存编译后的 JIT entry 与
-  `&self` 分析结果，命中时跳过重复的 ir/cache 查找；VM 的
+  `&self` 分析结果，命中时跳过重复的 proto/cache 查找；VM 的
   `MemberCacheEntry` 同样缓存该方法分析结果。VM `CallMethod` 的实参数组
   （`self` + 参数）使用栈上 `std::array`，仅在超过容量或 AST fallback 时才
   分配 `std::vector`。

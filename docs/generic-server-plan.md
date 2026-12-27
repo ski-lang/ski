@@ -43,14 +43,14 @@ keep-alive / streaming / multiplexing 语义
 仅 Fiber 阶段先暴露脚本接口：
 
 ```text
-ir ServerProtocol {
+proto ServerProtocol {
   func name(self): string;
   func capabilities(self): dict;
   func alpn(self): list[string];
   func open(self, connection: ServerConnection): ProtocolSession;
 }
 
-ir ProtocolSession {
+proto ProtocolSession {
   func next(self) -> result;      // request envelope / null(EOF)
   func respond(self, response) -> result;
   func close(self);
@@ -311,7 +311,7 @@ tests/cases/server_api.py threads smoke
 
 ```text
 spawn_function 现在携带嵌套闭包所需 upvalue
-spawn_function 现在收集并应用 ir 中引用的 struct/enum 类型
+spawn_function 现在收集并应用 proto 中引用的 struct/enum 类型
 跨 source 的 struct 类型通过 import 解析
 ```
 

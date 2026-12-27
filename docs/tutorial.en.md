@@ -8,7 +8,7 @@ For syntax details, see [SYNTAX.en.md](../SYNTAX.en.md); for standard library AP
 
 Ski is a **functional gradually typed language** for **web backends, scientific computing, and AI training/inference**: functions are first-class values, and data structures are centered on `struct` / `enum` and pattern matching; it uses COW value semantics and immutable UTF-8 `string` by default, has a native built-in vector/matrix `tensor`, and expresses shared mutable objects through explicit GC-managed `ref` / `weak`; generic numeric scalars retain a single 64-bit `int` and a `double` `float`; concurrency is scheduled on stackful fibers, so ordinary functions can suspend at any call depth without async coloring.
 
-The protocol declaration keyword is `ir`, which is a globally reserved word. The reflection kind string is `"ir"`.
+The protocol declaration keyword is `proto`, which is a globally reserved word. The reflection kind string is `"proto"`.
 
 ## Tutorial Contents
 
@@ -158,7 +158,7 @@ For the complete rules, see the "Console Input" section later.
 - `Ctrl-C` cancels the current input or interrupts the running program;
 - `Ctrl-D` exits the interpreter;
 - The last non-`null` result is saved as `ans` and can also be referenced with `_`;
-- At the interactive top level, ordinary expressions, assignments, and `x++` can omit the trailing semicolon; macro calls with trailing blocks can also omit it when used as statements; `let` / `const` / `import` / `include` / `defer` / `return` / `break` / `continue` / `goto` must end with a semicolon; block statements such as `if` / `while` / `for` / `switch` / `func` / `struct` / `enum` / `ir` / `macro` do not need one;
+- At the interactive top level, ordinary expressions, assignments, and `x++` can omit the trailing semicolon; macro calls with trailing blocks can also omit it when used as statements; `let` / `const` / `import` / `include` / `defer` / `return` / `break` / `continue` / `goto` must end with a semicolon; block statements such as `if` / `while` / `for` / `switch` / `func` / `struct` / `enum` / `proto` / `macro` do not need one;
 - In script files, `do { ... }` and `on error(e) { ... }` expression statements must end with `;`; at the interactive top level they can omit it under the ordinary-expression rule;
 - For `else` / `else if` and the `while` in `do ... while`, it is recommended to place `while` immediately after `}`; `fmt` outputs this form;
 - If you just want to open a local scope, write a bare `{ ... }`; `do { ... }` is a block expression, so do not use it in place of a scope block;
@@ -371,7 +371,7 @@ T? / union containing null → null
 non-null union → take the first member with a default value in declaration order
 ```
 
-- `tensor`, `function`, `builtin`, `Callable` / ir, `userdata`, `result`, `error`, `task`, `generator`, non-nullable `ref T` / `weak T`, resource handles, and `struct` / `enum` / `pair` / `tuple` / `union` containing required fields without defaults must all be given an initial value; wrapper types such as `std.array.Array` and `std.matrix.Vector` / `Matrix` also have no default value because of their required `tensor` fields, while their nullable form `T?` still defaults to `null`;
+- `tensor`, `function`, `builtin`, `Callable` / proto, `userdata`, `result`, `error`, `task`, `generator`, non-nullable `ref T` / `weak T`, resource handles, and `struct` / `enum` / `pair` / `tuple` / `union` containing required fields without defaults must all be given an initial value; wrapper types such as `std.array.Array` and `std.matrix.Vector` / `Matrix` also have no default value because of their required `tensor` fields, while their nullable form `T?` still defaults to `null`;
 - Type annotations are write constraints; the actual value type is determined by the initial value / assigned value; `const` can also carry a type, for example `const x: int = 1;`;
 - Ordinary type annotations constrain only the variable binding, not elements inside containers; for example, `let a: list = [0]; a[0] = "x";` is still allowed;
 - The initialization part of `for` also supports type annotations: `for (let i: int = 0; i < 3; i++)`.
@@ -405,7 +405,7 @@ let first = (raw as list[int])[0];  // Parentheses are required when indexing a 
 ```
 
 - Supports `list[T]` / `dict[K,V]` / `set[T]` / `deque[T]` / `heap[T]` / `task[T]` / `generator[T]` / `generator[T, S]` / `pair[A, B]` / `tuple[A, B, ...]` / `union[A, B, ...]` (`A | B` is syntactic sugar), including nested and nullable forms;
-- Supports built-in container type arguments as well as user-defined generic `struct` / `enum` / `ir` / functions; see "User-Defined Generics" below;
+- Supports built-in container type arguments as well as user-defined generic `struct` / `enum` / `proto` / functions; see "User-Defined Generics" below;
 - User types can be used as arguments, for example `list[Point]`; `list` still means no element constraint;
 - Checks initialization (literals, `from_list`, constructed fields, function arguments, default values) and insertion (index assignment, `append`, `+=`, `set.add`, `push`, `merge`);
 - At runtime only the outer container type is checked; elements are not scanned; dynamic paths can still bypass checks via `any`;
@@ -426,13 +426,13 @@ let first = (raw as list[int])[0];  // Parentheses are required when indexing a 
 
 #### User-Defined Generics
 
-`struct`, `enum`, `ir`, and free functions can all declare type parameters:
+`struct`, `enum`, `proto`, and free functions can all declare type parameters:
 
 ```text
 struct Box[T any] { value: T; }
 enum Option[T any] { None; Some { value: T; } }
 
-ir Keyed[K any] {
+proto Keyed[K any] {
   func key(self): K;
 }
 
@@ -447,7 +447,7 @@ Constraint syntax:
 [T any]
 [T = any]                 // default type argument
 [K int | string]     // concrete type set
-[V Drawable]        // ir group
+[V Drawable]        // proto group
 [T Hashable]
 [T Iterable]
 [T Hashable & Drawable]
@@ -503,7 +503,7 @@ Rules:
 - Generic function bodies and protocol constraints are checked at the call site; type variables lacking explicit operator constraints fall back to operator capability checking at the call site;
 - Recursive generic function body instantiation has a reentrancy guard; lambdas also support rest parameters (for example `func(...args) { ... }`).
 
-Generic ir matches by structural signature:
+Generic proto matches by structural signature:
 
 ```text
 func need[T Keyed](x: T): T { return x; }
@@ -1087,7 +1087,7 @@ let sum = match point {
 - Supports literals, bindings, `_`, dict (open matching + `...rest`), list (fixed length + `...rest`), tuple (fixed length; matches only pair/tuple; `...rest` forbidden), struct (by field);
 - Supports or-patterns: `case 1 | 2 | 3`, `case E.A | E.B`;
 - Supports integer range patterns: `case 1..9` (inclusive of both ends);
-- `case is Type` is a type pattern, for example `case is int`, `case is Point`, `case is Callable`; `Callable` is a prelude ir imported by default;
+- `case is Type` is a type pattern, for example `case is int`, `case is Point`, `case is Callable`; `Callable` is a prelude proto imported by default;
 - `x is not T` is an expression; to exclude a type in `match`, write it in a guard, for example `case x if x is not int => ...`;
 - Enum matching without `default` and with missing variants reports `match is not exhaustive`;
 - `case pattern as name` binds the entire matched value to `name`;
@@ -1355,7 +1355,7 @@ offset(10);              // 11
 - Default values can reference earlier parameters, for example `b = a + 1`;
 - Default values cannot reference later parameters; otherwise `parameter ... is used before it is initialized` is reported;
 - Defaults in methods can reference `self`, but `self` itself cannot have a default value;
-- ir method declarations cannot have default values; `impl` methods can provide additional defaults;
+- proto method declarations cannot have default values; `impl` methods can provide additional defaults;
 - Variadic parameters must come last and cannot have default values.
 
 Functions are first-class values and can be stored in variables, lists, or dictionaries, and called through arbitrary expressions:
@@ -1477,7 +1477,7 @@ Rules:
 - The type annotation indicates the type of each extra argument, for example `...nums: number`;
 - Too few fixed arguments report an error;
 - Can also be used in methods; `self` remains the first fixed parameter;
-- ir methods do not currently support variadic parameters.
+- proto methods do not currently support variadic parameters.
 
 Call sites can spread a list with `...`:
 
@@ -1497,9 +1497,9 @@ Spread items must be `list` and can be mixed with ordinary arguments.
 
 ### 2.7 Type Declarations
 
-#### Structs, impl, and ir
+#### Structs, impl, and proto
 
-Structs, `impl`, and `ir`:
+Structs, `impl`, and `proto`:
 
 ```text
 
@@ -1547,8 +1547,8 @@ p.sum()
 - Methods can modify `self`'s fields and subscripts; structs are value types, so modifications affect only the receiver copy inside the method, and the caller's original value is unchanged. To preserve modifications, return the new struct, e.g. `return self`;
 - The method receiver defaults to a read-only `self`; to modify members, declare `&self` (inout), and the receiver is written back after a normal return; variables / parameters / global names and fields and indexes whose static type is known are supported; a non-place receiver reports `&self method X requires a writable variable, field or index` and suggests `ref(value)` or `std.inplace`; no write-back occurs on exceptional paths; a `self` obtained via closure capture, container storage, or `ref(self)` is no longer written back after the method returns; `self = ...` is forbidden (to replace the ref target use `self.* = v`); `&self` methods cannot be generators; the `impl ref T` form is not supported;
 - An `&self` method value cannot be extracted from an ordinary value; a `ref T` receiver can;
-- `ir` methods can declare `&self`; an inout ir requires the implementation to be `&self` as well, while an ir with untyped self accepts either ordinary or `&self` implementations;
-- `x is ref T` checks whether `x` is `ref T` and narrows it to `ref T` within the branch; `x is T` on a strong ref checks the target (ordinary type, struct ir, `Iterable`, `Callable`, `Hashable`), but the narrowed result is `T` and may lose ref information; `Hashable` on a ref means the target is hashable, and when a ref is used as a key it takes a snapshot of the target value; `weak T` must be upgraded first;
+- `proto` methods can declare `&self`; an inout proto requires the implementation to be `&self` as well, while an proto with untyped self accepts either ordinary or `&self` implementations;
+- `x is ref T` checks whether `x` is `ref T` and narrows it to `ref T` within the branch; `x is T` on a strong ref checks the target (ordinary type, struct proto, `Iterable`, `Callable`, `Hashable`), but the narrowed result is `T` and may lose ref information; `Hashable` on a ref means the target is hashable, and when a ref is used as a key it takes a snapshot of the target value; `weak T` must be upgraded first;
 - Structs have value semantics; assignment and parameter passing use copy-on-write;
 - Struct types can be used in variable and parameter type annotations: `let p: Point = Point { x: 1, y: 2 }`, `func f(p: Point)`; when all required fields have defaults, `let p: Point;` can directly construct the default value; if there are fields such as `tensor` without defaults, the variable must be explicitly initialized;
 - Field types must be declared types; self-reference is supported, e.g. `struct Node { value: int; next: Node?; }`;
@@ -1581,12 +1581,12 @@ let b = Config { port: 8080 };
 let c = Config { ...a, port: 9090 };
 ```
 
-- Inheritance, dynamic method addition, and static methods are not supported; arithmetic, equality, and comparison operators can be overloaded via the corresponding `op_*` methods in `std.ops`; for generic struct/enum/ir/functions see "User-Defined Generics", and for built-in container type parameters see the variable type annotation section.
+- Inheritance, dynamic method addition, and static methods are not supported; arithmetic, equality, and comparison operators can be overloaded via the corresponding `op_*` methods in `std.ops`; for generic struct/enum/proto/functions see "User-Defined Generics", and for built-in container type parameters see the variable type annotation section.
 
-`ir` defines structural interfaces:
+`proto` defines structural interfaces:
 
 ```text
-ir Drawable {
+proto Drawable {
   func draw(self);
 }
 
@@ -1604,24 +1604,24 @@ func render(x: Drawable) {
 render(DrawPoint { x: 1 })
 ```
 
-- `ir` can contain method signatures and default method bodies, but not fields or ir inheritance;
+- `proto` can contain method signatures and default method bodies, but not fields or proto inheritance;
 - Conformance is structural: method names, parameter counts, parameter types, the `self` receiver, and return types must all match; no implementation relationship needs to be declared;
-- ir methods without a default body must be matched by an inline method or an `impl Type` method; otherwise the ir is not satisfied;
-- Both inline methods and methods of the same name in `impl Type` override ir default methods; if multiple irs provide default methods with the same name and the type has no own implementation, a conflict is reported, and it must be implemented directly in `struct` or explicitly in `impl Type`;
-- ir method declarations cannot have default values; inline methods and `impl` methods may additionally provide default values;
-- Calls to methods with no type annotation are looked up according to the value's runtime capabilities; ir annotations and `is ir` are structural contracts;
+- proto methods without a default body must be matched by an inline method or an `impl Type` method; otherwise the proto is not satisfied;
+- Both inline methods and methods of the same name in `impl Type` override proto default methods; if multiple irs provide default methods with the same name and the type has no own implementation, a conflict is reported, and it must be implemented directly in `struct` or explicitly in `impl Type`;
+- proto method declarations cannot have default values; inline methods and `impl` methods may additionally provide default values;
+- Calls to methods with no type annotation are looked up according to the value's runtime capabilities; proto annotations and `is Proto` are structural contracts;
 - Method names on an enum cannot collide with any variant field name;
-- struct, enum, and ir names share the type namespace and cannot duplicate names within the same package;
+- struct, enum, and proto names share the type namespace and cannot duplicate names within the same package;
 - Type names are registered per package, with one source file per package; different packages can define structs or irs with the same name;
 - Types are not visible across packages by default; after `export struct` / `export enum` they can be used through the package path;
-- ir names are resolved per package; `export` is not used to establish implementation relationships;
-- `trait`, `impl ir for Type`, `export ir`, and the `struct Name with ir` / `enum Name with ir` shorthands have all been removed, with no compatibility aliases; `with` remains an ordinary identifier;
+- proto names are resolved per package; `export` is not used to establish implementation relationships;
+- `trait`, `impl Proto for Type`, `export proto`, and the `struct Name with Proto` / `enum Name with Proto` shorthands have all been removed, with no compatibility aliases; `with` remains an ordinary identifier;
 - After import, reference them with qualified names such as `aa.Point` and `lib.Drawable`:
 
 Default method example:
 
 ```text
-ir Drawable {
+proto Drawable {
   func draw(self) { print("default draw"); }
   func area(self);
 }
@@ -1629,7 +1629,7 @@ ir Drawable {
 struct Point {
   x: int;
   func area(self) { return self.x; }
-  // draw uses the ir default implementation
+  // draw uses the proto default implementation
 }
 
 Point { x: 3 }.draw();
@@ -1638,7 +1638,7 @@ Point { x: 3 }.draw();
 ```text
 // package aa
 export struct P { x: int; }
-ir D { func d(self); }
+proto D { func d(self); }
 
 // main
 import aa;
@@ -1649,7 +1649,7 @@ import aa as lib;
 let q: lib.P = lib.make();
 ```
 
-- Types from other packages satisfy an imported ir as long as the method signatures match; no implementation relationship needs to be declared:
+- Types from other packages satisfy an imported proto as long as the method signatures match; no implementation relationship needs to be declared:
 
 ```text
 // main
@@ -1772,7 +1772,7 @@ Point { x: 3, y: 4 }.area()      // enter / exit / 12
 - Decorators are applied once when the `struct` / `impl` declaration is executed, not repeatedly on each method call;
 - Decorators are ordinary higher-order functions and do not need dedicated definition syntax;
 - A decorator receives the unbound function, with `self` as the first parameter; forwarding with `...args` is recommended;
-- Inline struct methods and `impl Type` methods are supported; call sites, method value extraction, and ir default method lookup are unchanged;
+- Inline struct methods and `impl Type` methods are supported; call sites, method value extraction, and proto default method lookup are unchanged;
 - Default values are resolved by the generated wrapper, so the decorator sees the completed arguments;
 - A decorator must return a callable; decorators on type declarations and methods with destructuring parameters are not supported;
 - Generator methods also support decorators; the generated wrapper is an ordinary function that directly returns the generator produced by the decorator chain, and laziness is determined by the decorator; iteration, sending values, and `close` / `defer` semantics are preserved.
@@ -1796,7 +1796,7 @@ let result = c.get("/api");
 - Methods can call APIs that suspend; the caller suspends on the current fiber whether in an ordinary function or in a task;
 - Methods support default parameters, variadic parameters, `defer`, and recursion;
 - `self` is a receiver copy; shared userdata handles are shared as usual, and ordinary field modifications are not written back to the caller;
-- Enum methods and ir default methods work the same way; all method semantics are consistent;
+- Enum methods and proto default methods work the same way; all method semantics are consistent;
 - When an explicit task handle is needed, use `launch c.get(...)`, then `task.wait()`;
 - Decorators wrap ordinary methods; if the wrapped method suspends, the wrapper also suspends on the current fiber when it calls it.
 
@@ -1889,7 +1889,7 @@ for (let value in values) {
 }
 ```
 
-`is` accepts only a type name or ir name as its right operand, and performs a runtime check using structural signature matching; type names are resolved per package.
+`is` accepts only a type name or proto name as its right operand, and performs a runtime check using structural signature matching; type names are resolved per package.
 `is` is a contextual keyword: it acts as an operator only when a type follows on the right side of `expr is T` / `expr is not T` / `case is T`;
 in other positions it is still an ordinary identifier and can be used as a variable, field, type name, or macro name. Function type signatures are still not allowed as the right operand.
 `x is not T` is equivalent to `!(x is T)` and can be used for conditional narrowing (the narrowing directions in the then/else branches are swapped).
@@ -3083,7 +3083,7 @@ let t = std.thread.spawn_function(worker, std.thread.Message.from({"n": 4}));
   # Another process:
   let t = std.thread.spawn_entry(std.fs.read_bytes("entry.bin"), msg);
   ```
-  Currently serializable BytecodeIr supports local `struct` / `enum` / `ir` / `impl` declarations inside the entry, nested functions, and `defer`; struct/enum field default values, struct inline methods, and impl methods are passed with declaration metadata, though default values of local method parameters are currently still limited. data values support null/bool/int/float/char/byte/string/bytes/error/result/list/dict/set/deque, struct/enum (field/variant metadata is registered with the payload; field default values, and methods with defaults/patterns/variadic parameters, data captures, and global data dependencies are also transferred; if a method captures a function/heap/namespace, it currently gives an explicit diagnostic and rejects), as well as builtin function constants. `list` / `dict` / `set` / `deque` now recursively carry nested values, so function tables, heap containers, and multi-level mixed containers can be passed across threads/processes; LRU is an ordinary struct and follows struct transfer rules, and cannot nest special values such as functions / heaps.
+  Currently serializable BytecodeIr supports local `struct` / `enum` / `proto` / `impl` declarations inside the entry, nested functions, and `defer`; struct/enum field default values, struct inline methods, and impl methods are passed with declaration metadata, though default values of local method parameters are currently still limited. data values support null/bool/int/float/char/byte/string/bytes/error/result/list/dict/set/deque, struct/enum (field/variant metadata is registered with the payload; field default values, and methods with defaults/patterns/variadic parameters, data captures, and global data dependencies are also transferred; if a method captures a function/heap/namespace, it currently gives an explicit diagnostic and rejects), as well as builtin function constants. `list` / `dict` / `set` / `deque` now recursively carry nested values, so function tables, heap containers, and multi-level mixed containers can be passed across threads/processes; LRU is an ordinary struct and follows struct transfer rules, and cannot nest special values such as functions / heaps.
 
 The thread entry receives a Message:
 
@@ -3253,7 +3253,7 @@ Rules:
   `predicate`, returns `true` if satisfied and `false` on timeout;
 - `set()` does not automatically wake waiters; call `notify()` / `notify_all()` after changing state that the predicate depends on;
 - Destroying a guard without releasing it automatically unlocks; a common pattern is `acquire()` plus `defer guard.release()`;
-- `Lockable` is a default-imported structural prelude ir (any value implementing `lock(self, fn)` satisfies it),
+- `Lockable` is a default-imported structural prelude proto (any value implementing `lock(self, fn)` satisfies it),
   and can be used in `[T Lockable]` generic constraints; `Locked[T]` satisfies `Lockable` at runtime;
 - `Locked[T]` is only shared between threads in the same process; cross-process mutual exclusion uses `std.ipc.shared_value` / `std.ipc.lock`.
 
@@ -4071,7 +4071,7 @@ include "shared/helpers.ski";
 
 - Only allowed at the declaration level (top level or inside `package {}`); errors inside function bodies;
 - Only imports declaration-like statements: `import`, `include`, `func`, `struct`, `enum`,
-  `ir`, `impl`, `let` / `const`;
+  `proto`, `impl`, `let` / `const`;
 - Included files can `import std`; relative imports use the included file's directory as their base;
 - Included files cannot declare `package` / `module` and cannot contain top-level executable code;
 - Include-once by default: deduplicated by `(package, module, normalized path)`;

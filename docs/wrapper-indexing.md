@@ -113,12 +113,12 @@ row[1] = 9;       // 修改 row 自身，不修改 m
 协议放在 `std.ops`（与运算符协议同一模块），读与写分开：
 
 ```text
-ir Indexable[K any, V any] {
+proto Indexable[K any, V any] {
   func at(self, index: K): V;
   func length(self): int;
 }
 
-ir MutableIndexable[C any, K any, V any] {
+proto MutableIndexable[C any, K any, V any] {
   func set_at(self, index: K, value: V): C;
 }
 ```

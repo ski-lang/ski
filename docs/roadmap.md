@@ -19,7 +19,7 @@
 
 | 领域 | 状态 | 说明 |
 | --- | --- | --- |
-| 语言与类型系统 | 已完成 | 宏 v1、泛型、`ir` / `ref` / `weak`、运算符重载、枚举与静态类型检查已落地；见 [`architecture.md`](architecture.md) 与语言计划 |
+| 语言与类型系统 | 已完成 | 宏 v1、泛型、`proto` / `ref` / `weak`、运算符重载、枚举与静态类型检查已落地；见 [`architecture.md`](architecture.md) 与语言计划 |
 | 运行时 / VM / JIT / GC | 已完成（维护模式） | 静态快路径、JIT、GC safepoint / 线程 GC 可靠性已收尾；AOT / 字节码缓存已启用：A0 / A1 已完成，standalone 有 `bytecode` 与 `native` 两级；JIT / GC 后续优化冻结（仅允许三后端共同优化计划内的受限标量快路径）；AOT 性能优化列为下一阶段方向 |
 | AOT / 自举 | 标量优化已完成；自举待立项 | native AOT 已落地并覆盖全部编译器生成 opcode；[`backend-optimization-plan.md`](backend-optimization-plan.md) U0–U8 已完成并通过 DoD 签核：共享 `ScalarPlan`、标量契约、AOT / JIT / VM 标量快路径、未装箱调用 / direct tail、默认启用、开关矩阵、基线门禁与 sanitizer / soak 复核全部收尾；自举性能前置基础可用，运行时保持 C++ 的前端 / 中端自举按独立 roadmap 条件推进 |
 | `std` 基础库 | 已完成（维护模式） | 文件、流、console、config、cache、kv、db、编码、线程、测试框架等主线已落地；旧 API 名已清理并统一到 `std.*` |
@@ -155,7 +155,7 @@
 - `std.task.wait!(e)` 等价 `e.wait()`，要求 `e: task[T]` 并返回 `T`；`launch` 直接作用于完整调用链，结构化并发边界用 `std.task.scope(fn)`。
 - `on error` handler 可通过 `return` / `break` / `continue` / `goto` 退出；默认参数值和 `defer` 表达式中的 handler 仍只允许 `recover` / `pass` / `fail`。
 - `goto` / label 只支持行首裸 `NAME:`；label 函数级命名，禁止跨函数、跳入内层/兄弟块、`switch`/`match` arm 或跨越 `let`/`const` 声明；含 `yield` 的函数禁止 `goto`。
-- 对象抽象只保留结构化 `ir`；`impl Type` 是具体类型方法容器；`ref T` 是类型化、受 GC 管理的句柄，`weak T` 不保活并通过 generation 失效。
+- 对象抽象只保留结构化 `proto`；`impl Type` 是具体类型方法容器；`ref T` 是类型化、受 GC 管理的句柄，`weak T` 不保活并通过 generation 失效。
 - 配置文件格式：JSON 为默认；TOML 只读务实子集已内置；TOML 写入、YAML / INI 通过注册式 format handler 按需接入；XML 单列独立能力，不进入 `std.config` 默认矩阵。
 - 平台范围：仅支持 64 位 CPU（x86-64 / ARM64）；x86-32 / arm32 明确不支持；Windows x64 发布固定 MSYS2 UCRT64 GCC；预编译矩阵为 Linux x86-64 / macOS arm64 / Windows x86-64。
 - 包生态：公共生态暂缓，先支持私有 / 本地生态；vendor / workspace、公共认证 / proxy 暂不做。

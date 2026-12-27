@@ -34,7 +34,7 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
   `TYPE_VAR` 能解析自身约束；
 - A2 `method_value_type(T, name)` 在具体类型查找失败后，按约束中的协议查找方法；
   `Indexable[K, V]` → `at(index: K): V`，`Sliceable[S]` → `slice_range(...): S`，
-  用户 ir 的方法签名同样参与；
+  用户 proto 的方法签名同样参与；
 - A3 `x[k]` 对 `T Indexable[K, V]` 返回 `V`；`x[a:b]` 对 `T Sliceable[S]` 返回 `S`；
 - A4 运算符重载在泛型约束下同样解析（`Add[R, O]`、`Incrementable[O]` 等）。
 

@@ -45,11 +45,11 @@ module 代码。
 | `publishDiagnosticsProvider` | `didOpen` / `didChange` / `didSave` 后发布诊断；`didChange` 使用 debounce |
 | `documentFormattingProvider` | 复用 `ski fmt` 的 token/trivia formatter，输出前做 token 等价与 parse 校验 |
 | `documentRangeFormattingProvider` | 与整文档格式化相同（MVP 忽略 range，返回整文档替换） |
-| `completionProvider` | 触发字符 `.`；提供关键字、当前可见符号、类型/ir 声明、成员（含按接收者推断类型解析的字段/方法）、selective import 别名、`std.*` 命名空间成员，以及工作区 module 的导出符号（含 `as` 别名）；函数与方法 detail 展示完整推断签名与泛型约束 |
-| `hoverProvider` | 返回关键字说明、局部变量类型、函数/方法完整签名（含推断参数/返回类型与 `T: Constraint` 约束）、struct/enum/ir 声明摘要、字段与接收者成员类型、selective import 的静态解析结果、`std.*` 签名或导入模块的导出符号签名；未知标识符不返回伪 keyword 提示 |
+| `completionProvider` | 触发字符 `.`；提供关键字、当前可见符号、类型/proto 声明、成员（含按接收者推断类型解析的字段/方法）、selective import 别名、`std.*` 命名空间成员，以及工作区 module 的导出符号（含 `as` 别名）；函数与方法 detail 展示完整推断签名与泛型约束 |
+| `hoverProvider` | 返回关键字说明、局部变量类型、函数/方法完整签名（含推断参数/返回类型与 `T: Constraint` 约束）、struct/enum/proto 声明摘要、字段与接收者成员类型、selective import 的静态解析结果、`std.*` 签名或导入模块的导出符号签名；未知标识符不返回伪 keyword 提示 |
 | `signatureHelpProvider` | 触发字符 `(` 与 `,`；按当前调用参数位置返回函数/方法签名、参数列表与 `activeParameter`（方法自动跳过隐式 `self` 槽位） |
 | `definitionProvider` | 先在当前文档内按声明名跳转；selective import 别名按原导出路径解析到工作区 module 的声明（跨文件） |
-| `documentSymbolProvider` | `func` / `let` / `const` / `struct` / `enum` / `ir` / `impl` 等顶层声明；struct 内联方法和 `impl` 方法是类型成员，不另列为顶层符号 |
+| `documentSymbolProvider` | `func` / `let` / `const` / `struct` / `enum` / `proto` / `impl` 等顶层声明；struct 内联方法和 `impl` 方法是类型成员，不另列为顶层符号 |
 | `workspace.workspaceFolders` | 声明支持多根工作区；文件夹与 `-I` 路径共同构成索引根 |
 
 诊断字段映射：`source` 固定为 `ski`，`code` 为 `PAR####` / `TYP####` /

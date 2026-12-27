@@ -2367,7 +2367,7 @@ for (let batch in std.train.batch(dataset, 2)) {
 API：
 
 ```text
-ir Dataset[T]            // length() / get(i)
+proto Dataset[T]            // length() / get(i)
 TensorDataset { values: list }
 DataLoader { dataset, batch_size = 32, shuffle = true, seed = 0,
              drop_last = false, collate = null, epoch = 0 }
@@ -2533,13 +2533,13 @@ std.console.write(std.meta.has_type("int"));      // true
 - `optional` 是带默认值参数的数量；
 - `variadic` 表示可变参数；
 - `has_defaults` 是 `optional > 0` 的兼容布尔值；
-- ir 方法另有 `has_default`，表示该方法有默认实现。
+- proto 方法另有 `has_default`，表示该方法有默认实现。
 
 `std.meta.TypeKind` 描述**静态类型定义**（Builtin / Struct / Enum / BytecodeIr /
 Ref），与 `std.type.kind_of(value)` 的**运行时值 kind** 字符串（`"int"`、
 `"struct"`、`"generator"` 等）是不同层面的查询，不要混用。
 
-`type_info` 对 ir 还返回 `protocol` 子 dict：
+`type_info` 对 proto 还返回 `protocol` 子 dict：
 
 ```text
 {builtin_kind, default_methods}
@@ -2547,9 +2547,9 @@ Ref），与 `std.type.kind_of(value)` 的**运行时值 kind** 字符串（`"in
 
 - `builtin_kind` 是 `"hashable"` / `"iterable"` / `"callable"` /
   `"rpc_client"` / `"rpc_job"` / `"rpc_server"` / `"lockable"` 或 `null`；
-- `default_methods` 是带默认实现的 ir 方法名列表；
+- `default_methods` 是带默认实现的 proto 方法名列表；
 - 其他 kind 的 `protocol` 字段为 `null`。
-`protocols` / `implements` 按结构式方法签名匹配检查 ir。反射 `kind` 使用
+`protocols` / `implements` 按结构式方法签名匹配检查 proto。反射 `kind` 使用
 `std.meta.TypeKind.Builtin` / `Struct` / `Enum` / `BytecodeIr` / `Ref`。
 返回字典同时包含 `package`、`module`、`source`：
 `package` 是完整包身份，`module` 是 Module 容器名（普通包和入口为空字符串），
@@ -2621,7 +2621,7 @@ struct User {
 
 ### std.ops
 
-`std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 ir：
+`std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 proto：
 `Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]` /
 `ReverseSub[R, O]` / `ReverseDiv[R, O]` / `ReversePow[R, O]` /
 `Pow[R, O]` / `BitAnd[R, O]` / `BitOr[R, O]` / `BitXor[R, O]` /
@@ -2631,7 +2631,7 @@ struct User {
 `Ordered[R]`、以及索引协议 `Indexable[K, V]`（`at` / `length`）、
 `MutableIndexable[C, K, V]`（`set_at`）、切片协议 `Sliceable[S]`
 （`slice_range(start: int?, stop: int?, step: int?)` 与 `length`）和
-`MutableSliceable[C, R]`（`set_slice_range(start: int?, stop: int?, step: int?, value)`）。它们是普通结构式 ir，可用在泛型约束中；
+`MutableSliceable[C, R]`（`set_slice_range(start: int?, stop: int?, step: int?, value)`）。它们是普通结构式 proto，可用在泛型约束中；
 组合协议只是把已有 `op_*` 方法收在一起，不改变运算符分派、key 相等或 dict/set 语义。
 `Array` / `Vector` 实现 `Indexable[int, number]` 和
 `MutableIndexable[Array/Vector, int, number]`；详细下标语义见
@@ -2735,7 +2735,7 @@ func ordered_eq[T Ordered[T]](a: T, b: T): bool {
 }
 ```
 
-泛型约束里的 qualified ir 名称需要显式 import；`std.ops.Add[T, T]` 这种写法当前
+泛型约束里的 qualified proto 名称需要显式 import；`std.ops.Add[T, T]` 这种写法当前
 不支持。
 
 `std.ops.Equatable.op_eq` 与 `std.dict_key.KeyEquatable.key_eq` 是两个不同协议；
@@ -2979,7 +2979,7 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 
 ### std.traits
 
-`std.traits` 是内嵌 Ski 源码包（`lib/std/traits.ski`），提供内置 trait ir。`Hashable`、`Keyable`、`Iterable`、`Callable`、`Printable` 都是默认导入的 prelude ir，无需显式 import。
+`std.traits` 是内嵌 Ski 源码包（`lib/std/traits.ski`），提供内置 trait proto。`Hashable`、`Keyable`、`Iterable`、`Callable`、`Printable` 都是默认导入的 prelude proto，无需显式 import。
 
 `Printable` 用于自定义面向用户的格式化：
 
@@ -2998,7 +2998,7 @@ str(Point { x: 1, y: 2 });                      // Point(1, 2)
 
 `display` 只被 `print` / `println` / `std.console.write*` / `str()` 这类显式格式化入口查询；错误消息、日志、JSON 和容器内部的嵌套元素仍使用结构式输出。没有实现 `Printable` 的类型保持原来的 `Name { field: value }` 形式。
 
-`Hashable` / `Keyable` 是 marker ir：
+`Hashable` / `Keyable` 是 marker proto：
 
 - `Hashable` 表示存在与 `==` 一致的 hash：所有合法 key，加上函数类值（按身份 hash）和 `float("nan")`（按位 hash，虽然 NaN 永不等于自身）；
 - `Keyable` 表示可安全用作 dict/set key，按内置 key contract 计算：
@@ -3015,7 +3015,7 @@ frozen tuple / pair（元素递归可哈希）
 
 两者都不需要用户写 `impl`。`x is Hashable` / `x is Keyable` 是值级检查：`float("nan") is Hashable` 为 true，`is Keyable` 为 false。`dict[K, V]` 的 key 与 `set` 元素使用 `Keyable` 契约。
 
-`Callable` 是默认导入的 prelude ir，无需 import。用户可见值包括：
+`Callable` 是默认导入的 prelude proto，无需 import。用户可见值包括：
 
 ```text
 function、builtin、bound method、native callable
@@ -5765,10 +5765,10 @@ TOML 当前是**只读的务实子集**：
 
 错误 `kind` 使用 `config.*` 命名空间，包括 `config.invalid_format`、`config.parse_error`、`config.serialize_error`、`config.merge_conflict`、`config.missing_key`、`config.decode_error`、`config.invalid_path` 和 `config.invalid_option`；文件层错误继续使用 `fs.*`。JSON 与 TOML 已内置；YAML / INI 未来可按需求通过注册式 format handler 接入，YAML 仅支持明确受限子集。XML 单列为独立 `std.xml` / 数据交换能力，不进入 `std.config` 默认格式矩阵。
 
-`Iterable[T]` 是结构化迭代器 ir：
+`Iterable[T]` 是结构化迭代器 proto：
 
 ```text
-ir Iterable[T any] {
+proto Iterable[T any] {
   func iter(self): generator[T];
 }
 ```
@@ -5827,7 +5827,7 @@ for x in (Range { start: 1, end: 4 }) {
 }
 ```
 
-`Hashable` / `Keyable` / `Iterable` / `Callable` 都是默认导入的 prelude ir。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。`Hashable` 是纯 hash 能力（含函数身份哈希与 NaN），`Keyable` 是 dict/set key 契约。强 `ref T` 两者都按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
+`Hashable` / `Keyable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。`Hashable` 是纯 hash 能力（含函数身份哈希与 NaN），`Keyable` 是 dict/set key 契约。强 `ref T` 两者都按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
 
 注意事项：
 
@@ -5982,7 +5982,7 @@ app.post("/users", create_user, {
 - `summary` / `tags` / `response` 等字段会保留在 `app.inspect()` 的 `options` 中，供后续 OpenAPI 生成使用；
 - 校验发生在全局 middleware 之后、handler 之前，因此认证 / 限流等 middleware 仍先执行。
 
-`Router` 的操作是满足 `route.RouterApi` 的方法：`add` / `get` / `post` / `put` / `delete` / `use` / `use_after` / `dispatch` / `inspect` / `schema`。具体 `Router` 的 `add` / `get` / `post` / `put` / `delete` 支持省略末尾的 options；通过 `app: route.RouterApi` 标注的 facade 调用时，ir 签名要求显式传入 options（没有就写 `{}`），也可以注册后用 `r.schema(method, pattern, options)` 补充元数据。handler / middleware 是否 callable 仍由运行时校验并给出原来的错误信息。原来的 callable 字段已改为方法；调用写法 `app.get(...)` 不变，仍可写 `let d = app.dispatch;` 取出方法值。
+`Router` 的操作是满足 `route.RouterApi` 的方法：`add` / `get` / `post` / `put` / `delete` / `use` / `use_after` / `dispatch` / `inspect` / `schema`。具体 `Router` 的 `add` / `get` / `post` / `put` / `delete` 支持省略末尾的 options；通过 `app: route.RouterApi` 标注的 facade 调用时，proto 签名要求显式传入 options（没有就写 `{}`），也可以注册后用 `r.schema(method, pattern, options)` 补充元数据。handler / middleware 是否 callable 仍由运行时校验并给出原来的错误信息。原来的 callable 字段已改为方法；调用写法 `app.get(...)` 不变，仍可写 `let d = app.dispatch;` 取出方法值。
 
 #### std.password
 
@@ -6266,7 +6266,7 @@ store.backend -> string
 `Store` 的操作是满足 `kv.StoreApi` 的方法：`put` / `get` / `delete` / `has` /
 `scan` / `count` / `clear` / `close` 及对应的 `*_async` 变体。函数参数可标注
 `s: kv.StoreApi` 做类型检查。原来的 callable 字段已改为方法，`scan` / `count`
-仍支持默认参数；`backend` 是具体 `Store` 的字段，不属于 ir。`kv.open` 的
+仍支持默认参数；`backend` 是具体 `Store` 的字段，不属于 proto。`kv.open` 的
 返回类型不变，调用写法也不变。不提供 `kv.get(store, key)` 这类模块函数包装。
 
 写操作统一返回影响行数（`int`）：`put` 恒为 `1`，`delete` 为删除条数，`clear`
@@ -6581,19 +6581,19 @@ std.rpc   request/response semantics
 
 ### std.worker 与 RPC prelude
 
-`RpcClient` / `RpcJob` / `RpcServer` 是默认导入的结构式 prelude ir：
+`RpcClient` / `RpcJob` / `RpcServer` 是默认导入的结构式 prelude proto：
 
 ```text
-ir RpcJob {
+proto RpcJob {
   func wait(self, timeout_ms: int);
 }
 
-ir RpcClient {
+proto RpcClient {
   func call(self, method: string, args: list);
   func submit(self, method: string, args: list);
 }
 
-ir RpcServer {
+proto RpcServer {
   func serve(self): int;
 }
 ```
@@ -6976,7 +6976,7 @@ server.serve();        // 阻塞运行服务端循环
 server.stats();        // {"served": ..., "errors": ..., "protocol": "jsonl"}
 ```
 
-`rpc.server(handler[, options])` 返回 `rpc.Server`，它通过结构式 `RpcServer` ir；`rpc.serve(handler[, options])` 等价于直接调用该循环。
+`rpc.server(handler[, options])` 返回 `rpc.Server`，它通过结构式 `RpcServer` proto；`rpc.serve(handler[, options])` 等价于直接调用该循环。
 
 `server.stats()` 返回计数器快照：
 
@@ -8535,7 +8535,7 @@ std.string.as_bytes` 只接受字符串元素；
 - `std.process.wait(target[, timeout_ms[, options]])` 超时默认只报错、不终止子进程；显式传 `{"terminate_on_timeout": true}` 才发送 SIGTERM；调用方也可以在超时后自行 `std.process.kill(target)`，再 `wait` 回收；
 - `std.type` 提供 `kind_of`、`name`、`package_name`、`module_name`、`source`；
 - `std.ref` 提供 `ref` / `weak` 句柄的替换、升级和值快照；
-- `std.meta` 提供只读类型反射，查询字段、变体、方法和 ir；
+- `std.meta` 提供只读类型反射，查询字段、变体、方法和 proto；
 - `std.net` 提供同步和 task 形式异步的 TCP/DNS，数据使用 `bytes`，底层由 libuv 驱动；
 - `std.net` 的阻塞操作支持可选 `timeout_ms`，超时是运行时错误；
 - `std.net` 的 `local_addr` / `peer_addr` 返回 `address`、`port`、`family` 三项 dict，`family` 是 `std.net.AddressFamily`；

@@ -13,7 +13,7 @@
 
 | 能力 | 你会得到什么 |
 | --- | --- |
-| **函数式核心与渐进类型** | 函数是一等值：闭包、高阶函数、函数类型、装饰器、`\|>` 管道、代数数据类型（`struct` / `enum`）与模式匹配、惰性 generator；渐进类型支持标注、union / intersection、收窄、泛型约束、结构式 `ir` 协议与调用点泛型实例化 |
+| **函数式核心与渐进类型** | 函数是一等值：闭包、高阶函数、函数类型、装饰器、`\|>` 管道、代数数据类型（`struct` / `enum`）与模式匹配、惰性 generator；渐进类型支持标注、union / intersection、收窄、泛型约束、结构式 `proto` 协议与调用点泛型实例化 |
 | **COW 值语义与 GC 托管 `ref`** | 容器与 tensor 默认写时复制值语义（读取共享、写入分离）；共享可变对象需显式 `ref T` / `weak T`，引用计数 + 环回收器管理，不是移动式 tracing GC |
 | **原生 UTF-8 与 Unicode** | `string` 是原生不可变 UTF-8 文本值（按码点索引/计数），`bytes` 是原始二进制；标识符 NFC quick-check、Unicode 16.0.0，显式 NFC / NFD / NFKC / NFKD、casefold 与编码转换 |
 | **原生向量/矩阵 Tensor** | 内建 `tensor` 值类型：多 dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端接口与未来 GPU/device 演进 |
@@ -116,9 +116,9 @@ twice(inc, 1);              // 3：函数是一等值，可组合高阶函数/�
 - **函数式核心**：函数类型、闭包、高阶函数、匿名 lambda/rest 参数、装饰器、`|>` 管道、`std.fn.compose/pipe`；`struct` / `enum`（含载荷变体）与 `match` 模式匹配；generator 基于 fiber，既是惰性序列也是可发送值的协程；同时保留受控的命令式赋值、循环、I/O 与 `ref` 共享可变状态。
 - **标量极简**：通用数值标量只有 64 位有符号 `int` 与 IEEE 754 `double` `float`（8 字节成本换来统一语义与更低心智负担）；`byte` 是 `0..255` 语义专用类型，`char` 是 Unicode 标量值；多种紧凑 dtype 与**原生向量/矩阵运算**由原生内建的 `tensor` 类型统一承载，而非外部库对象。
 - **容器与值语义**：`string` / `bytes`、`list` / `dict` / `set` / `deque` / `heap` / `struct` / `enum` / `tensor`；容器与 tensor 使用写时复制（COW）：读取共享底层存储，写入时分离，避免隐藏别名。
-- **渐进类型与结构协议**：不写类型也能运行；支持 `list[T]`、`dict[K, V]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`，以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数、调用点泛型实例化、结构式 `ir` 协议。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
+- **渐进类型与结构协议**：不写类型也能运行；支持 `list[T]`、`dict[K, V]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`，以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数、调用点泛型实例化、结构式 `proto` 协议。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
 - **共享与生命周期（GC 托管 `ref`）**：`ref T` / `weak T` 显式建模共享可变身份与弱观察；`ref` 强引用由引用计数管理，强引用环由环回收器处理，不是移动式 tracing GC；`?.` 可选链、`ref` / `weak` 不能跨线程传递、`std.ref.snapshot()` 与 owner 线程消息协议保护并发边界。
-- **对象与协议**：`struct` / `impl` / `ir` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`；没有类继承体系，结构化协议按签名匹配。
+- **对象与协议**：`struct` / `impl` / `proto` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`；没有类继承体系，结构化协议按签名匹配。
 - **语法抽象**：hygienic 用户宏 `name!(...)`、`macro` / `postfix macro`、内置 `try!` / `catch!` / `wait!` / `lock!` 等；`|>` 管道、模式匹配、结构化 `on error` 错误恢复。
 - **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由环回收器清理；线程之间通过 Channel / Message 传 data-only 值快照，显式共享用 `std.thread.Shared`（不可变快照）或 `std.thread.Locked`（带锁共享单元），跨进程用 `std.ipc`。
 

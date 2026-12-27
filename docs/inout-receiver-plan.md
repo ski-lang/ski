@@ -37,7 +37,7 @@
 | ID | 限制 | 现状 | 影响 | 优先级 |
 |---|---|---|---|---|
 | L1 | 装饰器方法丢失写回 | 已支持：wrapper 通过 out token 转发最终 self；链式字段/下标接收者已修复 | 正确性 | 已完成 |
-| L2 | ir 不能声明 `&self` | 已支持；inout ir 要求 `&self` 实现，无类型 ir 接受两种实现 | 接口表达力 | P1 |
+| L2 | proto 不能声明 `&self` | 已支持；inout proto 要求 `&self` 实现，无类型 proto 接受两种实现 | 接口表达力 | P1 |
 | L3 | `self` 非逃逸未强制 | 已采用方案 A：保留 copy 语义；闭包、容器、`ref(self)` 的后续修改不写回，已补测试/文档 | 语义清晰度 | P1 |
 | L4 | 只读检查不是借用检查 | 已接受“规则集合式”检查：只覆盖明确的 self 写入/调用模式，不做别名与生命周期分析；文档已说明范围 | 安全性 | P1 |
 | L5 | `self = ...` 语义不对称 | 已禁止；静态报错，`self.* = v` 用于 ref 目标 | 易误用 | P1 |
@@ -82,23 +82,23 @@ destination slot 的后续性能优化按 L8 保持冻结。
 
 ### 阶段 2：语言完整性（P1）
 
-#### L2 ir `&self`（已决定：支持）
+#### L2 proto `&self`（已决定：支持）
 
 已决定允许：
 
 ```ski
-ir P { func bump(&self); }
+proto P { func bump(&self); }
 ```
 
 需要改：
 
 - protocol 签名保留 receiver 模式；
-- ir 匹配区分值 / ref 接收者；
+- proto 匹配区分值 / ref 接收者；
 - typecheck、方法分派、文档同步。
 
 验收：
 
-- ir 声明、实现、调用三处一致；
+- proto 声明、实现、调用三处一致；
 - 普通值调用带写回，ref 调用持久化；
 - 普通 `self` 实现不能冒充 `&self` 声明（反之亦然，除非显式规则允许）。
 
@@ -163,7 +163,7 @@ ir P { func bump(&self); }
 |---|---|
 | 接收者 | 值、ref、weak、any、union、protocol |
 | 位置 | slot、param、upvalue、global、name、字段、下标、ref 目标 |
-| 声明 | inline、impl、泛型、装饰器、ir 默认方法 |
+| 声明 | inline、impl、泛型、装饰器、proto 默认方法 |
 | 调用 | 直接、方法值、嵌套、尾调用、协议分派 |
 | 错误 | 非 lvalue、只读 self、const、异常、generator |
 | 后端 | AST、VM、JIT、VM-only |
@@ -179,7 +179,7 @@ ir P { func bump(&self); }
 
 ## 7. 已确认决策
 
-- ir 允许 `&self` 声明（已实现）；
+- proto 允许 `&self` 声明（已实现）；
 - `self = ...` 禁止（方案 B，已实现）；
 - `self` 逃逸采用方案 A：保留 copy 语义，方法返回后不再写回（已实现并测试）；
 - 接受“规则集合式”只读检查，不实现通用借用检查。
@@ -208,7 +208,7 @@ ir P { func bump(&self); }
 - `metrics` / `rpc` / `cache` / `kv` / `server` 等变更型门面通过闭包、原生句柄或 ref 状态完成修改，不需要 `&self` 写回；
 - `array` / `linalg` / `complex` / tensor 包装是 COW 值 API，改成 `&self` 会改变“旧值不变”的语义，属于破坏性变更；
 - `&self` 要求可写位置，现有链式/临时值调用（如 `server.new(...).start()`）在改成 `&self` 后会失效；
-- ir 方法（如 `iter`）不应改成 `&self`，因为 `for x in [1, 2, 3]` 会在临时值上调用。
+- proto 方法（如 `iter`）不应改成 `&self`，因为 `for x in [1, 2, 3]` 会在临时值上调用。
 
 建议：
 
