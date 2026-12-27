@@ -825,6 +825,45 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             if (!sl->variadic) ++pi;
         }
         infer(callee_def->ast, local);
+        if (expected && expected->kind != TYPE_ANY) {
+            std::vector<const TypeNode *> returns;
+            std::function<void(struct ast*)> collect = [&](struct ast *n) {
+                if (!n) return;
+                if (n->nodetype == 'R') {
+                    if (n->l) returns.push_back(infer(n->l, local));
+                    else returns.push_back(type_builtin(TYPE_NULL));
+                    return;
+                }
+                if (n->nodetype == 'Z') return;
+                collect(n->l);
+                collect(n->r);
+            };
+            collect(callee_def->ast);
+            if (returns.empty()) {
+                const TypeNode *bt = infer(callee_def->ast, local);
+                if (bt && bt->kind != TYPE_ANY && bt->kind != TYPE_VOID)
+                    returns.push_back(bt);
+            }
+            if (!returns.empty()) {
+                bool any_match = false;
+                for (const TypeNode *rt : returns) {
+                    if (!rt || rt->kind == TYPE_ANY || rt->kind == TYPE_VAR ||
+                        match_type(rt, expected) != MatchResult::Mismatch) {
+                        any_match = true;
+                        break;
+                    }
+                }
+                if (!any_match) {
+                    const TypeNode *rt = returns.size() == 1 ? returns[0]
+                        : type_container(TYPE_UNION, returns);
+                    report_error(args.empty() ? 0 : args[0]->line,
+                                 args.empty() ? 0 : args[0]->column,
+                                 (std::string("expected ") + type_display(expected) +
+                                  ", got " + type_display(rt)).c_str());
+                    return false;
+                }
+            }
+        }
     }
 
     for (std::size_t i = 0; i < args.size(); ++i) {
