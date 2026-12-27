@@ -400,7 +400,6 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                         }
                     }
                     if (fd) {
-                        env.vars[name].function = get_function_code(fd);
                         env.vars[name].function_def = fd;
                     }
                 }

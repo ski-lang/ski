@@ -1198,10 +1198,9 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 if (owner) {
                     auto itv = owner->vars.find(rname);
                     if (itv != owner->vars.end()) {
-                        auto itc = itv->second.field_function_codes.find(fname ? fname : "");
-                        if (itc != itv->second.field_function_codes.end()) {
-                            mark_scalar_callee(itc->second.get());
-                            return itc->second.get();
+                        auto itfd = itv->second.field_function_defs.find(fname ? fname : "");
+                        if (itfd != itv->second.field_function_defs.end() && itfd->second) {
+                            return nullptr; /* def resolved separately */
                         }
                     }
                 }

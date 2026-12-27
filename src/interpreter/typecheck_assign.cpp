@@ -238,11 +238,9 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                     if (rhs_type && rhs_type->kind != TYPE_ANY) {
                                         it->second.field_overrides[
                                             fname ? fname : ""] = rhs_type;
-                                        std::shared_ptr<struct function_code> fn;
                                         struct funcdef *fd = nullptr;
                                         if (value->nodetype == 'Z') {
                                             fd = reinterpret_cast<struct funcdef *>(value);
-                                            fn = get_function_code(fd);
                                         } else if (value->nodetype == 'N') {
                                             const char *vn = ((struct symref *)value)->name;
                                             if (vn) {
@@ -255,10 +253,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                                         if (fv->def) fd = (struct funcdef *)fv->def.get();
                                                     }
                                                 }
-                                                if (fd) fn = get_function_code(fd);
                                             }
                                         }
-                                        if (fn) it->second.field_function_codes[fname ? fname : ""] = fn;
                                         if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
                                     }
                                 }
@@ -296,12 +292,9 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                 rhs_type && rhs_type->kind != TYPE_ANY) {
                                 it->second.field_overrides[
                                     fname ? fname : ""] = rhs_type;
-                                std::shared_ptr<struct function_code> fn;
                                 struct funcdef *fd = nullptr;
-                                if (value->nodetype == 'Z') {
-                                    fd = reinterpret_cast<struct funcdef *>(value);
-                                    fn = get_function_code(fd);
-                                } else if (value->nodetype == 'N') {
+                                if (value->nodetype == 'Z') fd = reinterpret_cast<struct funcdef *>(value);
+                                else if (value->nodetype == 'N') {
                                     const char *vn = ((struct symref *)value)->name;
                                     if (vn) {
                                         auto itf = g_function_defs.find(vn);
@@ -313,10 +306,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                                 if (fv->def) fd = (struct funcdef *)fv->def.get();
                                             }
                                         }
-                                        if (fd) fn = get_function_code(fd);
                                     }
                                 }
-                                if (fn) it->second.field_function_codes[fname ? fname : ""] = fn;
                                 if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
                             }
                         }

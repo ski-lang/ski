@@ -52,9 +52,8 @@ struct VarInfo {
      * signatures through field stores/loads when the field declaration is
      * unconstrained. */
     std::unordered_map<std::string, const TypeNode *> field_overrides;
-    /* Function code/def for generic function values stored into unannotated
+    /* Function defs for generic function values stored into unannotated
      * struct fields, keyed by field name (used for call-site instantiation). */
-    std::unordered_map<std::string, std::shared_ptr<struct function_code>> field_function_codes;
     std::unordered_map<std::string, struct funcdef *> field_function_defs;
 };
 
