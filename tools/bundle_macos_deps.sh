@@ -84,10 +84,9 @@ while [ "$queue_index" -lt "${#files[@]}" ]; do
         is_main=1
     fi
 
-    file_id=""
-    if [ "$is_main" = "0" ]; then
-        file_id=$(otool -D "$file" | sed -n '2p')
-    fi
+    # A dylib's otool -L output includes its own install name as the first
+    # dependency line; never try to bundle/resolve the library's own id.
+    file_id=$(otool -D "$file" 2>/dev/null | sed -n '2p' || true)
 
     # Capture the dependency list before install_name_tool mutates the file.
     dependencies=$(otool -L "$file" | tail -n +2 | awk '{print $1}')
