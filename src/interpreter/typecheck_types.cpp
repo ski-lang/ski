@@ -944,6 +944,23 @@ void apply_inferred_param_types(const struct function_code *code,
     }
 }
 
+void apply_implicit_generic_param_types(FunctionSig &sig,
+                                        struct symlist *params,
+                                        const std::string &name) {
+    std::size_t pi = 0;
+    for (struct symlist *sl = params; sl; sl = sl->next) {
+        if (sl->variadic)
+            continue;
+        if (pi < sig.params.size() && !sl->type &&
+            sig.params[pi]->kind == TYPE_ANY) {
+            std::string variable =
+                "__implicit_" + name + "_" + std::to_string(pi);
+            sig.params[pi] = type_variable(variable.c_str());
+        }
+        ++pi;
+    }
+}
+
 const TypeNode *signature_result_type(const FunctionSig &sig) {
     const TypeNode *result = sig.result ? sig.result : type_any();
     if (sig.is_generator) {

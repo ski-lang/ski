@@ -339,16 +339,9 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     if (def->sl)
         sig = signature_from_symlist(def->sl);
     {
-        const char *nm = (def->name && *def->name) ? def->name : "<lambda>";
-        std::size_t pi = 0;
-        for (struct symlist *sl = def->sl; sl; sl = sl->next) {
-            if (sl->variadic) continue;
-            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                std::string v = std::string("__implicit_") + nm + "_" + std::to_string(pi);
-                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
-            }
-            ++pi;
-        }
+        const std::string nm =
+            (def->name && *def->name) ? def->name : "<lambda>";
+        apply_implicit_generic_param_types(sig, def->sl, nm);
     }
     if (!scanned_constraints.empty()) {
         std::size_t param_index = 0;
@@ -872,17 +865,7 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
     /* Unannotated params are implicit generics (named/anon/lambda). */
-    {
-        std::size_t pi = 0;
-        for (struct symlist *sl = code->sl; sl; sl = sl->next) {
-            if (sl->variadic) continue;
-            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                std::string v = "__implicit_" + code->name + "_" + std::to_string(pi);
-                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
-            }
-            ++pi;
-        }
-    }
+    apply_implicit_generic_param_types(sig, code->sl, code->name);
     apply_inferred_param_types(code, sig);
     const struct type_constraint *ret =
         code->ret_type ? code->ret_type.get()
@@ -911,16 +894,9 @@ const TypeNode *Checker::function_type_from_def_impl(
     std::shared_ptr<function_code> code = get_function_code(def);
     FunctionSig sig = signature_from_symlist(def->sl);
     {
-        const char *nm = (def->name && *def->name) ? def->name : "<lambda>";
-        std::size_t pi = 0;
-        for (struct symlist *sl = def->sl; sl; sl = sl->next) {
-            if (sl->variadic) continue;
-            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                std::string v = std::string("__implicit_") + nm + "_" + std::to_string(pi);
-                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
-            }
-            ++pi;
-        }
+        const std::string nm =
+            (def->name && *def->name) ? def->name : "<lambda>";
+        apply_implicit_generic_param_types(sig, def->sl, nm);
     }
     sig.is_generator = def->is_generator;
     if (def->is_generator) {

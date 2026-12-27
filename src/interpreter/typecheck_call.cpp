@@ -2060,15 +2060,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             auto known = function_codes.find(path);
             if (known != function_codes.end()) {
                 callee_code = known->second;
-                std::size_t pi = 0;
-                for (struct symlist *sl = callee_code->sl; sl; sl = sl->next) {
-                    if (sl->variadic) continue;
-                    if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                        std::string v = "__implicit_" + path + "_" + std::to_string(pi);
-                        sig.params[pi] = ski::typecheck::type_variable(v.c_str());
-                    }
-                    ++pi;
-                }
+                apply_implicit_generic_param_types(
+                    sig, callee_code->sl, path);
             }
             found = true;
         } else {
@@ -2079,17 +2072,8 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 if (fn->def && fn->def->code) {
                     callee_code = fn->def->code.get();
                     sig = signature_from_symlist(fn->def->code->sl);
-                    {
-                        std::size_t pi = 0;
-                        for (struct symlist *sl = fn->def->code->sl; sl; sl = sl->next) {
-                            if (sl->variadic) continue;
-                            if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                                std::string v = "__implicit_" + path + "_" + std::to_string(pi);
-                                sig.params[pi] = ski::typecheck::type_variable(v.c_str());
-                            }
-                            ++pi;
-                        }
-                    }
+                    apply_implicit_generic_param_types(
+                        sig, fn->def->code->sl, path);
                     apply_inferred_param_types(fn->def->code.get(), sig);
                     const struct type_constraint *ret =
                         fn->def->code->ret_type

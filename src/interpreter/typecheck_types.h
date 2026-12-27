@@ -215,6 +215,10 @@ FunctionSig signature_from_symlist(struct symlist *sl,
 /* Re-apply static-only parameter types inferred on a checked function. */
 void apply_inferred_param_types(const struct function_code *code,
                                 FunctionSig &sig, bool skip_self = false);
+/* Give unannotated parameters their implicit generic type variables. */
+void apply_implicit_generic_param_types(FunctionSig &sig,
+                                        struct symlist *params,
+                                        const std::string &name);
 /* Type implied by an unannotated tuple parameter pattern, or null. */
 const TypeNode *tuple_pattern_param_type(struct symlist *item);
 const TypeNode *signature_result_type(const FunctionSig &sig);
