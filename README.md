@@ -307,6 +307,7 @@ ski embed append app.skie -o app_runtime --runtime libski_embed_bytecode_runtime
 | [docs/whitepaper.md](docs/whitepaper.md) | Ski 语言白皮书：设计动机、四大原生支柱、类型系统与交付架构 |
 | [docs/roadmap.md](docs/roadmap.md) | 唯一状态源：当前状态、按需路线、明确不做与已确认决策 |
 | [docs/roadmap-history.md](docs/roadmap-history.md) | 历史路线、阶段执行记录、审计与历史 benchmark |
+| [docs/release-notes/v0.3.1.md](docs/release-notes/v0.3.1.md) | v0.3.1 发布说明：修复 `proto` 关键字与 `X-Forwarded-Proto` 回归，新增英文文档 |
 | [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md) | v0.3.0 发布说明：泛型调用点实例化、嵌入式运行时/`.skie`、兼容基线与性能更新 |
 | [docs/release-notes/v0.2.1.md](docs/release-notes/v0.2.1.md) | v0.2.1 发布说明：Windows 安装包修复与图标更新 |
 | [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md) | v0.2.0 发布说明：native-AOT、CLI-free runtime 与 Tensor 更新 |

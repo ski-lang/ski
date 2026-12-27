@@ -142,6 +142,7 @@ let srv = std.http.server({
       \"cookies\": req[\"cookies\"],
       \"request_id\": req[\"request_id\"],
       \"client_ip\": req[\"client_ip\"],
+      \"forwarded_proto\": req[\"forwarded_proto\"],
       \"x_values\": req[\"header_values\"][\"x-multi\"],
       \"trace_id\": req[\"trace_id\"],
       \"span_id\": req[\"span_id\"],
@@ -170,6 +171,7 @@ std.console.write_line(\"served \" + str(n));
                 ("X-Request-Id", "req-123"),
                 ("X-Multi", "one"),
                 ("X-Multi", "two"),
+                ("X-Forwarded-Proto", "https"),
                 ("traceparent",
                  "00-4bf92f3577b34da6a3ce929d0e0e4736-"
                  "00f067aa0ba902b7-01"),
@@ -186,6 +188,7 @@ std.console.write_line(\"served \" + str(n));
         assert payload["cookies"] == {"a": "1", "b": "two"}, payload
         assert payload["request_id"] == "req-123", payload
         assert payload["client_ip"] == "127.0.0.1", payload
+        assert payload["forwarded_proto"] == "https", payload
         assert payload["x_values"] == ["one", "two"], payload
         assert payload["trace_id"] == (
             "4bf92f3577b34da6a3ce929d0e0e4736"), payload

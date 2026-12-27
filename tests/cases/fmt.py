@@ -688,6 +688,33 @@ def run_cases():
     finally:
         os.unlink(keyword_path)
 
+    proto_source = (
+        "proto Drawable {\n"
+        " func draw(self);\n"
+        "}\n"
+    )
+    proto_expected = (
+        "proto Drawable {\n"
+        "  func draw(self);\n"
+        "}\n"
+    )
+    proto_path = write_temp(proto_source)
+    try:
+        formatted = run_fmt(proto_path)
+        assert formatted.returncode == 0, decode(formatted.stderr)
+        assert decode(formatted.stdout) == proto_expected, decode(
+            formatted.stdout
+        )
+        second = run_fmt("-", stdin=formatted.stdout)
+        assert second.returncode == 0, decode(second.stderr)
+        assert second.stdout == formatted.stdout, (
+            "fmt must be idempotent for proto declarations\n"
+            f"first:\n{decode(formatted.stdout)}\n"
+            f"second:\n{decode(second.stdout)}"
+        )
+    finally:
+        os.unlink(proto_path)
+
     wrap_source = (
         "func long(a:int,b:int,c:int):int{return a;}\n"
         "call(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,"
