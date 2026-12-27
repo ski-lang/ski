@@ -1,0 +1,14 @@
+import std;
+import std.test as check;
+
+func add(a, b) { return a + b; }
+func id(x) { return x; }
+
+check.test("generic call return instantiation", func() {
+  let x: int = add(1, 2);
+  check.equal(x, 3);
+  let s: string = id("ok");
+  check.equal(s, "ok");
+});
+
+std.sys.exit(check.finish());
