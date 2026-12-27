@@ -120,6 +120,23 @@ static DefaultCacheState &default_cache_state() {
  */
 SKI_THREAD_LOCAL std::unordered_map<function_code *, std::unique_ptr<function_vm_cache>>
     vm_caches;
+static SKI_THREAD_LOCAL bool cache_clearing = false;
+static SKI_THREAD_LOCAL bool vm_bridge_teardown = false;
+
+/*
+ * Destroying vm_caches at thread exit releases each cache's keepalive
+ * shared_ptr, whose function_code destructor can re-enter
+ * ski_vm_forget_function_code() and erase from vm_caches while it is being
+ * destroyed.  Initialized after vm_caches so its destructor runs first.
+ */
+struct VmCachesTeardownGuard {
+    ~VmCachesTeardownGuard() {
+        cache_clearing = true;
+        vm_bridge_teardown = true;
+    }
+};
+SKI_THREAD_LOCAL VmCachesTeardownGuard vm_caches_teardown_guard;
+
 /* Protects the shared function_code::vm_cache handoff between threads. */
 std::mutex cache_transfer_mutex;
 
@@ -141,6 +158,10 @@ SKI_THREAD_LOCAL function_code *last_cache_code2 = nullptr;
 SKI_THREAD_LOCAL function_vm_cache *last_cache2 = nullptr;
 
 function_vm_cache *cache_for(function_code *code) {
+    /* Ensure vm_caches is initialized before the teardown guard so the guard's
+     * destructor runs before vm_caches' destructor. */
+    (void)vm_caches;
+    (void)vm_caches_teardown_guard;
     if (last_cache_code == code && last_cache)
         return last_cache;
     if (last_cache_code2 == code && last_cache2) {
@@ -3745,9 +3766,6 @@ bool ski_vm_apply_thread_types(
     }
     return true;
 }
-
-static SKI_THREAD_LOCAL bool cache_clearing = false;
-static SKI_THREAD_LOCAL bool vm_bridge_teardown = false;
 
 void ski_vm_forget_function_code(function_code *code) {
     if (!code)

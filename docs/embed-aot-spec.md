@@ -122,7 +122,6 @@ payload，布局为：
 runtime 启动/加载时从文件尾部定位 trailer 并加载 payload；不要求链接器重链接。
 `.skie` payload 仍受 1.2 的兼容校验约束（profile 仅 `embed`/`app`）。
 
-Linux 上无链接器 bytecode 交付使用追加后的可执行 runtime（exe 容器）；共享库用于链接时依赖，不作为运行时 `dlopen()` 交付路径。
 
 ### 1.6 Windows 嵌入式运行时静态链接
 

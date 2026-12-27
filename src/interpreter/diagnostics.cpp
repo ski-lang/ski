@@ -11,7 +11,7 @@
 #include <vector>
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
-#define SKI_DIAG_TLS_MODEL __attribute__((tls_model("initial-exec")))
+#define SKI_DIAG_TLS_MODEL __attribute__((tls_model("global-dynamic")))
 #else
 #define SKI_DIAG_TLS_MODEL
 #endif

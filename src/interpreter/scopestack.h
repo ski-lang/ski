@@ -78,8 +78,8 @@ struct scope_context {
 };
 
 
-#if defined(__GNUC__) || defined(__clang__)
-#define SKI_SCOPE_TLS_DECL __attribute__((tls_model("initial-exec")))
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
+#define SKI_SCOPE_TLS_DECL __attribute__((tls_model("global-dynamic")))
 #else
 #define SKI_SCOPE_TLS_DECL
 #endif

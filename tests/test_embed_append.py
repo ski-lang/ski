@@ -44,9 +44,6 @@ if engine:
             c = subprocess.run([cc, src, '-ldl', '-o', exe], text=True, capture_output=True)
             assert c.returncode == 0, (c.stdout, c.stderr)
             proc = subprocess.run([exe, dll_path], text=True, capture_output=True)
-            if proc.returncode != 0 and 'static TLS block' in (proc.stderr or ''):
-                print('skip: dlopen static TLS block on this platform build')
-                return
             assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
             out = proc.stdout.strip()
     if expect_ok:
@@ -116,9 +113,8 @@ def main():
             proc = subprocess.run([out], text=True, capture_output=True)
             assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
 
-        # dll append (matching profile)
-        # Linux: no-linker bytecode delivery uses appended executable; shared .so is link-time.
-        if app_dll and os.name == 'nt':
+        # shared runtime append (matching profile)
+        if app_dll:
             outdll = os.path.join(tmp, os.path.basename(app_dll))
             run([SKI, 'embed', 'append', skie, '--runtime', app_dll, '-o', outdll])
             load_and_check(outdll, expect_ok=True)
@@ -142,11 +138,6 @@ def main():
                         outdll2 = os.path.join(tmp, 'mismatch2-' + os.path.basename(app_dll))
                         run([SKI, 'embed', 'append', skie_embed, '--runtime', app_dll, '-o', outdll2])
                         load_and_check(outdll2, expect_ok=False)
-        elif app_dll:
-            # Non-Windows: verify append works (container), but do not dlopen.
-            outdll = os.path.join(tmp, os.path.basename(app_dll))
-            run([SKI, 'embed', 'append', skie, '--runtime', app_dll, '-o', outdll])
-            assert os.path.getsize(outdll) > os.path.getsize(app_dll)
     print('ok: embed append')
 
 if __name__ == '__main__':

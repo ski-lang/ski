@@ -468,7 +468,7 @@ struct value_t *structtype_constructor_value(const type_def *def);
 void structtype_set_thread_method(const type_def *def, const std::string &name,
                                   ski::intrusive_ptr<function_def> method);
 #if (defined(__GNUC__) || defined(__clang__)) && defined(__ELF__)
-#define SKI_STRUCT_TLS_MODEL __attribute__((tls_model("initial-exec")))
+#define SKI_STRUCT_TLS_MODEL __attribute__((tls_model("global-dynamic")))
 #else
 #define SKI_STRUCT_TLS_MODEL
 #endif
