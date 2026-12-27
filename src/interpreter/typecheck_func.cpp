@@ -872,7 +872,7 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
     /* Unannotated params are implicit generics (named/anon/lambda). */
-    if (true) {
+    {
         std::size_t pi = 0;
         for (struct symlist *sl = code->sl; sl; sl = sl->next) {
             if (sl->variadic) continue;

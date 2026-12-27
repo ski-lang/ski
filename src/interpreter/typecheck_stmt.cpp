@@ -391,17 +391,8 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 const char *n = ((struct symref *)def->v)->name;
                 if (n) {
                     auto itf = g_function_defs.find(n);
-                    struct funcdef *fd = (itf != g_function_defs.end()) ? itf->second : nullptr;
-                    if (!fd) {
-                        struct symbol *sym = lookupsym(n);
-                        if (sym && sym->val && sym->val->type == T_func) {
-                            struct func_value_t *fv = (struct func_value_t *)sym->val;
-                            if (fv->def) fd = (struct funcdef *)fv->def.get();
-                        }
-                    }
-                    if (fd) {
-                        env.vars[name].function_def = fd;
-                    }
+                    if (itf != g_function_defs.end())
+                        env.vars[name].function_def = itf->second;
                 }
             }
             if (def->type)

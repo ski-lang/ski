@@ -245,14 +245,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                             const char *vn = ((struct symref *)value)->name;
                                             if (vn) {
                                                 auto itf = g_function_defs.find(vn);
-                                                if (itf != g_function_defs.end()) fd = itf->second;
-                                                if (!fd) {
-                                                    struct symbol *sym = lookupsym(vn);
-                                                    if (sym && sym->val && sym->val->type == T_func) {
-                                                        struct func_value_t *fv = (struct func_value_t *)sym->val;
-                                                        if (fv->def) fd = (struct funcdef *)fv->def.get();
-                                                    }
-                                                }
+                                                if (itf != g_function_defs.end())
+                                                    fd = itf->second;
                                             }
                                         }
                                         if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
@@ -298,14 +292,8 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                     const char *vn = ((struct symref *)value)->name;
                                     if (vn) {
                                         auto itf = g_function_defs.find(vn);
-                                        if (itf != g_function_defs.end()) fd = itf->second;
-                                        if (!fd) {
-                                            struct symbol *sym = lookupsym(vn);
-                                            if (sym && sym->val && sym->val->type == T_func) {
-                                                struct func_value_t *fv = (struct func_value_t *)sym->val;
-                                                if (fv->def) fd = (struct funcdef *)fv->def.get();
-                                            }
-                                        }
+                                        if (itf != g_function_defs.end())
+                                            fd = itf->second;
                                     }
                                 }
                                 if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;

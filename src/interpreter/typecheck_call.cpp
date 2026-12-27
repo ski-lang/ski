@@ -937,12 +937,8 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                 }
             }
         }
-        if (diag_error_count() > errs_before) {
-            int cl = args.empty() ? 0 : (args[0] ? args[0]->line : 0);
-            int cc = args.empty() ? 0 : (args[0] ? args[0]->column : 0);
-            report_error(cl, cc, "incompatible argument type for generic call");
+        if (diag_error_count() > errs_before)
             return false;
-        }
     }
 
     for (std::size_t i = 0; i < args.size(); ++i) {
