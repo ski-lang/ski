@@ -334,12 +334,13 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
     FunctionSig sig;
     if (def->sl)
         sig = signature_from_symlist(def->sl);
-    if (def->name && *def->name) {
+    {
+        const char *nm = (def->name && *def->name) ? def->name : "<lambda>";
         std::size_t pi = 0;
         for (struct symlist *sl = def->sl; sl; sl = sl->next) {
             if (sl->variadic) continue;
             if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                std::string v = "__implicit_" + std::string(def->name) + "_" + std::to_string(pi);
+                std::string v = std::string("__implicit_") + nm + "_" + std::to_string(pi);
                 sig.params[pi] = ski::typecheck::type_variable(v.c_str());
             }
             ++pi;
@@ -866,8 +867,8 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
     if (!code)
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
-    /* Named functions: unannotated params are implicit generics. */
-    if (!code->name.empty()) {
+    /* Unannotated params are implicit generics (named/anon/lambda). */
+    if (true) {
         std::size_t pi = 0;
         for (struct symlist *sl = code->sl; sl; sl = sl->next) {
             if (sl->variadic) continue;
@@ -905,12 +906,13 @@ const TypeNode *Checker::function_type_from_def_impl(
         return type_builtin(TYPE_FUNCTION);
     std::shared_ptr<function_code> code = get_function_code(def);
     FunctionSig sig = signature_from_symlist(def->sl);
-    if (def->name && *def->name) {
+    {
+        const char *nm = (def->name && *def->name) ? def->name : "<lambda>";
         std::size_t pi = 0;
         for (struct symlist *sl = def->sl; sl; sl = sl->next) {
             if (sl->variadic) continue;
             if (pi < sig.params.size() && !sl->type && sig.params[pi]->kind == TYPE_ANY) {
-                std::string v = "__implicit_" + std::string(def->name) + "_" + std::to_string(pi);
+                std::string v = std::string("__implicit_") + nm + "_" + std::to_string(pi);
                 sig.params[pi] = ski::typecheck::type_variable(v.c_str());
             }
             ++pi;
