@@ -63,8 +63,8 @@ namespace {
  * POSIX a value >= 0 is passed to the spawned child as fd 3; on Windows the
  * child connects to the named pipe by name.  These never come from
  * script-controlled spawn options. */
-thread_local int g_internal_inherit_fd = -1;
-thread_local std::string g_internal_handle_pipe_name;
+SKI_THREAD_LOCAL int g_internal_inherit_fd = -1;
+SKI_THREAD_LOCAL std::string g_internal_handle_pipe_name;
 
 struct process_resource;
 struct process_pipe;
@@ -294,7 +294,7 @@ bool process_child_pids(long long pid, std::vector<long long> &children) {
 }
 
 std::vector<std::shared_ptr<process_resource>> &process_registry() {
-    static thread_local std::vector<std::shared_ptr<process_resource>> registry;
+    static SKI_THREAD_LOCAL std::vector<std::shared_ptr<process_resource>> registry;
     return registry;
 }
 

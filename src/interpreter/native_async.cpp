@@ -278,7 +278,7 @@ void drain_post_callbacks() {
 } // namespace
 
 void background_drain() {
-    static thread_local bool draining = false;
+    static SKI_THREAD_LOCAL bool draining = false;
     if (draining)
         return;
     draining = true;

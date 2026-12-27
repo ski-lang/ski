@@ -83,7 +83,7 @@ struct scope_context {
 #else
 #define SKI_SCOPE_TLS_DECL
 #endif
-extern thread_local scope_context *active_scope_context_ptr
+extern SKI_THREAD_LOCAL scope_context *active_scope_context_ptr
     SKI_SCOPE_TLS_DECL;
 scope_context &active_scope_context_fallback();
 inline scope_context &active_scope_context() {

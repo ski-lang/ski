@@ -153,7 +153,7 @@ bool parse_content_length(const std::string &headers, std::size_t &length,
 
 ReadStatus read_message_impl(FILE *input, int timeout_ms,
                              std::string &payload, std::string &error) {
-    static thread_local std::string buffer;
+    static SKI_THREAD_LOCAL std::string buffer;
     const auto deadline = std::chrono::steady_clock::now() +
                           std::chrono::milliseconds(
                               timeout_ms < 0 ? 0 : timeout_ms);

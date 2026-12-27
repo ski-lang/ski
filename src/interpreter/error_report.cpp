@@ -6,7 +6,7 @@
 #include <cstring>
 #include <utility>
 
-static thread_local std::vector<diagnostic_related> pending_related;
+static SKI_THREAD_LOCAL std::vector<diagnostic_related> pending_related;
 
 void runtime_error_set_related(
     const std::vector<diagnostic_related> &related) {

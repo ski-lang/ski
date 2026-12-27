@@ -30,14 +30,14 @@ double elapsed_ms(clock::time_point end, clock::time_point begin) {
     return std::chrono::duration<double, std::milli>(end - begin).count();
 }
 
-thread_local bool g_enabled = false;
-thread_local bool g_started = false;
-thread_local clock::time_point g_begin;
-thread_local clock::time_point g_last;
-thread_local int g_depth = 0;
-thread_local std::vector<std::pair<std::string, double>> g_marks;
-thread_local std::vector<span_record> g_spans;
-thread_local std::vector<std::pair<std::string, double>> g_accumulated;
+SKI_THREAD_LOCAL bool g_enabled = false;
+SKI_THREAD_LOCAL bool g_started = false;
+SKI_THREAD_LOCAL clock::time_point g_begin;
+SKI_THREAD_LOCAL clock::time_point g_last;
+SKI_THREAD_LOCAL int g_depth = 0;
+SKI_THREAD_LOCAL std::vector<std::pair<std::string, double>> g_marks;
+SKI_THREAD_LOCAL std::vector<span_record> g_spans;
+SKI_THREAD_LOCAL std::vector<std::pair<std::string, double>> g_accumulated;
 
 struct cache_totals {
     std::uint64_t hits = 0;
@@ -48,7 +48,7 @@ struct cache_totals {
     double save_ms = 0;
 };
 
-thread_local cache_totals g_cache;
+SKI_THREAD_LOCAL cache_totals g_cache;
 
 } // namespace
 

@@ -33,7 +33,7 @@ enum task_status {
 
 struct task;
 std::vector<task *> &task_registry() {
-    static thread_local std::vector<task *> tasks;
+    static SKI_THREAD_LOCAL std::vector<task *> tasks;
     return tasks;
 }
 
@@ -68,7 +68,7 @@ struct task : std::enable_shared_from_this<task> {
             return;
         failure_reported = true;
         /* Teardown can fail many tasks with the same message; report once. */
-        static thread_local std::set<std::string> reported;
+        static SKI_THREAD_LOCAL std::set<std::string> reported;
         if (!reported.insert(error).second)
             return;
         std::string message = "detached task failed: " + error;

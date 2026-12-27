@@ -473,7 +473,7 @@ void structtype_set_thread_method(const type_def *def, const std::string &name,
 #define SKI_STRUCT_TLS_MODEL
 #endif
 
-extern constinit thread_local SKI_STRUCT_TLS_MODEL uint64_t
+extern constinit SKI_THREAD_LOCAL SKI_STRUCT_TLS_MODEL uint64_t
     g_structtype_method_generation;
 inline uint64_t structtype_method_generation() {
     return g_structtype_method_generation;

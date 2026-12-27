@@ -22,13 +22,13 @@ namespace {
 #endif
 
 std::atomic<std::uint32_t> next_value_payload_thread_id{1};
-thread_local SKI_VT_TLS_MODEL std::uint32_t value_payload_thread_id =
+SKI_THREAD_LOCAL SKI_VT_TLS_MODEL std::uint32_t value_payload_thread_id =
     next_value_payload_thread_id.fetch_add(1, std::memory_order_relaxed);
-thread_local SKI_VT_TLS_MODEL std::uint32_t value_payload_sequence = 0;
+SKI_THREAD_LOCAL SKI_VT_TLS_MODEL std::uint32_t value_payload_sequence = 0;
 } // namespace
 
-constinit thread_local SKI_VT_TLS_MODEL int_value_t *free_int_head = nullptr;
-constinit thread_local SKI_VT_TLS_MODEL size_t free_int_count = 0;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL int_value_t *free_int_head = nullptr;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL size_t free_int_count = 0;
 
 std::uint64_t next_value_payload_id() {
     return (static_cast<std::uint64_t>(value_payload_thread_id) << 32) |
@@ -40,21 +40,21 @@ const char kJobCapability = 0;
 const char kProcessCapability = 0;
 
 namespace {
-thread_local int render_depth = 0;
+SKI_THREAD_LOCAL int render_depth = 0;
 struct render_depth_guard {
     render_depth_guard() { ++render_depth; }
     ~render_depth_guard() { --render_depth; }
 };
 
-constinit thread_local SKI_VT_TLS_MODEL int free_depth = 0;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL int free_depth = 0;
 struct free_depth_guard {
     free_depth_guard() { ++free_depth; }
     ~free_depth_guard() { --free_depth; }
 };
 
-constinit thread_local SKI_VT_TLS_MODEL struct upvalue_cell *gc_cell_head = nullptr;
-constinit thread_local SKI_VT_TLS_MODEL std::size_t gc_cell_allocations_since_collect = 0;
-constinit thread_local SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL struct upvalue_cell *gc_cell_head = nullptr;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL std::size_t gc_cell_allocations_since_collect = 0;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL std::size_t live_function_values = 0;
 
 /*
  * Opt-in value-runtime instrumentation (SKI_VALUE_STATS=1).  Counters are
@@ -107,7 +107,7 @@ struct ValueRuntimeStatsTLS {
     bool reported = false;
 };
 
-thread_local SKI_VT_TLS_MODEL ValueRuntimeStatsTLS value_stats_tls;
+SKI_THREAD_LOCAL SKI_VT_TLS_MODEL ValueRuntimeStatsTLS value_stats_tls;
 
 bool value_stats_env_enabled() {
     const char *raw = std::getenv("SKI_VALUE_STATS");
@@ -382,7 +382,7 @@ function_def::~function_def() {
 }
 
 
-constinit thread_local SKI_VT_TLS_MODEL const std::string *current_private_package = nullptr;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL const std::string *current_private_package = nullptr;
 
 bool private_member_access_allowed(const char *name,
                                    const char *owner_package) {
@@ -484,8 +484,8 @@ small_int_table &small_ints() {
 constexpr size_t MAX_FREE_INTS = kMaxFreeInts;
 
 constexpr size_t MAX_FREE_FUNCS = 4096;
-constinit thread_local SKI_VT_TLS_MODEL func_value_t *free_func_head = nullptr;
-constinit thread_local SKI_VT_TLS_MODEL size_t free_func_count = 0;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL func_value_t *free_func_head = nullptr;
+constinit SKI_THREAD_LOCAL SKI_VT_TLS_MODEL size_t free_func_count = 0;
 
 func_value_t *alloc_func_value() {
     ++live_function_values;
@@ -567,11 +567,11 @@ struct ValueRecyclePool {
     }
 };
 
-thread_local ValueRecyclePool<string_value_t, 4096, kPoolString>
+SKI_THREAD_LOCAL ValueRecyclePool<string_value_t, 4096, kPoolString>
     free_string_values;
-thread_local ValueRecyclePool<list_value_t, 4096, kPoolList>
+SKI_THREAD_LOCAL ValueRecyclePool<list_value_t, 4096, kPoolList>
     free_list_values;
-thread_local ValueRecyclePool<dict_value_t, 4096, kPoolDict>
+SKI_THREAD_LOCAL ValueRecyclePool<dict_value_t, 4096, kPoolDict>
     free_dict_values;
 
 bool_value_t &bool_singleton(bool value) {

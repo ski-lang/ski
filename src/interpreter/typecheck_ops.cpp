@@ -565,7 +565,7 @@ char *Checker::duplicate_text(const char *text){
 }
 
 void Checker::rewrite_pair_forin(struct forinloop *f){
-    static thread_local int pair_id = 0;
+    static SKI_THREAD_LOCAL int pair_id = 0;
     char hidden[32];
     std::snprintf(hidden, sizeof(hidden), "#forpair%d", ++pair_id);
 

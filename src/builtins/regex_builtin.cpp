@@ -59,7 +59,7 @@ struct cached_regex {
 constexpr std::size_t kRegexCacheLimit = 64;
 
 std::unordered_map<std::string, cached_regex> &regex_cache() {
-    static thread_local std::unordered_map<std::string, cached_regex> cache;
+    static SKI_THREAD_LOCAL std::unordered_map<std::string, cached_regex> cache;
     return cache;
 }
 

@@ -118,7 +118,7 @@ static DefaultCacheState &default_cache_state() {
  * Registry used only for lifecycle management.  The hot path reaches the
  * cache through function_code::vm_cache, so no hash lookup happens per call.
  */
-thread_local std::unordered_map<function_code *, std::unique_ptr<function_vm_cache>>
+SKI_THREAD_LOCAL std::unordered_map<function_code *, std::unique_ptr<function_vm_cache>>
     vm_caches;
 /* Protects the shared function_code::vm_cache handoff between threads. */
 std::mutex cache_transfer_mutex;
@@ -134,11 +134,11 @@ void release_jit_code(function_vm_cache *cache) {
 #endif
 }
 
-thread_local function_code *last_cache_code = nullptr;
-thread_local function_vm_cache *last_cache = nullptr;
+SKI_THREAD_LOCAL function_code *last_cache_code = nullptr;
+SKI_THREAD_LOCAL function_vm_cache *last_cache = nullptr;
 /* Second slot keeps alternating callers (e.g. pattern helpers) map-free. */
-thread_local function_code *last_cache_code2 = nullptr;
-thread_local function_vm_cache *last_cache2 = nullptr;
+SKI_THREAD_LOCAL function_code *last_cache_code2 = nullptr;
+SKI_THREAD_LOCAL function_vm_cache *last_cache2 = nullptr;
 
 function_vm_cache *cache_for(function_code *code) {
     if (last_cache_code == code && last_cache)
@@ -3746,8 +3746,8 @@ bool ski_vm_apply_thread_types(
     return true;
 }
 
-static thread_local bool cache_clearing = false;
-static thread_local bool vm_bridge_teardown = false;
+static SKI_THREAD_LOCAL bool cache_clearing = false;
+static SKI_THREAD_LOCAL bool vm_bridge_teardown = false;
 
 void ski_vm_forget_function_code(function_code *code) {
     if (!code)
@@ -3795,11 +3795,11 @@ void ski_vm_ensure_host() {
 
 namespace {
 
-thread_local std::vector<std::string> *g_statement_record = nullptr;
-thread_local int g_statement_record_suspend = 0;
+SKI_THREAD_LOCAL std::vector<std::string> *g_statement_record = nullptr;
+SKI_THREAD_LOCAL int g_statement_record_suspend = 0;
 
 #ifndef SKI_NO_SOURCE_FALLBACK
-thread_local std::unordered_map<const struct ast *, std::size_t>
+SKI_THREAD_LOCAL std::unordered_map<const struct ast *, std::size_t>
     g_statement_positions;
 
 bool encode_statement_proto(const ski::bc::BytecodeIr &ir,

@@ -19,8 +19,8 @@ struct defer_declaration_site {
     SourceLoc loc;
 };
 
-thread_local int defer_error_line = 0;
-thread_local int defer_error_column = 0;
+SKI_THREAD_LOCAL int defer_error_line = 0;
+SKI_THREAD_LOCAL int defer_error_column = 0;
 
 static SourceLoc defer_node_loc(const struct ast *node) {
     SourceLoc loc;

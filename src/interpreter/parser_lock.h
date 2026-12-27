@@ -28,7 +28,7 @@ inline std::recursive_timed_mutex &package_parse_gate() {
 
 /* Number of recursive parse transactions held by this thread. */
 inline int &parser_lock_depth() {
-    static thread_local int depth = 0;
+    static SKI_THREAD_LOCAL int depth = 0;
     return depth;
 }
 

@@ -3,7 +3,7 @@
 #include <atomic>
 
 namespace {
-thread_local ski_context *current_context = nullptr;
+SKI_THREAD_LOCAL ski_context *current_context = nullptr;
 std::atomic<ski_builtin_method_resolver> builtin_method_resolver{nullptr};
 }
 

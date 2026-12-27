@@ -53,11 +53,11 @@ extern YYSTYPE yylval;
 extern int yynerrs;
 void parser_begin_nested_parse();
 void parser_end_nested_parse();
-extern thread_local bool g_include_collect;
-extern thread_local bool g_macro_only_parse;
-extern thread_local bool g_include_invalid;
-extern thread_local std::vector<struct ast *> g_include_statements;
-extern thread_local int g_include_function_depth;
+extern SKI_THREAD_LOCAL bool g_include_collect;
+extern SKI_THREAD_LOCAL bool g_macro_only_parse;
+extern SKI_THREAD_LOCAL bool g_include_invalid;
+extern SKI_THREAD_LOCAL std::vector<struct ast *> g_include_statements;
+extern SKI_THREAD_LOCAL int g_include_function_depth;
 
 namespace ski {
 namespace package_impl {
@@ -612,7 +612,7 @@ bool parse_package_source(const std::string &source_text,
     return true;
 }
 
-thread_local std::vector<std::string> macro_loading_keys;
+SKI_THREAD_LOCAL std::vector<std::string> macro_loading_keys;
 
 /* Parse a package purely to collect `export macro` templates.  Unlike
  * parse_package_source, no statement is evaluated and no namespace is built. */

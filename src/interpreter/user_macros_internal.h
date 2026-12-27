@@ -53,7 +53,7 @@ constexpr std::size_t kStringifyPrefixLen =
     sizeof(USER_MACRO_STRINGIFY_PREFIX) - 1;
 
 struct related_scope;
-extern thread_local const related_scope *g_related_scope;
+extern SKI_THREAD_LOCAL const related_scope *g_related_scope;
 
 struct related_scope {
     std::vector<diagnostic_related> items;
@@ -161,22 +161,22 @@ struct ast *clone_node(const struct ast *node,
                        clone_context context);
 
 /* Windows PE/COFF cannot deduplicate the TLS init function that inline
- * thread_local variables emit, so the state is declared here and defined
+ * SKI_THREAD_LOCAL variables emit, so the state is declared here and defined
  * once in user_macros_state.cpp. */
-extern thread_local std::vector<macro_entry> g_macros;
-extern thread_local std::vector<std::vector<macro_entry>> g_saved_macros;
-extern thread_local std::unordered_map<std::string,
+extern SKI_THREAD_LOCAL std::vector<macro_entry> g_macros;
+extern SKI_THREAD_LOCAL std::vector<std::vector<macro_entry>> g_saved_macros;
+extern SKI_THREAD_LOCAL std::unordered_map<std::string,
                                 std::unordered_map<std::string,
                                                    exported_macro_entry>>
     g_exported_macros;
-extern thread_local std::string g_export_key;
-extern thread_local bool g_template_mode;
+extern SKI_THREAD_LOCAL std::string g_export_key;
+extern SKI_THREAD_LOCAL bool g_template_mode;
 /* Macro calls written inside a call-site trailing block must stay deferred
  * until the enclosing macro expands; otherwise they would see `#N` before
  * that macro's argument table exists. */
-extern thread_local int g_defer_block_calls;
-extern thread_local int g_next_expansion_id;
-extern thread_local int g_expansion_depth;
+extern SKI_THREAD_LOCAL int g_defer_block_calls;
+extern SKI_THREAD_LOCAL int g_next_expansion_id;
+extern SKI_THREAD_LOCAL int g_expansion_depth;
 
 macro_entry *find_macro(const char *name);
 void collect_declared(const struct ast *node,

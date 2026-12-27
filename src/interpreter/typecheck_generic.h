@@ -46,18 +46,18 @@ struct GenericTypeMeta {
         variant_fields_with_explicit_default;
 };
 
-extern thread_local std::unordered_map<std::string, GenericFunctionMeta>
+extern SKI_THREAD_LOCAL std::unordered_map<std::string, GenericFunctionMeta>
     g_generic_function_params;
-extern thread_local std::unordered_map<std::string, GenericTypeMeta>
+extern SKI_THREAD_LOCAL std::unordered_map<std::string, GenericTypeMeta>
     g_generic_type_meta;
 /* Constraints for implicit type variables inferred from unannotated
  * parameters.  Names are unique per function definition and kept here so
  * calls can validate constraints even through lambdas and function values. */
-extern thread_local std::unordered_map<std::string, GenericConstraintMeta>
+extern SKI_THREAD_LOCAL std::unordered_map<std::string, GenericConstraintMeta>
     g_implicit_generic_constraints;
 /* Source parameter that owns each auxiliary variable of an implicit
  * constraint, used for diagnostics at the function definition. */
-extern thread_local std::unordered_map<std::string, std::string>
+extern SKI_THREAD_LOCAL std::unordered_map<std::string, std::string>
     g_implicit_constraint_owners;
 
 /* Stable per-definition id used to name implicit generic variables. */

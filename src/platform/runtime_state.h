@@ -64,8 +64,8 @@ bool drain_finished();
  * The deadline/initialized flags are exposed so hot JIT helpers can skip the
  * cross-TU budget check while no budget is active.
  */
-extern constinit thread_local long long g_exec_deadline_ms;
-extern constinit thread_local bool g_exec_budget_initialized;
+extern constinit SKI_THREAD_LOCAL long long g_exec_deadline_ms;
+extern constinit SKI_THREAD_LOCAL bool g_exec_budget_initialized;
 void exec_budget_set_ms(long long ms);
 void exec_budget_clear();
 bool exec_budget_active();
@@ -89,12 +89,12 @@ void exec_cancel_request(exec_cancel_token *token);
 bool exec_cancel_requested();
 void *exec_cancel_token_slot_address();
 
-extern constinit thread_local bool g_interactive;
-extern constinit thread_local bool g_show_prompt;
-extern constinit thread_local int g_package_loading;
-extern constinit thread_local bool g_keep_going;
-extern constinit thread_local bool g_script_stop;
-extern constinit thread_local bool g_statement_invalid;
+extern constinit SKI_THREAD_LOCAL bool g_interactive;
+extern constinit SKI_THREAD_LOCAL bool g_show_prompt;
+extern constinit SKI_THREAD_LOCAL int g_package_loading;
+extern constinit SKI_THREAD_LOCAL bool g_keep_going;
+extern constinit SKI_THREAD_LOCAL bool g_script_stop;
+extern constinit SKI_THREAD_LOCAL bool g_statement_invalid;
 
 /*
  * Per-thread environment and working directory overlays.  Reads fall back to

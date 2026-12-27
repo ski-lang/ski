@@ -93,8 +93,8 @@ struct deferred_statement {
     std::string package;
 };
 
-thread_local std::string g_deferred_source;
-thread_local std::vector<deferred_statement> g_deferred_statements;
+SKI_THREAD_LOCAL std::string g_deferred_source;
+SKI_THREAD_LOCAL std::vector<deferred_statement> g_deferred_statements;
 
 struct diag_source_guard {
     std::string source = diag_current_source_name();
@@ -474,7 +474,7 @@ bool decorated_function_lowering_target(
     return true;
 }
 
-thread_local statement_recheck_hook g_statement_recheck_hook = nullptr;
+SKI_THREAD_LOCAL statement_recheck_hook g_statement_recheck_hook = nullptr;
 
 } // namespace
 

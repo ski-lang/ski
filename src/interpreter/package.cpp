@@ -95,11 +95,11 @@ extern YYSTYPE yylval;
 extern int yynerrs;
 void parser_begin_nested_parse();
 void parser_end_nested_parse();
-extern thread_local bool g_include_collect;
-extern thread_local bool g_macro_only_parse;
-extern thread_local bool g_include_invalid;
-extern thread_local std::vector<struct ast *> g_include_statements;
-extern thread_local int g_include_function_depth;
+extern SKI_THREAD_LOCAL bool g_include_collect;
+extern SKI_THREAD_LOCAL bool g_macro_only_parse;
+extern SKI_THREAD_LOCAL bool g_include_invalid;
+extern SKI_THREAD_LOCAL std::vector<struct ast *> g_include_statements;
+extern SKI_THREAD_LOCAL int g_include_function_depth;
 #endif
 
 using ski::package_internal::find_enclosing_module;
@@ -156,16 +156,16 @@ using ski::package_internal::normalize_dir;
 using ski::package_internal::path_from_utf8;
 using ski::package_internal::path_to_utf8;
 
-thread_local std::string main_source_path;
-thread_local fs::path main_directory;
-thread_local std::vector<std::string> search_roots;
-thread_local std::string import_base;
-thread_local fs::path project_root;
-thread_local bool project_root_resolved = false;
-thread_local std::vector<package_load_context> load_stack;
-thread_local std::vector<std::string> loading_paths;
-thread_local std::vector<std::string> include_stack;
-thread_local std::unordered_set<std::string> include_once_paths;
+SKI_THREAD_LOCAL std::string main_source_path;
+SKI_THREAD_LOCAL fs::path main_directory;
+SKI_THREAD_LOCAL std::vector<std::string> search_roots;
+SKI_THREAD_LOCAL std::string import_base;
+SKI_THREAD_LOCAL fs::path project_root;
+SKI_THREAD_LOCAL bool project_root_resolved = false;
+SKI_THREAD_LOCAL std::vector<package_load_context> load_stack;
+SKI_THREAD_LOCAL std::vector<std::string> loading_paths;
+SKI_THREAD_LOCAL std::vector<std::string> include_stack;
+SKI_THREAD_LOCAL std::unordered_set<std::string> include_once_paths;
 
 struct embedded_package_source {
     const char *name;
@@ -244,7 +244,7 @@ struct seeded_import_entry {
 };
 
 std::vector<seeded_import_entry> &seeded_import_registry() {
-    static thread_local std::vector<seeded_import_entry> entries;
+    static SKI_THREAD_LOCAL std::vector<seeded_import_entry> entries;
     return entries;
 }
 

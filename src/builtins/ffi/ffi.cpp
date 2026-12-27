@@ -1568,7 +1568,7 @@ static value_t *perform_call(
 }
 
 static value_t *run_async(prepared_call &call) {
-    static thread_local int async_depth = 0;
+    static SKI_THREAD_LOCAL int async_depth = 0;
     if (async_depth >= 4) {
         yyerror("ffi.call_async: recursion limit exceeded");
         return NULL;

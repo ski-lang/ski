@@ -10,7 +10,7 @@ namespace typecheck {
 namespace {
 
 Mode g_mode = Mode::Warn;
-thread_local bool g_suppressed = false;
+SKI_THREAD_LOCAL bool g_suppressed = false;
 
 } // namespace
 

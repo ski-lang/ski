@@ -14,7 +14,7 @@ struct TypeNode;
 
 /* False for syntax-only tools (for example formatter validation) that must
  * not resolve or load imported packages. */
-extern thread_local bool g_resolve_imported_macros;
+extern SKI_THREAD_LOCAL bool g_resolve_imported_macros;
 
 /* Names written as `#name` in a template body are encoded as ordinary NAME
  * tokens with this non-lexable prefix.  This lets every existing grammar slot

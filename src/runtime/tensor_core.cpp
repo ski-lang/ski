@@ -210,7 +210,7 @@ bool read_le64(const std::string &data, std::size_t *pos, std::uint64_t *out) {
 }
 
 std::mt19937_64 &tensor_rng() {
-    static thread_local std::mt19937_64 engine(std::random_device{}());
+    static SKI_THREAD_LOCAL std::mt19937_64 engine(std::random_device{}());
     return engine;
 }
 

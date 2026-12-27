@@ -734,7 +734,7 @@ bool dirhash(const std::string &directory, std::string &hash,
         std::string hash;
         std::vector<snapshot_entry> snapshot;
     };
-    static thread_local std::unordered_map<std::string, cache_entry> cache;
+    static SKI_THREAD_LOCAL std::unordered_map<std::string, cache_entry> cache;
 
     std::vector<snapshot_entry> snapshot;
     snapshot.reserve(files.size());

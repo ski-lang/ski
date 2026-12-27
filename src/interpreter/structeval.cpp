@@ -60,8 +60,8 @@ struct last_resolved_type {
     enum_def *enumeration = nullptr;
 };
 
-thread_local last_resolved_type last_struct_resolution;
-thread_local last_resolved_type last_enum_resolution;
+SKI_THREAD_LOCAL last_resolved_type last_struct_resolution;
+SKI_THREAD_LOCAL last_resolved_type last_enum_resolution;
 
 static struct_def *resolve_struct_for_value(const char *source,
                                             const char *name) {

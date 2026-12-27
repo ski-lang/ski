@@ -168,12 +168,12 @@ void h2_release_connection(h2_connection *connection) {
 }
 
 std::vector<h2_connection_ptr> &h2_pool() {
-    static thread_local std::vector<h2_connection_ptr> pool;
+    static SKI_THREAD_LOCAL std::vector<h2_connection_ptr> pool;
     return pool;
 }
 
 std::map<std::string, task_ptr> &h2_connecting() {
-    static thread_local std::map<std::string, task_ptr> connecting;
+    static SKI_THREAD_LOCAL std::map<std::string, task_ptr> connecting;
     return connecting;
 }
 

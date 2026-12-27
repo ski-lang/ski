@@ -831,11 +831,11 @@ static SKI_AOT_ALWAYS_INLINE std::size_t pointer_cache_slot(
     return static_cast<std::size_t>(x) & mask;
 }
 
-thread_local native_provider *g_active_provider = nullptr;
-thread_local function_def *g_current_def = nullptr;
-thread_local const ski::bc::BytecodeIr *g_current_proto = nullptr;
-thread_local bool g_top_level_call = false;
-constinit thread_local diag_runtime_state *g_hot_diag_state = nullptr;
+SKI_THREAD_LOCAL native_provider *g_active_provider = nullptr;
+SKI_THREAD_LOCAL function_def *g_current_def = nullptr;
+SKI_THREAD_LOCAL const ski::bc::BytecodeIr *g_current_proto = nullptr;
+SKI_THREAD_LOCAL bool g_top_level_call = false;
+constinit SKI_THREAD_LOCAL diag_runtime_state *g_hot_diag_state = nullptr;
 
 static SKI_AOT_ALWAYS_INLINE diag_runtime_state *hot_diag_state() {
     diag_runtime_state *hot = g_hot_diag_state;
@@ -920,7 +920,7 @@ struct aot_native_call_scope {
         }
     }
 };
-thread_local std::vector<native_frame *> g_frame_stack;
+SKI_THREAD_LOCAL std::vector<native_frame *> g_frame_stack;
 std::atomic<std::uint64_t> g_native_calls{0};
 
 struct native_call_cache_entry {
@@ -933,7 +933,7 @@ struct native_call_cache_entry {
     const std::string *interned_source = nullptr;
 };
 
-thread_local native_call_cache_entry native_call_cache[128];
+SKI_THREAD_LOCAL native_call_cache_entry native_call_cache[128];
 
 void clear_native_call_cache() {
     for (native_call_cache_entry &entry : native_call_cache)
@@ -1749,7 +1749,7 @@ struct native_frame_pool {
     void push_back(native_frame *frame) { frames.push_back(frame); }
 };
 
-thread_local native_frame_pool free_native_frames;
+SKI_THREAD_LOCAL native_frame_pool free_native_frames;
 
 bool native_bytecode_ir_needs_scope(const ski::bc::BytecodeIr *ir) {
     if (!ir)
@@ -1799,14 +1799,14 @@ struct aot_fast_frame_state {
     void *frame_ptr = nullptr;
 };
 
-constinit thread_local std::uint64_t g_aot_poll_countdown = 32;
+constinit SKI_THREAD_LOCAL std::uint64_t g_aot_poll_countdown = 32;
 
 struct aot_fast_frame_tls {
     aot_fast_frame_state state;
     bool initialized = false;
 };
 
-thread_local aot_fast_frame_tls aot_fast_frame_tls_state;
+SKI_THREAD_LOCAL aot_fast_frame_tls aot_fast_frame_tls_state;
 
 static void init_fast_frame_state(aot_fast_frame_state &state) {
     {
@@ -1903,7 +1903,7 @@ struct param_borrow_cache_entry {
     bool borrowable = false;
 };
 
-thread_local param_borrow_cache_entry param_borrow_cache[64];
+SKI_THREAD_LOCAL param_borrow_cache_entry param_borrow_cache[64];
 
 static bool bytecode_ir_params_borrowable(const ski::bc::BytecodeIr *ir) {
     if (!ir)
@@ -1962,7 +1962,7 @@ struct field_cache_tls_state {
     std::unordered_map<const ski::bc::BytecodeIr *, field_cache_block *> map;
 };
 
-thread_local field_cache_tls_state field_cache_tls;
+SKI_THREAD_LOCAL field_cache_tls_state field_cache_tls;
 
 void *fast_field_cache_init() {
     const std::uint64_t generation =
@@ -2979,7 +2979,7 @@ void defer_run_all(void *pointer);
  * that the VM or generator fiber already understands. */
 void rethrow_unwind(void *pointer, void *error, long long kind) {
     native_frame *frame = (native_frame *)pointer;
-    static thread_local native_frame *unwinding = nullptr;
+    static SKI_THREAD_LOCAL native_frame *unwinding = nullptr;
     /* A failing defer can re-enter this cleanup for the same frame; the
      * outermost call owns the frame teardown. */
     if (frame && unwinding != frame) {
@@ -3411,7 +3411,7 @@ struct construct_fast_cache_entry {
     std::vector<std::uint8_t> field_kinds;
 };
 
-thread_local construct_fast_cache_entry construct_fast_cache[128];
+SKI_THREAD_LOCAL construct_fast_cache_entry construct_fast_cache[128];
 
 static std::uint8_t construct_field_kind(
     const struct type_constraint &type) {
@@ -3692,13 +3692,13 @@ void *take_failure_value() {
 struct upvalue_cell *current_upvalue(long long index);
 struct symbol *current_global_symbol(long long slot, const char *name);
 
-thread_local std::vector<struct value_t **> g_inout_targets;
+SKI_THREAD_LOCAL std::vector<struct value_t **> g_inout_targets;
 
 struct inout_place_entry {
     struct value_t **base = nullptr;
     long long desc_index = 0;
 };
-thread_local std::vector<inout_place_entry> g_inout_places;
+SKI_THREAD_LOCAL std::vector<inout_place_entry> g_inout_places;
 
 void set_inout_target(void *address) {
     g_inout_targets.push_back((struct value_t **)address);
@@ -4273,7 +4273,7 @@ struct borrow_global_cache_entry {
     struct symbol *sym = nullptr;
 };
 
-thread_local borrow_global_cache_entry borrow_global_cache[32];
+SKI_THREAD_LOCAL borrow_global_cache_entry borrow_global_cache[32];
 
 static struct value_t *borrow_global_name(long long slot,
                                            const char *name) {
@@ -4342,7 +4342,7 @@ struct boxed_direct_elig_cache_entry {
     bool eligible = false;
 };
 
-thread_local boxed_direct_elig_cache_entry boxed_direct_elig_cache[16];
+SKI_THREAD_LOCAL boxed_direct_elig_cache_entry boxed_direct_elig_cache[16];
 
 static bool boxed_direct_eligible(function_code *code, function_code *root,
                                   long long argc) {
@@ -4435,7 +4435,7 @@ static bool tiny_param_type_tag(const struct type_constraint *type,
     }
 }
 
-thread_local tiny_direct_info tiny_direct_cache[128];
+SKI_THREAD_LOCAL tiny_direct_info tiny_direct_cache[128];
 
 static uint8_t tiny_direct_return_mode(const function_code *code,
                                        uint8_t &val_type) {
@@ -5337,7 +5337,7 @@ struct scalar_tail_state {
     bool pending = false;
 };
 
-thread_local scalar_tail_state g_scalar_tail;
+SKI_THREAD_LOCAL scalar_tail_state g_scalar_tail;
 
 void scalar_tail_request_op(void *entry, void *raw_args, long long argc) {
     if (!entry || argc < 0 || argc > 16 ||
@@ -5467,7 +5467,7 @@ struct field_index_cache_entry {
     int field = -1;
 };
 
-thread_local field_index_cache_entry field_index_cache[64];
+SKI_THREAD_LOCAL field_index_cache_entry field_index_cache[64];
 
 #if defined(__GNUC__) || defined(__clang__)
 __attribute__((noinline))
@@ -5610,7 +5610,7 @@ struct field_hint_cache_entry {
     std::size_t field = 0;
 };
 
-thread_local field_hint_cache_entry field_hint_cache[128];
+SKI_THREAD_LOCAL field_hint_cache_entry field_hint_cache[128];
 
 static SKI_VALUE_ALWAYS_INLINE bool get_field_hint_fast(
     struct value_t *value, long long hint, const char *data,
@@ -5807,7 +5807,7 @@ struct direct_method_cache_entry {
     function_def *method = nullptr;
 };
 
-thread_local std::vector<direct_method_cache_entry> direct_method_cache;
+SKI_THREAD_LOCAL std::vector<direct_method_cache_entry> direct_method_cache;
 
 static bool aot_method_is_constructor(const function_def *method) {
     return !method || !method->code || !method->code->sl ||
@@ -5889,7 +5889,7 @@ struct method_fast_cache_entry {
     } tiny_ops[24];
 };
 
-thread_local method_fast_cache_entry method_fast_cache[64];
+SKI_THREAD_LOCAL method_fast_cache_entry method_fast_cache[64];
 
 static const char *tiny_method_field_name(const ski::bc::BytecodeIr &ir,
                                           const ski::bc::IndexDesc &desc) {
@@ -8982,7 +8982,7 @@ static struct value_t *try_native_call_def(
             std::uint8_t count = 0;
             const struct type_constraint *types[8] = {};
         };
-        thread_local param_borrow_fast_entry cache[128];
+        SKI_THREAD_LOCAL param_borrow_fast_entry cache[128];
         const std::size_t cslot = pointer_cache_slot(code, 127u);
         param_borrow_fast_entry &ce = cache[cslot];
         if (!(ce.code == code && ce.lifetime_id == code->lifetime_id)) {
@@ -9198,7 +9198,7 @@ struct code_source_intern_cache_entry {
     const std::string *interned = nullptr;
 };
 
-thread_local code_source_intern_cache_entry code_source_intern_cache[256];
+SKI_THREAD_LOCAL code_source_intern_cache_entry code_source_intern_cache[256];
 
 static const std::string *interned_source_for_code_slow(
     const function_code *code) {
@@ -9229,9 +9229,9 @@ struct package_intern_cache_entry {
     const std::string *interned = nullptr;
 };
 
-thread_local package_intern_cache_entry package_intern_cache[256];
-thread_local std::deque<std::string> interned_package_names;
-thread_local std::unordered_map<std::string, const std::string *>
+SKI_THREAD_LOCAL package_intern_cache_entry package_intern_cache[256];
+SKI_THREAD_LOCAL std::deque<std::string> interned_package_names;
+SKI_THREAD_LOCAL std::unordered_map<std::string, const std::string *>
     interned_package_map;
 
 static const std::string *interned_package_for_code_slow(

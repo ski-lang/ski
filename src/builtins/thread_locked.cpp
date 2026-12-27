@@ -76,7 +76,7 @@ namespace {
 
 /* Locked cells acquired by this thread and not released yet.  A thread that
  * exits while holding one would otherwise leave waiters blocked forever. */
-thread_local std::vector<std::weak_ptr<locked_state>> held_locks;
+SKI_THREAD_LOCAL std::vector<std::weak_ptr<locked_state>> held_locks;
 
 std::string locked_describe(const void *) {
     return "<thread_locked>";
@@ -100,7 +100,7 @@ void remove_wake(std::vector<void *> &wakes, void *handle) {
 }
 
 uint64_t current_thread_token() {
-    static thread_local const uint64_t token =
+    static SKI_THREAD_LOCAL const uint64_t token =
         (uint64_t)std::hash<std::thread::id>{}(std::this_thread::get_id());
     return token;
 }

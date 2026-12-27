@@ -11,7 +11,7 @@ namespace http_internal {
 namespace {
 
 std::vector<std::unique_ptr<pooled_connection>> &connection_pool() {
-    static thread_local std::vector<std::unique_ptr<pooled_connection>> pool;
+    static SKI_THREAD_LOCAL std::vector<std::unique_ptr<pooled_connection>> pool;
     return pool;
 }
 

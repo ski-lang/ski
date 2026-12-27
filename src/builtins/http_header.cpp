@@ -59,7 +59,7 @@ std::string random_hex_id(size_t bytes) {
     static const char hex[] = "0123456789abcdef";
     /* random_device can open /dev/urandom on every call.  Seed one generator
      * per worker thread instead so trace propagation stays off the hot path. */
-    static thread_local std::mt19937_64 engine = []() {
+    static SKI_THREAD_LOCAL std::mt19937_64 engine = []() {
         std::random_device device;
         const unsigned long long seed =
             ((unsigned long long)device() << 32) ^

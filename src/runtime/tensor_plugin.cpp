@@ -138,8 +138,8 @@ void *api_mutable_data(ski_tensor *tensor) {
 
 /* Keep host-generated error strings alive long enough for plugins to read
  * them before returning. */
-thread_local std::string api_error_kind;
-thread_local std::string api_error_message;
+SKI_THREAD_LOCAL std::string api_error_kind;
+SKI_THREAD_LOCAL std::string api_error_message;
 
 void api_set_error(ski_tensor_error *error, const char *kind,
                    const char *message) {

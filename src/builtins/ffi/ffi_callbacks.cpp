@@ -66,9 +66,9 @@ struct callback_call_scope {
 
 namespace {
 
-thread_local callback_call_scope *tls_scope = nullptr;
-thread_local int tls_call_depth = 0;
-thread_local async_call_context *tls_async_call = nullptr;
+SKI_THREAD_LOCAL callback_call_scope *tls_scope = nullptr;
+SKI_THREAD_LOCAL int tls_call_depth = 0;
+SKI_THREAD_LOCAL async_call_context *tls_async_call = nullptr;
 
 constexpr int MAX_CALLBACK_DEPTH = 32;
 
@@ -528,7 +528,7 @@ struct drain_guard {
 };
 
 void background_drain() {
-    static thread_local bool draining = false;
+    static SKI_THREAD_LOCAL bool draining = false;
     if (draining)
         return;
     std::deque<pending_callback> jobs;

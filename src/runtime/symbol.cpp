@@ -41,7 +41,7 @@ struct symbol *newsym(const char *name) {
 }
 
 static const char *intern_type_name(const char *name) {
-    static thread_local std::unordered_set<std::string> names;
+    static SKI_THREAD_LOCAL std::unordered_set<std::string> names;
     if (!name) name = "";
     std::unordered_set<std::string>::iterator it = names.find(name);
     if (it == names.end()) it = names.insert(name).first;
@@ -761,13 +761,13 @@ const char *type_constraint_name(const struct type_constraint *type) {
             base = type->name ? type->name : "invalid";
             break;
         case TYPE_REF: {
-            static thread_local std::string ref_name;
+            static SKI_THREAD_LOCAL std::string ref_name;
             ref_name = type->name ? std::string("ref ") + type->name : "ref";
             base = ref_name.c_str();
             break;
         }
         case TYPE_WEAK: {
-            static thread_local std::string weak_name;
+            static SKI_THREAD_LOCAL std::string weak_name;
             weak_name = type->name ? std::string("weak ") + type->name : "weak";
             base = weak_name.c_str();
             break;

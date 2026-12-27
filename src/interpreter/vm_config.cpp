@@ -12,16 +12,16 @@ namespace vm {
 
 namespace {
 
-thread_local int vm_enabled_state = -1;
-thread_local int vm_max_depth_state = -1;
-thread_local int vm_stats_state = -1;
-thread_local bool vm_trace_state = false;
-thread_local bool vm_trace_initialized = false;
-thread_local int vm_param_pool_state = -1;
-thread_local int vm_slot_pool_state = -1;
-thread_local int vm_scalar_fastpath_state = -1;
-thread_local bool aot_provider_active = false;
-thread_local int aot_strict_state = -1; /* 0 off, 1 error, 2 report */
+SKI_THREAD_LOCAL int vm_enabled_state = -1;
+SKI_THREAD_LOCAL int vm_max_depth_state = -1;
+SKI_THREAD_LOCAL int vm_stats_state = -1;
+SKI_THREAD_LOCAL bool vm_trace_state = false;
+SKI_THREAD_LOCAL bool vm_trace_initialized = false;
+SKI_THREAD_LOCAL int vm_param_pool_state = -1;
+SKI_THREAD_LOCAL int vm_slot_pool_state = -1;
+SKI_THREAD_LOCAL int vm_scalar_fastpath_state = -1;
+SKI_THREAD_LOCAL bool aot_provider_active = false;
+SKI_THREAD_LOCAL int aot_strict_state = -1; /* 0 off, 1 error, 2 report */
 
 } // namespace
 
@@ -106,7 +106,7 @@ bool vm_enabled_value() {
 bool vm_strict_enabled() {
     if (!vm_enabled_value())
         return false;
-    static thread_local int strict_state = -1;
+    static SKI_THREAD_LOCAL int strict_state = -1;
     if (strict_state < 0)
         strict_state = read_bool_env("SKI_VM_STRICT", false) ? 1 : 0;
     return strict_state != 0;

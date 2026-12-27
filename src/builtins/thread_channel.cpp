@@ -589,7 +589,7 @@ struct value_t *select_poll(
 struct value_t *channel_select(
     const std::vector<std::shared_ptr<channel_state>> &channels,
     long long timeout_ms) {
-    static thread_local size_t cursor = 0;
+    static SKI_THREAD_LOCAL size_t cursor = 0;
     const size_t count = channels.size();
     const size_t start = cursor++ % count;
     const auto deadline = std::chrono::steady_clock::now() +
@@ -786,8 +786,8 @@ struct value_t *channel_broadcast(
 using namespace ski::thread_internal;
 
 namespace {
-thread_local std::unique_ptr<eval_context> worker_runtime_context;
-thread_local ski_context worker_runtime_hooks;
+SKI_THREAD_LOCAL std::unique_ptr<eval_context> worker_runtime_context;
+SKI_THREAD_LOCAL ski_context worker_runtime_hooks;
 }
 
 bool thread_worker_begin(bool worker_vm, std::string &error) {

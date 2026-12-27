@@ -326,7 +326,7 @@ bool truthy(const struct value_t *v) {
 }
 
 namespace {
-thread_local int equals_depth = 0;
+SKI_THREAD_LOCAL int equals_depth = 0;
 struct equals_depth_guard {
     equals_depth_guard() { ++equals_depth; }
     ~equals_depth_guard() { --equals_depth; }
@@ -335,7 +335,7 @@ struct equals_depth_guard {
 /* Active ref pairs while comparing cyclic object graphs.  A pair already on
  * the stack is assumed equal (bisimulation), and a mismatch elsewhere in the
  * graph still rejects the whole comparison. */
-thread_local std::vector<std::pair<const void *, const void *>>
+SKI_THREAD_LOCAL std::vector<std::pair<const void *, const void *>>
     equals_ref_pairs;
 struct equals_ref_pair_guard {
     bool pushed = false;

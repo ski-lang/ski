@@ -148,7 +148,7 @@ struct function_code : std::enable_shared_from_this<function_code> {
 };
 
 /* Package whose code is currently executing, used by `_` package-private members. */
-extern constinit thread_local SKI_VALUE_TLS_MODEL const std::string
+extern constinit SKI_THREAD_LOCAL SKI_VALUE_TLS_MODEL const std::string
     *current_private_package;
 
 struct private_package_guard {
@@ -1077,8 +1077,8 @@ struct value_t *newgotoval(const char *label);
 constexpr long long kSmallIntMin = -512;
 constexpr long long kSmallIntMax = 4096;
 constexpr size_t kMaxFreeInts = 4096;
-extern constinit thread_local SKI_VALUE_TLS_MODEL int_value_t *free_int_head;
-extern constinit thread_local SKI_VALUE_TLS_MODEL size_t free_int_count;
+extern constinit SKI_THREAD_LOCAL SKI_VALUE_TLS_MODEL int_value_t *free_int_head;
+extern constinit SKI_THREAD_LOCAL SKI_VALUE_TLS_MODEL size_t free_int_count;
 extern int_value_t *const g_small_int_values;
 /* Value-runtime measurement switch (SKI_VALUE_STATS).  When false the
  * instrumentation branches are predicted not-taken. */

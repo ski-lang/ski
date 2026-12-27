@@ -26,7 +26,7 @@ struct ref_registry {
     std::size_t allocations_since_collect = 0;
 };
 
-thread_local ref_registry tls_refs;
+SKI_THREAD_LOCAL ref_registry tls_refs;
 
 struct ref_handle {
     std::shared_ptr<ref_object> object;

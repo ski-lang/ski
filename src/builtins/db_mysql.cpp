@@ -102,7 +102,7 @@ struct value_t *mysql_stmt_failure(MYSQL_STMT *stmt, const char *action) {
 void mysql_ensure_thread() {
     static std::once_flag library_once;
     std::call_once(library_once, [] { mysql_library_init(0, NULL, NULL); });
-    static thread_local bool initialized = false;
+    static SKI_THREAD_LOCAL bool initialized = false;
     if (!initialized) {
         mysql_thread_init();
         initialized = true;

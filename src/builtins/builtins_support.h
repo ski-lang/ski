@@ -94,7 +94,7 @@ inline bool positive_size_option(value_t *options, const char *key,
  * structural value form.  Diagnostics and logs must not use this, so error
  * paths never execute user code. */
 inline int &display_depth() {
-    static thread_local int depth = 0;
+    static SKI_THREAD_LOCAL int depth = 0;
     return depth;
 }
 

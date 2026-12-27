@@ -34,7 +34,7 @@
 
 namespace {
 
-thread_local std::unordered_map<std::uint64_t, std::shared_ptr<function_code>>
+SKI_THREAD_LOCAL std::unordered_map<std::uint64_t, std::shared_ptr<function_code>>
     g_decl_field_default_cache;
 
 } // namespace

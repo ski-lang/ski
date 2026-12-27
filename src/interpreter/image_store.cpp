@@ -443,15 +443,15 @@ bool write_image_file(const std::string &path, const std::string &data,
 
 namespace {
 
-thread_local const application_image *g_active_image = nullptr;
-thread_local std::string g_active_image_path;
-thread_local std::unordered_map<std::string, std::size_t> g_module_index;
+SKI_THREAD_LOCAL const application_image *g_active_image = nullptr;
+SKI_THREAD_LOCAL std::string g_active_image_path;
+SKI_THREAD_LOCAL std::unordered_map<std::string, std::size_t> g_module_index;
 /* Virtual source root for manifest-bearing modules.  Nothing is written to
  * disk: the paths only exist so package resolution keeps its path-based
  * shape, and image_manifest_source() serves the manifest text from memory. */
-thread_local std::filesystem::path g_source_root;
-thread_local std::unordered_map<std::string, std::string> g_source_paths;
-thread_local std::unordered_map<std::string, std::string> g_source_dirs;
+SKI_THREAD_LOCAL std::filesystem::path g_source_root;
+SKI_THREAD_LOCAL std::unordered_map<std::string, std::string> g_source_paths;
+SKI_THREAD_LOCAL std::unordered_map<std::string, std::string> g_source_dirs;
 
 std::string normalized_key(const std::filesystem::path &path) {
     return path_to_utf8(path.lexically_normal());

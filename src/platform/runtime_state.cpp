@@ -27,22 +27,22 @@ volatile std::sig_atomic_t g_interrupted = 0;
 volatile std::sig_atomic_t g_stdin_eof = 0;
 volatile std::sig_atomic_t g_drain_requested = 0;
 
-constinit thread_local bool g_interactive = true;
-constinit thread_local bool g_show_prompt = false;
-constinit thread_local SKI_TLS_MODEL int g_package_loading = 0;
-constinit thread_local bool g_keep_going = false;
-constinit thread_local bool g_script_stop = false;
-constinit thread_local bool g_statement_invalid = false;
+constinit SKI_THREAD_LOCAL bool g_interactive = true;
+constinit SKI_THREAD_LOCAL bool g_show_prompt = false;
+constinit SKI_THREAD_LOCAL SKI_TLS_MODEL int g_package_loading = 0;
+constinit SKI_THREAD_LOCAL bool g_keep_going = false;
+constinit SKI_THREAD_LOCAL bool g_script_stop = false;
+constinit SKI_THREAD_LOCAL bool g_statement_invalid = false;
 
 /* Execution budget: absolute steady-clock deadline, 0 when inactive. */
-constinit thread_local SKI_TLS_MODEL long long g_exec_deadline_ms = 0;
-constinit thread_local SKI_TLS_MODEL bool g_exec_budget_initialized = false;
+constinit SKI_THREAD_LOCAL SKI_TLS_MODEL long long g_exec_deadline_ms = 0;
+constinit SKI_THREAD_LOCAL SKI_TLS_MODEL bool g_exec_budget_initialized = false;
 
 namespace {
 
 constexpr long long kDefaultDrainTimeoutMs = 20000;
 
-constinit thread_local SKI_TLS_MODEL bool g_exec_budget_reported = false;
+constinit SKI_THREAD_LOCAL SKI_TLS_MODEL bool g_exec_budget_reported = false;
 
 /* Cached SKI_DRAIN_TIMEOUT_MS result; -1 means "not read yet". */
 std::atomic<long long> g_drain_timeout{-1};
@@ -161,7 +161,7 @@ bool exec_budget_take_report() {
     return true;
 }
 
-constinit thread_local SKI_TLS_MODEL exec_cancel_token *g_exec_cancel_token =
+constinit SKI_THREAD_LOCAL SKI_TLS_MODEL exec_cancel_token *g_exec_cancel_token =
     nullptr;
 
 void exec_cancel_install(exec_cancel_token *token) {
@@ -194,7 +194,7 @@ struct thread_environment {
 };
 
 thread_environment &environment() {
-    static thread_local thread_environment state;
+    static SKI_THREAD_LOCAL thread_environment state;
     return state;
 }
 

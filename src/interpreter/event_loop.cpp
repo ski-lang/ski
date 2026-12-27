@@ -14,7 +14,7 @@ struct event_loop_runtime {
 };
 
 event_loop_runtime &runtime() {
-    static thread_local event_loop_runtime state;
+    static SKI_THREAD_LOCAL event_loop_runtime state;
     return state;
 }
 

@@ -55,7 +55,7 @@ struct vm_stats_data {
     std::array<uint64_t, static_cast<size_t>(ski::bc::Op::Count)> opcodes{};
 };
 
-extern thread_local vm_stats_data vm_stats;
+extern SKI_THREAD_LOCAL vm_stats_data vm_stats;
 /* Shared, cheap hot-path flag; counters themselves stay thread-local. */
 extern std::atomic<bool> vm_stats_enabled;
 /* Merge the current thread's stats into the process-wide report total. */

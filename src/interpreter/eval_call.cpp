@@ -116,7 +116,7 @@ static int max_call_depth() {
     return limit;
 }
 
-static thread_local int call_depth = 0;
+static SKI_THREAD_LOCAL int call_depth = 0;
 
 namespace {
 struct call_depth_guard {

@@ -4,9 +4,9 @@
 
 namespace {
 
-thread_local bool collect_active = false;
-thread_local bool suppress_text = false;
-thread_local std::vector<diagnostic_record> records;
+SKI_THREAD_LOCAL bool collect_active = false;
+SKI_THREAD_LOCAL bool suppress_text = false;
+SKI_THREAD_LOCAL std::vector<diagnostic_record> records;
 
 } // namespace
 

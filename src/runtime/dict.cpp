@@ -94,7 +94,7 @@ ski::intrusive_ptr<function_def> custom_key_eq_method(const struct type_def *def
     return custom_method(def, "key_eq");
 }
 
-thread_local bool g_custom_hash_active = false;
+SKI_THREAD_LOCAL bool g_custom_hash_active = false;
 
 /*
  * Key validation/hashing only recurses through tuple, struct, and enum
@@ -170,7 +170,7 @@ bool call_custom_hash(const struct value_t *value, std::uint64_t &out) {
     return true;
 }
 
-thread_local bool g_key_eq_active = false;
+SKI_THREAD_LOCAL bool g_key_eq_active = false;
 
 bool call_custom_key_eq(const struct value_t *left,
                         const struct value_t *right, bool &out) {

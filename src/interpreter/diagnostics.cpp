@@ -16,40 +16,40 @@
 #define SKI_DIAG_TLS_MODEL
 #endif
 
-constinit thread_local SKI_DIAG_TLS_MODEL int g_token_line = 1;
-constinit thread_local SKI_DIAG_TLS_MODEL int g_token_column = 1;
-constinit thread_local SKI_DIAG_TLS_MODEL int g_error_line = 0;
-constinit thread_local SKI_DIAG_TLS_MODEL int g_error_column = 0;
-constinit thread_local SKI_DIAG_TLS_MODEL int g_flow_line = 0;
-constinit thread_local SKI_DIAG_TLS_MODEL int g_flow_column = 0;
+constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_token_line = 1;
+constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_token_column = 1;
+constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_error_line = 0;
+constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_error_column = 0;
+constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_flow_line = 0;
+constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_flow_column = 0;
 
-static thread_local int current_line = 1;
-static thread_local int current_column = 1;
-static thread_local int error_count = 0;
-static thread_local int lexical_error_line = 0;
-static thread_local std::string module_name;
-static thread_local std::vector<std::string> source_lines;
+static SKI_THREAD_LOCAL int current_line = 1;
+static SKI_THREAD_LOCAL int current_column = 1;
+static SKI_THREAD_LOCAL int error_count = 0;
+static SKI_THREAD_LOCAL int lexical_error_line = 0;
+static SKI_THREAD_LOCAL std::string module_name;
+static SKI_THREAD_LOCAL std::vector<std::string> source_lines;
 static const size_t MAX_REPORTED_FRAMES = 8;
 
-thread_local SKI_DIAG_TLS_MODEL diag_runtime_state diag_hot_state_instance;
+SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL diag_runtime_state diag_hot_state_instance;
 
 diag_runtime_state *diag_current_hot_state() {
     return &diag_hot_state_instance;
 }
 
-static thread_local std::string &source_name =
+static SKI_THREAD_LOCAL std::string &source_name =
     diag_hot_state_instance.source_name;
-static thread_local std::string &package_name =
+static SKI_THREAD_LOCAL std::string &package_name =
     diag_hot_state_instance.package_name;
 /* Source paths are interned so call frames only store a pointer.  std::deque
  * keeps addresses stable as more files are loaded. */
-static thread_local std::deque<std::string> &interned_sources =
+static SKI_THREAD_LOCAL std::deque<std::string> &interned_sources =
     diag_hot_state_instance.interned_sources;
-static thread_local const std::string *&interned_current_source =
+static SKI_THREAD_LOCAL const std::string *&interned_current_source =
     diag_hot_state_instance.interned_current_source;
-static thread_local bool &interned_current_source_valid =
+static SKI_THREAD_LOCAL bool &interned_current_source_valid =
     diag_hot_state_instance.interned_current_source_valid;
-static thread_local diag_call_stack &diag_call_stack =
+static SKI_THREAD_LOCAL diag_call_stack &diag_call_stack =
     diag_hot_state_instance.call_stack;
 
 const std::string *diag_intern_source(const std::string &source) {

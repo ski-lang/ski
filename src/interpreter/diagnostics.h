@@ -21,16 +21,16 @@ struct function_code;
 #endif
 
 /* Location of the most recently scanned token. */
-extern constinit thread_local int g_token_line SKI_DIAG_TLS_DECL;
-extern constinit thread_local int g_token_column SKI_DIAG_TLS_DECL;
+extern constinit SKI_THREAD_LOCAL int g_token_line SKI_DIAG_TLS_DECL;
+extern constinit SKI_THREAD_LOCAL int g_token_column SKI_DIAG_TLS_DECL;
 
 /* Current runtime error location, set while evaluating an AST node. */
-extern constinit thread_local int g_error_line SKI_DIAG_TLS_DECL;
-extern constinit thread_local int g_error_column SKI_DIAG_TLS_DECL;
+extern constinit SKI_THREAD_LOCAL int g_error_line SKI_DIAG_TLS_DECL;
+extern constinit SKI_THREAD_LOCAL int g_error_column SKI_DIAG_TLS_DECL;
 
 /* Location of the most recent break/continue value. */
-extern constinit thread_local int g_flow_line SKI_DIAG_TLS_DECL;
-extern constinit thread_local int g_flow_column SKI_DIAG_TLS_DECL;
+extern constinit SKI_THREAD_LOCAL int g_flow_line SKI_DIAG_TLS_DECL;
+extern constinit SKI_THREAD_LOCAL int g_flow_column SKI_DIAG_TLS_DECL;
 
 void diag_set_flow_location(int line, int column);
 
@@ -215,7 +215,7 @@ struct diag_runtime_state {
     const std::string *cached_jit_package_ptr = nullptr;
     const std::string *cached_jit_source_ptr = nullptr;
 };
-extern thread_local diag_runtime_state diag_hot_state_instance
+extern SKI_THREAD_LOCAL diag_runtime_state diag_hot_state_instance
     SKI_DIAG_TLS_DECL;
 diag_runtime_state *diag_current_hot_state();
 

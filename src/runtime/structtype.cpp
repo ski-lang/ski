@@ -19,7 +19,7 @@
 #include <vector>
 
 // Per-thread method-generation epoch used by hot JIT method-cache checks.
-constinit thread_local SKI_STRUCT_TLS_MODEL uint64_t
+constinit SKI_THREAD_LOCAL SKI_STRUCT_TLS_MODEL uint64_t
     g_structtype_method_generation = 0;
 
 std::atomic<uint64_t> g_structtype_registry_generation{1};
@@ -48,14 +48,14 @@ struct last_instance_cache {
     const type_instance *instance = nullptr;
     uint64_t generation = 0;
 };
-thread_local last_instance_cache tls_last_instance;
+SKI_THREAD_LOCAL last_instance_cache tls_last_instance;
 /* Memoized structural protocol conformance for the common no-bindings
  * query.  The cache is per-thread because method overrides are thread-local;
  * a global epoch invalidates every thread's cache when shared tables change. */
-thread_local std::unordered_map<const type_def *,
+SKI_THREAD_LOCAL std::unordered_map<const type_def *,
                                 std::unordered_map<const protocol_def *, bool>>
     protocol_conformance_cache;
-thread_local uint64_t protocol_conformance_seen_epoch = 0;
+SKI_THREAD_LOCAL uint64_t protocol_conformance_seen_epoch = 0;
 uint64_t protocol_conformance_epoch = 1;
 
 /* Method-name -> protocol cache, invalidated by the registry epoch. */
@@ -63,7 +63,7 @@ struct method_protocol_cache {
     uint64_t epoch = 0;
     std::unordered_map<std::string, const struct protocol_def *> entries;
 };
-thread_local method_protocol_cache tls_method_protocol;
+SKI_THREAD_LOCAL method_protocol_cache tls_method_protocol;
 
 void invalidate_protocol_conformance_cache() {
     ++protocol_conformance_epoch;
@@ -75,7 +75,7 @@ void invalidate_protocol_conformance_cache() {
  * them out of the shared type definition avoids mutating process-global method
  * tables after worker threads have started.
  */
-thread_local std::unordered_map<
+SKI_THREAD_LOCAL std::unordered_map<
     const type_def *,
     std::unordered_map<std::string, ski::intrusive_ptr<function_def>>>
     thread_methods;
@@ -161,7 +161,7 @@ struct named_resolution_cache {
     std::unordered_map<std::string, resolved_type> entries;
     std::vector<named_resolution_fast_entry> fast;
 };
-thread_local named_resolution_cache tls_named_resolution;
+SKI_THREAD_LOCAL named_resolution_cache tls_named_resolution;
 
 resolved_type resolve_named_uncached(const char *source, const char *name,
                                     bool require_exported) {
@@ -513,9 +513,9 @@ bool protocol_signature_type_visible(const char *source, const char *name) {
 
 namespace {
 std::atomic<std::uint32_t> next_payload_thread_id{1};
-thread_local std::uint32_t payload_thread_id =
+SKI_THREAD_LOCAL std::uint32_t payload_thread_id =
     next_payload_thread_id.fetch_add(1, std::memory_order_relaxed);
-thread_local std::uint32_t payload_sequence = 0;
+SKI_THREAD_LOCAL std::uint32_t payload_sequence = 0;
 }
 
 struct_payload::struct_payload()
@@ -586,7 +586,7 @@ struct SharedBlockPool {
     }
 };
 
-thread_local SharedBlockPool shared_block_pool;
+SKI_THREAD_LOCAL SharedBlockPool shared_block_pool;
 
 template <typename T>
 struct PooledSharedAllocator {
@@ -669,8 +669,8 @@ struct StructValueRecyclePool {
     }
 };
 
-thread_local StructValueRecyclePool<struct_value_t, 4096> free_struct_values;
-thread_local StructValueRecyclePool<enum_value_t, 4096> free_enum_values;
+SKI_THREAD_LOCAL StructValueRecyclePool<struct_value_t, 4096> free_struct_values;
+SKI_THREAD_LOCAL StructValueRecyclePool<enum_value_t, 4096> free_enum_values;
 
 } // namespace
 

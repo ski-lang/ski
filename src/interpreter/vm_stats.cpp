@@ -12,14 +12,14 @@
 #include <utility>
 #include <vector>
 
-thread_local vm_stats_data vm_stats;
+SKI_THREAD_LOCAL vm_stats_data vm_stats;
 std::atomic<bool> vm_stats_enabled{false};
 
 namespace {
 
 std::mutex vm_stats_total_mutex;
 vm_stats_data vm_stats_total;
-thread_local bool vm_stats_merged = false;
+SKI_THREAD_LOCAL bool vm_stats_merged = false;
 
 void merge_vm_stats(vm_stats_data &target, const vm_stats_data &source) {
     target.statements_compiled += source.statements_compiled;

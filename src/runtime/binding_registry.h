@@ -14,7 +14,7 @@ namespace ski {
 /* Module owning the native call currently executing on this thread.  Async
  * completions install it again so userdata created in a finish callback keeps
  * the plugin library alive. */
-extern thread_local std::shared_ptr<void> current_module_owner;
+extern SKI_THREAD_LOCAL std::shared_ptr<void> current_module_owner;
 
 struct module_owner_guard {
     std::shared_ptr<void> previous;

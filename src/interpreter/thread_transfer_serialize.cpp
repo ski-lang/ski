@@ -47,7 +47,7 @@ constexpr int kMaxDepth = 64;
 constexpr uint32_t kMaxTypeRecords = 65536u;
 constexpr uint32_t kMaxTypeEntries = 1000000u;
 
-thread_local std::unordered_map<
+SKI_THREAD_LOCAL std::unordered_map<
     const function_code *,
     std::shared_ptr<thread_transfer_function>>
     g_inline_function_payloads;
@@ -1684,7 +1684,7 @@ bool build_decl_function(const std::shared_ptr<function_code> &code,
 bool prepare_inline_functions(const ski::bc::BytecodeIr &ir,
                               type_collect_context *context,
                               std::string &error) {
-    static thread_local std::unordered_set<const ski::bc::BytecodeIr *> visiting;
+    static SKI_THREAD_LOCAL std::unordered_set<const ski::bc::BytecodeIr *> visiting;
     if (!visiting.insert(&ir).second)
         return true;
     struct visiting_guard {

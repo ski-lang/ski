@@ -256,7 +256,7 @@ class pool {
     std::atomic<std::size_t> next_{0};
 };
 
-thread_local int g_parallel_depth = 0;
+SKI_THREAD_LOCAL int g_parallel_depth = 0;
 
 #endif // SKI_PARALLEL_ENABLED
 

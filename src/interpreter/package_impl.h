@@ -57,17 +57,17 @@ struct import_spec {
 };
 
 /* Thread-local loading state shared by the package implementation units. */
-extern thread_local std::string main_source_path;
-extern thread_local fs::path main_directory;
-extern thread_local std::vector<std::string> search_roots;
-extern thread_local std::string import_base;
-extern thread_local fs::path project_root;
-extern thread_local bool project_root_resolved;
-extern thread_local std::vector<package_load_context> load_stack;
-extern thread_local std::vector<std::string> loading_paths;
-extern thread_local std::vector<std::string> include_stack;
-extern thread_local std::unordered_set<std::string> include_once_paths;
-extern thread_local std::vector<std::string> macro_loading_keys;
+extern SKI_THREAD_LOCAL std::string main_source_path;
+extern SKI_THREAD_LOCAL fs::path main_directory;
+extern SKI_THREAD_LOCAL std::vector<std::string> search_roots;
+extern SKI_THREAD_LOCAL std::string import_base;
+extern SKI_THREAD_LOCAL fs::path project_root;
+extern SKI_THREAD_LOCAL bool project_root_resolved;
+extern SKI_THREAD_LOCAL std::vector<package_load_context> load_stack;
+extern SKI_THREAD_LOCAL std::vector<std::string> loading_paths;
+extern SKI_THREAD_LOCAL std::vector<std::string> include_stack;
+extern SKI_THREAD_LOCAL std::unordered_set<std::string> include_once_paths;
+extern SKI_THREAD_LOCAL std::vector<std::string> macro_loading_keys;
 
 /* Shared helpers defined in package.cpp. */
 const char *find_embedded_source(const std::string &dotted);

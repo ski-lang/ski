@@ -249,7 +249,7 @@ const struct protocol_def *visible_protocol(const protocol_oracle &oracle,
         uint64_t epoch = 0;
         std::unordered_map<std::string, const struct protocol_def *> entries;
     };
-    static thread_local visibility_cache cache;
+    static SKI_THREAD_LOCAL visibility_cache cache;
     const uint64_t epoch = structtype_registry_epoch();
     if (cache.epoch != epoch) {
         cache.epoch = epoch;

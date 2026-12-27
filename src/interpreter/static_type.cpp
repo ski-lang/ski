@@ -284,7 +284,7 @@ void attach_type_detail(struct type_constraint *type, const TypeNode *node) {
 }
 
 const TypeNode *intern_type_variable(const std::string &name) {
-    static thread_local const TypeNode *last = nullptr;
+    static SKI_THREAD_LOCAL const TypeNode *last = nullptr;
     if (last && last->name == name)
         return last;
     static std::unordered_map<std::string, std::unique_ptr<TypeNode>>
@@ -323,7 +323,7 @@ const TypeNode *intern_type(enum type_constraint_kind kind,
      * node per thread.  Compare against the immutable node itself instead
      * of mirroring its strings/arguments in a second cache entry.
      */
-    static thread_local const TypeNode *last_node = nullptr;
+    static SKI_THREAD_LOCAL const TypeNode *last_node = nullptr;
     if (last_node && last_node->kind == kind &&
         last_node->nullable == nullable &&
         last_node->optional_params == optional_params &&
@@ -573,7 +573,7 @@ const TypeNode *type_builtin(enum type_constraint_kind kind, bool nullable) {
      * per kind.  Interned nodes are process-wide and immutable.
      */
     constexpr std::size_t kSlots = 512;
-    static thread_local const TypeNode *cache[kSlots] = {};
+    static SKI_THREAD_LOCAL const TypeNode *cache[kSlots] = {};
     const std::size_t index =
         static_cast<std::size_t>(kind) * 2 + (nullable ? 1 : 0);
     if (index < kSlots && cache[index])

@@ -88,8 +88,8 @@ struct ski_engine {
 namespace {
 
 /* v1 supports one live engine per thread. */
-thread_local bool engine_active = false;
-thread_local ski_engine *engine_active_ptr = nullptr;
+SKI_THREAD_LOCAL bool engine_active = false;
+SKI_THREAD_LOCAL ski_engine *engine_active_ptr = nullptr;
 
 std::mutex module_mutex;
 bool modules_ready = false;

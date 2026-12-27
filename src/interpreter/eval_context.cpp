@@ -17,11 +17,11 @@
 namespace {
 
 eval_context &default_context() {
-    static thread_local eval_context context;
+    static SKI_THREAD_LOCAL eval_context context;
     return context;
 }
 
-thread_local eval_context *current_context = NULL;
+SKI_THREAD_LOCAL eval_context *current_context = NULL;
 
 void visit_eval_context_roots(void *ctx, gc_mark_fn mark,
                               void *mark_ctx) {
@@ -67,7 +67,7 @@ namespace {
 
 /* Frame identities only need to be unique on one thread: per-frame caches
  * keyed by them are thread-local too. */
-thread_local std::uint64_t g_type_env_next_id = 1;
+SKI_THREAD_LOCAL std::uint64_t g_type_env_next_id = 1;
 
 void bind_instance_args(std::vector<type_env_binding> &bindings,
                         const struct type_instance *instance,

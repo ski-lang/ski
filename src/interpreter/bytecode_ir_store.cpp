@@ -492,9 +492,9 @@ bool load_module_artifact(
 
 namespace {
 
-thread_local std::vector<cache_slot> g_cache_slots;
-thread_local artifact_sink g_artifact_sink;
-thread_local bool g_artifact_sink_active = false;
+SKI_THREAD_LOCAL std::vector<cache_slot> g_cache_slots;
+SKI_THREAD_LOCAL artifact_sink g_artifact_sink;
+SKI_THREAD_LOCAL bool g_artifact_sink_active = false;
 
 } // namespace
 

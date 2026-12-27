@@ -445,7 +445,7 @@ struct resolution_memo {
     std::unordered_map<const TypeNode *, const TypeNode *> entries;
 };
 
-thread_local std::vector<resolution_memo> g_resolution_memos;
+SKI_THREAD_LOCAL std::vector<resolution_memo> g_resolution_memos;
 
 std::unordered_map<const TypeNode *, const TypeNode *> *resolution_cache() {
     const std::size_t depth = type_env_depth();

@@ -11,7 +11,7 @@
  * tables needed by the checker.  The flag is thread-local so nested parses
  * (package imports) inherit it.
  */
-extern thread_local bool g_check_only;
+extern SKI_THREAD_LOCAL bool g_check_only;
 
 struct check_only_guard {
     bool previous;

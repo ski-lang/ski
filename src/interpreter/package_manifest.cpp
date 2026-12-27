@@ -25,7 +25,7 @@ struct module_manifest_cache_entry {
 
 std::vector<std::shared_ptr<module_manifest_cache_entry>> &
 module_manifest_cache() {
-    static thread_local std::vector<
+    static SKI_THREAD_LOCAL std::vector<
         std::shared_ptr<module_manifest_cache_entry>> entries;
     return entries;
 }

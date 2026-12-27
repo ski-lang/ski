@@ -65,7 +65,7 @@ struct fiber_stack_bounds {
     size_t usable = 0;
 };
 
-thread_local fiber_stack_bounds last_stack_bounds;
+SKI_THREAD_LOCAL fiber_stack_bounds last_stack_bounds;
 
 struct fiber_stack_pool {
     std::vector<boost::context::stack_context> free;
@@ -83,7 +83,7 @@ struct fiber_stack_pool {
     }
 };
 
-thread_local fiber_stack_pool fiber_stacks;
+SKI_THREAD_LOCAL fiber_stack_pool fiber_stacks;
 
 fiber_stack_bounds bounds_of(const boost::context::stack_context &context) {
     fiber_stack_bounds bounds;
@@ -218,15 +218,15 @@ struct fiber {
     void fiber_main();
 };
 
-thread_local fiber *current_fiber = NULL;
-thread_local eval_context *root_context = NULL;
-thread_local ski::aot::native_thread_state g_root_native_state;
-thread_local bool shutting_down = false;
-thread_local bool generator_warnings_enabled = true;
-thread_local std::deque<fiber *> ready_fibers;
-thread_local std::vector<fiber *> all_fibers;
-thread_local std::vector<fiber *> generator_fibers;
-thread_local bool fiber_gc_roots_registered = false;
+SKI_THREAD_LOCAL fiber *current_fiber = NULL;
+SKI_THREAD_LOCAL eval_context *root_context = NULL;
+SKI_THREAD_LOCAL ski::aot::native_thread_state g_root_native_state;
+SKI_THREAD_LOCAL bool shutting_down = false;
+SKI_THREAD_LOCAL bool generator_warnings_enabled = true;
+SKI_THREAD_LOCAL std::deque<fiber *> ready_fibers;
+SKI_THREAD_LOCAL std::vector<fiber *> all_fibers;
+SKI_THREAD_LOCAL std::vector<fiber *> generator_fibers;
+SKI_THREAD_LOCAL bool fiber_gc_roots_registered = false;
 
 void forget_generator_fiber(fiber *value) {
     std::erase(generator_fibers, value);

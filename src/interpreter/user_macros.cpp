@@ -23,11 +23,11 @@
 #include <unordered_set>
 #include <vector>
 
-thread_local bool g_resolve_imported_macros = true;
+SKI_THREAD_LOCAL bool g_resolve_imported_macros = true;
 
 namespace ski {
 namespace user_macros_internal {
-thread_local const related_scope *g_related_scope = NULL;
+SKI_THREAD_LOCAL const related_scope *g_related_scope = NULL;
 } // namespace user_macros_internal
 } // namespace ski
 

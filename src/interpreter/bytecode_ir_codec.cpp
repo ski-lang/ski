@@ -34,7 +34,7 @@ struct codec_state {
     std::vector<std::shared_ptr<BytecodeIr>> read_objects;
 };
 
-thread_local codec_state *g_state = nullptr;
+SKI_THREAD_LOCAL codec_state *g_state = nullptr;
 
 struct codec_scope {
     codec_state state;

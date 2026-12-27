@@ -24,8 +24,8 @@
 
 namespace {
 
-thread_local uint64_t gc_cell_epoch = 0;
-thread_local std::size_t gc_pending_scopes = 0;
+SKI_THREAD_LOCAL uint64_t gc_cell_epoch = 0;
+SKI_THREAD_LOCAL std::size_t gc_pending_scopes = 0;
 
 constexpr std::size_t kDefaultScopeBudget = 8192;
 constexpr std::size_t kCellBudget = 8192;
@@ -45,17 +45,17 @@ std::size_t budget_from_env(const char *name, std::size_t fallback) {
     return static_cast<std::size_t>(parsed);
 }
 
-thread_local std::size_t gc_scope_base =
+SKI_THREAD_LOCAL std::size_t gc_scope_base =
     budget_from_env("SKI_GC_SCOPE_BUDGET", kDefaultScopeBudget);
-thread_local std::size_t gc_cell_base =
+SKI_THREAD_LOCAL std::size_t gc_cell_base =
     budget_from_env("SKI_GC_CELL_BUDGET", kCellBudget);
-thread_local std::size_t gc_scope_budget = gc_scope_base;
-thread_local std::size_t gc_cell_budget = gc_cell_base;
-thread_local uint64_t gc_collection_count = 0;
-thread_local uint64_t gc_cleared_scopes_total = 0;
-thread_local uint64_t gc_swept_cells_total = 0;
-thread_local uint64_t gc_swept_refs_total = 0;
-thread_local unsigned gc_stress_safepoint_ticks = 0;
+SKI_THREAD_LOCAL std::size_t gc_scope_budget = gc_scope_base;
+SKI_THREAD_LOCAL std::size_t gc_cell_budget = gc_cell_base;
+SKI_THREAD_LOCAL uint64_t gc_collection_count = 0;
+SKI_THREAD_LOCAL uint64_t gc_cleared_scopes_total = 0;
+SKI_THREAD_LOCAL uint64_t gc_swept_cells_total = 0;
+SKI_THREAD_LOCAL uint64_t gc_swept_refs_total = 0;
+SKI_THREAD_LOCAL unsigned gc_stress_safepoint_ticks = 0;
 int gc_stress_mode = -1;
 
 bool gc_stats_enabled() {
@@ -201,8 +201,8 @@ struct gc_mark_scratch {
     std::vector<value_t *> value_work;
 };
 
-thread_local gc_mark_scratch gc_thread_mark_scratch;
-thread_local bool gc_thread_mark_scratch_busy = false;
+SKI_THREAD_LOCAL gc_mark_scratch gc_thread_mark_scratch;
+SKI_THREAD_LOCAL bool gc_thread_mark_scratch_busy = false;
 
 /*
  * Cycle collection works at scope granularity.  Every cycle that can occur in
@@ -343,7 +343,7 @@ void pin_root_owner(void *ctx, std::shared_ptr<void> owner) {
         static_cast<cycle_collector *>(ctx)->pins.push_back(std::move(owner));
 }
 
-thread_local gc_thread_roots_fn thread_roots_visitor = nullptr;
+SKI_THREAD_LOCAL gc_thread_roots_fn thread_roots_visitor = nullptr;
 
 /* Every place the collector accepts a root.  The main mark pass and the
  * post-collection verification pass share this so they cannot drift apart. */
@@ -630,7 +630,7 @@ void maybe_collect_cycles() {
 void gc_note_scope_created() { ++gc_pending_scopes; }
 
 void gc_safepoint(struct scope_context &context, bool allow_stress) {
-    static thread_local bool in_safepoint = false;
+    static SKI_THREAD_LOCAL bool in_safepoint = false;
     if (in_safepoint)
         return;
 

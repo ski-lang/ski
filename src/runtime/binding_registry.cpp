@@ -17,7 +17,7 @@
 
 namespace ski {
 
-thread_local std::shared_ptr<void> current_module_owner;
+SKI_THREAD_LOCAL std::shared_ptr<void> current_module_owner;
 
 namespace {
 

@@ -12,10 +12,10 @@
 #include <string_view>
 #include <vector>
 
-static thread_local scope_context fallback_context;
-constinit thread_local scope_context *active_scope_context_ptr
+static SKI_THREAD_LOCAL scope_context fallback_context;
+constinit SKI_THREAD_LOCAL scope_context *active_scope_context_ptr
     SKI_SCOPE_TLS_DECL = nullptr;
-static thread_local bool tearing_down = false;
+static SKI_THREAD_LOCAL bool tearing_down = false;
 
 bool scope_teardown_active() {
     return tearing_down;

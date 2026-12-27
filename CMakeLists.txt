@@ -54,6 +54,14 @@ if(SKI_LINK_GC)
     add_link_options(-Wl,--gc-sections)
   endif()
 endif()
+
+# dlopen()'d shared runtimes (e.g. embed bytecode runtime) need dynamic TLS.
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/ski_tls.h)
+endif()
+if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  add_compile_options(-ftls-model=global-dynamic)
+endif()
 if(WIN32 AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
   option(SKI_COPY_RUNTIME_DLLS
     "Copy dependent runtime DLLs next to the built executable" ON)

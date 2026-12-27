@@ -79,7 +79,7 @@ struct ast_thread_pool {
 
 std::mutex g_ast_chunk_mutex;
 ast_chunk *g_ast_chunks = nullptr;
-thread_local ast_thread_pool g_ast_pool;
+SKI_THREAD_LOCAL ast_thread_pool g_ast_pool;
 
 bool ast_arena_enabled() {
     static const bool enabled = []() {
@@ -194,7 +194,7 @@ static void set_loc_from(T *node, const struct ast *anchor) {
             anchor ? anchor->column : 0);
 }
 
-static thread_local std::vector<std::pair<int, int>> func_locations;
+static SKI_THREAD_LOCAL std::vector<std::pair<int, int>> func_locations;
 
 void push_func_location(int line, int column) {
     func_locations.push_back(std::make_pair(line, column));
@@ -1312,7 +1312,7 @@ void symlistfree_full(struct symlist *sl) {
     symlistfree(sl);
 }
 
-static thread_local std::unordered_map<function_code *, struct ast *> function_bodies;
+static SKI_THREAD_LOCAL std::unordered_map<function_code *, struct ast *> function_bodies;
 
 struct ast *function_body_ast(struct function_code *code) {
     if (!code)
@@ -1353,14 +1353,14 @@ void free_function_code(struct function_code *code) {
  * defined inside another function).  All executions share the same code
  * (body + parameter list), but each gets its own closure environment.
  */
-static thread_local std::unordered_map<struct funcdef *, std::shared_ptr<function_code>>
+static SKI_THREAD_LOCAL std::unordered_map<struct funcdef *, std::shared_ptr<function_code>>
     function_codes;
 
 // During shutdown, treefree() must not erase entries from function_codes:
 // ast_thread_shutdown() may already be destroying that map, and the ASTs being
 // freed can contain nested funcdef nodes.  Function bodies and parameter lists
 // are released by the shutdown loop and by function_code destructors instead.
-static thread_local bool ast_shutdown_in_progress = false;
+static SKI_THREAD_LOCAL bool ast_shutdown_in_progress = false;
 
 static bool function_body_is_owned(struct ast *body) {
     if (!body)
@@ -1631,7 +1631,7 @@ struct ast *newstructdecl(char *name, char *source,
     return (struct ast *)a;
 }
 
-static thread_local std::uint64_t g_next_default_cache_id = 1;
+static SKI_THREAD_LOCAL std::uint64_t g_next_default_cache_id = 1;
 
 struct ast *newstructfield(char *name, struct type_constraint *type) {
     struct struct_member *a =

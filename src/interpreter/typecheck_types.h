@@ -20,7 +20,7 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
-inline thread_local int g_type_match_depth = 0;
+inline SKI_THREAD_LOCAL int g_type_match_depth = 0;
 
 struct TypeMatchDepthGuard {
     TypeMatchDepthGuard() { ++g_type_match_depth; }
