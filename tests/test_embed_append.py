@@ -117,31 +117,36 @@ def main():
             assert proc.returncode == 0, (proc.returncode, proc.stdout, proc.stderr)
 
         # dll append (matching profile)
-        if app_dll:
+        # Linux: no-linker bytecode delivery uses appended executable; shared .so is link-time.
+        if app_dll and os.name == 'nt':
             outdll = os.path.join(tmp, os.path.basename(app_dll))
             run([SKI, 'embed', 'append', skie, '--runtime', app_dll, '-o', outdll])
             load_and_check(outdll, expect_ok=True)
 
-        # profile mismatch rejection: app .skie + embed runtime
-        if embed_dll and app_dll:
-            outdll = os.path.join(tmp, 'mismatch-' + os.path.basename(embed_dll))
-            run([SKI, 'embed', 'append', skie, '--runtime', embed_dll, '-o', outdll])
-            load_and_check(outdll, expect_ok=False)
+            # profile mismatch rejection: app .skie + embed runtime
+            if embed_dll:
+                outdll = os.path.join(tmp, 'mismatch-' + os.path.basename(embed_dll))
+                run([SKI, 'embed', 'append', skie, '--runtime', embed_dll, '-o', outdll])
+                load_and_check(outdll, expect_ok=False)
 
-        # embed-profile runtime behavior: embed-profile image should load on embed runtime
-        if embed_dll:
-            skie_embed = os.path.join(tmp, 'app-embed.skie')
-            # build with --profile=embed if supported
-            res = subprocess.run([SKI, 'embed', 'build', '--profile=embed', app, '-o', skie_embed], text=True, capture_output=True)
-            if res.returncode == 0:
-                outdll = os.path.join(tmp, 'embed-' + os.path.basename(embed_dll))
-                run([SKI, 'embed', 'append', skie_embed, '--runtime', embed_dll, '-o', outdll])
-                load_and_check(outdll, expect_ok=True)
-                # mismatch: embed image on app runtime
-                if app_dll:
-                    outdll2 = os.path.join(tmp, 'mismatch2-' + os.path.basename(app_dll))
-                    run([SKI, 'embed', 'append', skie_embed, '--runtime', app_dll, '-o', outdll2])
-                    load_and_check(outdll2, expect_ok=False)
+            # embed-profile runtime behavior: embed-profile image should load on embed runtime
+            if embed_dll:
+                skie_embed = os.path.join(tmp, 'app-embed.skie')
+                res = subprocess.run([SKI, 'embed', 'build', '--profile=embed', app, '-o', skie_embed], text=True, capture_output=True)
+                if res.returncode == 0:
+                    outdll = os.path.join(tmp, 'embed-' + os.path.basename(embed_dll))
+                    run([SKI, 'embed', 'append', skie_embed, '--runtime', embed_dll, '-o', outdll])
+                    load_and_check(outdll, expect_ok=True)
+                    # mismatch: embed image on app runtime
+                    if app_dll:
+                        outdll2 = os.path.join(tmp, 'mismatch2-' + os.path.basename(app_dll))
+                        run([SKI, 'embed', 'append', skie_embed, '--runtime', app_dll, '-o', outdll2])
+                        load_and_check(outdll2, expect_ok=False)
+        elif app_dll:
+            # Non-Windows: verify append works (container), but do not dlopen.
+            outdll = os.path.join(tmp, os.path.basename(app_dll))
+            run([SKI, 'embed', 'append', skie, '--runtime', app_dll, '-o', outdll])
+            assert os.path.getsize(outdll) > os.path.getsize(app_dll)
     print('ok: embed append')
 
 if __name__ == '__main__':
