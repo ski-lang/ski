@@ -25,7 +25,7 @@ header:
   u32  runtime_abi_hash    仅诊断 / 元数据；不参与跨平台拒绝
   u32  bytecode_ir_codec_version
   u32  std_fingerprint
-  u8   profile             0 = embed, 1 = app, 2 = full
+  u8   profile             0 = embed, 1 = app（2 作为 full 别名归一为 app）
   u32  typecheck_mode      0 = off, 1 = loose, 2 = warn, 3 = strict
   u64  build_id
   string source_name
@@ -152,13 +152,13 @@ ski embed build <entry.ski> -o <name>.skie
 
 ski embed pack <entry.ski|image.skie> -o <name>
     [--entry <default-entry>]
-    [--level=bytecode|native] [--profile=embed|app|full]
+    [--level=bytecode|native] [--profile=embed|app|full(alias=app)]
     [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
     [--layout=standalone|sdk] [--version <version>]
 
 ski embed sdk <entry.ski|image.skie> -o <name>
     [--entry <default-entry>]
-    [--level=bytecode|native] [--profile=embed|app|full]
+    [--level=bytecode|native] [--profile=embed|app|full(alias=app)]
     [--target=host|<os>-<arch>] [--runtime <embed-runtime-payload>]
     [--version <version>]
 
@@ -190,7 +190,7 @@ typedef struct ski_engine_image_info {
     uint32_t runtime_abi_hash;
     uint32_t bytecode_ir_codec_version;
     uint32_t std_fingerprint;
-    uint32_t profile;             /* 0 = embed, 1 = app, 2 = full */
+    uint32_t profile;             /* 0 = embed, 1 = app (2=full alias -> app) */
     uint32_t level;               /* 0 = bytecode, 1 = native */
     uint32_t reserved;
     uint64_t build_id;
@@ -247,7 +247,7 @@ SKI_ENGINE_API int ski_engine_embed_info(
     "platform_tag": "<os>-<arch>",
     "toolchain": "<build toolchain id>"
   },
-  "profile": "embed|app|full",
+  "profile": "embed|app",  /* full alias -> app */
   "level": "bytecode|native",
   "entry": {
     "default": "<name or empty>",
@@ -295,7 +295,7 @@ std_fingerprint
 helper_table_version
 entry_table_version
 aot_manifest_version
-profile          embed | app | full
+profile          embed | app  (full 别名归一为 app)
 target           os / arch / platform_tag / toolchain
 engine_api_version
 private_files    [对象 / 归档 / 元数据文件名与 sha256]
