@@ -78,6 +78,9 @@ profile == 当前嵌入式 runtime 构建的 profile
 `ski embed inspect` / manifest / 诊断显示。加载后仍执行结构校验和
 `bc::verify()`；不通过则不进入执行路径。
 
+profile 身份只分 `embed` / `app` 两档。`full` 不作为独立 runtime profile：
+`full` 构建/镜像在兼容判定上归一为 `app`（区别仅为安装包携带的库/组件）。
+
 ### 1.3 hermetic 约束
 
 - `.skie` 构建阶段必须把用户模块、内嵌 std 模块及其 import 闭包全部写入
@@ -104,7 +107,22 @@ profile == 当前嵌入式 runtime 构建的 profile
 | `embed.deps` | 第三方依赖收集、RPATH / DLL 布局或 manifest 生成失败 |
 | `embed.output` | 输出路径非法或写入失败 |
 
-### 1.5 Windows 嵌入式运行时静态链接
+### 1.5 无链接器追加容器（bytecode）
+
+为支持无 LLVM/无链接器环境，预编译 runtime（exe/dll/so）可携带 `.skie` 或 `.skim`
+payload，布局为：
+
+```text
+[runtime bytes][payload bytes][u64 payload_size LE][8-byte magic]
+```
+
+- `.skim`：magic = `SKIPKIMG`（兼容现有 packed executable）
+- `.skie`：magic = `SKIPSKIE`
+
+runtime 启动/加载时从文件尾部定位 trailer 并加载 payload；不要求链接器重链接。
+`.skie` payload 仍受 1.2 的兼容校验约束（profile 仅 `embed`/`app`）。
+
+### 1.6 Windows 嵌入式运行时静态链接
 
 Windows 平台上的嵌入式运行时（私有 runtime 载荷、最终 standalone `.dll` 与
 SDK 内最终 `.dll`）自身必须静态链接：

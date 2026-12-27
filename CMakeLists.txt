@@ -1473,6 +1473,9 @@ set(SKI_RUNTIME_TARGET_INCLUDE_DIRS
     ski_runtime
     ${SKI_LIBUV_TARGET}
     Boost::context)
+  if(ZLIB_FOUND)
+    target_link_libraries(ski_embed_bytecode_runtime PRIVATE ZLIB::ZLIB)
+  endif()
   add_dependencies(ski_embed_bytecode_runtime
     ski_embed_engine_bytecode_objects
     ski_bytecode_runtime_objects)
@@ -3498,6 +3501,17 @@ if(BUILD_TESTING)
     endif()
   else()
     message(WARNING "Python3 not found; ski_tests will not be registered")
+  endif()
+  if(TARGET ski_embed_bytecode_runtime AND TARGET ${PROJECT_NAME} AND
+     Python3_Interpreter_FOUND)
+    add_test(NAME embed_append_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_embed_append.py
+              $<TARGET_FILE:${PROJECT_NAME}>)
+    set_tests_properties(embed_append_test PROPERTIES
+      LABELS "core"
+      TIMEOUT 120
+    )
   endif()
   if(TARGET ski_embed_runtime_payload AND TARGET ${PROJECT_NAME} AND
      Python3_Interpreter_FOUND)
