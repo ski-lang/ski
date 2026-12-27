@@ -383,10 +383,25 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                     "read-only view";
                 report_warning(def->line, def->column, message.c_str());
             }
-            if (def->v && def->v->nodetype == 'Z')
+            if (def->v && def->v->nodetype == 'Z') {
                 env.vars[name].function =
                     get_function_code(reinterpret_cast<struct funcdef *>(
                                           def->v));
+            } else if (def->v && def->v->nodetype == 'N') {
+                const char *n = ((struct symref *)def->v)->name;
+                if (n) {
+                    auto itf = g_function_defs.find(n);
+                    struct funcdef *fd = (itf != g_function_defs.end()) ? itf->second : nullptr;
+                    if (!fd) {
+                        struct symbol *sym = lookupsym(n);
+                        if (sym && sym->val && sym->val->type == T_func) {
+                            struct func_value_t *fv = (struct func_value_t *)sym->val;
+                            if (fv->def) fd = (struct funcdef *)fv->def.get();
+                        }
+                    }
+                    if (fd) env.vars[name].function = get_function_code(fd);
+                }
+            }
             if (def->type)
                 env.vars[name].implicit_any = false;
             if (mode() == Mode::Strict) {
