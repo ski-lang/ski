@@ -423,6 +423,21 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 }
             }
             const TypeNode *field = field_type(base, expr, env);
+            /* Per-variable override for unannotated struct fields, preserving
+             * generic function signatures stored into unconstrained fields. */
+            if ((!field || field->kind == TYPE_ANY) && expr->l &&
+                expr->l->nodetype == 'N' && field_name) {
+                const char *rname = ((struct symref *)expr->l)->name;
+                Env *owner = env.owner_of(rname ? rname : "");
+                if (owner) {
+                    auto it = owner->vars.find(rname ? rname : "");
+                    if (it != owner->vars.end()) {
+                        auto ov = it->second.field_overrides.find(field_name);
+                        if (ov != it->second.field_overrides.end())
+                            field = ov->second;
+                    }
+                }
+            }
             if (field->kind != TYPE_ANY)
                 return field;
             if (base->kind == TYPE_ANY && expr->l &&

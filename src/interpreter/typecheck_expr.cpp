@@ -1109,6 +1109,28 @@ bool Checker::resolve_lvalue(struct ast *node, Env &env,
         if (!resolve_lvalue(node->l, env, base_type, false))
             return false;
         out_type = field_type(base_type, node, env);
+        if ((!out_type || out_type->kind == TYPE_ANY) &&
+            node->l && node->l->nodetype == 'N') {
+            const char *rname = ((struct symref *)node->l)->name;
+            Env *owner = env.owner_of(rname ? rname : "");
+            if (owner) {
+                auto it = owner->vars.find(rname ? rname : "");
+                if (it != owner->vars.end()) {
+                    const struct ast *right = node->r;
+                    if (right && right->nodetype == 'V') {
+                        const struct value_t *val =
+                            ((const struct val *)right)->val;
+                        if (val && val->type == T_string) {
+                            const char *fname =
+                                ((const struct string_value_t *)val)->value;
+                            auto ov = it->second.field_overrides.find(fname ? fname : "");
+                            if (ov != it->second.field_overrides.end())
+                                out_type = ov->second;
+                        }
+                    }
+                }
+            }
+        }
         return true;
     }
     if (node->nodetype == 'G') {

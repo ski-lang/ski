@@ -1,4 +1,5 @@
 #include "typecheck_checker.h"
+#include "typecheck_fields.h"
 
 namespace ski {
 namespace typecheck {
@@ -211,11 +212,74 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
     }
 
     bool fixed = expr_fixed(lvalue_root(target), env);
-    if (fixed)
-        return check_lvalue(target, value, env, compound, op, site);
+    if (fixed) {
+        bool ok = check_lvalue(target, value, env, compound, op, site);
+        if (ok && !compound && value && target && target->nodetype == 'j') {
+            struct ast *root = lvalue_root(target);
+            if (root && root->nodetype == 'N') {
+                const char *rname = ((struct symref *)root)->name;
+                Env *owner = env.owner_of(rname ? rname : "");
+                if (owner) {
+                    auto it = owner->vars.find(rname ? rname : "");
+                    if (it != owner->vars.end()) {
+                        const struct ast *right = target->r;
+                        if (right && right->nodetype == 'V') {
+                            const struct value_t *val =
+                                ((const struct val *)right)->val;
+                            if (val && val->type == T_string) {
+                                const char *fname =
+                                    ((const struct string_value_t *)val)->value;
+                                const TypeNode *base_type = it->second.type;
+                                const TypeNode *declared =
+                                    static_field_type(base_type,
+                                                      fname ? fname : "");
+                                if (!declared || declared->kind == TYPE_ANY) {
+                                    const TypeNode *rhs_type = infer(value, env);
+                                    if (rhs_type && rhs_type->kind != TYPE_ANY)
+                                        it->second.field_overrides[
+                                            fname ? fname : ""] = rhs_type;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return ok;
+    }
 
-    if (value)
-        infer(value, env);
+    const TypeNode *rhs_type = value ? infer(value, env) : type_any();
+    if (target && target->nodetype == 'j' && !compound) {
+        struct ast *root = lvalue_root(target);
+        if (root && root->nodetype == 'N') {
+            const char *rname = ((struct symref *)root)->name;
+            Env *owner = env.owner_of(rname ? rname : "");
+            if (owner) {
+                auto it = owner->vars.find(rname ? rname : "");
+                if (it != owner->vars.end() && !it->second.fixed) {
+                    const struct ast *right = target->r;
+                    if (right && right->nodetype == 'V') {
+                        const struct value_t *val =
+                            ((const struct val *)right)->val;
+                        if (val && val->type == T_string) {
+                            const char *fname =
+                                ((const struct string_value_t *)val)->value;
+                            const TypeNode *base_type = it->second.type;
+                            const TypeNode *declared =
+                                static_field_type(base_type,
+                                                  fname ? fname : "");
+                            if ((!declared ||
+                                 declared->kind == TYPE_ANY) &&
+                                rhs_type && rhs_type->kind != TYPE_ANY) {
+                                it->second.field_overrides[
+                                    fname ? fname : ""] = rhs_type;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     degrade_inferred_lvalue(target, env);
     return true;
 }

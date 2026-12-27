@@ -45,6 +45,11 @@ struct VarInfo {
      * can apply their return-site context.  Keep ownership here: the AST
      * backend may otherwise release the code after a statement is freed. */
     std::shared_ptr<struct function_code> function;
+    /* Inferred types for unannotated (any) struct fields on this specific
+     * variable instance, keyed by field name.  Preserves generic function
+     * signatures through field stores/loads when the field declaration is
+     * unconstrained. */
+    std::unordered_map<std::string, const TypeNode *> field_overrides;
 };
 
 using ConstTypeMap = std::unordered_map<std::string, const TypeNode *>;

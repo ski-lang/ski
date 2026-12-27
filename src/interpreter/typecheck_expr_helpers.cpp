@@ -65,10 +65,12 @@ void Checker::degrade_inferred_lvalue(struct ast *target, Env &env){
     if (arity > 0) {
         std::vector<const TypeNode *> args((size_t)arity, type_any());
         type = type_container(type->kind, args, type->nullable);
-    } else {
-        type = type_any();
+        it->second.type = type;
+        return;
     }
-    it->second.type = type;
+    /* Non-container roots (named structs, scalars, functions) keep their
+     * inferred type; degrading them to any loses struct identity and breaks
+     * member resolution. */
 }
 
 void Checker::degrade_inferred_value(struct ast *target, Env &env){

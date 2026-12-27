@@ -825,15 +825,28 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             if (!sl->variadic) ++pi;
         }
         std::vector<struct ast *> ret_nodes;
-        std::function<void(struct ast*)> collect = [&](struct ast *n) {
-            if (!n) return;
-            if (n->nodetype == 'R') { ret_nodes.push_back(n); return; }
-            if (n->nodetype == 'Z') return;
-            collect(n->l);
-            collect(n->r);
-        };
+        {
+            std::vector<struct ast *> walk;
+            walk.push_back(callee_def->ast);
+            while (!walk.empty()) {
+                struct ast *n = walk.back();
+                walk.pop_back();
+                if (!n) continue;
+                int nt = n->nodetype;
+                if (nt == 'R') { ret_nodes.push_back(n); continue; }
+                if (nt == 'Z') continue;
+                if (nt == 'L') { walk.push_back(n->l); walk.push_back(n->r); continue; }
+                if (nt == NODE_FUNCTION_BODY) { walk.push_back(n->l); continue; }
+                if (nt == 'X') { walk.push_back(((struct nscope *)n)->ast); continue; }
+                if (nt == 'I' || nt == 'T') {
+                    struct flow *f = (struct flow *)n;
+                    walk.push_back(f->tl);
+                    walk.push_back(f->el);
+                    continue;
+                }
+            }
+        }
         int errs_before = diag_error_count();
-        collect(callee_def->ast);
         if (!ret_nodes.empty()) {
             std::vector<const TypeNode *> rts;
             rts.reserve(ret_nodes.size());
