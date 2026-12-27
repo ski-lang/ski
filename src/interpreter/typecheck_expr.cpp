@@ -376,17 +376,6 @@ bool Checker::warn_or_error(const TypeNode *actual, const TypeNode *expected, in
 }
 
 bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env &env, int line, int column, bool declared){
-    if (expr && expr->nodetype == 'Z') {
-        struct funcdef *fn = (struct funcdef *)expr;
-        if (!fn->name || !*fn->name) {
-            const TypeNode *vt = function_type_from_def(fn, env);
-            if (vt && type_contains_vars(vt)) {
-                report_error(expr->line, expr->column,
-                             "generic lambda cannot be used as a value");
-                return false;
-            }
-        }
-    }
     if (!expected) {
         if (expr) {
             const TypeNode *actual = infer(expr, env);
