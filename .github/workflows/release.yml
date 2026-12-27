@@ -125,7 +125,7 @@ jobs:
             --binary "$binary" \
             --version "$version" \
             --tag linux-x86_64 \
-            --profile full \
+            --profile app \
             --cc cc \
             --host-source tests/embed_sdk_smoke.c
 
@@ -248,7 +248,7 @@ jobs:
             --binary "$binary" \
             --version "$version" \
             --tag macos-arm64 \
-            --profile full \
+            --profile app \
             --cc cc \
             --host-source tests/embed_sdk_smoke.c
 
@@ -364,7 +364,7 @@ jobs:
             --binary "$binary" \
             --version "$version" \
             --tag windows-x86_64 \
-            --profile full \
+            --profile app \
             --cc gcc \
             --host-source tests/embed_sdk_smoke.c
 

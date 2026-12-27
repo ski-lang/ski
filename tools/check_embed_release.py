@@ -221,10 +221,13 @@ def main():
     parser.add_argument("--binary")
     parser.add_argument("--version", required=True)
     parser.add_argument("--tag", default=platform_target())
-    parser.add_argument("--profile", default="full")
+    parser.add_argument("--profile", default="app")
     parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
     parser.add_argument("--host-source", required=True)
     args = parser.parse_args()
+    # Runtime/image profile identity is embed/app; full is an app alias.
+    if args.profile == "full":
+        args.profile = "app"
 
     root = Path(args.package_root).resolve()
     binary = (Path(args.binary).resolve() if args.binary else
@@ -256,7 +259,7 @@ def main():
         inspected = run([str(binary), "embed", "inspect", "--json",
                          str(image)], cwd=work)
         image_info = json.loads(inspected.stdout)
-        assert image_info["format_version"] == 1
+        assert image_info["format_version"] == 2
         assert image_info["profile"] == args.profile
         assert image_info["entry_name"] == "main"
         assert image_info["runtime_abi_hash"] == \
