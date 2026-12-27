@@ -4,6 +4,49 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+bool Checker::resolve_function_value(struct ast *value, Env &env,
+                                     struct funcdef *&def,
+                                     const struct function_code *&code) {
+    def = nullptr;
+    code = nullptr;
+    if (!value)
+        return false;
+    if (value->nodetype == 'Z') {
+        def = reinterpret_cast<struct funcdef *>(value);
+        code = get_function_code(def).get();
+        return def != nullptr || code != nullptr;
+    }
+    if (value->nodetype != 'N')
+        return false;
+    const char *name = ((struct symref *)value)->name;
+    if (!name || !*name)
+        return false;
+    if (const VarInfo *binding = env.lookup(name)) {
+        if (binding->function)
+            code = binding->function.get();
+        if (!code)
+            code = binding->function_code;
+        if (code)
+            return true;
+    }
+    auto known = g_function_defs.find(name);
+    if (known != g_function_defs.end()) {
+        def = known->second;
+        if (def)
+            code = get_function_code(def).get();
+        return def != nullptr || code != nullptr;
+    }
+    struct symbol *sym = lookupsym(name);
+    if (sym && sym->val && sym->val->type == T_func) {
+        struct func_value_t *fn = (struct func_value_t *)sym->val;
+        if (fn->def && fn->def->code) {
+            code = fn->def->code.get();
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Checker::expr_fixed(struct ast *expr, Env &env){
     if (!expr)
         return false;

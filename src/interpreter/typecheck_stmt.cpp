@@ -109,7 +109,9 @@ bool var_info_equal(const VarInfo &a, const VarInfo &b) {
            a.readonly == b.readonly && a.is_const == b.is_const &&
            a.const_ref_view == b.const_ref_view &&
            a.implicit_any == b.implicit_any &&
-           a.function == b.function;
+           a.function == b.function &&
+           a.function_code == b.function_code &&
+           a.function_def == b.function_def;
 }
 
 } // namespace
@@ -384,15 +386,18 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                 report_warning(def->line, def->column, message.c_str());
             }
             if (def->v && def->v->nodetype == 'Z') {
-                env.vars[name].function =
+                std::shared_ptr<function_code> code =
                     get_function_code(reinterpret_cast<struct funcdef *>(
                                           def->v));
+                env.vars[name].function = code;
+                env.vars[name].function_code = code.get();
             } else if (def->v && def->v->nodetype == 'N') {
-                const char *n = ((struct symref *)def->v)->name;
-                if (n) {
-                    auto itf = g_function_defs.find(n);
-                    if (itf != g_function_defs.end())
-                        env.vars[name].function_def = itf->second;
+                struct funcdef *fdef = nullptr;
+                const struct function_code *fcode = nullptr;
+                if (resolve_function_value(def->v, env, fdef, fcode)) {
+                    env.vars[name].function_code = fcode;
+                    if (fdef)
+                        env.vars[name].function_def = fdef;
                 }
             }
             if (def->type)

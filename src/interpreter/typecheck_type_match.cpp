@@ -94,6 +94,8 @@ MatchResult match_type(const TypeNode *actual, const TypeNode *expected) {
             lookup_named_type(expected, lookup) && lookup.protocol;
     }
     if (!expected_concrete_protocol &&
+        expected->kind != TYPE_UNION &&
+        expected->kind != TYPE_INTERSECTION &&
         (type_contains_vars(expected) || type_contains_vars(actual))) {
         /* A bare type variable against a structured type that mentions it
          * is a cyclic binding (for example T = list[T]); run bind_type so

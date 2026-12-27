@@ -13,6 +13,37 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
     if (!target)
         return true;
     invalidate_lvalue_facts(target, env);
+    auto record_assigned_function = [&](VarInfo &assigned) {
+        assigned.function.reset();
+        assigned.function_code = nullptr;
+        assigned.function_def = nullptr;
+        if (!value)
+            return;
+        struct funcdef *fdef = nullptr;
+        const struct function_code *fcode = nullptr;
+        if (!resolve_function_value(value, env, fdef, fcode))
+            return;
+        assigned.function_code = fcode;
+        assigned.function_def = fdef;
+        if (value->nodetype == 'Z')
+            assigned.function = get_function_code(
+                reinterpret_cast<struct funcdef *>(value));
+    };
+    auto record_field_function = [&](VarInfo &owner_info,
+                                     const std::string &fname) {
+        owner_info.field_function_defs.erase(fname);
+        owner_info.field_function_codes.erase(fname);
+        if (!value)
+            return;
+        struct funcdef *fdef = nullptr;
+        const struct function_code *fcode = nullptr;
+        if (!resolve_function_value(value, env, fdef, fcode))
+            return;
+        if (fcode)
+            owner_info.field_function_codes[fname] = fcode;
+        if (fdef)
+            owner_info.field_function_defs[fname] = fdef;
+    };
     if (target->nodetype == 'N') {
         const char *name = ((struct symref *)target)->name;
         if (name && std::strcmp(name, "self") == 0) {
@@ -118,11 +149,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 assigned.fixed = true;
                 if (!assigned_is_const)
                     assigned.const_ref_view = rhs_const_ref;
-                assigned.function =
-                    value && value->nodetype == 'Z'
-                        ? get_function_code(
-                              reinterpret_cast<struct funcdef *>(value))
-                        : std::shared_ptr<struct function_code>();
+                record_assigned_function(assigned);
                 if (assigned.exported && !package.empty())
                     g_exported_types[package][name ? name : ""] =
                         assigned;
@@ -174,11 +201,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                 assigned.fixed = false;
                 if (!assigned_is_const)
                     assigned.const_ref_view = rhs_const_ref;
-                assigned.function =
-                    value && value->nodetype == 'Z'
-                        ? get_function_code(
-                              reinterpret_cast<struct funcdef *>(value))
-                        : std::shared_ptr<struct function_code>();
+                record_assigned_function(assigned);
                 if (assigned.exported && !package.empty())
                     g_exported_types[package][name ? name : ""] =
                         assigned;
@@ -200,11 +223,7 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
             assigned.fixed = false;
             if (!assigned_is_const)
                 assigned.const_ref_view = rhs_const_ref;
-            assigned.function =
-                value && value->nodetype == 'Z'
-                    ? get_function_code(
-                          reinterpret_cast<struct funcdef *>(value))
-                    : std::shared_ptr<struct function_code>();
+            record_assigned_function(assigned);
             if (assigned.exported && !package.empty())
                 g_exported_types[package][name ? name : ""] = assigned;
         }
@@ -236,20 +255,12 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                 if (!declared || declared->kind == TYPE_ANY) {
                                     const TypeNode *rhs_type = infer(value, env);
                                     if (rhs_type && rhs_type->kind != TYPE_ANY) {
-                                        it->second.field_overrides[
-                                            fname ? fname : ""] = rhs_type;
-                                        struct funcdef *fd = nullptr;
-                                        if (value->nodetype == 'Z') {
-                                            fd = reinterpret_cast<struct funcdef *>(value);
-                                        } else if (value->nodetype == 'N') {
-                                            const char *vn = ((struct symref *)value)->name;
-                                            if (vn) {
-                                                auto itf = g_function_defs.find(vn);
-                                                if (itf != g_function_defs.end())
-                                                    fd = itf->second;
-                                            }
-                                        }
-                                        if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
+                                        const std::string field_name =
+                                            fname ? fname : "";
+                                        it->second.field_overrides[field_name] =
+                                            rhs_type;
+                                        record_field_function(it->second,
+                                                              field_name);
                                     }
                                 }
                             }
@@ -284,19 +295,11 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                             if ((!declared ||
                                  declared->kind == TYPE_ANY) &&
                                 rhs_type && rhs_type->kind != TYPE_ANY) {
-                                it->second.field_overrides[
-                                    fname ? fname : ""] = rhs_type;
-                                struct funcdef *fd = nullptr;
-                                if (value->nodetype == 'Z') fd = reinterpret_cast<struct funcdef *>(value);
-                                else if (value->nodetype == 'N') {
-                                    const char *vn = ((struct symref *)value)->name;
-                                    if (vn) {
-                                        auto itf = g_function_defs.find(vn);
-                                        if (itf != g_function_defs.end())
-                                            fd = itf->second;
-                                    }
-                                }
-                                if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
+                                const std::string field_name =
+                                    fname ? fname : "";
+                                it->second.field_overrides[field_name] =
+                                    rhs_type;
+                                record_field_function(it->second, field_name);
                             }
                         }
                     }

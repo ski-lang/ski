@@ -865,7 +865,8 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
         return type_builtin(TYPE_FUNCTION);
     FunctionSig sig = signature_from_symlist(code->sl);
     /* Unannotated params are implicit generics (named/anon/lambda). */
-    apply_implicit_generic_param_types(sig, code->sl, code->name);
+    const std::string nm = code->name.empty() ? "<lambda>" : code->name;
+    apply_implicit_generic_param_types(sig, code->sl, nm);
     apply_inferred_param_types(code, sig);
     const struct type_constraint *ret =
         code->ret_type ? code->ret_type.get()
@@ -877,27 +878,15 @@ const TypeNode *Checker::function_type_from_code(const struct function_code *cod
 }
 
 const TypeNode *Checker::function_type_from_def(
-    struct funcdef *def, Env &env, const TypeNode *expected) {
-    const TypeNode *type =
-        function_type_from_def_impl(def, env, expected);
-    if (!def || (def->name && *def->name))
-        return type;
-    /* Anonymous lambdas: implicit parameter variables are instantiated
-     * at the call site from the function code, not from this value. */
-    return type_erase_implicit_vars(type);
-}
-
-const TypeNode *Checker::function_type_from_def_impl(
     struct funcdef *def, Env &env, const TypeNode *expected){
     if (!def)
         return type_builtin(TYPE_FUNCTION);
     std::shared_ptr<function_code> code = get_function_code(def);
     FunctionSig sig = signature_from_symlist(def->sl);
-    {
-        const std::string nm =
-            (def->name && *def->name) ? def->name : "<lambda>";
-        apply_implicit_generic_param_types(sig, def->sl, nm);
-    }
+    const std::string nm =
+        (def->name && *def->name) ? def->name : "<lambda>";
+    apply_implicit_generic_param_types(sig, def->sl, nm);
+    apply_inferred_param_types(code.get(), sig);
     sig.is_generator = def->is_generator;
     if (def->is_generator) {
         const TypeNode *element = nullptr;
@@ -943,11 +932,6 @@ const TypeNode *Checker::function_type_from_def_impl(
         expected && type_is_function_signature(expected) &&
         (std::size_t)type_function_param_count(expected) ==
             sig.params.size();
-    /* Anonymous lambdas are plain values here: their implicit
-     * parameter variables stay on the function code and are only
-     * instantiated at the call site.  Named functions keep them so
-     * decorators and wrappers forward the argument type. */
-    const bool anonymous = !def->name || !*def->name;
     std::vector<const TypeNode *> params;
     std::size_t index = 0;
     std::size_t sym_index = 0;
@@ -969,7 +953,7 @@ const TypeNode *Checker::function_type_from_def_impl(
         }
         if (type->kind == TYPE_ANY && use_expected) {
             type = type_function_param(expected, index);
-        } else if (type->kind == TYPE_ANY && code && !anonymous &&
+        } else if (type->kind == TYPE_ANY && code &&
                    sym_index < code->inferred_param_types.size() &&
                    code->inferred_param_types[sym_index]) {
             type = static_cast<const TypeNode *>(

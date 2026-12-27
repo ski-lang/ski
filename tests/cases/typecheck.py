@@ -1308,6 +1308,27 @@ def run_cases():
           "std.console.write_line(apply(x -> x + 1));\n",
           stdout_all=["3"])
 
+    check("named, lambda and anonymous generic function values unify",
+          "import std;\n"
+          "func apply(g: (int) -> int): int { return g(1); }\n"
+          "func named(x) { return x + 1; }\n"
+          "let lambda = x -> x + 1;\n"
+          "let anon = func(x) { return x + 1; };\n"
+          "std.console.write_line(\n"
+          "  str(apply(named) + apply(lambda) + apply(anon)));\n",
+          env=STRICT_ENV, stdout_all=["6"], not_stderr="type error")
+
+    check("named function values work as rvalues",
+          "func add(a, b) { return a + b; }\n"
+          "func sub(a, b) { return a - b; }\n"
+          "struct S { f: any; }\n"
+          "let g = add;\n"
+          "g = sub;\n"
+          "let s = S { f: 0 };\n"
+          "s.f = g;\n"
+          "let bad: string = s.f(1, 2);\n",
+          env=STRICT_ENV, stderr="type error: expected string, got int")
+
     check("lambda context rejects a float result for int",
           "let f: (int) -> int = x -> x**0.5;\n",
           stderr="type error: expected int, got float")
@@ -1432,6 +1453,11 @@ def run_cases():
     check("pow rejects an unconstrained type variable",
           "func f[T any](x: T): T { return x ** 2; }\n",
           stderr="type error: expected number, got T")
+
+    check("lambda pow defers implicit generic parameter checking",
+          "let f = x -> x ** 2;\n"
+          "std.console.write_line(str(f(3)));\n",
+          stdout_all=["9"])
 
     check("pow distributes over a numeric union",
           "func f(x: int | float): number { return x ** 2; }\n"

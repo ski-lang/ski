@@ -45,6 +45,9 @@ struct VarInfo {
      * can apply their return-site context.  Keep ownership here: the AST
      * backend may otherwise release the code after a statement is freed. */
     std::shared_ptr<struct function_code> function;
+    /* Non-owning body metadata for named function values; the owning
+     * runtime function value or AST backing this binding keeps it alive. */
+    const struct function_code *function_code = nullptr;
     /* Function definition backing `function`, when known. */
     struct funcdef *function_def = nullptr;
     /* Inferred types for unannotated (any) struct fields on this specific
@@ -55,6 +58,10 @@ struct VarInfo {
     /* Function defs for generic function values stored into unannotated
      * struct fields, keyed by field name (used for call-site instantiation). */
     std::unordered_map<std::string, struct funcdef *> field_function_defs;
+    /* Non-owning function bodies for named/lambda function values stored
+     * into unannotated struct fields. */
+    std::unordered_map<std::string, const struct function_code *>
+        field_function_codes;
 };
 
 using ConstTypeMap = std::unordered_map<std::string, const TypeNode *>;

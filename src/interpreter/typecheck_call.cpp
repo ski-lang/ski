@@ -1208,8 +1208,19 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 if (owner) {
                     auto itv = owner->vars.find(rname);
                     if (itv != owner->vars.end()) {
-                        auto itfd2 = itv->second.field_function_defs.find(fname ? fname : "");
-                        if (itfd2 != itv->second.field_function_defs.end() && itfd2->second) {
+                        const std::string field_name =
+                            fname ? fname : "";
+                        auto itc = itv->second.field_function_codes.find(
+                            field_name);
+                        if (itc != itv->second.field_function_codes.end() &&
+                            itc->second) {
+                            mark_scalar_callee(itc->second);
+                            return itc->second;
+                        }
+                        auto itfd2 = itv->second.field_function_defs.find(
+                            field_name);
+                        if (itfd2 != itv->second.field_function_defs.end() &&
+                            itfd2->second) {
                             return nullptr;
                         }
                     }
@@ -1220,8 +1231,11 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             !call->callee || call->callee->nodetype != 'N')
             return nullptr;
         const struct function_code *resolved = nullptr;
-        if (const VarInfo *binding = env.lookup(path))
+        if (const VarInfo *binding = env.lookup(path)) {
             resolved = binding->function.get();
+            if (!resolved)
+                resolved = binding->function_code;
+        }
         if (!resolved) {
             auto known = function_codes.find(path);
             if (known != function_codes.end()) {
@@ -1773,6 +1787,10 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
             /* Open: type vars, any, named/protocol constraints and
              * overload candidates are checked at call site. */
             if (!arg || raw->kind == TYPE_ANY ||
+                (raw->kind == TYPE_VAR &&
+                 raw->name.rfind("__implicit_", 0) == 0) ||
+                (arg->kind == TYPE_VAR &&
+                 arg->name.rfind("__implicit_", 0) == 0) ||
                 arg->kind == TYPE_NAMED ||
                 protocol_with_method(arg, "op_pow") ||
                 protocol_with_method(arg, "op_rpow") ||
@@ -2062,6 +2080,7 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 callee_code = known->second;
                 apply_implicit_generic_param_types(
                     sig, callee_code->sl, path);
+                apply_inferred_param_types(callee_code, sig);
             }
             found = true;
         } else {

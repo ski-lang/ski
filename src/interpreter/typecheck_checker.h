@@ -455,14 +455,18 @@ struct Checker : public BuiltinContext {
                                  const struct funcdef *def,
                                  const struct function_code *code);
 
+    /* Resolve the persistent function body behind a function-value rvalue
+     * (named function, lambda/anonymous func, or an alias). */
+    bool resolve_function_value(struct ast *value, Env &env,
+                                struct funcdef *&def,
+                                const struct function_code *&code);
+
     const TypeNode *function_type_from_code(
         const struct function_code *code);
 
     const TypeNode *function_type_from_def(
         struct funcdef *def, Env &env,
         const TypeNode *expected = nullptr);
-    const TypeNode *function_type_from_def_impl(
-        struct funcdef *def, Env &env, const TypeNode *expected);
 
     const TypeNode *infer_iterable_element(struct ast *iterable,
                                            bool value_part,
