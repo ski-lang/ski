@@ -11,18 +11,6 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
     }
     if (!target)
         return true;
-    /* Generic lambda/anonymous func values cannot flow out uninstantiated. */
-    if (value && value->nodetype == 'Z') {
-        struct funcdef *fn = (struct funcdef *)value;
-        if (!fn->name || !*fn->name) {
-            const TypeNode *vt = function_type_from_def(fn, env);
-            if (vt && type_contains_vars(vt)) {
-                report_error(value->line, value->column,
-                             "generic lambda cannot be used as a value");
-                return false;
-            }
-        }
-    }
     invalidate_lvalue_facts(target, env);
     if (target->nodetype == 'N') {
         const char *name = ((struct symref *)target)->name;
