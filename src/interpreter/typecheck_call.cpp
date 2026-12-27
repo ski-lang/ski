@@ -824,38 +824,33 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             local.define(name ? name : "", pt);
             if (!sl->variadic) ++pi;
         }
-        infer(callee_def->ast, local);
-        if (expected && expected->kind != TYPE_ANY) {
-            std::vector<const TypeNode *> returns;
-            std::function<void(struct ast*)> collect = [&](struct ast *n) {
-                if (!n) return;
-                if (n->nodetype == 'R') {
-                    if (n->l) returns.push_back(infer(n->l, local));
-                    else returns.push_back(type_builtin(TYPE_NULL));
-                    return;
-                }
-                if (n->nodetype == 'Z') return;
-                collect(n->l);
-                collect(n->r);
-            };
-            collect(callee_def->ast);
-            if (returns.empty()) {
-                const TypeNode *bt = infer(callee_def->ast, local);
-                if (bt && bt->kind != TYPE_ANY && bt->kind != TYPE_VOID)
-                    returns.push_back(bt);
-            }
-            if (!returns.empty()) {
+        std::vector<struct ast *> ret_nodes;
+        std::function<void(struct ast*)> collect = [&](struct ast *n) {
+            if (!n) return;
+            if (n->nodetype == 'R') { ret_nodes.push_back(n); return; }
+            if (n->nodetype == 'Z') return;
+            collect(n->l);
+            collect(n->r);
+        };
+        collect(callee_def->ast);
+        if (!ret_nodes.empty()) {
+            std::vector<const TypeNode *> rts;
+            rts.reserve(ret_nodes.size());
+            for (struct ast *rn : ret_nodes)
+                rts.push_back(rn->l ? infer(rn->l, local) : type_builtin(TYPE_NULL));
+            const TypeNode *rt = rts.size() == 1 ? rts[0] : type_container(TYPE_UNION, rts);
+            if (rt && rt->kind != TYPE_ANY && rt->kind != TYPE_VAR)
+                result = rt;
+            if (expected && expected->kind != TYPE_ANY) {
                 bool any_match = false;
-                for (const TypeNode *rt : returns) {
-                    if (!rt || rt->kind == TYPE_ANY || rt->kind == TYPE_VAR ||
-                        match_type(rt, expected) != MatchResult::Mismatch) {
+                for (const TypeNode *t : rts) {
+                    if (!t || t->kind == TYPE_ANY || t->kind == TYPE_VAR ||
+                        match_type(t, expected) != MatchResult::Mismatch) {
                         any_match = true;
                         break;
                     }
                 }
                 if (!any_match) {
-                    const TypeNode *rt = returns.size() == 1 ? returns[0]
-                        : type_container(TYPE_UNION, returns);
                     report_error(args.empty() ? 0 : args[0]->line,
                                  args.empty() ? 0 : args[0]->column,
                                  (std::string("expected ") + type_display(expected) +
@@ -877,8 +872,11 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                                   needs_static_check(expected_pattern)))
             return false;
     }
-    result = instantiate_type(type_function_result(callee_type),
-                              bindings);
+    {
+        const TypeNode *inst = instantiate_type(type_function_result(callee_type), bindings);
+        if (!result || result->kind == TYPE_ANY || result->kind == TYPE_VAR)
+            result = inst;
+    }
     return finish();
 }
 
