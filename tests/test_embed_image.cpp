@@ -116,7 +116,7 @@ int main() {
     CHECK(!decode_embed_image(encoded, wrong, decoded, error, false));
     CHECK(error.kind == embed_error_kind::Fingerprint);
     wrong = expected;
-    wrong.profile = (wrong.profile + 1) % 3;
+    wrong.profile = (wrong.profile == 0) ? 1 : 0;
     CHECK(!decode_embed_image(encoded, wrong, decoded, error, false));
     CHECK(error.kind == embed_error_kind::Fingerprint);
 
