@@ -654,7 +654,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                         user_iterable = true;
                     } else if (lookup.protocol) {
                         std::string message =
-                            std::string("ir ") +
+                            std::string("proto ") +
                             type_display(iterable) +
                             " is not iterable; use an Iterable value";
                         report_error(f->line, f->column, message.c_str());

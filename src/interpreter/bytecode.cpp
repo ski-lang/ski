@@ -254,7 +254,7 @@ std::string disassemble(const BytecodeIr &ir) {
         if (op == Op::DeclareEnum && ins.b < ir.enum_decls.size())
             out << " enum=" << ir.enum_decls[ins.b].name;
         if (op == Op::DeclareProtocol && ins.b < ir.protocol_decls.size())
-            out << " ir=" << ir.protocol_decls[ins.b].name;
+            out << " proto=" << ir.protocol_decls[ins.b].name;
         if (op == Op::DeclareImpl && ins.b < ir.impl_decls.size())
             out << " impl=" << ir.impl_decls[ins.b].type_name;
         if (op == Op::DeclarePackage && ins.b < ir.packages.size())

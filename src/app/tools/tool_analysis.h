@@ -47,7 +47,7 @@ struct analysis_type_member {
 
 struct analysis_type_info {
     std::string name;
-    /* `struct`, `enum` or `ir`. */
+    /* `struct`, `enum` or `proto`. */
     std::string kind;
     /* Ready-to-display declaration with generic parameters/constraints. */
     std::string signature;

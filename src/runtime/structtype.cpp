@@ -1096,7 +1096,7 @@ protocol_def *structtype_resolve_protocol(const char *source, const char *name,
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     error.clear();
     if (!name) {
-        error = "invalid ir name";
+        error = "invalid proto name";
         return NULL;
     }
 
@@ -1110,11 +1110,11 @@ protocol_def *structtype_resolve_protocol(const char *source, const char *name,
 
     resolved_type any = resolve_named(source, name, false);
     if (any.structure || any.enumeration) {
-        error = std::string("type ") + name + " is not a ir";
+        error = std::string("type ") + name + " is not a proto";
         return NULL;
     }
     if (any.protocol && require_exported && !any.protocol->exported) {
-        error = std::string("ir ") + name + " is not exported";
+        error = std::string("proto ") + name + " is not exported";
         return NULL;
     }
     error = std::string("unknown proto ") + name;
@@ -1676,7 +1676,7 @@ bool structtype_create_protocol(const char *source, const char *package,
     std::lock_guard<std::recursive_mutex> lock(type_registry_mutex);
     out = NULL;
     if (!name || !*name) {
-        error = "invalid ir name";
+        error = "invalid proto name";
         return false;
     }
     const bool std_traits_source =
@@ -1716,7 +1716,7 @@ bool structtype_create_protocol(const char *source, const char *package,
     std::unordered_map<std::string, bool> seen;
     for (size_t i = 0; i < methods.size(); ++i) {
         if (methods[i].name.empty()) {
-            error = "invalid ir method name";
+            error = "invalid proto method name";
             return false;
         }
         if (!seen.emplace(methods[i].name, true).second) {
@@ -1728,7 +1728,7 @@ bool structtype_create_protocol(const char *source, const char *package,
             if (param.kind != TYPE_NAMED)
                 continue;
             if (!protocol_signature_type_visible(source, param.name)) {
-                error = "exported ir " + std::string(name) +
+                error = "exported proto " + std::string(name) +
                         " method " + methods[i].name +
                         " uses non-exported type " +
                         (param.name ? param.name : "invalid");
@@ -1738,7 +1738,7 @@ bool structtype_create_protocol(const char *source, const char *package,
         const type_constraint *result = methods[i].return_type.get();
         if (result && result->kind == TYPE_NAMED &&
             !protocol_signature_type_visible(source, result->name)) {
-            error = "exported ir " + std::string(name) +
+            error = "exported proto " + std::string(name) +
                     " method " + methods[i].name +
                     " uses non-exported return type " +
                     (result->name ? result->name : "invalid");
@@ -1749,11 +1749,11 @@ bool structtype_create_protocol(const char *source, const char *package,
     std::unordered_set<std::string> seen_params;
     for (const std::string &param : generic_params) {
         if (param.empty()) {
-            error = "invalid ir type parameter";
+            error = "invalid proto type parameter";
             return false;
         }
         if (!seen_params.insert(param).second) {
-            error = "ir type parameter repeated " + param;
+            error = "proto type parameter repeated " + param;
             return false;
         }
     }
@@ -2339,7 +2339,7 @@ bool protocol_method_signature_matches(
         if (!protocol_constraint_matches(expected, actual, generic_params,
                                          bindings)) {
             error = "method " + sig.name +
-                    " does not match the ir signature";
+                    " does not match the proto signature";
             return false;
         }
     }
@@ -2353,7 +2353,7 @@ bool protocol_method_signature_matches(
             !protocol_constraint_matches(*sig.return_type, *code->ret_type,
                                          generic_params, bindings)) {
             error = "method " + sig.name +
-                    " does not match the ir return type";
+                    " does not match the proto return type";
             return false;
         }
     }
@@ -2471,13 +2471,13 @@ std::vector<const protocol_def *> structtype_protocols(const type_def *def) {
 
 namespace {
 
-/* Eager refreshes (for example when a ir is declared) must not reject
+/* Eager refreshes (for example when a proto is declared) must not reject
  * unrelated types: a conflict is only an error for the type that actually
  * needs the default. */
 bool refresh_protocol_defaults_impl(type_def *def, std::string &error,
                                     bool report_conflicts) {
     if (!def) {
-        error = "invalid type for ir defaults";
+        error = "invalid type for proto defaults";
         return false;
     }
     error.clear();

@@ -607,7 +607,7 @@ bool effect_for(const BytecodeIr &ir, const Instr &ins, size_t pc,
             break;
         case Op::DeclareProtocol:
             if (ins.b >= ir.protocol_decls.size())
-                return fail(error, at_pc("ir declaration out of range", pc));
+                return fail(error, at_pc("proto declaration out of range", pc));
             stack(0, 1);
             break;
         case Op::DeclareImpl:

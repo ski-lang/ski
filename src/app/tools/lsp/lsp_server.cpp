@@ -220,7 +220,7 @@ const char *keyword_detail(const std::string &word) {
         {"default", "switch default"},{"match", "pattern match"},
         {"let", "binding"},           {"const", "constant binding"},
         {"func", "function"},         {"struct", "struct type"},
-        {"enum", "enum type"},        {"ir", "ir"},
+        {"enum", "enum type"},        {"proto", "proto"},
         {"impl", "implementation"},   {"macro", "AST macro declaration"},
         {"postfix", "postfix macro modifier"},
         {"extern", "external declaration"},
@@ -257,7 +257,7 @@ int symbol_kind_for_keyword(const std::string &keyword) {
     if (keyword == "const") return 14;      // Constant
     if (keyword == "struct" || keyword == "impl") return 5; // Class
     if (keyword == "enum") return 10;       // Enum
-    if (keyword == "ir") return 11;         // Interface
+    if (keyword == "proto") return 11;         // Interface
     if (keyword == "macro" || keyword == "postfix") return 12; // Function
     if (keyword == "package" || keyword == "module") return 3; // Namespace
     return 12;
@@ -265,7 +265,7 @@ int symbol_kind_for_keyword(const std::string &keyword) {
 
 std::vector<doc_symbol> scan_document_symbols(const std::string &text) {
     static const std::vector<std::string> keywords = {
-        "func", "struct", "enum", "ir", "impl", "let", "const",
+        "func", "struct", "enum", "proto", "impl", "let", "const",
         "package", "module", "extern", "macro", "postfix",
     };
     std::vector<doc_symbol> symbols;
@@ -1463,7 +1463,7 @@ private:
                 int kind = 22;
                 if (type.kind == "enum")
                     kind = 13;
-                else if (type.kind == "ir")
+                else if (type.kind == "proto")
                     kind = 8;
                 const std::string detail = type.signature.empty()
                                                ? type.kind + " " + type.name
