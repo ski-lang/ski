@@ -235,9 +235,32 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                                       fname ? fname : "");
                                 if (!declared || declared->kind == TYPE_ANY) {
                                     const TypeNode *rhs_type = infer(value, env);
-                                    if (rhs_type && rhs_type->kind != TYPE_ANY)
+                                    if (rhs_type && rhs_type->kind != TYPE_ANY) {
                                         it->second.field_overrides[
                                             fname ? fname : ""] = rhs_type;
+                                        std::shared_ptr<struct function_code> fn;
+                                        struct funcdef *fd = nullptr;
+                                        if (value->nodetype == 'Z') {
+                                            fd = reinterpret_cast<struct funcdef *>(value);
+                                            fn = get_function_code(fd);
+                                        } else if (value->nodetype == 'N') {
+                                            const char *vn = ((struct symref *)value)->name;
+                                            if (vn) {
+                                                auto itf = g_function_defs.find(vn);
+                                                if (itf != g_function_defs.end()) fd = itf->second;
+                                                if (!fd) {
+                                                    struct symbol *sym = lookupsym(vn);
+                                                    if (sym && sym->val && sym->val->type == T_func) {
+                                                        struct func_value_t *fv = (struct func_value_t *)sym->val;
+                                                        if (fv->def) fd = (struct funcdef *)fv->def.get();
+                                                    }
+                                                }
+                                                if (fd) fn = get_function_code(fd);
+                                            }
+                                        }
+                                        if (fn) it->second.field_function_codes[fname ? fname : ""] = fn;
+                                        if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
+                                    }
                                 }
                             }
                         }
@@ -273,6 +296,28 @@ bool Checker::check_assignment(struct ast *target, struct ast *&value, Env &env,
                                 rhs_type && rhs_type->kind != TYPE_ANY) {
                                 it->second.field_overrides[
                                     fname ? fname : ""] = rhs_type;
+                                std::shared_ptr<struct function_code> fn;
+                                struct funcdef *fd = nullptr;
+                                if (value->nodetype == 'Z') {
+                                    fd = reinterpret_cast<struct funcdef *>(value);
+                                    fn = get_function_code(fd);
+                                } else if (value->nodetype == 'N') {
+                                    const char *vn = ((struct symref *)value)->name;
+                                    if (vn) {
+                                        auto itf = g_function_defs.find(vn);
+                                        if (itf != g_function_defs.end()) fd = itf->second;
+                                        if (!fd) {
+                                            struct symbol *sym = lookupsym(vn);
+                                            if (sym && sym->val && sym->val->type == T_func) {
+                                                struct func_value_t *fv = (struct func_value_t *)sym->val;
+                                                if (fv->def) fd = (struct funcdef *)fv->def.get();
+                                            }
+                                        }
+                                        if (fd) fn = get_function_code(fd);
+                                    }
+                                }
+                                if (fn) it->second.field_function_codes[fname ? fname : ""] = fn;
+                                if (fd) it->second.field_function_defs[fname ? fname : ""] = fd;
                             }
                         }
                     }

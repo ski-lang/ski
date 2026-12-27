@@ -582,6 +582,81 @@ bool Checker::check_namespace_call(const std::string &path,
     return true;
 }
 
+static const TypeNode *local_expr_type(struct ast *node, Env &env) {
+    if (!node) return type_any();
+    switch (node->nodetype) {
+        case 'N': {
+            const char *name = ((struct symref *)node)->name;
+            if (!name) return type_any();
+            if (const VarInfo *v = env.lookup(name)) return v->type ? v->type : type_any();
+            return type_any();
+        }
+        case 'K': {
+            struct value_t *v = ((struct val *)node)->val;
+            if (v && v->type == T_float) return type_builtin(TYPE_FLOAT);
+            if (v && v->type == T_byte) return type_builtin(TYPE_BYTE);
+            return type_builtin(TYPE_INT);
+        }
+        case 'S': return type_builtin(TYPE_STRING);
+        case '+': case '-': case '*': case '/': case '%': case '^': case '&': case '|': {
+            const TypeNode *l = local_expr_type(node->l, env);
+            const TypeNode *r = local_expr_type(node->r, env);
+            if (!l || !r) return type_any();
+            if (l->kind == TYPE_ANY || l->kind == TYPE_VAR || r->kind == TYPE_ANY || r->kind == TYPE_VAR) return type_any();
+            bool ln = (l->kind==TYPE_INT||l->kind==TYPE_FLOAT||l->kind==TYPE_NUMBER||l->kind==TYPE_BYTE);
+            bool rn = (r->kind==TYPE_INT||r->kind==TYPE_FLOAT||r->kind==TYPE_NUMBER||r->kind==TYPE_BYTE);
+            if (node->nodetype == '+' && l->kind == TYPE_STRING && r->kind == TYPE_STRING) return type_builtin(TYPE_STRING);
+            if (ln && rn) {
+                if (l->kind==TYPE_FLOAT || r->kind==TYPE_FLOAT) return type_builtin(TYPE_FLOAT);
+                if (l->kind==TYPE_NUMBER || r->kind==TYPE_NUMBER) return type_builtin(TYPE_NUMBER);
+                return type_builtin(TYPE_INT);
+            }
+            return type_any();
+        }
+        default: return type_any();
+    }
+}
+
+static const TypeNode *local_infer_return(struct funcdef *callee_def,
+                                          const TypeNode *callee_type,
+                                          const std::vector<const TypeNode *> &arg_types) {
+    if (!callee_def || !callee_def->ast || !callee_type) return type_any();
+    struct ast *body = callee_def->ast;
+    if (body && body->nodetype == NODE_FUNCTION_BODY) body = body->l;
+    struct ast *ret = nullptr;
+    if (body && body->nodetype == 'R') ret = body;
+    else if (body && body->nodetype == 'L') {
+        if (body->l && body->l->nodetype == 'R' && !body->r) ret = body->l;
+        else if (body->l && body->l->nodetype == 'R' && body->r && body->r->nodetype == 'L' && !body->r->l && !body->r->r) ret = body->l;
+    }
+    if (!ret || !ret->l) return type_any();
+    TypeBindings bindings;
+    int count = type_function_param_count(callee_type);
+    for (std::size_t i = 0; i < arg_types.size() && i < (std::size_t)count; ++i) {
+        const TypeNode *pattern = type_function_param(callee_type, i);
+        const TypeNode *actual = arg_types[i];
+        if (!actual || actual->kind == TYPE_ANY) continue;
+        if (pattern && pattern->kind == TYPE_VAR) {
+            auto it = bindings.find(pattern->name);
+            if (it == bindings.end()) bindings[pattern->name] = actual;
+        }
+    }
+    Env local; local.flow_boundary = true;
+    std::size_t pi = 0;
+    for (struct symlist *sl = callee_def->sl; sl; sl = sl->next) {
+        const char *pname = sl->sym && sl->sym->name ? sl->sym->name : "";
+        const TypeNode *pt = pi < (std::size_t)count ? type_function_param(callee_type, pi) : type_any();
+        pt = instantiate_type(pt, bindings);
+        if ((!pt || pt->kind == TYPE_ANY || pt->kind == TYPE_VAR) && pi < arg_types.size()) {
+            const TypeNode *a = arg_types[pi];
+            if (a && a->kind != TYPE_ANY) pt = a;
+        }
+        local.define(pname ? pname : "", pt ? pt : type_any());
+        if (!sl->variadic) ++pi;
+    }
+    return local_expr_type(ret->l, local);
+}
+
 bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                                 const std::vector<struct ast *> &args,
                                 Env &env, const TypeNode *&result,
@@ -1112,6 +1187,26 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                      (int)(type && type_contains_vars(type)));
     };
     auto resolve_callee_code = [&]() -> const struct function_code * {
+        if (call->callee && call->callee->nodetype == 'j' &&
+            call->callee->l && call->callee->l->nodetype == 'N' &&
+            call->callee->r && call->callee->r->nodetype == 'V') {
+            const char *rname = ((struct symref *)call->callee->l)->name;
+            const struct value_t *fv = ((const struct val *)call->callee->r)->val;
+            if (rname && fv && fv->type == T_string) {
+                const char *fname = ((const struct string_value_t *)fv)->value;
+                Env *owner = env.owner_of(rname);
+                if (owner) {
+                    auto itv = owner->vars.find(rname);
+                    if (itv != owner->vars.end()) {
+                        auto itc = itv->second.field_function_codes.find(fname ? fname : "");
+                        if (itc != itv->second.field_function_codes.end()) {
+                            mark_scalar_callee(itc->second.get());
+                            return itc->second.get();
+                        }
+                    }
+                }
+            }
+        }
         if (!has_path || path.find('.') != std::string::npos ||
             !call->callee || call->callee->nodetype != 'N')
             return nullptr;
@@ -1846,10 +1941,44 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                         if (it != g_generic_function_params.end())
                             generic_meta = &it->second;
                     }
+                    struct funcdef *callee_def = nullptr;
+                    if (has_path && call->callee && call->callee->nodetype == 'N') {
+                        if (const VarInfo *binding = env.lookup(path)) callee_def = binding->function_def;
+                    }
+                    if (!callee_def && call->callee && call->callee->nodetype == 'j' &&
+                        call->callee->l && call->callee->l->nodetype == 'N' &&
+                        call->callee->r && call->callee->r->nodetype == 'V') {
+                        const char *rname = ((struct symref *)call->callee->l)->name;
+                        const struct value_t *fv = ((const struct val *)call->callee->r)->val;
+                        if (rname && fv && fv->type == T_string) {
+                            const char *fname = ((const struct string_value_t *)fv)->value;
+                            Env *owner = env.owner_of(rname);
+                            if (owner) {
+                                auto itv = owner->vars.find(rname);
+                                if (itv != owner->vars.end()) {
+                                    auto itfd = itv->second.field_function_defs.find(fname ? fname : "");
+                                    if (itfd != itv->second.field_function_defs.end()) callee_def = itfd->second;
+                                }
+                            }
+                        }
+                    }
                     if (!check_polymorphic_call(
                             callee_type, args, env, result,
-                            generic_meta, resolve_callee_code(), expected))
+                            generic_meta, resolve_callee_code(), expected, nullptr))
                         return false;
+                    if ((!result || result->kind == TYPE_ANY || result->kind == TYPE_VAR) && callee_def) {
+                        std::vector<const TypeNode *> __arg_types; __arg_types.reserve(args.size());
+                        for (auto *__a : args) __arg_types.push_back(__a ? infer(__a, env) : type_any());
+                        const TypeNode *lr = local_infer_return(callee_def, callee_type, __arg_types);
+                        if (lr && lr->kind != TYPE_ANY && lr->kind != TYPE_VAR) {
+                            if (expected && expected->kind != TYPE_ANY && match_type(lr, expected) == MatchResult::Mismatch) {
+                                report_error(args.empty() ? 0 : args[0]->line, args.empty() ? 0 : args[0]->column,
+                                             (std::string("expected ") + type_display(expected) + ", got " + type_display(lr)).c_str());
+                                return false;
+                            }
+                            result = lr;
+                        }
+                    }
                     return true;
                 }
             } else {
@@ -1995,9 +2124,43 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
         in_call_target_ = saved_call_target;
         if (type_is_function_signature(callee_type)) {
             if (type_contains_vars(callee_type)) {
+                struct funcdef *callee_def = nullptr;
+                if (has_path && call->callee && call->callee->nodetype == 'N') {
+                    if (const VarInfo *binding = env.lookup(path)) callee_def = binding->function_def;
+                }
+                if (!callee_def && call->callee && call->callee->nodetype == 'j' &&
+                    call->callee->l && call->callee->l->nodetype == 'N' &&
+                    call->callee->r && call->callee->r->nodetype == 'V') {
+                    const char *rname = ((struct symref *)call->callee->l)->name;
+                    const struct value_t *fv = ((const struct val *)call->callee->r)->val;
+                    if (rname && fv && fv->type == T_string) {
+                        const char *fname = ((const struct string_value_t *)fv)->value;
+                        Env *owner = env.owner_of(rname);
+                        if (owner) {
+                            auto itv = owner->vars.find(rname);
+                            if (itv != owner->vars.end()) {
+                                auto itfd = itv->second.field_function_defs.find(fname ? fname : "");
+                                if (itfd != itv->second.field_function_defs.end()) callee_def = itfd->second;
+                            }
+                        }
+                    }
+                }
                 if (!check_polymorphic_call(callee_type, args, env, result,
-                                            nullptr, nullptr, expected))
+                                            nullptr, nullptr, nullptr))
                     return false;
+                if ((!result || result->kind == TYPE_ANY || result->kind == TYPE_VAR) && callee_def) {
+                    std::vector<const TypeNode *> __arg_types; __arg_types.reserve(args.size());
+                    for (auto *__a : args) __arg_types.push_back(__a ? infer(__a, env) : type_any());
+                    const TypeNode *lr = local_infer_return(callee_def, callee_type, __arg_types);
+                    if (lr && lr->kind != TYPE_ANY && lr->kind != TYPE_VAR) {
+                        if (expected && expected->kind != TYPE_ANY && match_type(lr, expected) == MatchResult::Mismatch) {
+                            report_error(args.empty() ? 0 : args[0]->line, args.empty() ? 0 : args[0]->column,
+                                         (std::string("expected ") + type_display(expected) + ", got " + type_display(lr)).c_str());
+                            return false;
+                        }
+                        result = lr;
+                    }
+                }
                 return true;
             }
             FunctionSig sig;

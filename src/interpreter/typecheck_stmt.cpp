@@ -399,7 +399,10 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                             if (fv->def) fd = (struct funcdef *)fv->def.get();
                         }
                     }
-                    if (fd) env.vars[name].function = get_function_code(fd);
+                    if (fd) {
+                        env.vars[name].function = get_function_code(fd);
+                        env.vars[name].function_def = fd;
+                    }
                 }
             }
             if (def->type)
