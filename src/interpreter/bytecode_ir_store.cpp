@@ -189,12 +189,14 @@ bool fingerprint_matches(const artifact_header &header,
 bool image_fingerprint_matches(const artifact_header &header,
                                const artifact_header &expected) {
     /* .skim images are platform independent: the BytecodeIr payload is portable,
-     * so only the portable ABI and the std content fingerprint decide
-     * compatibility.  Pointer width, endianness, compiler, platform,
-     * typecheck mode and build id must not reject an image. */
-    return header.format_version == expected.format_version &&
-           header.bytecode_ir_codec_version == expected.bytecode_ir_codec_version &&
-           (expected.std_hash == 0 || header.std_hash == expected.std_hash);
+     * so only the container format and the supported BytecodeIr ABI range
+     * decide compatibility.  Pointer width, endianness, compiler, platform,
+     * typecheck mode, build id and std_fingerprint (diagnostic metadata; the
+     * image carries its own compiled std modules) must not reject an image. */
+    if (header.format_version != expected.format_version)
+        return false;
+    return proto_abi_version_compat(header.bytecode_ir_codec_version) ==
+           compat_result::Ok;
 }
 
 std::string artifact_key(const artifact_header &header) {

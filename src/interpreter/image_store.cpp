@@ -31,6 +31,11 @@ bool fail(std::string &error, const char *message) {
     return false;
 }
 
+bool fail(std::string &error, const std::string &message) {
+    error = message;
+    return false;
+}
+
 void write_image_header(transfer_codec::writer &out,
                         const application_image &image,
                         std::uint32_t header_size, std::uint32_t flags) {
@@ -72,6 +77,15 @@ void write_image_header(transfer_codec::writer &out,
                 reinterpret_cast<const char *>(module.native_code_id.data()),
                 module.native_code_id.size()));
     }
+    bytecode_requirements requirements;
+    requirements.min_reader_version =
+        image.min_reader_version != 0
+            ? image.min_reader_version
+            : image.fingerprint.bytecode_ir_codec_version;
+    requirements.has_min_reader_version = true;
+    requirements.feature_flags = image.feature_flags;
+    requirements.has_feature_flags = image.feature_flags != 0;
+    out.raw(make_compat_extension_block(requirements));
 }
 
 } // namespace
@@ -217,18 +231,19 @@ bool decode_image(std::string_view data,
         }
         if (!in.str_view(ignored))
             return fail(error, "truncated application image provider");
-        if (format != kImageFormatVersion)
+        const compat_result format_compat = check_supported_version(
+            format, kMinSupportedImageFormatVersion, kImageFormatVersion);
+        if (format_compat == compat_result::TooNew)
+            return fail(error,
+                        "application image requires a newer runtime (format "
+                        "version " +
+                            std::to_string((unsigned)format) + ")");
+        if (format_compat != compat_result::Ok)
             return fail(error, "unsupported application image format");
         if ((flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0)
-            return fail(error, "unknown application image flags");
+            return fail(error, "application image flags require a newer "
+                               "runtime");
         image.hermetic = (flags & kImageFlagHermetic) != 0;
-        /* Reject a mismatched image before parsing or decompressing the
-         * payload: the fingerprint is fully contained in the header.  Only
-         * the portable fields are compared so images run on any platform. */
-        fingerprint.format_version = std::uint32_t(kFormatVersion);
-        image.fingerprint = fingerprint;
-        if (!image_fingerprint_matches(image.fingerprint, expected))
-            return fail(error, "application image fingerprint mismatch");
         std::uint32_t module_count = 0;
         if (!in.u32(module_count) || module_count > kMaxModules)
             return fail(error, "invalid application image module count");
@@ -265,8 +280,59 @@ bool decode_image(std::string_view data,
             kinds.push_back(kind);
             image.modules.push_back(std::move(module));
         }
-        if (in.pos != header_size)
+        if (in.pos > header_size)
             return fail(error, "application image header size mismatch");
+        bytecode_requirements requirements;
+        compat_result extension_result = compat_result::Ok;
+        std::string extension_error;
+        if (!parse_compat_extension_block(in.data, in.pos, header_size,
+                                          requirements, extension_result,
+                                          extension_error)) {
+            if (extension_result == compat_result::TooNew)
+                return fail(error, "application image requires a newer "
+                                   "runtime (" +
+                                      extension_error + ")");
+            return fail(error, "invalid application image header extension: " +
+                                   extension_error);
+        }
+        in.pos = header_size;
+        if (requirements.has_min_reader_version)
+            image.min_reader_version = requirements.min_reader_version;
+        if (requirements.has_feature_flags)
+            image.feature_flags = requirements.feature_flags;
+
+        fingerprint.format_version = std::uint32_t(kFormatVersion);
+        image.fingerprint = fingerprint;
+        const compat_result abi_compat =
+            proto_abi_version_compat(fingerprint.bytecode_ir_codec_version);
+        if (abi_compat == compat_result::TooNew)
+            return fail(error,
+                        "application image requires a newer runtime "
+                        "(BytecodeIr ABI " +
+                            std::to_string(
+                                (unsigned)fingerprint.bytecode_ir_codec_version) +
+                            ")");
+        if (abi_compat == compat_result::TooOld)
+            return fail(error,
+                        "application image BytecodeIr ABI is no longer "
+                        "supported");
+        const compat_result requirements_compat = check_compat_requirements(
+            requirements, fingerprint.bytecode_ir_codec_version,
+            kMinSupportedProtoAbiVersion, kProtoAbiVersion);
+        if (requirements_compat == compat_result::TooNew)
+            return fail(error,
+                        "application image requires a newer runtime "
+                        "(BytecodeIr ABI " +
+                            std::to_string(
+                                (unsigned)image_effective_min_reader_version(
+                                    image)) +
+                            " or feature flags)");
+        if (requirements_compat == compat_result::TooOld)
+            return fail(error,
+                        "application image BytecodeIr ABI is no longer "
+                        "supported");
+        if (!image_fingerprint_matches(image.fingerprint, expected))
+            return fail(error, "application image fingerprint mismatch");
         /* Same bound as read_image_file: the decoded payload may not exceed
          * the maximum accepted image file size. */
         constexpr std::uint64_t kMaxPayload = 2ull * 1024 * 1024 * 1024;
@@ -382,7 +448,9 @@ bool image_has_native_provider(std::string_view data) {
     std::uint32_t ignored32 = 0;
     std::uint64_t ignored64 = 0;
     std::string_view ignored;
-    if (!in.u16(format) || format != kImageFormatVersion ||
+    if (!in.u16(format) ||
+        check_supported_version(format, kMinSupportedImageFormatVersion,
+                                kImageFormatVersion) != compat_result::Ok ||
         !in.u32(header_size) || !in.u32(flags) ||
         (flags & ~(kImageFlagCompressed | kImageFlagHermetic)) != 0 ||
         !in.u32(ignored32) || !in.u32(ignored32) ||

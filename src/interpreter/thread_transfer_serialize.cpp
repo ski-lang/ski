@@ -2270,8 +2270,33 @@ bool ski_vm_decode_thread_proto_payload(std::string_view bytes,
     if (!read_thread_proto(in, ir, error))
         return false;
     if (in.pos != in.data.size()) {
-        error = "trailing bytes in BytecodeIr payload";
-        return false;
+        ski::bc::bytecode_requirements requirements;
+        ski::bc::compat_result result = ski::bc::compat_result::Ok;
+        std::string compat_error;
+        if (!ski::bc::parse_compat_extension_block(in.data, in.pos,
+                                                   in.data.size(),
+                                                   requirements, result,
+                                                   compat_error)) {
+            if (result == ski::bc::compat_result::TooNew)
+                error = compat_error;
+            else
+                error = "trailing bytes in BytecodeIr payload";
+            return false;
+        }
+        const ski::bc::compat_result requirements_result =
+            ski::bc::check_compat_requirements(
+                requirements, ski::bc::store::kProtoAbiVersion,
+                ski::bc::store::kMinSupportedProtoAbiVersion,
+                ski::bc::store::kProtoAbiVersion);
+        if (requirements_result == ski::bc::compat_result::TooNew) {
+            error = "BytecodeIr payload requires a newer runtime";
+            return false;
+        }
+        if (requirements_result == ski::bc::compat_result::TooOld) {
+            error = "BytecodeIr payload ABI is no longer supported";
+            return false;
+        }
+        in.pos = in.data.size();
     }
     return true;
 }

@@ -2,12 +2,14 @@
 #include "bytecode_ir_store.h"
 #include "image_store.h"
 #include "package_internal.h"
+#include "sha256.h"
 
 #include "bytecode.h"
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -380,11 +382,21 @@ bool run_image() {
         return fail("image rejected a foreign platform fingerprint", error);
     artifact_header other_std = foreign;
     other_std.std_hash ^= 1u;
-    if (decode_image(bytes, other_std, decoded, error))
-        return fail("image accepted a mismatched std fingerprint");
-    expected.bytecode_ir_codec_version ^= 1u;
-    if (decode_image(bytes, expected, decoded, error))
-        return fail("image accepted a mismatched BytecodeIr ABI version");
+    if (!decode_image(bytes, other_std, decoded, error))
+        return fail("image rejected diagnostic-only std fingerprint metadata",
+                    error);
+    std::string future_abi = bytes;
+    const std::uint32_t too_new_abi = kProtoAbiVersion + 1;
+    for (int i = 0; i < 4; ++i)
+        future_abi[20 + i] = (char)((too_new_abi >> (8 * i)) & 0xFFu);
+    const std::string digest =
+        ski_sha256_bytes(std::string_view(future_abi.data(),
+                                          future_abi.size() - 32));
+    std::memcpy(future_abi.data() + future_abi.size() - 32, digest.data(), 32);
+    if (decode_image(future_abi, expected, decoded, error))
+        return fail("image accepted a newer BytecodeIr ABI version");
+    if (error.find("newer runtime") == std::string::npos)
+        return fail("newer BytecodeIr ABI error is not actionable", error);
     return true;
 }
 

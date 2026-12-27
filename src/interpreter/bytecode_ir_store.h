@@ -1,6 +1,8 @@
 #ifndef SKI_BYTECODE_IR_STORE_H
 #define SKI_BYTECODE_IR_STORE_H
 
+#include "bytecode_compat.h"
+
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -23,6 +25,16 @@ inline constexpr uint32_t kRuntimeAbiVersion = 3u;
  * for pointer width, endianness, compiler or feature differences: .skim
  * application images are meant to run on any platform. */
 inline constexpr uint32_t kProtoAbiVersion = kRuntimeAbiVersion * 1000u + 10u;
+/* Oldest BytecodeIr ABI a current runtime still reads.  A new codec version
+ * may only bump kProtoAbiVersion while keeping decoding for every supported
+ * version; raise this floor only when dropping an older decoder.  The v0.3.0
+ * compatibility baseline starts at kProtoAbiVersion. */
+inline constexpr uint32_t kMinSupportedProtoAbiVersion = kProtoAbiVersion;
+
+inline compat_result proto_abi_version_compat(uint32_t version) {
+    return check_supported_version(version, kMinSupportedProtoAbiVersion,
+                                   kProtoAbiVersion);
+}
 
 /* Fingerprint of the embedded standard library.  It is derived from the
  * actual lib/std sources at build time (cmake/std_fingerprint.cmake), so any

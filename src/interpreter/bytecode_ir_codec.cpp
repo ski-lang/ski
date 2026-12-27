@@ -723,6 +723,11 @@ bool read_proto_core(reader &in,
             error = in.error;
             return false;
         }
+        if (ins.op >= static_cast<uint8_t>(ski::bc::Op::Count)) {
+            error = "bytecode uses an opcode unknown to this runtime "
+                    "(requires a newer runtime)";
+            return false;
+        }
         ir->code.push_back(ins);
     }
     uint32_t const_count = 0;

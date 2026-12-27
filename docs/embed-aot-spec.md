@@ -6,7 +6,7 @@
 | 状态 | `.skie` 格式、CLI、C ABI、manifest 与兼容规则已冻结；Linux / Windows 静态 provider 链接尖峰通过；macOS 尖峰待 macOS CI 验证 |
 | 关联 | [`embed-aot-plan.md`](embed-aot-plan.md)、[`bootstrap-plan.md`](bootstrap-plan.md)、[`aot-plan.md`](aot-plan.md)、[`embedding.md`](embedding.md) |
 
-## 1. `.skie` 嵌入式镜像格式 v1
+## 1. `.skie` 嵌入式镜像格式 v2
 
 所有整数均为小端；`string` 为 `u32 length + length bytes`；无对齐填充。
 文件中不存在源码文本字段；诊断只依赖 BytecodeIr 中的位置表与 `line_count`。
@@ -49,12 +49,36 @@ checksum:
   32 字节 SHA-256，覆盖 header 和存储态的 payload（压缩后的字节）
 ```
 
+### 1.0.1 可选 header 扩展块（BCX1）
+
+`module table` 之后、`header_size` 之前可以附加兼容性扩展块（旧 v10/v2
+产物没有该块，读取器视为缺省）。布局：
+
+```text
+magic[4]        "BCX1"
+u32             entry_count   (<= 1,000,000)
+entry[entry_count]:
+  u8            tag           (bit 0x80 = required if unknown)
+  u32           payload_size
+  bytes         payload
+```
+
+已知 tag：
+
+| tag | payload | 含义 |
+| --- | --- | --- |
+| `1` | `u32 min_reader_version` | 解码/执行所需的最低 BytecodeIr ABI 版本；缺省回退到 `bytecode_ir_codec_version` |
+| `2` | `u32 feature_flags` | 所需特性位；未知位视为需要更新 runtime |
+
+未知 tag：`tag & 0x80 == 0` 为可选，跳过；`tag & 0x80 != 0` 为必需，
+报“requires a newer runtime”。tag 编号一旦定义不得复用或改义。
+
 ### 1.1 上限与校验
 
 | 项目 | 上限 / 规则 |
 | --- | --- |
-| `format_version` | 必须等于 `2`；不匹配拒绝，无向下兼容 |
-| `flags` | 只允许 `0x1`（compressed）；未知位拒绝 |
+| `format_version` | 必须在运行时的支持区间内（当前 `[2, 2]`）；`> 当前` 报需要更新 runtime，`< 下限` 报 unsupported |
+| `flags` | 只允许 `0x1`（compressed）；未知位报需要更新 runtime |
 | `header_size` | 必须等于解析器实际 header 边界，且 `<= 64 MiB` |
 | `entry_ir_count` / `module_count` | `<= 1,000,000` |
 | 单个 `string` | `<= 64 MiB`（复用 `thread_transfer_codec` 限制） |
@@ -67,16 +91,19 @@ checksum:
 `.skie` 是可跨 OS / 架构迁移的 bytecode 镜像，兼容判断只检查：
 
 ```text
-format_version == 2
-bytecode_ir_codec_version == 当前 runtime 的 BytecodeIr ABI 版本
-std_fingerprint == 当前 runtime 的 std 指纹
+format_version 在 runtime 支持区间内（当前 [2, 2]）
+bytecode_ir_codec_version 在 runtime 支持的 BytecodeIr ABI 区间内（当前 [3010, 3010]）
+min_reader_version（缺省回退 bytecode_ir_codec_version）在支持区间内
+feature_flags 不含未知位
 profile == 当前嵌入式 runtime 构建的 profile
 ```
 
 `runtime_abi_hash`、`typecheck_mode`、`build_id`、`source_name` 和
 `line_count` 不参与拒绝判断；`runtime_abi_hash` 保存在 header 中供
-`ski embed inspect` / manifest / 诊断显示。加载后仍执行结构校验和
-`bc::verify()`；不通过则不进入执行路径。
+`ski embed inspect` / manifest / 诊断显示。`std_fingerprint` 对已交付的
+`.skie`/`.skim` 仅作为诊断与 manifest 元数据，不参与兼容拒绝（镜像已携带
+自身编译的 std 模块；普通 std 变更不会使旧镜像失效）。加载后仍执行结构
+校验和 `bc::verify()`；不通过则不进入执行路径。
 
 profile 身份只分 `embed` / `app` 两档。`full` 不作为独立 runtime profile：
 `full` 构建/镜像在兼容判定上归一为 `app`（区别仅为安装包携带的库/组件）。
@@ -142,6 +169,42 @@ SDK 内最终 `.dll`）自身必须静态链接：
   `<name>-<os>-<arch>/` 交付并记录在 manifest）；
 - 验收使用 `objdump -p` / `llvm-objdump -p` 检查 DLL 导入表，并在清空
   MSYS2 PATH 的临时目录复制单个 `.dll` 后由宿主加载运行。
+
+## 1.7 字节码兼容性约定（v0.3.0 基线）
+
+从 v0.3.0 起，以下格式作为第一个长期兼容基线冻结：
+
+- `.skim` application image format `v10`，`.skie` embed image format `v2`；
+- BytecodeIr codec ABI `3010`（`kProtoAbiVersion`）；追加容器 trailer
+  `SKIPKIMG` / `SKIPSKIE`。
+
+约定：
+
+1. **版本区间而非精确相等**：每个版本面维护 `[min_supported, current]`。
+   新 runtime 必须继续解码区间内所有旧版本；只有保留旧 decoder 时才能提升
+   `current`，只有明确放弃旧版本时才能提升 `min_supported`（需在发布日志
+   声明不兼容）。读取器必须区分“版本过旧（unsupported）”和“需要更新
+   runtime（too new）”。
+2. **std 指纹策略**：`.skie` / `.skim` 的 `std_fingerprint` / `std_hash`
+   仅为诊断元数据，不参与拒绝；`.skibc` 磁盘缓存仍是精确指纹（不匹配即
+   缓存未命中并重建），不属于对外交付格式。
+3. **扩展规则**：新增 header/BytecodeIr payload 字段优先使用 `BCX1`
+   扩展块（可选/必需 tag；未知可选跳过、未知必需报需要更新 runtime），
+   不得改变既有位置式字段的顺序或含义；无法用扩展表达的破坏性变更必须
+   提升 `format_version`，且新 runtime 保留旧版本 decoder。payload 尾部的
+   `BCX1` 块同样遵循该规则；旧版本产物没有扩展块。
+4. **opcode 与指令 flags 冻结**：`Op` 枚举值是显式编号的永久 ABI；已有
+   opcode 编号永不复用、不重排、不删除，新 opcode 只能追加在 `Count`
+   之前。`Instr` 的 `flags` 位含义同样永久，不得复用或改义；未知 opcode
+   在解码/校验阶段明确报“requires a newer runtime”。
+5. **兼容基线门禁**：`tests/fixtures/bytecode/` 保存 v10/v2 旧产物 golden
+   fixtures（由 `tools/gen_bytecode_fixtures.py` 生成），`bytecode_compat_test`
+   必须在每个平台 CI 通过，锁定“新 runtime 能读取旧字节码”的契约。
+6. **打包约束**：`.skie` / `.skim` 的兼容判断不再以 runtime 的
+   `std_fingerprint` 或 `bytecode_ir_codec_version == 当前` 做拒绝；改为
+   ABI 区间 + `min_reader_version` + `feature_flags` + profile。native
+   provider / native-aot 产物的平台 ABI 契约单独管理，不在此字节码兼容
+   承诺范围内。
 
 ## 2. CLI 命令冻结
 

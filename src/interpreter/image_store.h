@@ -73,9 +73,23 @@ struct application_image {
     bool hermetic = true;
     /* Optional native code provider built from the image's Protos. */
     std::string native_provider;
+    /* Required reader BytecodeIr ABI (0 = legacy image, fall back to
+     * fingerprint.bytecode_ir_codec_version) and required feature bits. */
+    std::uint32_t min_reader_version = 0;
+    std::uint32_t feature_flags = 0;
 };
 
 inline constexpr std::uint16_t kImageFormatVersion = 10u;
+/* v0.3.0 compatibility baseline: a reader supports [min, current] container
+ * versions and must keep decoding older versions in this range. */
+inline constexpr std::uint16_t kMinSupportedImageFormatVersion = 10u;
+
+inline std::uint32_t
+image_effective_min_reader_version(const application_image &image) {
+    return image.min_reader_version != 0
+               ? image.min_reader_version
+               : image.fingerprint.bytecode_ir_codec_version;
+}
 /* Conventional extension of the slim deployment artifact (the image file
  * run by an installed `ski`).  Standalone deployments are executables. */
 inline constexpr const char *kImageExtension = ".skim";

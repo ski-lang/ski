@@ -16,6 +16,9 @@ namespace store {
  * across platform architectures, with no runtime and no source text.  The
  * on-disk layout is frozen in docs/embed-aot-spec.md. */
 inline constexpr std::uint16_t kEmbedImageFormatVersion = 2u;
+/* v0.3.0 compatibility baseline: a reader supports [min, current] container
+ * versions and must keep decoding older versions in this range. */
+inline constexpr std::uint16_t kMinSupportedEmbedImageFormatVersion = 2u;
 inline constexpr char kEmbedImageMagic[] = {'S', 'K', 'I', 'E', 'M', 'B'};
 inline constexpr const char *kEmbedImageExtension = ".skie";
 
@@ -78,6 +81,10 @@ struct embed_image {
     std::uint8_t profile = 0;
     std::uint32_t typecheck_mode = 0;
     std::uint64_t build_id = 0;
+    /* Required reader BytecodeIr ABI (0 = legacy image, fall back to
+     * bytecode_ir_codec_version) and required feature bits. */
+    std::uint32_t min_reader_version = 0;
+    std::uint32_t feature_flags = 0;
     std::string source_name;
     std::string entry_name;
     std::uint32_t line_count = 0;
@@ -88,7 +95,15 @@ struct embed_image {
     bool compressed = false;
 };
 
-/* Portable compatibility fields for a .skie image. */
+inline std::uint32_t
+embed_image_effective_min_reader_version(const embed_image &image) {
+    return image.min_reader_version != 0 ? image.min_reader_version
+                                         : image.bytecode_ir_codec_version;
+}
+
+/* Portable compatibility fields for a .skie image.  `std_fingerprint` is
+ * diagnostic/manifest metadata; image compatibility uses the BytecodeIr ABI
+ * range, container format range, min_reader_version and feature flags. */
 struct embed_runtime_profile {
     std::uint32_t bytecode_ir_codec_version = 0;
     std::uint32_t std_fingerprint = 0;

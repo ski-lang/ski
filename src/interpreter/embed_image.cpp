@@ -119,11 +119,25 @@ void apply_embed_runtime_profile(embed_image &image) {
 
 bool embed_image_fingerprint_matches(const embed_image &image,
                                      const embed_runtime_profile &expected) {
-    return image.format_version == kEmbedImageFormatVersion &&
-           image.bytecode_ir_codec_version == expected.bytecode_ir_codec_version &&
-           image.std_fingerprint == expected.std_fingerprint &&
-           normalize_embed_profile(image.profile) ==
-               normalize_embed_profile(expected.profile);
+    if (check_supported_version(image.format_version,
+                                kMinSupportedEmbedImageFormatVersion,
+                                kEmbedImageFormatVersion) !=
+        compat_result::Ok)
+        return false;
+    if (proto_abi_version_compat(image.bytecode_ir_codec_version) !=
+        compat_result::Ok)
+        return false;
+    bytecode_requirements req;
+    req.has_min_reader_version = image.min_reader_version != 0;
+    req.min_reader_version = image.min_reader_version;
+    req.has_feature_flags = image.feature_flags != 0;
+    req.feature_flags = image.feature_flags;
+    if (check_compat_requirements(req, image.bytecode_ir_codec_version,
+                                  kMinSupportedProtoAbiVersion,
+                                  kProtoAbiVersion) != compat_result::Ok)
+        return false;
+    return normalize_embed_profile(image.profile) ==
+           normalize_embed_profile(expected.profile);
 }
 
 bool encode_embed_image(const embed_image &image, bool compress,
@@ -191,6 +205,14 @@ bool encode_embed_image(const embed_image &image, bool compress,
             return false;
         out.u32((std::uint32_t)module.payload.size());
     }
+    bytecode_requirements requirements;
+    requirements.min_reader_version =
+        image.min_reader_version != 0 ? image.min_reader_version
+                                      : image.bytecode_ir_codec_version;
+    requirements.has_min_reader_version = true;
+    requirements.feature_flags = image.feature_flags;
+    requirements.has_feature_flags = image.feature_flags != 0;
+    out.raw(make_compat_extension_block(requirements));
     if (out.data.size() > kEmbedMaxHeaderSize)
         return fail(error, embed_error_kind::Limit,
                     "embedded image header is too large");
@@ -254,12 +276,19 @@ bool decode_embed_image(std::string_view data,
     if (!in.u16(format_version) || !in.u32(header_size) || !in.u32(flags))
         return fail(error, embed_error_kind::Truncated,
                     "truncated embedded image header");
-    if (format_version != kEmbedImageFormatVersion)
+    const compat_result format_compat = check_supported_version(
+        format_version, kMinSupportedEmbedImageFormatVersion,
+        kEmbedImageFormatVersion);
+    if (format_compat == compat_result::TooNew)
+        return fail(error, embed_error_kind::Format,
+                    "embedded image requires a newer runtime (format version " +
+                        std::to_string((unsigned)format_version) + ")");
+    if (format_compat != compat_result::Ok)
         return fail(error, embed_error_kind::Format,
                     "unsupported embedded image format version");
     if (flags & ~kEmbedFlagCompressed)
         return fail(error, embed_error_kind::Format,
-                    "unknown embedded image flags");
+                    "embedded image flags require a newer runtime");
     if (header_size > kEmbedMaxHeaderSize)
         return fail(error, embed_error_kind::Limit,
                     "embedded image header size is too large");
@@ -347,12 +376,54 @@ bool decode_embed_image(std::string_view data,
         module_sizes.push_back(payload_size);
         image.modules.push_back(std::move(module));
     }
-    if (in.pos != header_size)
+    if (in.pos > header_size)
         return fail(error, embed_error_kind::Format,
                     "embedded image header size mismatch");
+    bytecode_requirements requirements;
+    compat_result extension_result = compat_result::Ok;
+    std::string extension_error;
+    if (!parse_compat_extension_block(in.data, in.pos, header_size,
+                                      requirements, extension_result,
+                                      extension_error)) {
+        if (extension_result == compat_result::TooNew)
+            return fail(error, embed_error_kind::Format,
+                        "embedded image requires a newer runtime (" +
+                            extension_error + ")");
+        return fail(error, embed_error_kind::Format,
+                    "invalid embedded image header extension: " +
+                        extension_error);
+    }
+    in.pos = header_size;
+    if (requirements.has_min_reader_version)
+        image.min_reader_version = requirements.min_reader_version;
+    if (requirements.has_feature_flags)
+        image.feature_flags = requirements.feature_flags;
+
+    const compat_result abi_compat =
+        proto_abi_version_compat(image.bytecode_ir_codec_version);
+    if (abi_compat == compat_result::TooNew)
+        return fail(error, embed_error_kind::Fingerprint,
+                    "embedded image requires a newer runtime (BytecodeIr ABI " +
+                        std::to_string((unsigned)image.bytecode_ir_codec_version) +
+                        ")");
+    if (abi_compat == compat_result::TooOld)
+        return fail(error, embed_error_kind::Fingerprint,
+                    "embedded image BytecodeIr ABI is no longer supported");
+    const compat_result requirements_compat = check_compat_requirements(
+        requirements, image.bytecode_ir_codec_version,
+        kMinSupportedProtoAbiVersion, kProtoAbiVersion);
+    if (requirements_compat == compat_result::TooNew)
+        return fail(error, embed_error_kind::Fingerprint,
+                    "embedded image requires a newer runtime (BytecodeIr ABI " +
+                        std::to_string((unsigned)embed_image_effective_min_reader_version(
+                            image)) +
+                        " or feature flags)");
+    if (requirements_compat == compat_result::TooOld)
+        return fail(error, embed_error_kind::Fingerprint,
+                    "embedded image BytecodeIr ABI is no longer supported");
     if (!embed_image_fingerprint_matches(image, expected))
         return fail(error, embed_error_kind::Fingerprint,
-                    "embedded image fingerprint mismatch");
+                    "embedded image fingerprint mismatch (profile)");
 
     const std::string_view stored_payload = body.substr(header_size);
     std::string payload;

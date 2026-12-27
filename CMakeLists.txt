@@ -2610,6 +2610,18 @@ if(BUILD_TESTING)
   add_test(NAME bytecode_ir_codec_test COMMAND bytecode_ir_codec_test)
   set_tests_properties(bytecode_ir_codec_test PROPERTIES LABELS "core")
 
+  add_executable(bytecode_compat_test
+    tests/test_bytecode_compat.cpp
+  )
+  target_link_libraries(bytecode_compat_test PRIVATE ski_interpreter)
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(bytecode_compat_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME bytecode_compat_test
+    COMMAND bytecode_compat_test
+            ${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/bytecode)
+  set_tests_properties(bytecode_compat_test PROPERTIES LABELS "core")
+
   add_executable(ipc_native_protocol_test
     tests/test_ipc_native_protocol.cpp
   )

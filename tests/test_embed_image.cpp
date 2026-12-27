@@ -81,6 +81,8 @@ int main() {
     embed_image decoded;
     CHECK(decode_embed_image(encoded, expected, decoded, error, false));
     CHECK(decoded.format_version == kEmbedImageFormatVersion);
+    CHECK(decoded.min_reader_version == expected.bytecode_ir_codec_version);
+    CHECK(decoded.feature_flags == 0);
     CHECK(decoded.source_name == "main.ski");
     CHECK(decoded.entry_name == "main");
     CHECK(decoded.line_count == 7);
@@ -107,18 +109,63 @@ int main() {
     CHECK(error.kind == embed_error_kind::Checksum);
     CHECK(std::strcmp(embed_error_kind_name(error.kind), "embed.checksum") == 0);
 
+    /* Image compatibility is governed by the supported BytecodeIr ABI range;
+     * the runtime profile's std fingerprint is diagnostic metadata only. */
+    embed_runtime_profile other_std = expected;
+    other_std.std_fingerprint ^= 1u;
+    CHECK(decode_embed_image(encoded, other_std, decoded, error, false));
+    CHECK(decoded.std_fingerprint == source.std_fingerprint);
+
+    std::string future_abi = encoded;
+    const uint32_t too_new_abi = expected.bytecode_ir_codec_version + 1;
+    char abi_bytes[4];
+    for (int i = 0; i < 4; ++i)
+        abi_bytes[i] = (char)((too_new_abi >> (8 * i)) & 0xFFu);
+    put_bytes(future_abi, 20, abi_bytes, 4);
+    reseal(future_abi);
+    CHECK(!decode_embed_image(future_abi, expected, decoded, error, false));
+    CHECK(error.kind == embed_error_kind::Fingerprint);
+    CHECK(error.message.find("newer runtime") != std::string::npos);
+
     embed_runtime_profile wrong = expected;
-    wrong.bytecode_ir_codec_version += 1;
-    CHECK(!decode_embed_image(encoded, wrong, decoded, error, false));
-    CHECK(error.kind == embed_error_kind::Fingerprint);
-    wrong = expected;
-    wrong.std_fingerprint ^= 1u;
-    CHECK(!decode_embed_image(encoded, wrong, decoded, error, false));
-    CHECK(error.kind == embed_error_kind::Fingerprint);
-    wrong = expected;
     wrong.profile = (wrong.profile == 0) ? 1 : 0;
     CHECK(!decode_embed_image(encoded, wrong, decoded, error, false));
     CHECK(error.kind == embed_error_kind::Fingerprint);
+
+    embed_image future_reader = make_image();
+    future_reader.min_reader_version = expected.bytecode_ir_codec_version + 1;
+    std::string future_reader_encoded;
+    CHECK(encode_embed_image(future_reader, false, future_reader_encoded,
+                             error));
+    CHECK(!decode_embed_image(future_reader_encoded, expected, decoded, error,
+                              false));
+    CHECK(error.kind == embed_error_kind::Fingerprint);
+    CHECK(error.message.find("newer runtime") != std::string::npos);
+
+    embed_image future_feature = make_image();
+    future_feature.feature_flags = 1u;
+    std::string future_feature_encoded;
+    CHECK(encode_embed_image(future_feature, false, future_feature_encoded,
+                             error));
+    CHECK(!decode_embed_image(future_feature_encoded, expected, decoded, error,
+                              false));
+    CHECK(error.kind == embed_error_kind::Fingerprint);
+    CHECK(error.message.find("newer runtime") != std::string::npos);
+
+    std::string future_format = encoded;
+    const char new_format[2] = {3, 0};
+    put_bytes(future_format, 6, new_format, 2);
+    reseal(future_format);
+    CHECK(!decode_embed_image(future_format, expected, decoded, error, false));
+    CHECK(error.kind == embed_error_kind::Format);
+    CHECK(error.message.find("newer runtime") != std::string::npos);
+
+    std::string old_format = encoded;
+    const char old_format_bytes[2] = {1, 0};
+    put_bytes(old_format, 6, old_format_bytes, 2);
+    reseal(old_format);
+    CHECK(!decode_embed_image(old_format, expected, decoded, error, false));
+    CHECK(error.kind == embed_error_kind::Format);
 
     std::string format_bad = encoded;
     const char magic_x = 'X';
