@@ -1198,9 +1198,9 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
                 if (owner) {
                     auto itv = owner->vars.find(rname);
                     if (itv != owner->vars.end()) {
-                        auto itfd = itv->second.field_function_defs.find(fname ? fname : "");
-                        if (itfd != itv->second.field_function_defs.end() && itfd->second) {
-                            return nullptr; /* def resolved separately */
+                        auto itfd2 = itv->second.field_function_defs.find(fname ? fname : "");
+                        if (itfd2 != itv->second.field_function_defs.end() && itfd2->second) {
+                            return nullptr;
                         }
                     }
                 }
