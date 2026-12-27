@@ -39,9 +39,11 @@ using namespace ski::transfer_codec;
 
 namespace {
 
+#ifndef SKI_NATIVE_AOT_RUNTIME
 constexpr uint32_t kStthPayloadMagic = 0x48545453u; /* "STTH" */
 constexpr uint32_t kStthPayloadVersion = 25u;
 constexpr uint32_t kStthEndianMarker = 0x01020304u;
+#endif
 constexpr int kMaxDepth = 64;
 /* Cumulative budget for one serialized type table (entry or payload). */
 constexpr uint32_t kMaxTypeRecords = 65536u;

@@ -17,6 +17,7 @@ using namespace tensor_builtin;
 
 namespace {
 
+#ifdef SKI_ENABLE_TENSOR_PLUGIN
 /*
  * Tensor plugins are optional installs released with the main program.
  * `plugin_load` accepts either an explicit library path or a short name that
@@ -116,6 +117,7 @@ bool resolve_tensor_plugin_path(const std::string &argument,
     error.set("tensor.plugin_load", message);
     return false;
 }
+#endif
 
 struct value_t *apply_binary(int functype, struct value_t *left,
                              struct value_t *right, tensor_binary_kind op) {
