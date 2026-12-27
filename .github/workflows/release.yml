@@ -55,7 +55,8 @@ jobs:
             -DSKI_ENABLE_SQLITE=ON \
             -DSKI_BUILD_SHARED_ENGINE=ON
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime ski_engine
+            ski ski_bytecode_runtime ski_native_runtime ski_engine \
+            ski_embed_bytecode_runtime
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-linux-x86_64.tar.gz"
@@ -70,6 +71,19 @@ jobs:
           done
           engine_lib=$(find "$smoke_dir" -path '*/lib/libski_engine.so*' -type f | head -n 1)
           test -n "$engine_lib"
+          embed_runtime_lib=$(find "$smoke_dir" -path '*/lib/libski_embed_bytecode_runtime-*.so' -type f | head -n 1)
+          test -n "$embed_runtime_lib"
+          embed_runtime_ldd=$(ldd "$embed_runtime_lib")
+          printf '%s\n' "$embed_runtime_ldd"
+          if printf '%s\n' "$embed_runtime_ldd" | grep -q 'not found'; then
+            exit 1
+          fi
+          if printf '%s\n' "$embed_runtime_ldd" \
+              | grep -vE '(linux-vdso|ld-linux|libc\.so|libm\.so|libpthread\.so|libdl\.so|librt\.so|libresolv\.so|libutil\.so|libnsl\.so|libanl\.so)' \
+              | grep -v "$smoke_dir" | grep -q '=>'; then
+            echo "unexpected external dependency in embed runtime" >&2
+            exit 1
+          fi
           engine_header=$(find "$smoke_dir" -path '*/include/ski/ski_engine.h' -type f | head -n 1)
           test -n "$engine_header"
           package_root=$(cd "$(dirname "$binary")/.." && pwd)
@@ -170,7 +184,8 @@ jobs:
             -DFLEX_EXECUTABLE="$(brew --prefix flex)/bin/flex" \
             -DSKI_BUILD_SHARED_ENGINE=ON
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime ski_engine
+            ski ski_bytecode_runtime ski_native_runtime ski_engine \
+            ski_embed_bytecode_runtime
           cpack --config build/CPackConfig.cmake -G TGZ
 
           archive="build/ski-${version}-macos-arm64.tar.gz"
@@ -188,6 +203,13 @@ jobs:
           engine_lib=$(find "$smoke_dir" -path '*/lib/libski_engine*.dylib' -type f | head -n 1)
           test -n "$engine_lib"
           test -e "$(dirname "$engine_lib")/libski_engine.dylib"
+          embed_runtime_lib=$(find "$smoke_dir" -path '*/lib/libski_embed_bytecode_runtime-*.dylib' -type f | head -n 1)
+          test -n "$embed_runtime_lib"
+          if otool -L "$embed_runtime_lib" | grep -E '/opt/homebrew|/usr/local'; then
+            echo "unexpected Homebrew dependency in embed runtime" >&2
+            exit 1
+          fi
+          codesign --verify --strict "$embed_runtime_lib"
           engine_header=$(find "$smoke_dir" -path '*/include/ski/ski_engine.h' -type f | head -n 1)
           test -n "$engine_header"
           package_root=$(cd "$(dirname "$binary")/.." && pwd)
@@ -288,7 +310,8 @@ jobs:
             -DSKI_ENABLE_SQLITE=ON \
             -DSKI_BUILD_SHARED_ENGINE=ON
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime ski_engine
+            ski ski_bytecode_runtime ski_native_runtime ski_engine \
+            ski_embed_bytecode_runtime
           build/ski.exe tests/fiber_teardown.ski
           cpack --config build/CPackConfig.cmake -G ZIP
           cpack --config build/CPackConfig.cmake -G NSIS
@@ -315,6 +338,8 @@ jobs:
           for runtime in ski_bytecode_runtime.exe ski_native_runtime.exe; do
             test -f "$(dirname "$binary")/$runtime"
           done
+          embed_runtime_dll=$(find "$smoke_dir" -name '*ski_embed_bytecode_runtime*.dll' -type f | head -n 1)
+          test -n "$embed_runtime_dll"
           engine_dll=$(find "$smoke_dir" -name '*ski_engine.dll' -type f | head -n 1)
           test -n "$engine_dll"
           engine_import=$(find "$smoke_dir" -name '*ski_engine*.dll.a' -type f | head -n 1)

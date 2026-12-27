@@ -80,15 +80,21 @@ sh install.sh
       ski
       ski_bytecode_runtime
       ski_native_runtime
-    lib/ski/...
-    lib/ski/private/embed/<os>-<arch>/<profile>/...
+    lib/
+      libski_engine.so / .dylib          # 公开宿主 C API
+      libski_embed_bytecode_runtime-app.so / .dylib
+      ski/...                            # 包内非系统依赖库
+      ski/private/embed/<os>-<arch>/<profile>/...
+    include/ski/ski_engine.h
     share/doc/ski/...
   bin/
     ski -> ../versions/<version>/bin/ski
 ```
 
 Release 包包含 `ski` 与两个 CLI-free runtime（`ski_bytecode_runtime`、
-`ski_native_runtime`）；`ski image pack` 默认从同目录选择匹配的 runtime，
+`ski_native_runtime`），以及预编译 bytecode runtime
+`libski_embed_bytecode_runtime-<profile>.so/.dylib`（Windows 为 `bin/` 下的 `.dll`）
+供 `ski embed append` 使用；`ski image pack` 默认从同目录选择匹配的 runtime，
 无需用户手动拷贝。发布包同时携带匹配平台 / profile 的私有 embedded runtime
 载荷供 `ski embed pack` / `ski embed sdk` 使用；公开宿主面仍只有
 `include/ski/ski_engine.h` 与 `libski_engine` 共享库，不发布公开静态 runtime

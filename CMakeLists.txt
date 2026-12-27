@@ -3665,6 +3665,20 @@ install(TARGETS ${PROJECT_NAME}
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
 if(TARGET ski_embed_bytecode_runtime)
+  if(APPLE)
+    set_target_properties(ski_embed_bytecode_runtime PROPERTIES
+      INSTALL_RPATH "@loader_path/ski")
+  elseif(UNIX)
+    set_target_properties(ski_embed_bytecode_runtime PROPERTIES
+      INSTALL_RPATH "$ORIGIN/ski")
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.13)
+      target_link_options(ski_embed_bytecode_runtime PRIVATE
+        "-Wl,--disable-new-dtags")
+    else()
+      set_property(TARGET ski_embed_bytecode_runtime APPEND_STRING PROPERTY
+        LINK_FLAGS " -Wl,--disable-new-dtags")
+    endif()
+  endif()
   install(TARGETS ski_embed_bytecode_runtime
           RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
           LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -3731,6 +3745,25 @@ if(UNIX)
       endif()
     ")
   endif()
+  if(TARGET ski_embed_bytecode_runtime)
+    if(APPLE)
+      set(SKI_EMBED_BC_BUNDLE_RPATH "@loader_path/ski")
+    else()
+      set(SKI_EMBED_BC_BUNDLE_RPATH "$ORIGIN/ski")
+    endif()
+    install(CODE "
+      execute_process(
+        COMMAND bash \"${SKI_BUNDLE_DEPS_SCRIPT}\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_LIBDIR}/$<TARGET_FILE_NAME:ski_embed_bytecode_runtime>\"
+                \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${SKI_RUNTIME_LIBDIR}\"
+                \"${SKI_EMBED_BC_BUNDLE_RPATH}\"
+        RESULT_VARIABLE _ski_embed_bc_bundle_result)
+      if(NOT _ski_embed_bc_bundle_result EQUAL 0)
+        message(FATAL_ERROR
+          \"bundling runtime dependencies failed for ski_embed_bytecode_runtime: \${_ski_embed_bc_bundle_result}\")
+      endif()
+    ")
+  endif()
 endif()
 
 if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
@@ -3745,6 +3778,9 @@ if(WIN32 AND SKI_COPY_RUNTIME_DLLS AND
                                    ski_native_runtime)
   if(SKI_BUILD_SHARED_ENGINE)
     list(APPEND _ski_runtime_install_targets ski_engine)
+  endif()
+  if(TARGET ski_embed_bytecode_runtime)
+    list(APPEND _ski_runtime_install_targets ski_embed_bytecode_runtime)
   endif()
   foreach(_ski_runtime_target IN LISTS _ski_runtime_install_targets)
     install(CODE "
