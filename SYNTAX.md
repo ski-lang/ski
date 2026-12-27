@@ -1,5 +1,7 @@
 # Ski 语法参考
 
+[English](SYNTAX.en.md) | 中文
+
 本文描述当前实现的语言语法、求值语义和必要的运行时约定。标准库函数清单、
 参数、错误和示例统一见 [标准库指南](docs/stdlib.md)；入门内容见
 [教程](docs/tutorial.md)。本文不重复标准库 API 细节。

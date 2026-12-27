@@ -1,19 +1,25 @@
 # Ski 语言
 
-**Ski 语言（The Ski Programming Language）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`（含可选 LLVM 原生 AOT）与 `.skie` 嵌入式字节码交付。
+[English](README.en.md) | 中文
 
-> `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单；`.skim` 是通用应用镜像（默认是跨平台可移植的字节码镜像，`--level=native` 可生成嵌入本机原生代码的 native 镜像）；`.skie` 是 bytecode-only 嵌入式镜像（独立 `SKIEMB` 格式，不含 runtime、平台后缀或源码），可配合 `ski embed` 生成独立共享库、SDK 或追加到预编译 runtime。
+**Ski 语言（The Ski Programming Language）** 是一门面向 **Web 后端、科学计算与 AI 训练/推理** 的函数式渐进类型语言：默认值语义（COW）、原生向量/矩阵 `tensor`、原生 UTF-8 字符串、GC 托管的显式 `ref`，以及有栈 fiber 并发；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 `.skim` 应用镜像（含可选 LLVM 原生 AOT）与 `.skie` 嵌入式字节码交付。
 
-**快速导航：** [核心特性](#核心特性) · [快速开始](#快速开始) · [类型与值语义](#类型与值语义) · [向量化-tensor](#向量化-tensor) · [fiber-并发](#fiber-并发) · [包与扩展](#包模块与扩展) · [aot-与应用镜像](#aot-编译与-skim-应用镜像) · [嵌入式交付](#嵌入式运行时与-skie-字节码交付) · [未来计划](#未来计划) · [文档](#文档)
+> `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单；`.skim` 是通用应用镜像（默认是跨平台可移植的字节码镜像，`--level=native` 可生成嵌入本机原生代码的 native 镜像）；`.skie` 是 bytecode-only 嵌入式字节码镜像（独立 `SKIEMB` 格式，不含 runtime、平台后缀或源码），可配合 `ski embed` 生成独立共享库、SDK 或追加到预编译 runtime。
+> **设计白皮书：** [`docs/whitepaper.md`](docs/whitepaper.md)
+
+**快速导航：** [核心特性](#核心特性) · [快速开始](#快速开始) · [类型与值语义](#类型与值语义) · [原生-utf-8-字符串与-unicode](#原生-utf-8-字符串与-unicode) · [向量化-tensor](#向量化-tensor) · [有栈-fiber-并发](#有栈-fiber-并发) · [包与扩展](#包模块与扩展) · [aot-与应用镜像](#aot-编译与-skim-应用镜像) · [嵌入式交付](#嵌入式运行时与-skie-字节码交付) · [未来计划](#未来计划) · [文档](#文档)
 
 ## 核心特性
 
 | 能力 | 你会得到什么 |
 | --- | --- |
-| **渐进类型与值语义** | 不写类型也能运行；可选类型标注、union / intersection、模式收窄、泛型约束、`ir` 协议与静态检查。容器默认 COW 值语义，`ref` / `weak` 显式表达共享与可变性 |
-| **原生 UTF-8 与 Unicode** | `string` 是原生 UTF-8 文本值（不可变、按码点索引/计数），`bytes` 是原始二进制；标识符 NFC quick-check、Unicode 16.0.0，显式 NFC / NFD / NFKC / NFKD 与 casefold |
-| **向量化 Tensor** | 内建 `tensor` 值类型：dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端与通用 T0–T5 接口 |
-| **Fiber 脚本运行时** | task / `launch` / `std.task.scope`、generator fiber、Channel 端点对、线程 / worker / process、`*_async`，以及 fiber / threads / processes 服务模型 |
+| **函数式核心与渐进类型** | 函数是一等值：闭包、高阶函数、函数类型、装饰器、`\|>` 管道、代数数据类型（`struct` / `enum`）与模式匹配、惰性 generator；渐进类型支持标注、union / intersection、收窄、泛型约束、结构式 `ir` 协议与调用点泛型实例化 |
+| **COW 值语义与 GC 托管 `ref`** | 容器与 tensor 默认写时复制值语义（读取共享、写入分离）；共享可变对象需显式 `ref T` / `weak T`，引用计数 + 环回收器管理，不是移动式 tracing GC |
+| **原生 UTF-8 与 Unicode** | `string` 是原生不可变 UTF-8 文本值（按码点索引/计数），`bytes` 是原始二进制；标识符 NFC quick-check、Unicode 16.0.0，显式 NFC / NFD / NFKC / NFKD、casefold 与编码转换 |
+| **原生向量/矩阵 Tensor** | 内建 `tensor` 值类型：多 dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端接口与未来 GPU/device 演进 |
+| **有栈 Fiber 并发** | 有栈 fiber 调度：普通函数可在任意调用深度挂起，无需 async 着色/状态机改写；task / `launch` / `std.task.scope`、generator fiber、Channel、线程 / worker / process 与 `Shared` / `Locked` |
+| **Web 后端与数据存储** | `std.net` / `std.http` / `std.http2` / `std.tls` / `std.websocket` / `std.server`（fiber / threads / processes 模型与 SIGTERM drain）；`std.db` / `std.kv`（内建 SQLite）与 `std.cache` |
+| **AI 训练/推理原语** | `std.tensor` 多 dtype、`std.linalg`、`std.nn` forward、`std.grad` 反向模式自动微分、`std.train` 数据/批组合；GPU/device 与完整训练生态按插件/库层演进 |
 | **可扩展模块与包** | `module.ski` 模块、值语义包、第三方 `ski.mod` / `ski.sum` 依赖管理、`std.ffi`、tensor 扩展 op 插件与 device backend C ABI |
 | **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成默认平台无关字节码 `.skim`；`--level=native` 使用 LLVM 工具链把镜像内全部 BytecodeIr 编译为原生 provider，覆盖编译器生成的全部字节码路径，不静默回退 VM；非法或损坏的字节码在构建期报错；`ski image pack --level=bytecode|native` 打包可执行入口 |
 | **嵌入式运行时与 `.skie`** | `ski embed build / inspect / pack / sdk / append`：生成 bytecode-only `.skie`、bytecode/native 单文件共享库、自包含 SDK，或无 LLVM/无链接器地把 `.skie`/`.skim` payload 追加到预编译 runtime；提供 `ski_engine` C API 与 `embed`/`app` 预编译字节码 runtime |
@@ -80,7 +86,7 @@ ctest --test-dir build --output-on-failure
 
 ## 类型与值语义
 
-Ski 的默认语义是**值语义**：复制不会让两个名字隐式共享可变容器；需要共享时显式使用 `ref T`。
+Ski 是一门**函数式优先**的渐进类型语言：函数是一等值，数据结构以 `struct` / `enum` 代数数据类型与模式匹配为核心；同时数据默认是**值语义**，复制不会让两个名字隐式共享可变容器，需要共享时显式使用 `ref T`。
 
 ```ski
 import std;
@@ -99,28 +105,37 @@ println(str(p.area()));
 
 let xs: list[int] = [1, 2, 3];
 let copy = xs;              // 值语义 / COW：读取共享，写入分离
+
+func twice(f, x) {
+  return f(f(x));
+}
+let inc = func(x) { return x + 1; };
+twice(inc, 1);              // 3：函数是一等值，可组合高阶函数/闭包
 ```
 
-- **标量与容器**：`int` / `float` / `byte` / `char`、`string` / `bytes`、`list` / `dict` / `set` / `deque` / `heap` / `struct` / `enum` / `tensor`；容器与 tensor 使用写时复制（COW）。
-- **渐进类型**：不写类型也能运行；支持 `list[T]`、`dict[K, V]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`，以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
-- **共享与生命周期**：`ref T` / `weak T` 显式建模共享与弱观察；`?.` 可选链、`ref` / `weak` 不能跨线程传递、`std.ref.snapshot()` 与 owner 线程消息协议保护并发边界。
-- **对象与协议**：`struct` / `impl` / `ir` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`。
-- **语法抽象**： hygienic 用户宏 `name!(...)`、`macro` / `postfix macro`、内置 `try!` / `catch!` / `wait!` / `lock!` 等；`|>` 管道、模式匹配、结构化 `on error` 错误恢复。
-- **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由作用域标记 / 环回收器清理，不是移动式 tracing GC；线程之间通过 Channel / Message 传 data-only 值快照，显式共享用 `std.thread.Shared`（不可变快照）或 `std.thread.Locked`（带锁共享单元），跨进程用 `std.ipc`。
+- **函数式核心**：函数类型、闭包、高阶函数、匿名 lambda/rest 参数、装饰器、`|>` 管道、`std.fn.compose/pipe`；`struct` / `enum`（含载荷变体）与 `match` 模式匹配；generator 基于 fiber，既是惰性序列也是可发送值的协程；同时保留受控的命令式赋值、循环、I/O 与 `ref` 共享可变状态。
+- **标量极简**：通用数值标量只有 64 位有符号 `int` 与 IEEE 754 `double` `float`（8 字节成本换来统一语义与更低心智负担）；`byte` 是 `0..255` 语义专用类型，`char` 是 Unicode 标量值；多种紧凑 dtype 与**原生向量/矩阵运算**由原生内建的 `tensor` 类型统一承载，而非外部库对象。
+- **容器与值语义**：`string` / `bytes`、`list` / `dict` / `set` / `deque` / `heap` / `struct` / `enum` / `tensor`；容器与 tensor 使用写时复制（COW）：读取共享底层存储，写入时分离，避免隐藏别名。
+- **渐进类型与结构协议**：不写类型也能运行；支持 `list[T]`、`dict[K, V]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`，以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数、调用点泛型实例化、结构式 `ir` 协议。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
+- **共享与生命周期（GC 托管 `ref`）**：`ref T` / `weak T` 显式建模共享可变身份与弱观察；`ref` 强引用由引用计数管理，强引用环由环回收器处理，不是移动式 tracing GC；`?.` 可选链、`ref` / `weak` 不能跨线程传递、`std.ref.snapshot()` 与 owner 线程消息协议保护并发边界。
+- **对象与协议**：`struct` / `impl` / `ir` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`；没有类继承体系，结构化协议按签名匹配。
+- **语法抽象**：hygienic 用户宏 `name!(...)`、`macro` / `postfix macro`、内置 `try!` / `catch!` / `wait!` / `lock!` 等；`|>` 管道、模式匹配、结构化 `on error` 错误恢复。
+- **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由环回收器清理；线程之间通过 Channel / Message 传 data-only 值快照，显式共享用 `std.thread.Shared`（不可变快照）或 `std.thread.Locked`（带锁共享单元），跨进程用 `std.ipc`。
 
-完整规则见 [SYNTAX.md](SYNTAX.md) 与 [docs/tutorial.md](docs/tutorial.md)。
+完整规则见 [SYNTAX.md](SYNTAX.md)、[docs/tutorial.md](docs/tutorial.md) 与 [docs/whitepaper.md](docs/whitepaper.md)。
 
 ### 原生 UTF-8 字符串与 Unicode
 
 - `string` 是**原生 UTF-8 文本值**：内部按 UTF-8 存储，不可变；`length()` 与下标按 UTF-8 码点计数，`s[i]` 返回 `char`，支持多字节字符与 emoji；字符串内不能保存任意字节，二进制数据使用 `bytes`（按字节下标并支持原地字节修改）；
 - `char` 表示 Unicode 标量值，可用 `int(char)` / `char(int)` 转换；字符串/字符与 `bytes` 之间通过 `std.bytes` / `std.encoding` 的显式转换处理；
+- `std.string.as_bytes(s)` 提供只读 `bytes` 视图（共享底层存储、不复制字符数据；无存储字符串回退为只读拷贝），适合词法扫描等只读字节场景；需要修改时使用 `std.bytes.from_string(s)` 得到独立副本；
 - **归一化是显式的**：字符串比较、拼接、下标和 `length()` 不会隐式归一化；需要时调用 `std.unicode.normalize(text, form)`（NFC / NFD / NFKC / NFKD）、`is_normalized` 与 `casefold`；
 - 使用 vendored `utf8proc`（Unicode 16.0.0），无需系统 ICU；Unicode 标识符使用 NFC quick-check，避免视觉上相同但码位不同的名字混淆；
 - 源文件默认 UTF-8；带 BOM 时自动识别 UTF-8 / UTF-16 / UTF-32 并转码，无 BOM 时可用 `--encoding` 指定 GBK / GB18030 等编码；详见 [`docs/unicode.md`](docs/unicode.md) 与 [`docs/encoding.md`](docs/encoding.md)。
 
 ## 向量化 Tensor
 
-`tensor` 是语言内建的 COW ndarray 值类型，具有明确 dtype / shape / stride 规则：
+`tensor` 是语言**原生内建的向量/矩阵值类型**（而非外部库对象），默认 COW 值语义，具有明确 dtype / shape / stride / view 规则：
 
 ```ski
 import std;
@@ -139,14 +154,14 @@ let y = std.tensor.matmul(std.tensor.add(m, m), m);
 - **视图与 COW**：`slice` / `transpose` 共享视图，`reshape` / `contiguous` / `astype` 遵循显式布局规则；写入返回新 tensor，不修改输入；
 - **通用接口 T0–T5**：裸 raw bytes、比较 / 逻辑 / `u8` mask、数学扩展、索引 / 散射 / 搜索、`pad` / `flip` / `roll` / `tile` / `stack` / `unbind`、storage buffer 与 `ski_tensor_view` C ABI；
 - **SIMD**：连续 `f32` / `f64` 的逐元素、比较 / 逻辑 / 分类、`any/all/count_nonzero` 等路径使用 AVX2 / NEON，并复用 `tensor_simd` 线程分块；`SKI_SIMD=OFF` 或 `SKI_SIMD_LEVEL=scalar` 回退标量；
-- **线性代数与 ML**：`std.linalg` 提供 Vector / Matrix 与 LU / det / solve / inverse、QR / SVD / Eigh / eig / eigvals、Cholesky / lstsq、least_squares / pseudo_inverse / rank / condition / norms；`std.nn` 与 `examples/llm` 提供 forward-only 推理层与参考运行时；
-- **可选加速后端**：`std.tensor.set_backend` 支持 dtype 作用域覆盖，OpenBLAS / LAPACK 作为独立 host-op 插件；GPU / device backend 采用统一 C ABI（当前 G0/G0.5 查询/选择接口完成，G1+ 按需，见 [`docs/gpu-backend-plan.md`](docs/gpu-backend-plan.md)）。
+- **线性代数与 AI 原语**：`std.linalg` 提供 Vector / Matrix 与 LU / det / solve / inverse、QR / SVD / Eigh / eig / eigvals、Cholesky / lstsq、least_squares / pseudo_inverse / rank / condition / norms；`std.nn` 与 `examples/llm` 提供 forward-only 推理层与参考运行时；`std.grad` 提供反向模式自动微分，`std.train` 提供数据集/批处理组合；
+- **可选加速后端与 GPU 演进**：`std.tensor.set_backend` 支持 dtype 作用域覆盖，OpenBLAS / LAPACK 作为独立 host-op 插件；GPU / device backend 采用统一 C ABI（当前 G0/G0.5 设备查询/选择接口完成，G1+ 按需推进，见 [`docs/gpu-backend-plan.md`](docs/gpu-backend-plan.md)）。未来 GPU 支持通过携带 device 信息的 `tensor` 与厂商中立 device backend 插件接入，CPU 保持默认语义与字节码可移植性。
 
 详见 [docs/stdlib.md](docs/stdlib.md) 的 `std.tensor` / `std.linalg` / `std.nn` 章节与 [`docs/tensor-interface-plan.md`](docs/tensor-interface-plan.md)。
 
-## Fiber 并发
+## 有栈 Fiber 并发
 
-Ski 的异步模型以 fiber 为调度单位：`*_async` 是普通函数并返回同步版本的值类型，在 fiber 内挂起当前 fiber，不阻塞 OS 线程。
+Ski 以**有栈（stackful）fiber** 为并发调度单位：每个 fiber 拥有独立调用栈，普通函数可以在任意调用深度挂起/恢复（包括经过高阶函数、回调、装饰器和标准库辅助函数的调用链），**不需要 async 函数着色或状态机改写**；`*_async` 是普通函数并返回同步版本的值类型，在 fiber 内挂起当前 fiber，不阻塞 OS 线程。
 
 ```ski
 import std;
@@ -166,10 +181,10 @@ let total = std.task.scope(func() {
 });
 ```
 
-- `launch` 启动 task，`std.task.scope` 管理一组子任务（等待、取消和错误传播）；
-- generator 同样是 fiber；`std.thread.Channel` 提供有方向端点对、有界 / 无界 / rendezvous lane、`select` 与 `broadcast`；
+- **无函数着色**：`launch` 启动 task，`std.task.scope` 管理一组子任务（等待、取消和错误传播）；`await` / `std.task.wait!` 等待 task 结果；同步写法与异步挂起共享普通函数语法；每个 fiber 持有独立栈空间，以少量内存换取任意点挂起与组合能力；
+- generator 同样基于 fiber，`yield` 可出现在普通调用链中；`std.thread.Channel` 提供有方向端点对、有界 / 无界 / rendezvous lane、`select` 与 `broadcast`；
 - 线程池、worker pool、进程入口 `std.entry` / `std.process.run_entry` 与跨进程共享内存 / 锁见 `std.thread`、`std.process`、`std.ipc`；
-- `std.server.new` 支持 `fiber` / `threads` / `processes` 模型，HTTP/1、HTTP/2、TLS、WebSocket 与自定义协议 adapter 均基于同一套网络与任务运行时；
+- `std.server.new` 支持 `fiber` / `threads` / `processes` 模型，HTTP/1、HTTP/2、TLS、WebSocket 与自定义协议 adapter 均基于同一套网络与任务运行时；生产部署支持 SIGTERM drain 优雅关闭；
 - `std.task.wait!(t)` 是 `t.wait()` 的宏形式；错误在观察点抛出：`std.task.wait!(t) on error(e) { ... }`。
 
 ## 包、模块与扩展
@@ -236,8 +251,8 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 
 - **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认字节码镜像只校验可移植字段，可跨平台生成和运行；
 - **native-AOT（A3）**：`--level=native` 已实现，原生 provider 随 `.skim` 嵌入并在运行时加载；native 镜像构建要求全部 BytecodeIr 可 lowering（当前编译器生成的字节码路径已全部覆盖），运行时不静默回退 VM；`SKI_AOT_STRICT=report` 保留给严格语料扫描做诊断，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和字节码镜像不依赖 LLVM；
-- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力（`full` 在兼容判定上归一化为 `app`），`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_bytecode_runtime` 与 `ski_native_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime；预编译 bytecode runtime `ski_embed_bytecode_runtime-{embed,app}` 也会构建并安装，用于 `ski embed append` 无链接器交付。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
-- **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；从 v0.3.0 起冻结 `.skim` v10 / `.skie` v2 / BytecodeIr ABI 3010 兼容基线，新 runtime 保留旧版本 decoder（详见 [`docs/embed-aot-spec.md`](docs/embed-aot-spec.md)）；不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
+- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪构建期能力集合（`full` 在镜像兼容判定上归一化为 `app`；`app` 默认包含 SQLite 与 OpenSSL/TLS，支持 HTTPS；`v0.3.0` 官方以 `app` 口径发布，`full` 作为源码构建的完整能力档，未来数据库/KV 等高依赖特性转为独立插件），`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_bytecode_runtime` 与 `ski_native_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime；预编译 bytecode runtime `ski_embed_bytecode_runtime-{embed,app}` 也会构建并安装，用于 `ski embed append` 无链接器交付。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
+- **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；从 v0.3.0 起冻结 `.skim` v10 / `.skie` v2 / BytecodeIr ABI 3010 兼容基线，新 runtime 保留旧版本 decoder（详见 [`docs/embed-aot-spec.md`](docs/embed-aot-spec.md)）；扩展 `tensor` 的 GPU/device 支持（设备查询/选择接口已完成，device backend 插件按阶段推进）；不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
 
 ## 嵌入式运行时与 `.skie` 字节码交付
 
@@ -257,7 +272,7 @@ ski embed sdk app.skie -o app_sdk                    # 自包含 SDK（头文件
 ski embed append app.skie -o app_runtime --runtime libski_embed_bytecode_runtime-app.so
 ```
 
-- 预编译 bytecode runtime 按 profile 提供 `embed` / `app` 两档（`full` 仅是打包组件差异，兼容判定归一化为 `app`）；源码构建会生成 `libski_embed_bytecode_runtime-{embed,app}.so|.dll|.dylib` 及对应的私有 native runtime payload。
+- 预编译 bytecode runtime 按 profile 提供 `embed` / `app` 两档（`v0.3.0` 官方发布 `app` 口径；`full` 作为源码构建的完整能力档，兼容判定归一化为 `app`）；`app` 默认启用 OpenSSL/TLS 以支持 HTTPS；源码构建会生成 `libski_embed_bytecode_runtime-{embed,app}.so|.dll|.dylib` 及对应的私有 native runtime payload。
 - 追加容器布局为 `[runtime bytes][payload bytes][u64 payload_size LE][8-byte magic]`：`.skim` 使用 `SKIPKIMG`，`.skie` 使用 `SKIPSKIE`。
 - 兼容基线：`.skim` format v10、`.skie` format v2、BytecodeIr ABI 3010；新 runtime 保留旧版本 decoder，header/payload 新字段走 `BCX1` 扩展块；`.skie`/`.skim` 的 `std_fingerprint` 仅作诊断元数据，不再因普通 std 变更拒绝旧镜像。完整规则见 [`docs/embed-aot-spec.md`](docs/embed-aot-spec.md) 与 [`docs/embedding.md`](docs/embedding.md)。
 ## 标准库与工具链
@@ -283,12 +298,13 @@ ski embed append app.skie -o app_runtime --runtime libski_embed_bytecode_runtime
 - **前端 / 中端自举**：在 `ski_native_runtime`、值运行时、GC / fiber、builtins 与镜像 / 对象加载器保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 BytecodeIr 构造等前端和中端逐步改用 Ski 实现；先打通「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」闭环，并以 native AOT 性能达标和前端冷启动 / REPL 性能不回退为前置门槛，未达标前直接脚本与 REPL 继续保留 C++ 前端；不重写 runtime；
 - **嵌入与宿主**：`.skie`、`ski embed`（build/inspect/pack/sdk/append）、嵌入式 `ski_engine` C API 与字节码兼容基线已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
 - **长尾能力**：配置新格式（TOML 写入 / YAML / INI）、旧编码后端、HTTP/2 extended CONNECT、QUIC / HTTP3、server runtime 抽取、私有包生态等按需求触发；
-- **明确不做**：autograd / 训练框架进入核心、公共包生态全面开放、SSR / 模板 / 完整 ORM、移动式 GC、预编译 stdlib、桌面 vendor API 暴露等，见路线图。
+- **明确不做**：完整训练框架 / 模型仓库进入语言核心、公共包生态全面开放、SSR / 模板 / 完整 ORM、移动式 GC、预编译 stdlib、桌面 vendor API 暴露等，见路线图；训练原语（`std.grad` / `std.train`）与 GPU/device 后端保持在库/插件层演进。
 
 ## 文档
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/whitepaper.md](docs/whitepaper.md) | Ski 语言白皮书：设计动机、四大原生支柱、类型系统与交付架构 |
 | [docs/roadmap.md](docs/roadmap.md) | 唯一状态源：当前状态、按需路线、明确不做与已确认决策 |
 | [docs/roadmap-history.md](docs/roadmap-history.md) | 历史路线、阶段执行记录、审计与历史 benchmark |
 | [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md) | v0.3.0 发布说明：泛型调用点实例化、嵌入式运行时/`.skie`、兼容基线与性能更新 |

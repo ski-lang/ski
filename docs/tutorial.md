@@ -1,11 +1,14 @@
 # Ski 教程
 
+[English](tutorial.en.md) | 中文
+
 本教程按「先跑起来，再学语言，再查标准库，最后做工程化」的顺序组织。第一次阅读建议按第一、二部分顺序走一遍；后面几部分更像是按场景查阅的手册。
 
-语法细节查 [SYNTAX.md](../SYNTAX.md)，标准库 API 查 [标准库指南](stdlib.md)，只想快速浏览语言特性可以看 [README](../README.md)。
+语法细节查 [SYNTAX.md](../SYNTAX.md)，标准库 API 查 [标准库指南](stdlib.md)，只想快速浏览语言特性可以看 [README](../README.md)，想了解设计动机与取舍可先读 [Ski 语言白皮书](whitepaper.md)。
 
-协议声明关键字为 `ir`，属于全局保留字。反射
-kind 字符串为 `"ir"`。
+Ski 是一门面向 **Web 后端、科学计算与 AI 训练/推理** 的**函数式渐进类型语言**：函数是一等值，数据结构以 `struct` / `enum` 与模式匹配为核心；默认采用 COW 值语义与不可变 UTF-8 `string`，原生内建向量/矩阵 `tensor`，共享可变对象通过 GC 托管的显式 `ref` / `weak` 表达；通用数值标量保持单一 64 位 `int` 与 `double` `float`；并发以有栈（stackful）fiber 为调度基础，普通函数可在任意调用深度挂起而无需 async 着色。
+
+协议声明关键字为 `ir`，属于全局保留字。反射 kind 字符串为 `"ir"`。
 
 ## 本教程内容
 
@@ -33,6 +36,7 @@ kind 字符串为 `"ir"`。
   - [文件读写](#文件读写)
   - [用 dict + 闭包封装文件对象](#用-dict--闭包封装文件对象)
   - [字符、字节与编码](#字符字节与编码)
+  - [原生 tensor 与数值计算](#原生-tensor-与数值计算)
   - [正则表达式](#正则表达式)
   - [时间、随机数和 UUID](#时间随机数和-uuid)
   - [Base64、URL 和哈希](#base64url-和哈希)
@@ -1956,6 +1960,8 @@ apply(std.math.sqrt, 16)
 
 ### 2.10 类型与转换
 
+Ski 的通用标量刻意保持极简：只有一种 64 位有符号 `int` 和一种 IEEE 754 双精度 `float`，避免多种整数位宽/浮点精度的转换、提升与重载歧义；`byte` 与 `char` 是语义专用类型，多种紧凑 dtype 由原生 `tensor` 显式承载。
+
 - `int` 是 64 位有符号整数（`int64`）；十进制整数字面量超出 64 位范围时按 `float` 解析，`0x` / `0b` / `0o` 字面量超出 `int64` 范围时报词法错误，整数运算溢出会报 `integer overflow`。
 - `byte` 是 8 位无符号整数（`uint8`，`0..255`）；`char` 是合法 Unicode 标量（底层 `uint32`，值域 `0..0x10FFFF` 且排除 `D800..DFFF`），不参与整数算术；`float` 是双精度浮点。
 - 标量隐式转换只沿扩宽方向：`byte`→`char`、`byte`→`int`、`char`→`int`、`byte`/`char`/`int`→`float`；适用于变量、参数、返回值、struct 字段和可空标量。
@@ -1991,6 +1997,8 @@ apply(std.math.sqrt, 16)
 - 没有字符串与数字之间的隐式转换，`1 + "2"` 会报错；需要时请使用 `int()` / `float()` / `str()`。
 
 ### 2.11 对象生命周期
+
+Ski 采用“普通值引用计数 + 显式 GC 托管 `ref`”的内存模型：普通数据默认是 COW 值语义；需要共享可变对象身份或环状图时显式使用 `ref T` / `weak T`，强引用环由环回收器清理，不是移动式 tracing GC。
 
 - 普通值由引用计数管理；`list` / `dict` / `struct` / `bytes` 的 payload 会被别名共享，写入时才分离；`string` / `bytes` 使用引用计数缓冲；
 - 函数值复制时共享函数代码和闭包环境，文件句柄等原生资源共享底层句柄；
@@ -2622,6 +2630,32 @@ std.unicode.casefold("ς")         // "σ"
 - `casefold` 的结果同样可能变长，仅用于比较和查找，不要直接展示；
 - 两者都拒绝非法 UTF-8，且都不会顺带做归一化。
 
+### 原生 tensor 与数值计算
+
+`tensor` 是 Ski **原生内建的向量/矩阵值类型**（不是外部库对象），默认遵循 COW 值语义：
+
+```ski
+import std;
+import std.tensor;
+
+let a = std.tensor.from_list([1, 2, 3, 4], std.tensor.DType.I32);
+let threshold = std.tensor.full([4], 2, std.tensor.DType.I32);
+let mask = std.tensor.gt(a, threshold);
+println(str(std.tensor.to_list(std.tensor.masked_select(a, mask)))); // [3, 4]
+
+let m = std.tensor.from_list([[1.0, 2.0], [3.0, 4.0]]);
+let y = std.tensor.matmul(std.tensor.add(m, m), m);
+```
+
+- **标量与 dtype 分工**：通用标量只有 64 位 `int` 与双精度 `float`（另有 `byte` / `char` 语义类型）；需要紧凑存储、SIMD 与硬件互操作时，在 `tensor` 上显式选择 dtype：`i8` / `i16` / `i32` / `i64`、`u8` / `u16` / `u32`、`f16` / `bf16` / `f32` / `f64`、`complex64` / `complex128`；
+- **shape / stride / view**：`slice`、`transpose` 等共享视图存储，`reshape` / `contiguous` / `astype` 遵循显式布局规则；写入返回新 tensor、不修改输入（需要原地更新时使用 `*_in_place` 方法或 `*_assign` kernel）；
+- **逐元素 / 归约 / 矩阵与线性代数**：`std.tensor` 提供逐元素运算、比较、归约与广播，`std.linalg` 提供 Vector / Matrix、LU / det / solve / inverse、QR / SVD / Eigh / Cholesky / lstsq 等；
+- **SIMD 与可选后端**：连续 `f32` / `f64` 等路径使用 AVX2 / NEON 与线程分块；OpenBLAS / LAPACK 作为可选 host-op 插件（`std.tensor.set_backend` 显式绑定，不影响默认语义）；
+- **AI 训练/推理原语**：`std.nn` 提供 forward-only 神经网络数学与轻量层，`std.grad` 提供基于显式 Tape 的反向模式自动微分，`std.train` 提供轻量数据集/批处理组合；
+- **GPU / device 演进**：设备查询/选择接口已具备；未来 GPU 支持通过携带 device 信息的 `tensor` 与厂商中立 device backend 插件（`ski_device_backend` C ABI）接入，CPU 保持默认后端与字节码可移植性；未启用设备时请求设备会明确报错而不会静默回退。
+
+完整 API 见 [标准库指南](stdlib.md) 的 `std.tensor` / `std.linalg` / `std.nn` / `std.grad` 章节。
+
 ### 正则表达式
 
 ```text
@@ -2820,6 +2854,8 @@ std.io.close(h);
 
 目标：理解 fiber/task、线程 Channel、环境变量和外部命令的边界与用法。
 
+Ski 的 fiber 是**有栈（stackful）协程**：每个 fiber 拥有独立调用栈，挂起/恢复可以发生在普通函数的任意调用深度（包括高阶函数、回调、装饰器和标准库辅助函数内部），**不需要 async 函数着色或状态机改写**。异步 I/O 通过事件循环推进，task 挂起时不阻塞 OS 线程。
+
 ### launch、await 与 `std.task.wait!`
 
 等待 task 使用内置宏 `std.task.wait!`（`std.task.wait!(t)` 或 `std.task.wait! t`，
@@ -2863,8 +2899,7 @@ print(value + same);
 - `std.task.wait!` 不接受超时参数；需要超时请写 `t.wait(ms)` 或
   `std.task.wait(t, ms)`；
 - `t.try_wait()` 返回 `result[T, error]`，可在不抛出的情况下检查结果；
-- `std.*_async` 是普通函数，返回同步版本的值类型；在 fiber 内直接调用，顶层用
-  `await` / `launch` 进入 fiber，fiber 外直接调用报 `async.requires_fiber`；
+- `std.*_async` 是普通函数，返回同步版本的值类型；在有栈 fiber 内直接调用时可在任意调用深度挂起当前 fiber，顶层用 `await` / `launch` 进入 fiber，fiber 外直接调用报 `async.requires_fiber`；
 - 嵌入宿主和标准库遵循同一异步约定：需要结果或可能失败的接口用 `*_async`，通过
   `await` / `launch` 调用；单向 fire-and-forget 投递接口用 `post_*`，直接调用立即
   入队，不使用 `launch` / `await`，不返回完成结果；入队失败同步报错。`std.http.post_async`
@@ -4257,7 +4292,7 @@ SKI_DRAIN_TIMEOUT_MS=15000 ./build/ski server.ski
 
 ### 镜像与嵌入式交付
 
-`.skim` 是通用应用镜像（可由 `ski image run` 直接运行，或作为 `ski image pack` 的输入）；`.skie` 是 bytecode-only 嵌入式镜像，用 `ski embed` 生成宿主可集成的共享库、SDK 或追加 runtime：
+`.skim` 是通用应用镜像（可由 `ski image run` 直接运行，或作为 `ski image pack` 的输入）；`.skie` 是 bytecode-only 嵌入式字节码镜像，用 `ski embed` 生成宿主可集成的共享库、SDK 或追加 runtime：
 
 ```bash
 # 通用应用镜像与 standalone
@@ -4279,7 +4314,7 @@ ski embed append app.skie -o app_runtime \
 ```
 
 - `.skie` 是 hermetic 的：用户模块、内嵌 std 及其 import 闭包全部写入镜像 table，运行时不回退读取宿主源码；包含 native module 的项目应改用 `ski embed pack --level=native`；
-- `ski embed append` 使用 `[runtime bytes][payload bytes][u64 payload_size LE][8-byte magic]` 容器：`.skim` 使用 `SKIPKIMG`，`.skie` 使用 `SKIPSKIE`；预编译 bytecode runtime 区分 `embed` / `app` 两种 profile（`full` 仅是打包组件差异，兼容判定归一化为 `app`）；
+- `ski embed append` 使用 `[runtime bytes][payload bytes][u64 payload_size LE][8-byte magic]` 容器：`.skim` 使用 `SKIPKIMG`，`.skie` 使用 `SKIPSKIE`；预编译 bytecode runtime 区分 `embed` / `app` 两种 profile（v0.3.0 官方按 `app` 口径发布，`app` 默认包含 SQLite 与 OpenSSL/TLS 以支持 HTTPS；`full` 作为源码构建的完整能力档，兼容判定归一化为 `app`；未来 DB/KV 等高依赖能力按独立插件交付）；
 - 兼容基线（v0.3.0 起）：`.skim` format v10、`.skie` format v2、BytecodeIr ABI 3010；新 runtime 保留旧版本 decoder，新增 header/payload 字段走 `BCX1` 可扩展块，未知必需扩展/更高版本会明确报“需要更新 runtime”；`.skie`/`.skim` 的 `std_fingerprint` 仅作诊断元数据，不因普通 std 变更拒绝旧镜像；
 - 完整格式、CLI/C ABI 和错误 kind 见 [`docs/embed-aot-spec.md`](embed-aot-spec.md) 与 [`docs/embedding.md`](embedding.md)。
 
