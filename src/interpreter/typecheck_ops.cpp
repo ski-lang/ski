@@ -1,5 +1,7 @@
 #include "typecheck_checker.h"
 
+#include <cstring>
+
 namespace ski {
 namespace typecheck {
 namespace detail {
@@ -146,37 +148,40 @@ bool Checker::has_operator_capability(const TypeNode *type,
     const bool numeric =
         numeric_scalar_type(type) || kind == TYPE_TENSOR ||
         complex_family_type(type);
-    if (method == "at")
+    auto is_method = [method](const char *name) {
+        return std::strcmp(method, name) == 0;
+    };
+    if (is_method("at"))
         return kind == TYPE_LIST || kind == TYPE_DEQUE ||
                kind == TYPE_DICT || kind == TYPE_STRING ||
                kind == TYPE_BYTES || kind == TYPE_PAIR ||
                kind == TYPE_TUPLE || kind == TYPE_TENSOR;
-    if (method == "set_at")
+    if (is_method("set_at"))
         return kind == TYPE_LIST || kind == TYPE_DEQUE ||
                kind == TYPE_DICT || kind == TYPE_BYTES ||
                kind == TYPE_TENSOR;
-    if (method == "slice_range")
+    if (is_method("slice_range"))
         return kind == TYPE_LIST || kind == TYPE_DEQUE ||
                kind == TYPE_STRING || kind == TYPE_BYTES ||
                kind == TYPE_TENSOR;
-    if (method == "set_slice_range")
+    if (is_method("set_slice_range"))
         return kind == TYPE_LIST || kind == TYPE_DEQUE ||
                kind == TYPE_TENSOR;
-    if (method == "op_eq" || method == "op_cmp")
+    if (is_method("op_eq") || is_method("op_cmp"))
         return true;
-    if (method == "op_add")
+    if (is_method("op_add"))
         return numeric || kind == TYPE_STRING || kind == TYPE_CHAR ||
                kind == TYPE_BYTES || kind == TYPE_LIST;
-    if (method == "op_mul")
+    if (is_method("op_mul"))
         return numeric || kind == TYPE_STRING || kind == TYPE_BYTES;
-    if (method == "op_bitand" || method == "op_bitor" ||
-        method == "op_bitxor")
+    if (is_method("op_bitand") || is_method("op_bitor") ||
+        is_method("op_bitxor"))
         return numeric || kind == TYPE_BOOL;
-    if (method == "op_sub" || method == "op_div" || method == "op_mod" ||
-        method == "op_neg" || method == "op_pow" || method == "op_rpow" ||
-        method == "op_rsub" || method == "op_rdiv" ||
-        method == "op_shl" || method == "op_shr" || method == "op_ushr" ||
-        method == "op_inc" || method == "op_dec")
+    if (is_method("op_sub") || is_method("op_div") || is_method("op_mod") ||
+        is_method("op_neg") || is_method("op_pow") || is_method("op_rpow") ||
+        is_method("op_rsub") || is_method("op_rdiv") ||
+        is_method("op_shl") || is_method("op_shr") || is_method("op_ushr") ||
+        is_method("op_inc") || is_method("op_dec"))
         return numeric;
     return true;
 }

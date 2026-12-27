@@ -6140,18 +6140,6 @@ static bool tiny_method_return_ok(const method_fast_cache_entry &cache,
     return false;
 }
 
-static bool tiny_method_program_ok(const method_fast_cache_entry &cache,
-                                  bool &handled) {
-    if (cache.tiny_op_count > 24 ||
-        cache.tiny_op_count == 0 ||
-        cache.tiny_ops[cache.tiny_op_count - 1].kind != 10) {
-        handled = false;
-        return false;
-    }
-    handled = true;
-    return true;
-}
-
 static bool eval_tiny_method_program(const method_fast_cache_entry &cache,
                                      const struct struct_value_t *sv,
                                      struct value_t *const *args,
@@ -6259,14 +6247,6 @@ method_fast_cache_entry *lookup_method_fast_cache_entry(
     return nullptr;
 }
 
-function_def *lookup_method_fast_cache(const type_def *owner, int variant,
-                                       const char *name,
-                                       std::size_t length) {
-    method_fast_cache_entry *entry =
-        lookup_method_fast_cache_entry(owner, variant, name, length);
-    return entry ? entry->method : nullptr;
-}
-
 void store_method_fast_cache(const type_def *owner, int variant,
                              const char *name, std::size_t length,
                              function_def *method) {
@@ -6291,6 +6271,7 @@ void store_method_fast_cache(const type_def *owner, int variant,
 static bool try_tiny_method_cached_entry(
     void *receiver, const char *method_name, std::size_t method_length,
     void **args, long long argc, bool write_back, struct value_t *&out) {
+    (void)write_back;
     if (!receiver || !method_name)
         return false;
     struct value_t *receiver_value = (struct value_t *)receiver;

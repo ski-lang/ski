@@ -567,8 +567,10 @@ jobs:
       - name: Build
         run: |
           cmake --build build --parallel --target \
-            ski ski_bytecode_runtime ski_native_runtime ski_engine
+            ski ski_bytecode_runtime ski_native_runtime ski_engine \
+            ski_embed_bytecode_runtime
           test -f build/libski_engine.so
+          test -f build/libski_embed_bytecode_runtime-*.so
 
       - name: Embedded engine smoke test
         run: |
