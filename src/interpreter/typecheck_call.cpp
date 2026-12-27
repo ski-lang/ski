@@ -156,6 +156,17 @@ bool Checker::callee_is_builtin(const std::string &name, int functype,
 
 bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
                                Env &env, int line, int column){
+    if (expr && expr->nodetype == 'Z') {
+        struct funcdef *fn = (struct funcdef *)expr;
+        if (!fn->name || !*fn->name) {
+            const TypeNode *vt = function_type_from_def(fn, env);
+            if (vt && type_contains_vars(vt)) {
+                report_error(expr->line, expr->column,
+                             "generic lambda cannot be used as a value");
+                return false;
+            }
+        }
+    }
     if (!expected || expected->kind == TYPE_ANY) {
         infer(expr, env);
         return true;
