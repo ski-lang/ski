@@ -48,6 +48,8 @@ kind 字符串为 `"ir"`。
   - [包与导入](#包与导入)
   - [开发期自动重启](#开发期自动重启)
   - [生产部署与优雅关闭](#生产部署与优雅关闭)
+  - [镜像与嵌入式交付](#镜像与嵌入式交付)
+  - [源码前端工具与 std.syntax（实验性）](#源码前端工具与-stdsyntax实验性)
 
 ## 第一部分：入门
 
@@ -493,7 +495,11 @@ g(1);
 - `is Box` 合法，`is Box[int]` 报错；
 - 不支持泛型方法、`impl Box[int]` 特化或泛型继承；
 - 泛型 struct 支持递归字段，例如 `next: Node[T]?`；
-- `impl Box` 中的方法使用 struct 的类型参数。
+- `impl Box` 中的方法使用 struct 的类型参数；
+- 未标注类型参数的未标注参数会在调用点按实参推断为隐式泛型，并在调用点实例化检查函数体；实例化后的返回分支会按期望类型校验，结果类型可回填给调用表达式；
+- 泛型 lambda 与函数值可以经返回值、参数、赋值、`let` 绑定和未标注类型的 struct 字段流转，保留泛型签名；间接调用按调用点实参推断返回类型；
+- 泛型函数体和协议约束在调用点检查；缺少显式运算符约束的类型变量会在调用点回退到运算符能力检查；
+- 递归泛型函数体实例化有重入保护；lambda 也支持 rest 参数（例如 `func(...args) { ... }`）。
 
 泛型 ir 按结构式签名匹配：
 
@@ -514,7 +520,7 @@ x is Keyed[int]   // 错误
 与一元 `-` 使用对应的算术或 `op_neg` 方法，`&` / `|` / `^` / `<<` / `>>` / `>>>` 使用
 `op_bitand` / `op_bitor` / `op_bitxor` / `op_shl` / `op_shr` / `op_ushr`，`==` / `!=` 使用 `op_eq`，`<` / `<=` / `>` /
 `>=` 使用 `op_cmp` 的符号；对应复合赋值在目标定义方法时调用同一方法（`**=` 使用 `op_pow`，
-二元 `**` 仍是内建数值幂）；内置类型不变，泛型类型变量仍使用显式方法调用。
+二元 `**` 仍是内建数值幂）；内置类型不变。类型变量和泛型调用会在调用点按实参检查运算符重载/协议约束；缺少显式约束时可以回退到调用点运算符能力检查。
 
 ```text
 struct Counter {
@@ -1605,13 +1611,13 @@ render(DrawPoint { x: 1 })
   提供同名默认方法而类型没有自己的实现时报冲突，需要在 `struct` 中直接实现，
   或在 `impl Type` 中显式实现；
 - ir 方法声明不能有默认值；inline 方法和 `impl` 方法可以额外提供默认值；
-- 未标注类型的方法调用按值的运行时能力查找；ir 标注和 `is BytecodeIr` 是结构式契约；
+- 未标注类型的方法调用按值的运行时能力查找；ir 标注和 `is ir` 是结构式契约；
 - enum 上的方法名不能与任意变体字段重名；
 - struct、enum 和 ir 名称共享类型命名空间，不能在同一个包中重名；
 - 类型名按包注册，一个包对应一个源文件；不同包可以定义同名结构体或 ir；
 - 类型默认不跨包可见；`export struct` / `export enum` 后可以按包路径使用；
 - ir 名称按包解析，不使用 `export` 建立实现关系；
-- `trait`、`impl BytecodeIr for Type`、`export ir`、`struct Name with BytecodeIr` / `enum Name with BytecodeIr` 简写均已移除，没有兼容别名；`with` 仍是普通标识符；
+- `trait`、`impl ir for Type`、`export ir`、`struct Name with ir` / `enum Name with ir` 简写均已移除，没有兼容别名；`with` 仍是普通标识符；
 - 导入之后用 `aa.Point`、`lib.Drawable` 这样的限定名引用：
 
 默认方法示例：
@@ -2408,7 +2414,8 @@ b += 10;                // 9，溢出截断到低 8 位
 文本字符串按 UTF-8 处理，不能保存任意字节。二进制数据使用独立的 `bytes` 类型：
 
 ```text
-std.bytes.from_string(text)        → bytes
+std.bytes.from_string(text)        → bytes（拷贝）
+std.string.as_bytes(text)          → bytes（只读视图，共享底层 UTF-8 存储）
 std.bytes.to_string(bytes)         → string
 std.bytes.length(bytes)            → int
 std.bytes.get(bytes, index)        → byte
@@ -2472,6 +2479,7 @@ std.bytes.hex(std.bytes.from_int(-1, 2, std.bytes.ByteOrder.Little))
 - `std.bytes.to_string` 要求内容是合法 UTF-8 且不含 NUL，否则报错；
 - `std.fs.read_bytes` / `std.fs.write_bytes` / `std.fs.append_bytes` 不做文本 NUL 检查，写入函数返回实际写入的字节数；
 - `std.io.read_all(h)` 读取剩余全部内容，`std.io.read(h, n)` 最多读取 n 字节；
+- `std.string.as_bytes(s)` 返回只读 bytes 视图：共享底层字符串存储、不复制字符数据；无存储字符串回退为只读拷贝。适合词法扫描等只读 byte 场景，需要修改时先用 `std.bytes.from_string(s)` 得到独立副本；
 - `bytes` 是值类型，赋值和复制都会复制内容。
 
 #### 编码转换
@@ -4246,3 +4254,53 @@ SKI_DRAIN_TIMEOUT_MS=15000 ./build/ski server.ski
 
 完整行为、统一 server 的超时规则和 Kubernetes 示例见
 `docs/stdlib.md` 的“优雅关闭（SIGTERM drain）”。
+
+### 镜像与嵌入式交付
+
+`.skim` 是通用应用镜像（可由 `ski image run` 直接运行，或作为 `ski image pack` 的输入）；`.skie` 是 bytecode-only 嵌入式镜像，用 `ski embed` 生成宿主可集成的共享库、SDK 或追加 runtime：
+
+```bash
+# 通用应用镜像与 standalone
+ski image build app.ski -o app.skim                     # 默认字节码镜像（跨平台）
+ski image build app.ski -o app_native.skim --level=native
+ski image run app.skim
+ski image pack app.skim -o app_bc
+
+# 嵌入式 bytecode 镜像（独立 SKIEMB 格式，不含 runtime / 源码 / 平台后缀）
+ski embed build app.ski -o app.skie
+ski embed inspect app.skie
+
+# 嵌入式交付产物
+ski embed pack app.skie -o app_lib --level=bytecode     # 单一 bytecode 共享库（.so/.dll）
+ski embed pack app.skie -o app_lib_native --level=native # native-aot 单一共享库
+ski embed sdk app.skie -o app_sdk                       # 自包含 SDK（头文件 + 库 + CMake/pkg-config）
+ski embed append app.skie -o app_runtime \
+  --runtime libski_embed_bytecode_runtime-app.so         # 无 LLVM/无链接器追加交付
+```
+
+- `.skie` 是 hermetic 的：用户模块、内嵌 std 及其 import 闭包全部写入镜像 table，运行时不回退读取宿主源码；包含 native module 的项目应改用 `ski embed pack --level=native`；
+- `ski embed append` 使用 `[runtime bytes][payload bytes][u64 payload_size LE][8-byte magic]` 容器：`.skim` 使用 `SKIPKIMG`，`.skie` 使用 `SKIPSKIE`；预编译 bytecode runtime 区分 `embed` / `app` 两种 profile（`full` 仅是打包组件差异，兼容判定归一化为 `app`）；
+- 兼容基线（v0.3.0 起）：`.skim` format v10、`.skie` format v2、BytecodeIr ABI 3010；新 runtime 保留旧版本 decoder，新增 header/payload 字段走 `BCX1` 可扩展块，未知必需扩展/更高版本会明确报“需要更新 runtime”；`.skie`/`.skim` 的 `std_fingerprint` 仅作诊断元数据，不因普通 std 变更拒绝旧镜像；
+- 完整格式、CLI/C ABI 和错误 kind 见 [`docs/embed-aot-spec.md`](embed-aot-spec.md) 与 [`docs/embedding.md`](embedding.md)。
+
+### 源码前端工具与 `std.syntax`（实验性）
+
+`std.syntax` 是供前端 / 工具链自举试验使用的内嵌 Ski 包：
+
+```ski
+import std;
+import std.syntax;
+
+let src = std.syntax.make_source("demo.ski", "let x = 1;");
+let cur = std.syntax.make_cursor();
+let b = std.syntax.peek(src, cur);              // 当前 UTF-8 字节（EOF 时 -1）
+let next = std.syntax.advance(src, cur);        // 推进一个 UTF-8 码点
+let span = std.syntax.make_span(src, cur, next);
+let tok = std.syntax.make_token("keyword", "let", span);
+let diag = std.syntax.make_diagnostic("error", "E001", "demo", span);
+println(std.syntax.format_diagnostic_with_source(diag, src));
+```
+
+- 提供 `Source` / `Cursor` / `Span` / `Diagnostic` / `Token` / `Node`、UTF-8 解码、诊断格式化与 JSON 导出；`std.syntax.make_source` 使用 `std.string.as_bytes` 构造只读 byte 视图；
+- 仓库带有纯 Ski seed lexer / parser（`tools/ski_frontend_seed_lex.ski`、`tools/ski_frontend_seed_parse.ski`）与前端 oracle fixtures；`ski lex --format=json file.ski` 可导出最小 C++ token JSON，用于和 Ski 前端结果做 diff；
+- 该模块与 seed 前端仍为实验性能力，API 和覆盖范围可能继续变化。

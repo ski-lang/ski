@@ -1,22 +1,23 @@
 # Ski 语言
 
-**Ski 语言（The Ski Programming Language）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`（含可选 LLVM 原生 AOT）。
+**Ski 语言（The Ski Programming Language）** 是一门渐进类型、值语义、内建向量化 tensor 与 fiber 并发的现代脚本语言，面向数据处理、数值计算、并发和网络服务；同时提供可扩展模块与包、C / FFI 插件、嵌入 C API，以及 AOT 应用镜像 `.skim`（含可选 LLVM 原生 AOT）与 `.skie` 嵌入式字节码交付。
 
-> `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单，`.skim` 是应用镜像：默认是跨平台可移植的字节码镜像，`--level=native` 可生成嵌入本机原生代码的 native 镜像。
+> `.ski` 是唯一脚本扩展名，`module.ski` 是唯一 module 清单；`.skim` 是通用应用镜像（默认是跨平台可移植的字节码镜像，`--level=native` 可生成嵌入本机原生代码的 native 镜像）；`.skie` 是 bytecode-only 嵌入式镜像（独立 `SKIEMB` 格式，不含 runtime、平台后缀或源码），可配合 `ski embed` 生成独立共享库、SDK 或追加到预编译 runtime。
 
-**快速导航：** [核心特性](#核心特性) · [快速开始](#快速开始) · [类型与值语义](#类型与值语义) · [向量化-tensor](#向量化-tensor) · [fiber-并发](#fiber-并发) · [包与扩展](#包模块与扩展) · [aot-与应用镜像](#aot-编译与-skim-应用镜像) · [未来计划](#未来计划) · [文档](#文档)
+**快速导航：** [核心特性](#核心特性) · [快速开始](#快速开始) · [类型与值语义](#类型与值语义) · [向量化-tensor](#向量化-tensor) · [fiber-并发](#fiber-并发) · [包与扩展](#包模块与扩展) · [aot-与应用镜像](#aot-编译与-skim-应用镜像) · [嵌入式交付](#嵌入式运行时与-skie-字节码交付) · [未来计划](#未来计划) · [文档](#文档)
 
 ## 核心特性
 
 | 能力 | 你会得到什么 |
 | --- | --- |
-| **渐进类型与值语义** | 不写类型也能运行；可选类型标注、union / intersection、模式收窄、泛型约束、`proto` 与静态检查。容器默认 COW 值语义，`ref` / `weak` 显式表达共享与可变性 |
+| **渐进类型与值语义** | 不写类型也能运行；可选类型标注、union / intersection、模式收窄、泛型约束、`ir` 协议与静态检查。容器默认 COW 值语义，`ref` / `weak` 显式表达共享与可变性 |
 | **原生 UTF-8 与 Unicode** | `string` 是原生 UTF-8 文本值（不可变、按码点索引/计数），`bytes` 是原始二进制；标识符 NFC quick-check、Unicode 16.0.0，显式 NFC / NFD / NFKC / NFKD 与 casefold |
 | **向量化 Tensor** | 内建 `tensor` 值类型：dtype / shape / stride / 视图 / 逐元素 / 归约 / 线性代数；AVX2 / NEON SIMD、可选 OpenBLAS 插件、设备后端与通用 T0–T5 接口 |
 | **Fiber 脚本运行时** | task / `launch` / `std.task.scope`、generator fiber、Channel 端点对、线程 / worker / process、`*_async`，以及 fiber / threads / processes 服务模型 |
 | **可扩展模块与包** | `module.ski` 模块、值语义包、第三方 `ski.mod` / `ski.sum` 依赖管理、`std.ffi`、tensor 扩展 op 插件与 device backend C ABI |
-| **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成默认平台无关字节码 `.skim`；`--level=native` 使用 LLVM 工具链把镜像内全部 Proto 编译为原生 provider，覆盖编译器生成的全部字节码路径，不静默回退 VM；非法或损坏的字节码在构建期报错；`ski image pack --level=bytecode|native` 打包可执行入口 |
-| **完整工具链** | REPL、lint、formatter、LSP、`ski test`、Vim / VS Code 支持、CPack / NSIS / shell 安装包与多平台 CI |
+| **AOT 与 `.skim` 应用镜像** | `ski image build / inspect / verify / run` 生成默认平台无关字节码 `.skim`；`--level=native` 使用 LLVM 工具链把镜像内全部 BytecodeIr 编译为原生 provider，覆盖编译器生成的全部字节码路径，不静默回退 VM；非法或损坏的字节码在构建期报错；`ski image pack --level=bytecode|native` 打包可执行入口 |
+| **嵌入式运行时与 `.skie`** | `ski embed build / inspect / pack / sdk / append`：生成 bytecode-only `.skie`、bytecode/native 单文件共享库、自包含 SDK，或无 LLVM/无链接器地把 `.skie`/`.skim` payload 追加到预编译 runtime；提供 `ski_engine` C API 与 `embed`/`app` 预编译字节码 runtime |
+| **完整工具链** | REPL、lint、formatter、`ski lex --format=json`、LSP、`ski test`、`ski image`、`ski embed`、Vim / VS Code 支持、CPack / NSIS / shell 安装包与多平台 CI |
 
 ## 快速开始
 
@@ -103,7 +104,7 @@ let copy = xs;              // 值语义 / COW：读取共享，写入分离
 - **标量与容器**：`int` / `float` / `byte` / `char`、`string` / `bytes`、`list` / `dict` / `set` / `deque` / `heap` / `struct` / `enum` / `tensor`；容器与 tensor 使用写时复制（COW）。
 - **渐进类型**：不写类型也能运行；支持 `list[T]`、`dict[K, V]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`，以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
 - **共享与生命周期**：`ref T` / `weak T` 显式建模共享与弱观察；`?.` 可选链、`ref` / `weak` 不能跨线程传递、`std.ref.snapshot()` 与 owner 线程消息协议保护并发边界。
-- **对象与协议**：`struct` / `impl` / `proto` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`。
+- **对象与协议**：`struct` / `impl` / `ir` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`。
 - **语法抽象**： hygienic 用户宏 `name!(...)`、`macro` / `postfix macro`、内置 `try!` / `catch!` / `wait!` / `lock!` 等；`|>` 管道、模式匹配、结构化 `on error` 错误恢复。
 - **内存与并发模型**：普通值由引用计数管理，`ref` 强引用环由作用域标记 / 环回收器清理，不是移动式 tracing GC；线程之间通过 Channel / Message 传 data-only 值快照，显式共享用 `std.thread.Shared`（不可变快照）或 `std.thread.Locked`（带锁共享单元），跨进程用 `std.ipc`。
 
@@ -205,7 +206,7 @@ Ski 的 AOT 交付物分为三种，不要把**镜像包**和**已打包的 stan
 `.skim` 镜像有两种级别，用户可见参数统一为 `--level=bytecode|native`：
 
 - **`bytecode`（默认）**：平台无关的 `.skim`，内部保存可移植字节码，不含 Ski 原生机器码，不依赖 LLVM；由 VM 执行，受支持的 64 位平台默认启用 JIT；
-- **`native`**：在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像内全部 Proto lowering 为原生 provider，并嵌入 `.skim`；当前覆盖编译器生成的全部 119 个字节码 opcode 及调用、索引、inout 写回形态，损坏或非法字节码在构建期直接报错。`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码并通过 native entry 执行，缺少 native entry 或 provider 加载失败时直接报错，不回退 VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物。
+- **`native`**：在构建期使用 LLVM 工具（`opt`、`llc` 需在 `PATH`）把镜像内全部 BytecodeIr lowering 为原生 provider，并嵌入 `.skim`；当前覆盖编译器生成的全部 119 个字节码 opcode 及调用、索引、inout 写回形态，损坏或非法字节码在构建期直接报错。`ski` 自己加载和重定位可重定位原生对象，不需要系统链接器（如 `ld.lld`）。运行时加载原生代码并通过 native entry 执行，缺少 native entry 或 provider 加载失败时直接报错，不回退 VM。该 provider 是目标平台 / ABI 相关的，因此这种镜像不再是跨平台产物。
 - **native 镜像自动平台标记**：`image build --level=native` 会在文件名 `-` `.skim` 之间插入规范平台标记 `<os>-<arch>`：`linux-x86_64`、`linux-arm64`、`windows-x86_64`、`windows-arm64`、`macos-x86_64`、`macos-arm64` 等（BSD 用具体系统名如 `freebsd-x86_64`）。例如 `ski image build app.ski -o app.skim --level=native` 在 Linux x86-64 上生成 `app-linux-x86_64.skim`；若指定文件名已经以当前平台标记结尾，则不重复追加。
 
 ```bash
@@ -234,14 +235,37 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 > 命令在源码构建中对应 `./build/ski`，预编译安装后为 `ski`；两个 runtime 与 `ski` 一同编译并安装到同一个 `bin/` 目录，随安装包一起发布。`ski pack` 是 `ski image pack` 的同义写法，命令语义和参数与 `ski image pack` 完全一致。打包 `.ski` 源文件时，`--level=bytecode` 使用 `ski_bytecode_runtime` 并默认采用字节码级别，`--level=native` 自动调用 LLVM 生成 native provider 并选择 `ski_native_runtime`；打包已有 `.skim` 时省略 `--level` 按镜像头自动选择宿主，显式 `--level=native` 要求镜像已带 native provider。`-o <名字>` 会创建 `<名字>-<os>-<arch>/` 目录，把打包后的可执行文件命名为 `<名字>`（Windows 加 `.exe`），并默认把运行时所需的非系统动态库复制到同一目录；复制整个目录即可分发。`image build` 生成的纯 `.skim` 镜像必须保持跨平台，如果依赖声明了 `native` 的模块会直接构建失败；standalone 模式会自动收集这些 native module 及其非系统动态依赖放到可执行文件同目录（`ski-native-modules.txt` 记录校验信息）。未显式指定 `--runtime` 时优先复用当前可执行文件同目录的 runtime，`--runtime <path>` 仍可用于手动指定宿主。
 
 - **已实现**：A0 字节码缓存与 A1 `.skim` 应用镜像（`build` / `inspect` / `verify` / `run` / `pack`）；默认字节码镜像只校验可移植字段，可跨平台生成和运行；
-- **native-AOT（A3）**：`--level=native` 已实现，原生 provider 随 `.skim` 嵌入并在运行时加载；native 镜像构建要求全部 Proto 可 lowering（当前编译器生成的字节码路径已全部覆盖），运行时不静默回退 VM；`SKI_AOT_STRICT=report` 保留给严格语料扫描做诊断，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和字节码镜像不依赖 LLVM；
-- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力，`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_bytecode_runtime` 与 `ski_native_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
-- **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；不冻结字节码 ABI，不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
+- **native-AOT（A3）**：`--level=native` 已实现，原生 provider 随 `.skim` 嵌入并在运行时加载；native 镜像构建要求全部 BytecodeIr 可 lowering（当前编译器生成的字节码路径已全部覆盖），运行时不静默回退 VM；`SKI_AOT_STRICT=report` 保留给严格语料扫描做诊断，`tools/native_strict_scan.py` 用于全语料扫描；该模式依赖本机 LLVM 工具链，产物绑定目标平台 / ABI，默认构建和字节码镜像不依赖 LLVM；
+- **可选组件**：`SKI_PROFILE=embed|app|full` 裁剪运行时能力（`full` 在兼容判定上归一化为 `app`），`SKI_ENABLE_*` 按依赖启用模块；`ski`、`ski_bytecode_runtime` 与 `ski_native_runtime` 在每次构建中一同编译并随安装包发布（安装布局同在 `bin/`），因此 `ski image pack` 默认能直接复用匹配的 CLI-free runtime；预编译 bytecode runtime `ski_embed_bytecode_runtime-{embed,app}` 也会构建并安装，用于 `ski embed append` 无链接器交付。另支持 `SKI_STANDALONE_MIN_SIZE` / `SKI_LTO` 优化体积（详见 [`docs/building.md`](docs/building.md)）；
+- **后续**：继续按需扩展原生 lowering 覆盖与运行性能；A2 JIT 代码缓存仅作为运行时内部优化，不单独设打包级别；从 v0.3.0 起冻结 `.skim` v10 / `.skie` v2 / BytecodeIr ABI 3010 兼容基线，新 runtime 保留旧版本 decoder（详见 [`docs/embed-aot-spec.md`](docs/embed-aot-spec.md)）；不预编译 stdlib；详见 [`docs/aot-plan.md`](docs/aot-plan.md) 与 [`docs/native-frame-plan.md`](docs/native-frame-plan.md)。
+
+## 嵌入式运行时与 `.skie` 字节码交付
+
+`.skie` 与 `ski embed` 面向“预编译 runtime + 应用 payload”的嵌入式交付，不需要宿主环境安装 LLVM 或链接器：
+
+```bash
+# 1) bytecode-only 单文件镜像（SKIEMB，v2；不含 runtime / 源码 / 平台后缀）
+ski embed build app.ski -o app.skie
+ski embed inspect app.skie
+
+# 2) 生成最终交付物
+ski embed pack app.skie -o app_bc --level=bytecode   # 单文件 bytecode 共享库（.so/.dll）
+ski embed pack app.skie -o app_native --level=native # native-aot 单一共享库
+ski embed sdk app.skie -o app_sdk                    # 自包含 SDK（头文件 + 共享库 + CMake/pkg-config）
+
+# 3) 无链接器追加：预编译 runtime + 文件尾部 payload
+ski embed append app.skie -o app_runtime --runtime libski_embed_bytecode_runtime-app.so
+```
+
+- 预编译 bytecode runtime 按 profile 提供 `embed` / `app` 两档（`full` 仅是打包组件差异，兼容判定归一化为 `app`）；源码构建会生成 `libski_embed_bytecode_runtime-{embed,app}.so|.dll|.dylib` 及对应的私有 native runtime payload。
+- 追加容器布局为 `[runtime bytes][payload bytes][u64 payload_size LE][8-byte magic]`：`.skim` 使用 `SKIPKIMG`，`.skie` 使用 `SKIPSKIE`。
+- 兼容基线：`.skim` format v10、`.skie` format v2、BytecodeIr ABI 3010；新 runtime 保留旧版本 decoder，header/payload 新字段走 `BCX1` 扩展块；`.skie`/`.skim` 的 `std_fingerprint` 仅作诊断元数据，不再因普通 std 变更拒绝旧镜像。完整规则见 [`docs/embed-aot-spec.md`](docs/embed-aot-spec.md) 与 [`docs/embedding.md`](docs/embedding.md)。
 ## 标准库与工具链
 
 | 领域 | 主要能力 |
 | --- | --- |
-| 数据 / 文本 | `std.json`、`std.regex`、`std.crypto`、`std.compress`、`std.encoding`、`std.unicode`、`std.math`、`std.complex` |
+| 数据 / 文本 | `std.json`、`std.regex`、`std.crypto`、`std.compress`、`std.encoding`、`std.unicode`、`std.math`、`std.complex`、`std.string.as_bytes` 只读字节视图 |
+| 语法 / 前端（实验性） | `std.syntax`（`Source` / `Cursor` / `Span` / `Diagnostic` / `Token` / `Node`）、seed lexer/parser 工具与 `ski lex --format=json` |
 | 系统 / 存储 | `std.fs`、`std.process`、`std.ipc`、`std.env`、`std.sys`、`std.time`、`std.random`、`std.config`、`std.kv`、`std.db`、`std.cache` |
 | 容器 / 抽象 | `std.list`、`std.dict`、`std.iter`、`std.set`、`std.deque`、`std.heap`、`std.path`、`std.meta`、`std.type`、`std.struct`、`std.result`、`std.error`、`std.ops`、`std.traits` |
 | 并发 / 网络 | `std.task`、`std.thread`、`std.worker`、`std.net`、`std.http`、`std.websocket`、`std.server`、`std.tls` |
@@ -254,10 +278,10 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 
 - **GPU / device backend**：G0/G0.5 设备查询与选择接口已完成；G1 设备分配 / 显式传输 / 同步 → G2 逐元素 kernel → G3 cuBLAS matmul → G4 归约 / NN → G5 attention → G6 fiber / 流协同 → G7 内存池按需推进；
 - **Tensor 后续**：T0–T5 通用接口与 T1/T2/T3 SIMD 已完成；T6 异步 / stream 公开接口等待 G1 与 G6 前置，SIMD / 线程扩展以 benchmark / profile 为依据；
-- **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，要求镜像内 Proto 全部可 lowering（编译器生成的字节码路径已全部覆盖），不回退 VM）；后续在现有 A0–A3 边界上继续扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
+- **AOT**：默认字节码镜像与 `native` 级别已落地（`native` 依赖本机 LLVM 工具链，要求镜像内 BytecodeIr 全部可 lowering（编译器生成的字节码路径已全部覆盖），不回退 VM）；后续在现有 A0–A3 边界上继续扩展原生 lowering 覆盖与性能，A2 JIT 代码缓存不单独设级；
 - **Native AOT 性能**：作为下一阶段优先方向，先建立编译器类负载与 C / Rust 对照基准，再按 [`backend-optimization-plan.md`](docs/backend-optimization-plan.md) 建立 VM / JIT / AOT 共享的静态标量元数据与语义契约，优化未装箱标量 / 槽位 / 参数 / 返回值、string / bytes 与容器快路径、直接调用 / 内联、分配与引用计数开销；运行时继续由 C++ 实现，不改默认的 `bytecode` / `native` 两级产物；
-- **前端 / 中端自举**：在 `ski_native_runtime`、值运行时、GC / fiber、builtins 与镜像 / 对象加载器保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 Proto 构造等前端和中端逐步改用 Ski 实现；先打通「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」闭环，并以 native AOT 性能达标和前端冷启动 / REPL 性能不回退为前置门槛，未达标前直接脚本与 REPL 继续保留 C++ 前端；不重写 runtime；
-- **嵌入与宿主**：E0/E1 已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
+- **前端 / 中端自举**：在 `ski_native_runtime`、值运行时、GC / fiber、builtins 与镜像 / 对象加载器保持 C++ 的前提下，把 lexer / parser / typechecker / 字节码与 BytecodeIr 构造等前端和中端逐步改用 Ski 实现；先打通「Ski 编译器 → native 镜像 → stage1 自编译 → stage2」闭环，并以 native AOT 性能达标和前端冷启动 / REPL 性能不回退为前置门槛，未达标前直接脚本与 REPL 继续保留 C++ 前端；不重写 runtime；
+- **嵌入与宿主**：`.skie`、`ski embed`（build/inspect/pack/sdk/append）、嵌入式 `ski_engine` C API 与字节码兼容基线已完成；E2 `std.eval`、K0–K3 极简嵌入内核仅在明确动态执行 / 裁剪需求时启动；
 - **长尾能力**：配置新格式（TOML 写入 / YAML / INI）、旧编码后端、HTTP/2 extended CONNECT、QUIC / HTTP3、server runtime 抽取、私有包生态等按需求触发；
 - **明确不做**：autograd / 训练框架进入核心、公共包生态全面开放、SSR / 模板 / 完整 ORM、移动式 GC、预编译 stdlib、桌面 vendor API 暴露等，见路线图。
 
@@ -267,6 +291,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 | --- | --- |
 | [docs/roadmap.md](docs/roadmap.md) | 唯一状态源：当前状态、按需路线、明确不做与已确认决策 |
 | [docs/roadmap-history.md](docs/roadmap-history.md) | 历史路线、阶段执行记录、审计与历史 benchmark |
+| [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md) | v0.3.0 发布说明：泛型调用点实例化、嵌入式运行时/`.skie`、兼容基线与性能更新 |
 | [docs/release-notes/v0.2.1.md](docs/release-notes/v0.2.1.md) | v0.2.1 发布说明：Windows 安装包修复与图标更新 |
 | [docs/release-notes/v0.2.0.md](docs/release-notes/v0.2.0.md) | v0.2.0 发布说明：native-AOT、CLI-free runtime 与 Tensor 更新 |
 | [docs/tutorial.md](docs/tutorial.md) | 从脚本运行、语言基础到并发、网络和标准库的教程 |
@@ -275,6 +300,7 @@ ski image pack app_native-linux-x86_64.skim -o app_native
 | [docs/building.md](docs/building.md) | 构建选项、依赖、sanitizer / TSan 与平台矩阵 |
 | [docs/architecture.md](docs/architecture.md) | 运行时、解释器、builtins 分层与源码边界 |
 | [docs/embedding.md](docs/embedding.md) | 宿主嵌入 C API：生命周期、求值、调用、值与错误 |
+| [docs/embed-aot-spec.md](docs/embed-aot-spec.md) | `.skie` 镜像格式、`ski embed` CLI/C ABI、追加容器与字节码兼容基线 |
 | [docs/aot-plan.md](docs/aot-plan.md) | AOT / 字节码缓存与 `.skim` 应用镜像方案 |
 | [docs/backend-optimization-plan.md](docs/backend-optimization-plan.md) | VM / JIT / Native AOT 共享静态元数据与标量快路径的计划 |
 | [docs/package-manager.md](docs/package-manager.md) | module、缓存、锁、信任模型与依赖解析 |
