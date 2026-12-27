@@ -832,6 +832,7 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
             collect(n->l);
             collect(n->r);
         };
+        int errs_before = diag_error_count();
         collect(callee_def->ast);
         if (!ret_nodes.empty()) {
             std::vector<const TypeNode *> rts;
@@ -858,6 +859,12 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                     return false;
                 }
             }
+        }
+        if (diag_error_count() > errs_before) {
+            int cl = args.empty() ? 0 : (args[0] ? args[0]->line : 0);
+            int cc = args.empty() ? 0 : (args[0] ? args[0]->column : 0);
+            report_error(cl, cc, "incompatible argument type for generic call");
+            return false;
         }
     }
 
