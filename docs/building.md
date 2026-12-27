@@ -271,13 +271,13 @@ HTTP/1.1 解析器使用 vendored `llhttp`（`third_party/llhttp`），Unicode �
 
 `std.db` 的 SQLite 驱动使用系统 SQLite 3（`SKI_ENABLE_SQLITE=ON`，默认），PostgreSQL 驱动使用 libpq（`SKI_ENABLE_POSTGRES=ON`，默认），MySQL / MariaDB 驱动使用 MariaDB Connector/C 或 libmysqlclient（`SKI_ENABLE_MYSQL=ON`，默认）。找不到某个驱动的头文件或库时只禁用该驱动；PostgreSQL 还会执行一次链接测试，库存在但与当前工具链不兼容（例如 MinGW 找到 MSVC 构建的 `libpq.a`）时同样禁用；全部不可用时 `std.db` 整体禁用。Debian/Ubuntu 可安装 `libsqlite3-dev libpq-dev libmariadb-dev`。
 
-TLS 是可选模块；启用时需要 OpenSSL 开发文件：
+TLS 在 `app` / `full` profile 下默认启用（`embed` 默认关闭），启用时需要 OpenSSL 开发文件：
 
 ```bash
 sudo apt install libssl-dev
 ```
 
-没有 OpenSSL 时使用 `-DSKI_ENABLE_TLS=OFF`，`std.tls` 和 `https://` 不可用。
+`app` / `full` 的 HTTPS client/server、`std.tls` 依赖 TLS/OpenSSL；没有 OpenSSL 时需显式使用 `-DSKI_ENABLE_TLS=OFF`，此时 `std.tls` 和 `https://` 不可用。
 
 `std.ffi` 是可选模块，需要 libffi >= 3.3（用于布局校验）；找不到 libffi 时会自动禁用。可以显式关闭：
 
@@ -510,7 +510,7 @@ python3 tools/bench_containers.py --bin ./build/ski --check
 
 ```bash
 cmake -S . -B build -DSKI_PROFILE=embed   # 最小嵌入运行时
-cmake -S . -B build -DSKI_PROFILE=app     # 应用运行时（SQLite 存储后端）
+cmake -S . -B build -DSKI_PROFILE=app     # 应用运行时（SQLite 存储后端 + OpenSSL/TLS/HTTPS）
 cmake -S . -B build -DSKI_PROFILE=full    # 全部能力（默认）
 ```
 

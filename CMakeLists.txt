@@ -130,7 +130,7 @@ ski_profile_option(SKI_ENABLE_KV OFF ON ON
   "Enable std.kv")
 
 # Existing switches seeded from the profile.
-ski_profile_option(SKI_ENABLE_TLS OFF OFF ON
+ski_profile_option(SKI_ENABLE_TLS OFF ON ON
   "Enable TLS support (requires OpenSSL)")
 ski_profile_option(SKI_ENABLE_HTTP2 OFF OFF ON
   "Enable the HTTP/2 backend (requires nghttp2)")

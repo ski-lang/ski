@@ -31,7 +31,8 @@ SKI_PROFILE=embed|app|full
 | tensor / array / linalg / nn / grad | ✓（仅内置 SIMD 后端） | ✓ | ✓ |
 | tensor backend plugin（动态加载） | – | ✓ | ✓ |
 | FFI | – | – | ✓ |
-| TLS / HTTP2 | – | 可选 | ✓ |
+| TLS（OpenSSL / HTTPS） | – | ✓ | ✓ |
+| HTTP2 | – | 可选 | ✓ |
 | JIT | 可选 | 可选 | ✓ |
 
 ## 3. app 档的存储后端
