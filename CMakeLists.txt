@@ -60,7 +60,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   add_compile_options(-include ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/ski_tls.h)
 endif()
 if(NOT WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-  add_compile_options(-ftls-model=global-dynamic)
+  add_compile_options(-ftls-model=global-dynamic -mtls-dialect=gnu2)
 endif()
 if(WIN32 AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.21")
   option(SKI_COPY_RUNTIME_DLLS
