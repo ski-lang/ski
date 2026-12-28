@@ -22,6 +22,7 @@ def load_tool(name):
 bench = load_tool("bench_backends")
 startup = load_tool("startup_profile")
 native_ipc = load_tool("bench_native_ipc")
+bootstrap_frontend = load_tool("bench_bootstrap_frontend")
 
 
 def test_bench_compare():
@@ -85,6 +86,35 @@ def test_bench_compare():
                  "bench_micro_baseline.json"):
         loaded = bench.load_baseline(ROOT / "benchmarks" / name)
         assert loaded["benchmarks"], name
+
+
+def test_bootstrap_frontend_baseline():
+    baseline = json.loads(
+        (ROOT / "benchmarks" / "bench_bootstrap_frontend_baseline.json").read_text(
+            encoding="utf-8"))
+    assert baseline["schema"] == bootstrap_frontend.BASELINE_SCHEMA
+    assert baseline["corpus"]["blocks"] > 0
+    assert baseline["corpus"]["lines"] > 0
+    assert baseline["corpus"]["bytes"] > 0
+    for name in ("cpp_lex", "cpp_lint", "seed_lex", "seed_parse", "seed_typecheck"):
+        assert name in baseline["benchmarks"], name
+    assert baseline["benchmarks"]["seed_lex"]["aot_image_bytes"] > 0
+    assert baseline["benchmarks"]["seed_typecheck"]["output_bytes"] > 0
+
+    same = {"benchmarks": {
+        name: dict(values)
+        for name, values in baseline["benchmarks"].items()
+    }}
+    failures, checked = bootstrap_frontend.compare_baseline(
+        same, baseline, 0.25)
+    assert not failures, failures
+    assert checked > 0
+
+    slower = {"benchmarks": {
+        "seed_lex": dict(baseline["benchmarks"]["seed_lex"], aot_ms=99999.0)
+    }}
+    failures, _ = bootstrap_frontend.compare_baseline(slower, baseline, 0.25)
+    assert any("seed_lex/aot_ms" in item for item in failures), failures
 
 
 def test_native_ipc_compare():
@@ -239,6 +269,7 @@ def test_startup_cli(binary):
 
 def main():
     test_bench_compare()
+    test_bootstrap_frontend_baseline()
     test_native_ipc_compare()
     test_startup_compare()
     if len(sys.argv) > 1:

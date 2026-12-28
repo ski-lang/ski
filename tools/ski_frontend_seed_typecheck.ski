@@ -1,0 +1,1889 @@
+import std;
+
+func is_alpha(b) { return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95; }
+func is_digit(b) { return b >= 48 && b <= 57; }
+func is_alnum(b) { return is_alpha(b) || is_digit(b); }
+func is_space(b) { return b == 32 || b == 9 || b == 13; }
+func is_hex(b) {
+  return is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+}
+
+func text_slice(data, start, end) {
+  return std.bytes.to_string(std.bytes.slice(data, start, end - start));
+}
+
+func emit_token(file, kind, text, so, eo, sl, sc, el, ec) {
+  return {
+    "kind": kind,
+    "text": text,
+    "span": {
+      "file": file,
+      "startOffset": so,
+      "endOffset": eo,
+      "startLine": sl,
+      "startCol": sc,
+      "endLine": el,
+      "endCol": ec
+    }
+  };
+}
+
+func two_char_kind(c1, c2) {
+  if (c1 == 61 && c2 == 61) { return "eqeq"; }
+  if (c1 == 33 && c2 == 61) { return "neq"; }
+  if (c1 == 60 && c2 == 61) { return "lte"; }
+  if (c1 == 62 && c2 == 61) { return "gte"; }
+  if (c1 == 38 && c2 == 38) { return "andand"; }
+  if (c1 == 124 && c2 == 124) { return "oror"; }
+  if (c1 == 45 && c2 == 62) { return "arrow"; }
+  if (c1 == 61 && c2 == 62) { return "fat_arrow"; }
+  if (c1 == 58 && c2 == 58) { return "coloncolon"; }
+  if (c1 == 43 && c2 == 61) { return "pluseq"; }
+  if (c1 == 45 && c2 == 61) { return "minuseq"; }
+  if (c1 == 42 && c2 == 61) { return "stareq"; }
+  if (c1 == 47 && c2 == 61) { return "slasheq"; }
+  return "";
+}
+
+func one_char_kind(c) {
+  if (c == 61) { return "eq"; }
+  if (c == 59) { return "semi"; }
+  if (c == 40) { return "lparen"; }
+  if (c == 41) { return "rparen"; }
+  if (c == 123) { return "lbrace"; }
+  if (c == 125) { return "rbrace"; }
+  if (c == 44) { return "comma"; }
+  if (c == 58) { return "colon"; }
+  if (c == 46) { return "dot"; }
+  if (c == 43) { return "plus"; }
+  if (c == 45) { return "minus"; }
+  if (c == 42) { return "star"; }
+  if (c == 47) { return "slash"; }
+  if (c == 60) { return "lt"; }
+  if (c == 62) { return "gt"; }
+  if (c == 33) { return "bang"; }
+  if (c == 91) { return "lbracket"; }
+  if (c == 93) { return "rbracket"; }
+  if (c == 37) { return "percent"; }
+  if (c == 124) { return "pipe"; }
+  if (c == 38) { return "amp"; }
+  if (c == 63) { return "question"; }
+  if (c == 94) { return "caret"; }
+  if (c == 126) { return "tilde"; }
+  if (c == 35) { return "hash"; }
+  if (c == 64) { return "at"; }
+  return "symbol";
+}
+
+func lex_all(source_name, text) {
+  let data = std.string.as_bytes(text);
+  let n = (data).length();
+  let pos = 0;
+  let line = 1;
+  let col = 1;
+  let out = std.list.builder();
+  let done = false;
+  while (!done) {
+    let c = -1;
+    while (pos < n) {
+      c = data[pos] as int;
+      if (c == 32 || c == 9 || c == 13) {
+        pos += 1;
+        col += 1;
+      } else {
+        break;
+      }
+    }
+    if (pos >= n) { c = -1; }
+    let so = pos;
+    let sl = line;
+    let sc = col;
+    if (c == -1) {
+      out.push(emit_token(source_name, "eof", "", so, so, sl, sc, sl, sc));
+      done = true;
+    } else if (c == 10) {
+      pos += 1;
+      line += 1;
+      col = 1;
+      out.push(emit_token(source_name, "newline", "\n", so, pos, sl, sc, line, col));
+    } else if (c == 47 && pos + 1 < n && (data[pos + 1] as int) == 47) {
+      while (pos < n && (data[pos] as int) != 10) {
+        pos += 1;
+        col += 1;
+      }
+      out.push(emit_token(source_name, "comment", text_slice(data, so, pos),
+                          so, pos, sl, sc, line, col));
+    } else if (c == 47 && pos + 1 < n && (data[pos + 1] as int) == 42) {
+      pos += 2;
+      col += 2;
+      let ok = true;
+      let bdone = false;
+      while (!bdone) {
+        if (pos >= n) {
+          ok = false;
+          bdone = true;
+        } else {
+          let b = data[pos] as int;
+          if (b == 42 && pos + 1 < n && (data[pos + 1] as int) == 47) {
+            pos += 2;
+            col += 2;
+            bdone = true;
+          } else {
+            pos += 1;
+            if (b == 10) {
+              line += 1;
+              col = 1;
+            } else {
+              col += 1;
+            }
+          }
+        }
+      }
+      let kind = "comment";
+      if (!ok) { kind = "error"; }
+      out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                          so, pos, sl, sc, line, col));
+    } else if (is_alpha(c)) {
+      while (pos < n) {
+        let b = data[pos] as int;
+        if (is_alnum(b)) {
+          pos += 1;
+        } else {
+          break;
+        }
+      }
+      col += pos - so;
+      let word = text_slice(data, so, pos);
+      let kind = "ident";
+      if (word == "let" || word == "func" || word == "return" ||
+          word == "import" || word == "struct" || word == "export" ||
+          word == "if" || word == "else" || word == "while" ||
+          word == "for" || word == "in" || word == "true" ||
+          word == "false" || word == "null" || word == "break" ||
+          word == "continue" || word == "match" || word == "enum" ||
+          word == "impl" || word == "proto" || word == "package" ||
+          word == "const" || word == "defer" || word == "async" ||
+          word == "await") {
+        kind = "keyword";
+      }
+      out.push(emit_token(source_name, kind, word, so, pos, sl, sc, line, col));
+    } else if (is_digit(c)) {
+      let kind = "int";
+      if (c == 48 && pos + 1 < n &&
+          ((data[pos + 1] as int) == 120 || (data[pos + 1] as int) == 88)) {
+        pos += 2;
+        col += 2;
+        while (pos < n && is_hex(data[pos] as int)) {
+          pos += 1;
+          col += 1;
+        }
+        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                            so, pos, sl, sc, line, col));
+      } else {
+        while (pos < n && is_digit(data[pos] as int)) {
+          pos += 1;
+          col += 1;
+        }
+        if (pos < n && (data[pos] as int) == 46 &&
+            pos + 1 < n && is_digit(data[pos + 1] as int)) {
+          kind = "float";
+          pos += 1;
+          col += 1;
+          while (pos < n && is_digit(data[pos] as int)) {
+            pos += 1;
+            col += 1;
+          }
+        }
+        let e = -1;
+        if (pos < n) { e = data[pos] as int; }
+        if (e == 101 || e == 69) {
+          let n1 = -1;
+          let n2 = -1;
+          if (pos + 1 < n) { n1 = data[pos + 1] as int; }
+          if (pos + 2 < n) { n2 = data[pos + 2] as int; }
+          let has_exp = is_digit(n1) ||
+                        ((n1 == 43 || n1 == 45) && is_digit(n2));
+          if (has_exp) {
+            kind = "float";
+            pos += 1;
+            col += 1;
+            if (n1 == 43 || n1 == 45) {
+              pos += 1;
+              col += 1;
+            }
+            while (pos < n && is_digit(data[pos] as int)) {
+              pos += 1;
+              col += 1;
+            }
+          }
+        }
+        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                            so, pos, sl, sc, line, col));
+      }
+    } else if (c == 34) {
+      pos += 1;
+      col += 1;
+      let ok = true;
+      let sdone = false;
+      while (!sdone) {
+        if (pos >= n) {
+          ok = false;
+          sdone = true;
+        } else {
+          let d = data[pos] as int;
+          if (d == 10) {
+            ok = false;
+            sdone = true;
+          } else if (d == 92) {
+            pos += 1;
+            col += 1;
+            if (pos < n) {
+              let nb = data[pos] as int;
+              pos += 1;
+              if (nb == 10) {
+                line += 1;
+                col = 1;
+              } else {
+                col += 1;
+              }
+            }
+          } else if (d == 34) {
+            pos += 1;
+            col += 1;
+            sdone = true;
+          } else {
+            pos += 1;
+            col += 1;
+          }
+        }
+      }
+      let kind = "string";
+      if (!ok) { kind = "error"; }
+      out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                          so, pos, sl, sc, line, col));
+    } else if (c == 39) {
+      pos += 1;
+      col += 1;
+      let ok = true;
+      let cdone = false;
+      while (!cdone) {
+        if (pos >= n) {
+          ok = false;
+          cdone = true;
+        } else {
+          let d = data[pos] as int;
+          if (d == 10) {
+            ok = false;
+            cdone = true;
+          } else if (d == 92) {
+            pos += 1;
+            col += 1;
+            if (pos < n) {
+              let nb = data[pos] as int;
+              pos += 1;
+              if (nb == 10) {
+                line += 1;
+                col = 1;
+              } else {
+                col += 1;
+              }
+            }
+          } else if (d == 39) {
+            pos += 1;
+            col += 1;
+            cdone = true;
+          } else {
+            pos += 1;
+            col += 1;
+          }
+        }
+      }
+      let kind = "char";
+      if (!ok) { kind = "error"; }
+      out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                          so, pos, sl, sc, line, col));
+    } else {
+      let c2 = -1;
+      if (pos + 1 < n) { c2 = data[pos + 1] as int; }
+      let k2 = two_char_kind(c, c2);
+      if (k2 != "") {
+        pos += 2;
+        col += 2;
+        out.push(emit_token(source_name, k2, text_slice(data, so, pos),
+                            so, pos, sl, sc, line, col));
+      } else {
+        pos += 1;
+        col += 1;
+        out.push(emit_token(source_name, one_char_kind(c),
+                            text_slice(data, so, pos),
+                            so, pos, sl, sc, line, col));
+      }
+    }
+  }
+  return out.build();
+}
+
+func lex_parse_tokens(source_name, text) {
+  let all = lex_all(source_name, text);
+  let out = std.list.builder();
+  let i = 0;
+  while (i < (all).length()) {
+    let t = all[i];
+    if (t["kind"] != "comment" && t["kind"] != "newline") {
+      out.push(t);
+    }
+    i += 1;
+  }
+  return out.build();
+}
+
+func tok(toks, i) {
+  if (i < 0 || i >= (toks).length()) { return toks[(toks).length() - 1]; }
+  return toks[i];
+}
+
+func span_dict(a, b) {
+  return {"file": a["file"], "startOffset": a["startOffset"], "startLine": a["startLine"], "startCol": a["startCol"], "endOffset": b["endOffset"], "endLine": b["endLine"], "endCol": b["endCol"]};
+}
+func node(kind, sp, fields) { return {"kind": kind, "span": sp, "fields": fields}; }
+
+func skip_balanced(toks, i, open_kind, close_kind) {
+  let j = i;
+  if (tok(toks, j)["kind"] != open_kind) { return j; }
+  let depth = 0;
+  while (tok(toks, j)["kind"] != "eof") {
+    let k = tok(toks, j)["kind"];
+    if (k == open_kind) { depth += 1; }
+    if (k == close_kind) {
+      depth -= 1;
+      j += 1;
+      if (depth == 0) { return j; }
+    } else {
+      j += 1;
+    }
+  }
+  return j;
+}
+
+func skip_optional_generics(toks, i) {
+  if (tok(toks, i)["kind"] == "lbracket") {
+    return skip_balanced(toks, i, "lbracket", "rbracket");
+  }
+  return i;
+}
+
+func parse_type_name(toks, i) {
+  let j = i;
+  let prefix = "";
+  let t = tok(toks, i);
+  if (t["kind"] == "ident" &&
+      (t["text"] == "ref" || t["text"] == "weak")) {
+    prefix = t["text"] + " ";
+    j += 1;
+    t = tok(toks, j);
+  }
+  let out = "";
+  if (t["kind"] == "ident" || t["kind"] == "keyword") {
+    out = prefix + t["text"];
+    j += 1;
+  } else {
+    return ["", i];
+  }
+  while (tok(toks, j)["kind"] == "dot") {
+    let name = tok(toks, j + 1);
+    out = out + "." + name["text"];
+    j += 2;
+  }
+  if (tok(toks, j)["kind"] == "question") {
+    out = out + "?";
+    j += 1;
+  }
+  if (tok(toks, j)["kind"] == "lbracket") {
+    out = out + "[";
+    j += 1;
+    let more = true;
+    while (more && tok(toks, j)["kind"] != "rbracket" &&
+           tok(toks, j)["kind"] != "eof") {
+      let r = parse_type_name(toks, j);
+      out = out + r[0];
+      j = r[1];
+      if (tok(toks, j)["kind"] == "comma") {
+        out = out + ",";
+        j += 1;
+      } else {
+        more = false;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbracket") {
+      out = out + "]";
+      j += 1;
+    }
+  }
+  while (tok(toks, j)["kind"] == "pipe") {
+    out = out + "|";
+    j += 1;
+    let r = parse_type_name(toks, j);
+    out = out + r[0];
+    j = r[1];
+  }
+  return [out, j];
+}
+
+func parse_struct_literal(toks, i, name_token) {
+  let j = i + 1;
+  let fields = [];
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let field_name = tok(toks, j);
+      j += 1;
+      if (tok(toks, j)["kind"] == "colon") { j += 1; }
+      let value = parse_expr(toks, j);
+      fields = std.list.append(fields, {
+        "name": field_name["text"],
+        "value": value[0]
+      });
+      j = value[1];
+      if (tok(toks, j)["kind"] == "comma" ||
+          tok(toks, j)["kind"] == "semi") {
+        j += 1;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  let sp = span_dict(name_token["span"], tok(toks, j - 1)["span"]);
+  return [node("struct_literal", sp, {
+    "name": name_token["text"],
+    "fields": fields
+  }), j];
+}
+
+func parse_postfix(toks, i, expr) {
+  let j = i;
+  let out = expr;
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "lparen") {
+      j += 1;
+      let args = [];
+      if (tok(toks, j)["kind"] != "rparen") {
+        let adone = false;
+        while (!adone) {
+          let ar = parse_expr(toks, j);
+          args = std.list.append(args, ar[0]);
+          j = ar[1];
+          if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+          } else {
+            adone = true;
+          }
+        }
+      }
+      if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+      out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
+                 {"callee": out, "args": args});
+    } else if (t["kind"] == "dot") {
+      let name = tok(toks, j + 1);
+      j += 2;
+      out = node("member", span_dict(out["span"], name["span"]),
+                 {"target": out, "name": name["text"]});
+    } else if (t["kind"] == "lbracket") {
+      let index = parse_expr(toks, j + 1);
+      j = index[1];
+      if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
+      out = node("index", span_dict(out["span"], tok(toks, j - 1)["span"]),
+                 {"target": out, "index": index[0]});
+    } else {
+      done = true;
+    }
+  }
+  return [out, j];
+}
+
+func parse_primary(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "ident") {
+    if (tok(toks, i + 1)["kind"] == "lbrace") {
+      return parse_struct_literal(toks, i, t);
+    }
+    let n = node("ident", t["span"], {"value": t["text"]});
+    return parse_postfix(toks, i + 1, n);
+  }
+  if (t["kind"] == "int" || t["kind"] == "float" || t["kind"] == "string") {
+    return parse_postfix(toks, i + 1, node(t["kind"], t["span"], {"value": t["text"]}));
+  }
+  if (t["kind"] == "char") {
+    return parse_postfix(toks, i + 1, node("char", t["span"], {"value": t["text"]}));
+  }
+  if (t["kind"] == "keyword" &&
+      (t["text"] == "true" || t["text"] == "false" || t["text"] == "null")) {
+    return parse_postfix(toks, i + 1, node("literal", t["span"], {"value": t["text"]}));
+  }
+  if (t["kind"] == "lparen") {
+    let r = parse_expr(toks, i + 1);
+    let j = r[1];
+    if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+    let g = node("group", span_dict(t["span"], tok(toks, j - 1)["span"]), {"expr": r[0]});
+    return parse_postfix(toks, j, g);
+  }
+  if (t["kind"] == "lbracket") {
+    let j = i + 1;
+    let items = [];
+    if (tok(toks, j)["kind"] != "rbracket") {
+      let done = false;
+      while (!done) {
+        let item = parse_expr(toks, j);
+        items = std.list.append(items, item[0]);
+        j = item[1];
+        if (tok(toks, j)["kind"] == "comma") { j += 1; } else { done = true; }
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
+    let lst = node("list", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"items": items});
+    return parse_postfix(toks, j, lst);
+  }
+  return [node("error", t["span"], {"message": "unexpected token", "token": t["text"]}), i + 1];
+}
+
+func parse_unary(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "bang" || t["kind"] == "minus" || t["kind"] == "plus") {
+    let r = parse_unary(toks, i + 1);
+    return [node("unary", span_dict(t["span"], r[0]["span"]),
+                 {"op": t["text"], "expr": r[0]}), r[1]];
+  }
+  return parse_primary(toks, i);
+}
+
+func parse_mul(toks, i) {
+  let r = parse_unary(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "star" || t["kind"] == "slash" ||
+        t["kind"] == "percent") {
+      let rhs = parse_unary(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_add(toks, i) {
+  let r = parse_mul(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "plus" || t["kind"] == "minus") {
+      let rhs = parse_mul(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_cmp(toks, i) {
+  let r = parse_add(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let t = tok(toks, j);
+  if (t["kind"] == "eqeq" || t["kind"] == "neq" ||
+      t["kind"] == "lt" || t["kind"] == "gt" ||
+      t["kind"] == "lte" || t["kind"] == "gte") {
+    let rhs = parse_add(toks, j + 1);
+    left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                {"op": t["text"], "left": left, "right": rhs[0]});
+    j = rhs[1];
+  }
+  return [left, j];
+}
+
+func parse_and(toks, i) {
+  let r = parse_cmp(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "andand") {
+      let rhs = parse_cmp(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_or(toks, i) {
+  let r = parse_and(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "oror") {
+      let rhs = parse_and(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_expr(toks, i) { return parse_or(toks, i); }
+
+func parse_block(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] != "lbrace") {
+    let s = parse_stmt(toks, i);
+    return [node("block", s[0]["span"], {"items": [s[0]]}), s[1]];
+  }
+  let j = i + 1;
+  let items = [];
+  while (tok(toks, j)["kind"] != "rbrace" &&
+         tok(toks, j)["kind"] != "eof") {
+    let r = parse_stmt(toks, j);
+    items = std.list.append(items, r[0]);
+    if (r[1] == j) { j = j + 1; } else { j = r[1]; }
+  }
+  if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  return [node("block", span_dict(t["span"], tok(toks, j - 1)["span"]),
+               {"items": items}), j];
+}
+
+func parse_func_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = i + 2;
+  j = skip_optional_generics(toks, j);
+  let params = [];
+  let param_types = [];
+  let any_typed = false;
+  if (tok(toks, j)["kind"] == "lparen") {
+    j += 1;
+    if (tok(toks, j)["kind"] != "rparen") {
+      let pdone = false;
+      while (!pdone) {
+        let p = tok(toks, j);
+        params = std.list.append(params, p["text"]);
+        j += 1;
+        let ptype = "";
+        if (tok(toks, j)["kind"] == "colon") {
+          j += 1;
+          let tr = parse_type_name(toks, j);
+          ptype = tr[0];
+          j = tr[1];
+          any_typed = true;
+        }
+        param_types = std.list.append(param_types, ptype);
+        if (tok(toks, j)["kind"] == "comma") {
+          j += 1;
+        } else {
+          pdone = true;
+        }
+      }
+    }
+    if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+  }
+  let ret = "";
+  if (tok(toks, j)["kind"] == "colon" ||
+      tok(toks, j)["kind"] == "arrow") {
+    let tr = parse_type_name(toks, j + 1);
+    ret = tr[0];
+    j = tr[1];
+  }
+  let body = parse_block(toks, j);
+  j = body[1];
+  let fields = {"name": name["text"], "params": params, "body": body[0]};
+  if (any_typed) { fields["param_types"] = param_types; }
+  if (ret != "") { fields["return_type"] = ret; }
+  return [node("func", span_dict(t["span"], body[0]["span"]), fields), j];
+}
+
+func parse_struct_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = skip_optional_generics(toks, i + 2);
+  let fields = [];
+  let methods = [];
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let it = tok(toks, j);
+      if (it["kind"] == "keyword" && it["text"] == "func") {
+        let fr = parse_func_decl(toks, j);
+        methods = std.list.append(methods, fr[0]);
+        j = fr[1];
+        continue;
+      }
+      let field_name = it["text"];
+      j += 1;
+      let field_type = "any";
+      if (tok(toks, j)["kind"] == "colon") {
+        let tr = parse_type_name(toks, j + 1);
+        field_type = tr[0];
+        j = tr[1];
+      }
+      let defval = null;
+      if (tok(toks, j)["kind"] == "eq") {
+        let dr = parse_expr(toks, j + 1);
+        defval = dr[0];
+        j = dr[1];
+      }
+      fields = std.list.append(fields, {
+        "name": field_name,
+        "type": field_type,
+        "default": defval
+      });
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("struct", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "name": name["text"],
+    "fields": fields,
+    "methods": methods
+  }), j];
+}
+
+func parse_enum_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = skip_optional_generics(toks, i + 2);
+  let variants = [];
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let vname = tok(toks, j)["text"];
+      j += 1;
+      let vfields = [];
+      if (tok(toks, j)["kind"] == "lbrace") {
+        j += 1;
+        while (tok(toks, j)["kind"] != "rbrace" &&
+               tok(toks, j)["kind"] != "eof") {
+          let fname = tok(toks, j)["text"];
+          j += 1;
+          let ftype = "any";
+          if (tok(toks, j)["kind"] == "colon") {
+            let tr = parse_type_name(toks, j + 1);
+            ftype = tr[0];
+            j = tr[1];
+          }
+          let defval = null;
+          if (tok(toks, j)["kind"] == "eq") {
+            let dr = parse_expr(toks, j + 1);
+            defval = dr[0];
+            j = dr[1];
+          }
+          vfields = std.list.append(vfields, {
+            "name": fname,
+            "type": ftype,
+            "default": defval
+          });
+          if (tok(toks, j)["kind"] == "semi") { j += 1; }
+        }
+        if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+      } else if (tok(toks, j)["kind"] == "lparen") {
+        j = skip_balanced(toks, j, "lparen", "rparen");
+      }
+      variants = std.list.append(variants, {
+        "name": vname,
+        "fields": vfields
+      });
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("enum", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "name": name["text"],
+    "variants": variants
+  }), j];
+}
+
+func parse_proto_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = skip_optional_generics(toks, i + 2);
+  let methods = [];
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let mt = tok(toks, j);
+      if (mt["kind"] == "keyword" && mt["text"] == "func") {
+        let mname = tok(toks, j + 1)["text"];
+        let k = j + 2;
+        let params = [];
+        let param_types = [];
+        let any_typed = false;
+        if (tok(toks, k)["kind"] == "lparen") {
+          k += 1;
+          if (tok(toks, k)["kind"] != "rparen") {
+            let pdone = false;
+            while (!pdone) {
+              let p = tok(toks, k);
+              params = std.list.append(params, p["text"]);
+              k += 1;
+              let ptype = "";
+              if (tok(toks, k)["kind"] == "colon") {
+                let tr = parse_type_name(toks, k + 1);
+                ptype = tr[0];
+                k = tr[1];
+                any_typed = true;
+              }
+              param_types = std.list.append(param_types, ptype);
+              if (tok(toks, k)["kind"] == "comma") { k += 1; } else { pdone = true; }
+            }
+          }
+          if (tok(toks, k)["kind"] == "rparen") { k += 1; }
+        }
+        let ret = "";
+        if (tok(toks, k)["kind"] == "colon" ||
+            tok(toks, k)["kind"] == "arrow") {
+          let tr = parse_type_name(toks, k + 1);
+          ret = tr[0];
+          k = tr[1];
+        }
+        if (tok(toks, k)["kind"] == "lbrace") {
+          k = skip_balanced(toks, k, "lbrace", "rbrace");
+        } else if (tok(toks, k)["kind"] == "semi") {
+          k += 1;
+        }
+        let mfields = {"name": mname, "params": params};
+        if (any_typed) { mfields["param_types"] = param_types; }
+        mfields["return_type"] = ret;
+        methods = std.list.append(methods, mfields);
+        j = k;
+      } else {
+        j += 1;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("proto", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "name": name["text"],
+    "methods": methods
+  }), j];
+}
+
+func parse_impl_decl(toks, i) {
+  let t = tok(toks, i);
+  let type_name = parse_type_name(toks, i + 1);
+  let j = skip_optional_generics(toks, type_name[1]);
+  let methods = [];
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let it = tok(toks, j);
+      if (it["kind"] == "keyword" && it["text"] == "func") {
+        let fr = parse_func_decl(toks, j);
+        methods = std.list.append(methods, fr[0]);
+        j = fr[1];
+      } else {
+        j += 1;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("impl", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "type_name": type_name[0],
+    "methods": methods
+  }), j];
+}
+
+func parse_import_decl(toks, i) {
+  let t = tok(toks, i);
+  let j = i + 1;
+  let path = "";
+  let alias = null;
+  while (tok(toks, j)["kind"] != "semi" &&
+         tok(toks, j)["kind"] != "eof") {
+    let it = tok(toks, j);
+    if (it["text"] == "as") {
+      alias = tok(toks, j + 1)["text"];
+      j += 2;
+    } else if (it["kind"] == "lbrace") {
+      j = skip_balanced(toks, j, "lbrace", "rbrace");
+      path = path + "{}";
+    } else {
+      path = path + it["text"];
+      j += 1;
+    }
+  }
+  if (tok(toks, j)["kind"] == "semi") { j += 1; }
+  return [node("import", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "path": path,
+    "alias": alias
+  }), j];
+}
+
+func parse_export_decl(toks, i) {
+  let t = tok(toks, i);
+  let r = parse_stmt(toks, i + 1);
+  return [node("export", span_dict(t["span"], r[0]["span"]), {"item": r[0]}), r[1]];
+}
+
+func parse_const_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = i + 2;
+  let typ = "";
+  if (tok(toks, j)["kind"] == "colon") {
+    let tr = parse_type_name(toks, j + 1);
+    typ = tr[0];
+    j = tr[1];
+  }
+  if (tok(toks, j)["kind"] == "eq") { j += 1; }
+  let rhs = parse_expr(toks, j);
+  j = rhs[1];
+  if (tok(toks, j)["kind"] == "semi") { j += 1; }
+  let fields = {"name": name["text"], "value": rhs[0]};
+  if (typ != "") { fields["type"] = typ; }
+  return [node("const", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
+}
+
+func parse_stmt(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "keyword" && t["text"] == "let") {
+    let name = tok(toks, i + 1);
+    let j = i + 2;
+    let typ = "";
+    if (tok(toks, j)["kind"] == "colon") {
+      let tr = parse_type_name(toks, j + 1);
+      typ = tr[0];
+      j = tr[1];
+    }
+    if (tok(toks, j)["kind"] == "eq") { j = j + 1; }
+    let rhs = parse_expr(toks, j);
+    j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    let fields = {"name": name["text"], "value": rhs[0]};
+    if (typ != "") { fields["type"] = typ; }
+    return [node("let", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "const") {
+    return parse_const_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "return") {
+    let rhs = parse_expr(toks, i + 1);
+    let j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]), {"value": rhs[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "if") {
+    let j = i + 1;
+    if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+    let cond = parse_expr(toks, j);
+    j = cond[1];
+    if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    let thenb = parse_block(toks, j);
+    j = thenb[1];
+    let elseb = null;
+    if (tok(toks, j)["kind"] == "keyword" && tok(toks, j)["text"] == "else") {
+      let er = parse_block(toks, j + 1);
+      elseb = er[0];
+      j = er[1];
+    }
+    let endspan = thenb[0]["span"];
+    if (elseb != null) { endspan = elseb["span"]; }
+    return [node("if", span_dict(t["span"], endspan), {"cond": cond[0], "then": thenb[0], "else": elseb}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "while") {
+    let j = i + 1;
+    if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+    let cond = parse_expr(toks, j);
+    j = cond[1];
+    if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    let body = parse_block(toks, j);
+    j = body[1];
+    return [node("while", span_dict(t["span"], body[0]["span"]), {"cond": cond[0], "body": body[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "func") {
+    return parse_func_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "struct") {
+    return parse_struct_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "enum") {
+    return parse_enum_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "proto") {
+    return parse_proto_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "impl") {
+    return parse_impl_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "import") {
+    return parse_import_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "export") {
+    return parse_export_decl(toks, i);
+  }
+  if (t["kind"] == "lbrace") {
+    return parse_block(toks, i);
+  }
+  if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "eq") {
+    let rhs = parse_expr(toks, i + 2);
+    let j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("assign", span_dict(t["span"], tok(toks, j - 1)["span"]), {"name": t["text"], "value": rhs[0]}), j];
+  }
+  let ex = parse_expr(toks, i);
+  let j = ex[1];
+  if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+  return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
+}
+
+func parse_program(toks) {
+  let i = 0;
+  let items = [];
+  while (tok(toks, i)["kind"] != "eof") {
+    let r = parse_stmt(toks, i);
+    items = std.list.append(items, r[0]);
+    if (r[1] == i) { i = i + 1; } else { i = r[1]; }
+  }
+  let start = tok(toks, 0)["span"];
+  let end = tok(toks, (toks).length() - 1)["span"];
+  return node("program", span_dict(start, end), {"items": items});
+}
+
+// Minimal pure-Ski typechecker prototype for the seed frontend.
+// It intentionally checks a small, explicit subset of Ski semantics:
+// typed/untyped lets, functions, blocks, if/while, numeric/string/bool ops,
+// struct/enum/proto declarations, field/method access, calls and list literals.
+
+let tc = {
+  "diags": std.list.builder(),
+  "scopes": [{}],
+  "functions": {},
+  "structs": {},
+  "enums": {},
+  "protos": {},
+  "return_expect": null,
+  "return_inferred": ""
+};
+
+func tc_add_error(code, message, node) {
+  tc["diags"].push({
+    "severity": "error",
+    "code": code,
+    "message": message,
+    "span": node["span"],
+    "notes": []
+  });
+}
+
+func tc_push_scope() {
+  let scopes = tc["scopes"];
+  tc["scopes"] = std.list.append(scopes, {});
+}
+
+func tc_pop_scope() {
+  let scopes = tc["scopes"];
+  tc["scopes"] = std.list.slice(scopes, 0, (scopes).length() - 1);
+}
+
+func tc_define_var(name, ty, node) {
+  let scopes = tc["scopes"];
+  let idx = (scopes).length() - 1;
+  let cur = scopes[idx];
+  if (std.dict.has(cur, name) == 1) {
+    tc_add_error("TYP0001", "redefinition of '" + name + "'", node);
+    return;
+  }
+  cur[name] = ty;
+  scopes[idx] = cur;
+  tc["scopes"] = scopes;
+}
+
+func tc_set_global(name, ty) {
+  let scopes = tc["scopes"];
+  let first = scopes[0];
+  first[name] = ty;
+  scopes[0] = first;
+  tc["scopes"] = scopes;
+}
+
+func tc_lookup_var(name) {
+  let scopes = tc["scopes"];
+  let i = (scopes).length() - 1;
+  while (i >= 0) {
+    let sc = scopes[i];
+    let value = std.dict.get(sc, name, null);
+    if (value != null) { return value; }
+    i -= 1;
+  }
+  return null;
+}
+
+func tc_table_get(table_name, name) {
+  let table = tc[table_name];
+  return std.dict.get(table, name, null);
+}
+
+func tc_table_set(table_name, name, value) {
+  let table = tc[table_name];
+  table[name] = value;
+  tc[table_name] = table;
+}
+
+func tc_table_has(table_name, name) {
+  let table = tc[table_name];
+  return std.dict.has(table, name) == 1;
+}
+
+func tc_is_bool(ty) { return ty == "bool"; }
+func tc_is_numeric(ty) { return ty == "int" || ty == "float"; }
+func tc_is_any(ty) { return ty == "any"; }
+
+func tc_compatible(expected, actual) {
+  if (expected == "any" || actual == "any") { return true; }
+  if (expected == actual) { return true; }
+  if (std.string.ends_with(expected, "?") && actual == "null") {
+    return true;
+  }
+  if (std.string.ends_with(expected, "?") &&
+      actual == std.string.substr(expected, 0, (expected).length() - 1)) {
+    return true;
+  }
+  if (std.string.contains(expected, "|") == 1) {
+    let parts = std.string.split(expected, "|");
+    let i = 0;
+    while (i < (parts).length()) {
+      if (tc_compatible(parts[i], actual)) { return true; }
+      i += 1;
+    }
+  }
+  return false;
+}
+
+func tc_require(expected, actual, node, what) {
+  if (!tc_compatible(expected, actual)) {
+    let prefix = "";
+    if (what != "") { prefix = what + ": "; }
+    tc_add_error("TYP0001",
+                 prefix + "expected " + expected + ", got " + actual, node);
+  }
+}
+
+func tc_param_types(node) {
+  let fields = node["fields"];
+  let params = fields["params"];
+  let annotated = std.dict.get(fields, "param_types", null);
+  let out = [];
+  let i = 0;
+  while (i < (params).length()) {
+    let ty = "any";
+    if (annotated != null) {
+      ty = annotated[i];
+      if (ty == "") { ty = "any"; }
+    }
+    out = std.list.append(out, ty);
+    i += 1;
+  }
+  return out;
+}
+
+func tc_make_sig(node, owner) {
+  let fields = node["fields"];
+  let params = fields["params"];
+  let ptypes = tc_param_types(node);
+  if (owner != null && (params).length() > 0 && params[0] == "self") {
+    ptypes[0] = owner;
+  }
+  let ret = std.dict.get(fields, "return_type", "any");
+  if (ret == "") { ret = "any"; }
+  return {
+    "params": params,
+    "param_types": ptypes,
+    "return": ret,
+    "node": node,
+    "checked": false
+  };
+}
+
+func tc_make_method_sig(node, owner) {
+  let sig = tc_make_sig(node, owner);
+  let params = sig["params"];
+  let ptypes = sig["param_types"];
+  if ((params).length() > 0 && params[0] == "self") {
+    ptypes[0] = owner;
+  }
+  sig["param_types"] = ptypes;
+  return sig;
+}
+
+func tc_predeclare_func(node) {
+  let name = node["fields"]["name"];
+  tc_table_set("functions", name, tc_make_sig(node, null));
+}
+
+func tc_predeclare_struct(node) {
+  let fields = node["fields"];
+  let name = fields["name"];
+  let fmap = {};
+  let order = [];
+  let defaults = {};
+  let list = fields["fields"];
+  let i = 0;
+  while (i < (list).length()) {
+    let f = list[i];
+    fmap[f["name"]] = f["type"];
+    order = std.list.append(order, f["name"]);
+    defaults[f["name"]] = f["default"] != null;
+    i += 1;
+  }
+  let methods = {};
+  let method_nodes = [];
+  let ms = fields["methods"];
+  i = 0;
+  while (i < (ms).length()) {
+    let m = ms[i];
+    let mname = m["fields"]["name"];
+    methods[mname] = tc_make_method_sig(m, name);
+    method_nodes = std.list.append(method_nodes, m);
+    i += 1;
+  }
+  tc_table_set("structs", name, {
+    "fields": fmap,
+    "field_order": order,
+    "defaults": defaults,
+    "methods": methods,
+    "method_nodes": method_nodes
+  });
+}
+
+func tc_predeclare_enum(node) {
+  let fields = node["fields"];
+  let name = fields["name"];
+  let variants = {};
+  let list = fields["variants"];
+  let i = 0;
+  while (i < (list).length()) {
+    let v = list[i];
+    variants[v["name"]] = v["fields"];
+    i += 1;
+  }
+  tc_table_set("enums", name, {"variants": variants});
+}
+
+func tc_predeclare_proto(node) {
+  let name = node["fields"]["name"];
+  tc_table_set("protos", name, {"node": node});
+}
+
+func tc_predeclare_impl(node) {
+  let fields = node["fields"];
+  let name = fields["type_name"];
+  let info = tc_table_get("structs", name);
+  if (info == null) { return; }
+  let methods = info["methods"];
+  let nodes = info["method_nodes"];
+  let list = fields["methods"];
+  let i = 0;
+  while (i < (list).length()) {
+    let m = list[i];
+    let mname = m["fields"]["name"];
+    methods[mname] = tc_make_method_sig(m, name);
+    nodes = std.list.append(nodes, m);
+    i += 1;
+  }
+  info["methods"] = methods;
+  info["method_nodes"] = nodes;
+  tc_table_set("structs", name, info);
+}
+
+func tc_unwrap_export(node) {
+  if (node["kind"] == "export") { return node["fields"]["item"]; }
+  return node;
+}
+
+func tc_bind_import(node) {
+  let fields = node["fields"];
+  let alias = fields["alias"];
+  let path = fields["path"];
+  if (alias != null) {
+    tc_set_global(alias, "any");
+    return;
+  }
+  if (path == "") { return; }
+  let dot = std.string.find(path, ".");
+  if (dot < 0) {
+    tc_set_global(path, "any");
+  } else {
+    tc_set_global(std.string.substr(path, 0, dot), "any");
+  }
+}
+
+func tc_collect(items) {
+  let i = 0;
+  while (i < (items).length()) {
+    let original = items[i];
+    let n = tc_unwrap_export(original);
+    let kind = n["kind"];
+    if (kind == "import") { tc_bind_import(n); }
+    if (kind == "func") { tc_predeclare_func(n); }
+    if (kind == "struct") { tc_predeclare_struct(n); }
+    if (kind == "enum") { tc_predeclare_enum(n); }
+    if (kind == "proto") { tc_predeclare_proto(n); }
+    if (kind == "impl") { tc_predeclare_impl(n); }
+    i += 1;
+  }
+}
+
+func tc_check_expr_list(items) {
+  let out = [];
+  let i = 0;
+  while (i < (items).length()) {
+    out = std.list.append(out, tc_check_node(items[i]));
+    i += 1;
+  }
+  return out;
+}
+
+func tc_check_list_literal(node) {
+  let items = node["fields"]["items"];
+  if ((items).length() == 0) { return "list[any]"; }
+  let elem = tc_check_node(items[0]);
+  let i = 1;
+  while (i < (items).length()) {
+    let actual = tc_check_node(items[i]);
+    if (!tc_compatible(elem, actual) && !tc_compatible(actual, elem)) {
+      tc_require(elem, actual, items[i], "list element");
+    }
+    i += 1;
+  }
+  return "list[" + elem + "]";
+}
+
+func tc_check_unary(node) {
+  let fields = node["fields"];
+  let op = fields["op"];
+  let ty = tc_check_node(fields["expr"]);
+  if (op == "!") {
+    tc_require("bool", ty, node, "operator '!'");
+    return "bool";
+  }
+  if (op == "-" || op == "+") {
+    if (ty == "any") { return "any"; }
+    if (tc_is_numeric(ty)) { return ty; }
+    tc_add_error("TYP0001",
+                 "operator '" + op + "' is not defined for " + ty, node);
+    return "any";
+  }
+  return "any";
+}
+
+func tc_check_binary(node) {
+  let fields = node["fields"];
+  let op = fields["op"];
+  let left = tc_check_node(fields["left"]);
+  let right = tc_check_node(fields["right"]);
+  if (op == "&&" || op == "||") {
+    tc_require("bool", left, fields["left"], "operator '" + op + "'");
+    tc_require("bool", right, fields["right"], "operator '" + op + "'");
+    return "bool";
+  }
+  if (op == "==" || op == "!=") {
+    if (!tc_compatible(left, right) && !tc_compatible(right, left)) {
+      tc_add_error("TYP0001",
+                   "operator '" + op + "' is not defined for " +
+                   left + " and " + right, node);
+    }
+    return "bool";
+  }
+  if (op == "<" || op == ">" || op == "<=" || op == ">=") {
+    if (left != "any" && right != "any" &&
+        (!(tc_is_numeric(left) && tc_is_numeric(right)) &&
+         !(left == "string" && right == "string"))) {
+      tc_add_error("TYP0001",
+                   "operator '" + op + "' is not defined for " +
+                   left + " and " + right, node);
+    }
+    return "bool";
+  }
+  if (op == "+" && left == "string" && right == "string") {
+    return "string";
+  }
+  if (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+    if (left == "any" || right == "any") { return "any"; }
+    if (tc_is_numeric(left) && tc_is_numeric(right) && left == right) {
+      return left;
+    }
+    tc_add_error("TYP0001",
+                 "operator '" + op + "' is not defined for " +
+                 left + " and " + right, node);
+    return "any";
+  }
+  return "any";
+}
+
+func tc_builtin_call(name, args, node) {
+  let out = "any";
+  if (name == "str" || name == "string") { out = "string"; }
+  if (name == "int") { out = "int"; }
+  if (name == "float") { out = "float"; }
+  if (name == "bool") { out = "bool"; }
+  if (name == "char") { out = "char"; }
+  if (name == "bytes") { out = "bytes"; }
+  let i = 0;
+  while (i < (args).length()) {
+    tc_check_node(args[i]);
+    i += 1;
+  }
+  return out;
+}
+
+func tc_check_call_member(node) {
+  let fields = node["fields"];
+  let callee = fields["callee"];
+  let cfields = callee["fields"];
+  let target_ty = tc_check_node(cfields["target"]);
+  let mname = cfields["name"];
+  let args = fields["args"];
+  let arg_types = tc_check_expr_list(args);
+  if (target_ty == "any") { return "any"; }
+  if (std.string.starts_with(target_ty, "list[") ||
+      target_ty == "string" || target_ty == "bytes" ||
+      target_ty == "dict") {
+    if (mname == "length") {
+      if ((arg_types).length() != 0) {
+        tc_add_error("TYP0001",
+                     "method '" + mname + "' expects 0 arguments, got " +
+                     str((arg_types).length()), node);
+      }
+      return "int";
+    }
+    return "any";
+  }
+  let info = tc_table_get("structs", target_ty);
+  if (info == null) {
+    tc_add_error("TYP0001",
+                 "type " + target_ty + " has no method '" + mname + "'", node);
+    return "any";
+  }
+  let methods = info["methods"];
+  let sig = std.dict.get(methods, mname, null);
+  if (sig == null) {
+    tc_add_error("TYP0001",
+                 "type " + target_ty + " has no method '" + mname + "'", node);
+    return "any";
+  }
+  let params = sig["params"];
+  let ptypes = sig["param_types"];
+  let offset = 0;
+  if ((params).length() > 0 && params[0] == "self") { offset = 1; }
+  let expected_count = (params).length() - offset;
+  if ((arg_types).length() != expected_count) {
+    tc_add_error("TYP0001",
+                 "'" + mname + "' expects " + str(expected_count) +
+                 " arguments, got " + str((arg_types).length()), node);
+  }
+  let i = 0;
+  while (i < (arg_types).length() && i + offset < (ptypes).length()) {
+    let exp = ptypes[i + offset];
+    if (exp != "any") {
+      tc_require(exp, arg_types[i], args[i], "argument " + str(i + 1));
+    }
+    i += 1;
+  }
+  return sig["return"];
+}
+
+func tc_check_call(node) {
+  let fields = node["fields"];
+  let callee = fields["callee"];
+  let args = fields["args"];
+  if (callee["kind"] == "member") {
+    return tc_check_call_member(node);
+  }
+  if (callee["kind"] != "ident") {
+    tc_check_node(callee);
+    tc_check_expr_list(args);
+    return "any";
+  }
+  let name = callee["fields"]["value"];
+  if (name == "str" || name == "int" || name == "float" ||
+      name == "bool" || name == "char" || name == "bytes" ||
+      name == "string") {
+    return tc_builtin_call(name, args, node);
+  }
+  let sig = tc_table_get("functions", name);
+  if (sig == null) {
+    let bound = tc_lookup_var(name);
+    if (bound != null) {
+      tc_check_expr_list(args);
+      return "any";
+    }
+    tc_add_error("TYP0001", "undefined function '" + name + "'", callee);
+    tc_check_expr_list(args);
+    return "any";
+  }
+  let arg_types = tc_check_expr_list(args);
+  let params = sig["params"];
+  let ptypes = sig["param_types"];
+  if ((arg_types).length() != (params).length()) {
+    tc_add_error("TYP0001",
+                 "function '" + name + "' expects " + str((params).length()) +
+                 " arguments, got " + str((arg_types).length()), node);
+  }
+  let i = 0;
+  while (i < (arg_types).length() && i < (ptypes).length()) {
+    if (ptypes[i] != "any") {
+      tc_require(ptypes[i], arg_types[i], args[i], "argument " + str(i + 1));
+    }
+    i += 1;
+  }
+  return sig["return"];
+}
+
+func tc_check_member(node) {
+  let fields = node["fields"];
+  let target_ty = tc_check_node(fields["target"]);
+  let name = fields["name"];
+  if (target_ty == "any") { return "any"; }
+  if (std.string.starts_with(target_ty, "type:")) {
+    let tname = std.string.substr(target_ty, 5);
+    let enum_info = tc_table_get("enums", tname);
+    if (enum_info != null) {
+      let variants = enum_info["variants"];
+      if (std.dict.has(variants, name) == 1) { return tname; }
+    }
+    tc_add_error("TYP0001", "type " + tname + " has no member '" + name + "'", node);
+    return "any";
+  }
+  let info = tc_table_get("structs", target_ty);
+  if (info != null) {
+    let fmap = info["fields"];
+    let fty = std.dict.get(fmap, name, null);
+    if (fty == null) {
+      tc_add_error("TYP0001",
+                   "type " + target_ty + " has no field '" + name + "'", node);
+      return "any";
+    }
+    return fty;
+  }
+  tc_add_error("TYP0001",
+               "type " + target_ty + " has no field '" + name + "'", node);
+  return "any";
+}
+
+func tc_check_index(node) {
+  let fields = node["fields"];
+  let target_ty = tc_check_node(fields["target"]);
+  let index_ty = tc_check_node(fields["index"]);
+  tc_require("int", index_ty, fields["index"], "index");
+  if (target_ty == "any") { return "any"; }
+  if (std.string.starts_with(target_ty, "list[")) {
+    return std.string.substr(target_ty, 5, (target_ty).length() - 6);
+  }
+  if (target_ty == "string" || target_ty == "bytes") { return "int"; }
+  if (target_ty == "dict") { return "any"; }
+  tc_add_error("TYP0001", "cannot index type " + target_ty, node);
+  return "any";
+}
+
+func tc_check_struct_literal(node) {
+  let fields = node["fields"];
+  let name = fields["name"];
+  let info = tc_table_get("structs", name);
+  if (info == null) {
+    tc_add_error("TYP0001", "unknown struct '" + name + "'", node);
+    tc_check_expr_list(fields["fields"]);
+    return "any";
+  }
+  let fmap = info["fields"];
+  let defaults = info["defaults"];
+  let order = info["field_order"];
+  let provided = {};
+  let list = fields["fields"];
+  let i = 0;
+  while (i < (list).length()) {
+    let f = list[i];
+    let fname = f["name"];
+    let fty = std.dict.get(fmap, fname, null);
+    if (fty == null) {
+      tc_add_error("TYP0001",
+                   "struct " + name + " has no field '" + fname + "'", f);
+      tc_check_node(f["value"]);
+    } else {
+      let actual = tc_check_node(f["value"]);
+      tc_require(fty, actual, f["value"], "field '" + fname + "'");
+    }
+    provided[fname] = true;
+    i += 1;
+  }
+  i = 0;
+  while (i < (order).length()) {
+    let fname = order[i];
+    if (std.dict.has(provided, fname) != 1 &&
+        std.dict.get(defaults, fname, false) == false) {
+      tc_add_error("TYP0001",
+                   "missing field '" + fname + "' in " + name + " literal", node);
+    }
+    i += 1;
+  }
+  return name;
+}
+
+func tc_check_node(node) {
+  if (node == null) { return "any"; }
+  let kind = node["kind"];
+  if (kind == "export") { return tc_check_node(node["fields"]["item"]); }
+  if (kind == "import") { tc_bind_import(node); return "void"; }
+  if (kind == "program") {
+    let items = node["fields"]["items"];
+    tc_collect(items);
+    let i = 0;
+    while (i < (items).length()) {
+      tc_check_node(items[i]);
+      i += 1;
+    }
+    return "void";
+  }
+  if (kind == "block") {
+    tc_push_scope();
+    let items = node["fields"]["items"];
+    let i = 0;
+    while (i < (items).length()) {
+      tc_check_node(items[i]);
+      i += 1;
+    }
+    tc_pop_scope();
+    return "void";
+  }
+  if (kind == "let" || kind == "const") {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let actual = tc_check_node(fields["value"]);
+    let declared = std.dict.get(fields, "type", null);
+    let ty = actual;
+    if (declared != null) {
+      tc_require(declared, actual, node, "let '" + name + "'");
+      ty = declared;
+    }
+    tc_define_var(name, ty, node);
+    return "void";
+  }
+  if (kind == "assign") {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let expected = tc_lookup_var(name);
+    if (expected == null) {
+      tc_add_error("TYP0001", "undefined name '" + name + "'", node);
+      tc_check_node(fields["value"]);
+    } else {
+      let actual = tc_check_node(fields["value"]);
+      tc_require(expected, actual, fields["value"], "assignment to '" + name + "'");
+    }
+    return "void";
+  }
+  if (kind == "return") {
+    let ty = tc_check_node(node["fields"]["value"]);
+    let expect = tc["return_expect"];
+    if (expect != null) {
+      tc_require(expect, ty, node, "return");
+    } else if (tc["return_inferred"] == "") {
+      tc["return_inferred"] = ty;
+    } else if (!tc_compatible(tc["return_inferred"], ty) &&
+               !tc_compatible(ty, tc["return_inferred"])) {
+      tc["return_inferred"] = "any";
+    }
+    return "void";
+  }
+  if (kind == "if") {
+    let fields = node["fields"];
+    let cond_ty = tc_check_node(fields["cond"]);
+    tc_require("bool", cond_ty, fields["cond"], "if condition");
+    tc_check_node(fields["then"]);
+    if (fields["else"] != null) { tc_check_node(fields["else"]); }
+    return "void";
+  }
+  if (kind == "while") {
+    let fields = node["fields"];
+    let cond_ty = tc_check_node(fields["cond"]);
+    tc_require("bool", cond_ty, fields["cond"], "while condition");
+    tc_check_node(fields["body"]);
+    return "void";
+  }
+  if (kind == "expr_stmt") {
+    tc_check_node(node["fields"]["expr"]);
+    return "void";
+  }
+  if (kind == "func") { tc_check_function(node, null); return "void"; }
+  if (kind == "struct") { tc_check_struct_node(node); return "void"; }
+  if (kind == "enum") { tc_check_enum_node(node); return "void"; }
+  if (kind == "proto") { return "void"; }
+  if (kind == "impl") { tc_check_impl_node(node); return "void"; }
+  if (kind == "ident") {
+    let name = node["fields"]["value"];
+    let ty = tc_lookup_var(name);
+    if (ty != null) { return ty; }
+    if (tc_table_has("structs", name) || tc_table_has("enums", name) ||
+        tc_table_has("protos", name)) {
+      return "type:" + name;
+    }
+    tc_add_error("TYP0001", "undefined name '" + name + "'", node);
+    return "any";
+  }
+  if (kind == "int") { return "int"; }
+  if (kind == "float") { return "float"; }
+  if (kind == "string") { return "string"; }
+  if (kind == "char") { return "char"; }
+  if (kind == "literal") {
+    let value = node["fields"]["value"];
+    if (value == "null") { return "null"; }
+    return "bool";
+  }
+  if (kind == "group") { return tc_check_node(node["fields"]["expr"]); }
+  if (kind == "list") { return tc_check_list_literal(node); }
+  if (kind == "unary") { return tc_check_unary(node); }
+  if (kind == "binary") { return tc_check_binary(node); }
+  if (kind == "call") { return tc_check_call(node); }
+  if (kind == "member") { return tc_check_member(node); }
+  if (kind == "index") { return tc_check_index(node); }
+  if (kind == "struct_literal") { return tc_check_struct_literal(node); }
+  if (kind == "error") {
+    tc_add_error("PAR0001",
+                 "unexpected token '" + node["fields"]["token"] + "'", node);
+    return "any";
+  }
+  return "any";
+}
+
+func tc_check_function(node, owner) {
+  let fields = node["fields"];
+  let old_expect = tc["return_expect"];
+  let old_inferred = tc["return_inferred"];
+  let annotated = std.dict.get(fields, "return_type", "");
+  let expect = null;
+  if (annotated != "") { expect = annotated; }
+  tc["return_expect"] = expect;
+  tc["return_inferred"] = "";
+  tc_push_scope();
+  let params = fields["params"];
+  let ptypes = tc_param_types(node);
+  let i = 0;
+  while (i < (params).length()) {
+    let pt = ptypes[i];
+    if (owner != null && params[i] == "self") { pt = owner; }
+    tc_define_var(params[i], pt, node);
+    i += 1;
+  }
+  tc_check_node(fields["body"]);
+  tc_pop_scope();
+  let inferred = tc["return_inferred"];
+  tc["return_expect"] = old_expect;
+  tc["return_inferred"] = old_inferred;
+  if (owner == null && annotated == "" && inferred != "") {
+    let name = fields["name"];
+    let sig = tc_table_get("functions", name);
+    if (sig != null) {
+      sig["return"] = inferred;
+      tc_table_set("functions", name, sig);
+    }
+  }
+}
+
+func tc_check_struct_node(node) {
+  let fields = node["fields"];
+  let name = fields["name"];
+  let flist = fields["fields"];
+  let i = 0;
+  while (i < (flist).length()) {
+    let f = flist[i];
+    if (f["default"] != null) {
+      let actual = tc_check_node(f["default"]);
+      tc_require(f["type"], actual, f["default"], "default of '" + f["name"] + "'");
+    }
+    i += 1;
+  }
+  let info = tc_table_get("structs", name);
+  if (info != null) {
+    let nodes = info["method_nodes"];
+    i = 0;
+    while (i < (nodes).length()) {
+      tc_check_function(nodes[i], name);
+      i += 1;
+    }
+  }
+}
+
+func tc_check_enum_node(node) {
+  let fields = node["fields"];
+  let variants = fields["variants"];
+  let i = 0;
+  while (i < (variants).length()) {
+    let vfields = variants[i]["fields"];
+    let j = 0;
+    while (j < (vfields).length()) {
+      let f = vfields[j];
+      if (f["default"] != null) {
+        let actual = tc_check_node(f["default"]);
+        tc_require(f["type"], actual, f["default"],
+                   "default of '" + f["name"] + "'");
+      }
+      j += 1;
+    }
+    i += 1;
+  }
+}
+
+func tc_check_impl_node(node) {
+  let fields = node["fields"];
+  let name = fields["type_name"];
+  let methods = fields["methods"];
+  let i = 0;
+  while (i < (methods).length()) {
+    tc_check_function(methods[i], name);
+    i += 1;
+  }
+}
+
+func typecheck_program(program) {
+  let items = program["fields"]["items"];
+  tc_collect(items);
+  let i = 0;
+  while (i < (items).length()) {
+    tc_check_node(items[i]);
+    i += 1;
+  }
+  return tc["diags"].build();
+}
+
+let path = "input.ski";
+let text = "let x = 1;\n";
+let args = std.sys.args();
+if ((args).length() > 0) {
+  path = args[0];
+  text = std.fs.read_text(path);
+}
+tc_set_global("std", "any");
+let toks = lex_parse_tokens(path, text);
+let program = parse_program(toks);
+let diags = typecheck_program(program);
+std.console.write_line(std.json.stringify(diags));

@@ -1,0 +1,26 @@
+import std;
+
+struct Point {
+  x: int;
+  y: int = 0;
+}
+
+func add(a: int, b: int): int {
+  return a + b;
+}
+
+func bad(c: int): int {
+  if (c) {
+    return "oops";
+  }
+  return c;
+}
+
+let p: Point = Point { x: 1 };
+let s: string = add(1);
+let u = missing_name + 1;
+let v: int = p.z;
+let w: int = add(1, "two");
+let l: int = p.x[0];
+let q: int = "text" - 1;
+let m: int = s;

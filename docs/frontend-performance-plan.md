@@ -391,6 +391,24 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - Native IPC 基线无回归，entry 仍不含 BytecodeIr / 字节码 / 源码；
 - 文档、基准与 CI smoke 同步。
 
+#### P4 实施记录（基线、seed 前端优化与 typechecker 原型，2026-12-28）
+
+- **真实前端基线接入**：新增 `tools/bench_bootstrap_frontend.py` 与 `benchmarks/bench_bootstrap_frontend_baseline.json`，对 seed lexer / parser / typechecker 在 VM、JIT、Native AOT 三后端验证输出逐字节一致；同时以 C++ `ski lex --format=json` 与 `ski lint --format=json --typecheck=strict` 作为前端对照。语料为 60 个声明块（360 行、11871 字节）的带类型标注合法 Ski 子集。
+- **seed 前端优化**：将 seed lexer / parser 改为直接基于 `std.string.as_bytes` 的字节扫描和 `std.list.builder()`，直接构建 token dict；移除热路径上逐字节 `std.syntax.peek/advance/make_span/make_token/token_to_dict` 的类型校验及 Cursor / Span / Token 中间结构（`std.syntax` 公共 API 与测试不变）。优化前后 token / parse / diagnostic oracle 输出逐字节一致。
+- **语法覆盖与 typechecker 原型**：扩展 seed parser 支持 `import` / `export`、`const`、类型标注（`let`、参数、返回类型、`ref` / `weak`、可空、泛型类型名、并集）、`struct` 字段/内联方法、`enum` 变体、`proto` 签名、`impl`、成员/方法/索引访问、列表与结构体字面量、一元与逻辑运算；新增 `tools/ski_frontend_seed_typecheck.ski`，检查变量作用域/重定义/未定义、函数与方法的参数个数和类型、返回类型、条件类型、字段/方法/索引、结构体字面量字段与类型、二元/一元运算，并输出统一诊断 JSON。新增 `tests/frontend_oracle/typecheck/{valid,errors}.ski` 及对应预期；`tools/check_frontend_diagnostics.py` 纳入 typecheck 用例。
+- **结果**（Linux x86-64 Release，`--repeats 3`，端到端进程墙钟含启动，基线文件已更新）：
+
+  | 工具 | AOT(ms) | VM(ms) | JIT(ms) | AOT build(ms) | AOT image(bytes) | RSS(MB) |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | C++ `ski lex` | 52.5 | - | - | - | - | 18.7 |
+  | C++ `ski lint --typecheck=strict` | 82.2 | - | - | - | - | 21.4 |
+  | seed lexer | 118.3 | 157.2 | 128.3 | 4389.1 | 326861 | 32.9 |
+  | seed parser | 153.8 | 190.3 | 150.6 | 8550.1 | 1212817 | 38.9 |
+  | seed typechecker | 206.4 | 236.9 | 190.0 | 11895.0 | 1955784 | 45.2 |
+
+- **结论与下一步**：seed lexer / parser / typechecker 现在均可在现有 `ski_native_runtime` 上构建并保持 VM/JIT/AOT 输出一致；typechecker 已验证能发现类型不一致、参数个数错误、未定义名称、缺失字段、索引错误等问题。当前 AOT image 体积和构建时间明显增大（parser / typechecker 各自内嵌完整前端代码），下一步应把 seed 前端拆为可共享的包模块并补齐与 C++ 诊断的差分测试，再校准真实自举原型性能门槛。
+- **Native IPC 复测**：v0.3.1 后 `entry_bytes=298` 不变，`repeat_p50≈0.88ms`、`repeat_p95≈0.98ms` 稳定；当前宿主上 `image_bytes=80692` 与旧基线 `69419` 存在 +16% 漂移，`aot_build_ms`/`worker_start_ms` 也高于旧基线，判断为后续 std 增量与宿主环境/固定机器基线未刷新所致，需在固定机器上复核后再决定重记基线或做 worker 侧类型注册缓存优化。
+
 ## 5. 测试与回归矩阵
 
 每次阶段提交至少运行：

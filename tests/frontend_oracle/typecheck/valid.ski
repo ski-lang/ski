@@ -1,0 +1,44 @@
+import std;
+import std.syntax as syntax;
+
+struct Point {
+  x: int;
+  y: int = 0;
+  func sum(self, z: int): int { return self.x + self.y + z; }
+}
+
+enum Color {
+  Red;
+  Blue { n: int = 1; }
+}
+
+proto Drawable {
+  func draw(self): int;
+  func label(self) -> string;
+}
+
+impl Point {
+  func zero(self): int { return 0; }
+}
+
+const limit: int = 10;
+
+export func add(a: int, b: int): int {
+  let total: int = a + b;
+  if (total >= limit && total > 0) {
+    return total;
+  } else {
+    return -total;
+  }
+}
+
+let p: Point = Point { x: 1, y: 2 };
+let v: int = add(p.x, p.y);
+let s: int = p.sum(3);
+let xs: list[int] = [1, 2];
+let first: int = xs[0];
+let t: bool = !false || (v > 0);
+while (v > 0) {
+  v = v - 1;
+}
+return v;

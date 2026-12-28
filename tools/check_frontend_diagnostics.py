@@ -145,6 +145,17 @@ def check_parse_case(ski: str, source_path: Path, expected_path: Path) -> None:
     print(f"ok: parse {source_path.name}")
 
 
+def check_typecheck_case(ski: str, source_path: Path, expected_path: Path) -> None:
+    rc, out, err = run([ski, str(ROOT / "tools" / "ski_frontend_seed_typecheck.ski"), str(source_path)])
+    if rc != 0:
+        raise AssertionError(f"typecheck {source_path.name}: checker failed\n{err or out}")
+    actual = normalize_span_file(json.loads(out.strip().splitlines()[-1]))
+    expected = normalize_span_file(json.loads(expected_path.read_text(encoding="utf-8")))
+    if actual != expected:
+        raise AssertionError(f"typecheck {source_path.name}: mismatch\nactual={json.dumps(actual, ensure_ascii=False)}\nexpected={json.dumps(expected, ensure_ascii=False)}")
+    print(f"ok: typecheck {source_path.name}")
+
+
 def main() -> int:
     ski = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "build-wsl-jit" / "ski")
     diag_cases = [
@@ -170,7 +181,15 @@ def main() -> int:
             raise AssertionError(f"missing expected JSON for {src.name}")
         check_parse_case(ski, src, expected)
 
-    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse case(s) passed")
+    typecheck_dir = ROOT / "tests" / "frontend_oracle" / "typecheck"
+    typecheck_sources = sorted(typecheck_dir.glob("*.ski")) if typecheck_dir.exists() else []
+    for src in typecheck_sources:
+        expected = src.with_suffix(".json")
+        if not expected.exists():
+            raise AssertionError(f"missing expected JSON for {src.name}")
+        check_typecheck_case(ski, src, expected)
+
+    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck case(s) passed")
     return 0
 
 

@@ -49,6 +49,11 @@ SUITES = {
         "kind": "frontend-seed",
         "description": "Pure-Ski seed lexer throughput baseline",
     },
+    "frontend-bootstrap": {
+        "kind": "tool",
+        "cmd": ["tools/bench_bootstrap_frontend.py"],
+        "description": "P4 pure-Ski seed lexer/parser/typechecker VM/JIT/AOT vs C++ frontend baseline",
+    },
 }
 
 DEFAULT_SUITES = ["backend-default", "backend-micro", "jit-gate", "frontend-seed"]

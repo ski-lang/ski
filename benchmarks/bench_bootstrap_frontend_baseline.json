@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "platform": "linux-x86_64",
+  "corpus": {
+    "blocks": 60,
+    "lines": 360,
+    "bytes": 11871
+  },
+  "benchmarks": {
+    "cpp_lex": {
+      "ms": 52.538,
+      "rss_mb": 18.691,
+      "output_bytes": 249849
+    },
+    "cpp_lint": {
+      "ms": 82.227,
+      "rss_mb": 21.438,
+      "output_bytes": 19
+    },
+    "seed_lex": {
+      "vm_ms": 157.182,
+      "vm_rss_mb": 29.094,
+      "jit_ms": 128.343,
+      "jit_rss_mb": 30.648,
+      "aot_ms": 118.285,
+      "aot_build_ms": 4389.129,
+      "aot_image_bytes": 326861,
+      "aot_rss_mb": 32.926,
+      "output_bytes": 849271
+    },
+    "seed_parse": {
+      "vm_ms": 190.315,
+      "vm_rss_mb": 32.121,
+      "jit_ms": 150.55,
+      "jit_rss_mb": 33.273,
+      "aot_ms": 153.764,
+      "aot_build_ms": 8550.133,
+      "aot_image_bytes": 1212817,
+      "aot_rss_mb": 38.902,
+      "output_bytes": 405101
+    },
+    "seed_typecheck": {
+      "vm_ms": 236.882,
+      "vm_rss_mb": 34.844,
+      "jit_ms": 190.03,
+      "jit_rss_mb": 36.98,
+      "aot_ms": 206.41,
+      "aot_build_ms": 11895.038,
+      "aot_image_bytes": 1955784,
+      "aot_rss_mb": 45.234,
+      "output_bytes": 3
+    }
+  }
+}
