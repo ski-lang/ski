@@ -34,6 +34,8 @@ package lexer {
     if (c1 == 33 && c2 == 61) { return "neq"; }
     if (c1 == 60 && c2 == 61) { return "lte"; }
     if (c1 == 62 && c2 == 61) { return "gte"; }
+    if (c1 == 60 && c2 == 60) { return "shl"; }
+    if (c1 == 62 && c2 == 62) { return "shr"; }
     if (c1 == 38 && c2 == 38) { return "andand"; }
     if (c1 == 124 && c2 == 124) { return "oror"; }
     if (c1 == 45 && c2 == 62) { return "arrow"; }

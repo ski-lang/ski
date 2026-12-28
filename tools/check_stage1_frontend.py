@@ -279,6 +279,27 @@ println(classify(true) + ":" + classify(false) + ":" + classify(null) + ":" + cl
 ''',
         "true:false:null:str_a:chr_b:other:2\n",
     ),
+    (
+        "ternary_bitwise",
+        '''
+let a: int = 5;
+let b: int = 3;
+let andv: int = a & b;
+let orv: int = a | b;
+let xorv: int = a ^ b;
+let shl: int = a << 2;
+let shr: int = a >> 1;
+let inv: int = ~a;
+let flag: bool = (a > 0) ? true : false;
+let pick: string = (b == 3) ? "yes" : "no";
+let nested: int = (a < 0) ? 1 : (b > 0) ? 2 : 3;
+let prec: int = 1 + 2 << 1;
+let mixed: int = 6 & 3 | 8 ^ 1;
+let cond: int = a > b ? 10 : 20;
+println(str(andv) + ":" + str(orv) + ":" + str(xorv) + ":" + str(shl) + ":" + str(shr) + ":" + str(inv) + ":" + str(flag) + ":" + pick + ":" + str(nested) + ":" + str(prec) + ":" + str(mixed) + ":" + str(cond));
+''',
+        "1:7:6:20:2:-6:true:yes:2:6:11:10\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)

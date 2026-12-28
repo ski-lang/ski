@@ -322,6 +322,11 @@ package codegen {
     if (op == "*") { return 34; }
     if (op == "/") { return 35; }
     if (op == "%") { return 36; }
+    if (op == "&") { return 38; }
+    if (op == "|") { return 39; }
+    if (op == "^") { return 40; }
+    if (op == "<<") { return 41; }
+    if (op == ">>") { return 42; }
     if (op == "==") { return 46; }
     if (op == "!=") { return 47; }
     if (op == "<") { return 48; }
@@ -659,7 +664,19 @@ package codegen {
         cg_emit(37, 0, 0, 0);
       } else if (op == "!") {
         cg_emit(45, 0, 0, 0);
+      } else if (op == "~") {
+        cg_emit(44, 0, 0, 0);
       }
+      return;
+    }
+    if (kind == "ternary") {
+      cg_compile_expr(fields["cond"]);
+      let jfalse = cg_emit(56, 0, 0, 0);
+      cg_compile_expr(fields["then"]);
+      let jend = cg_emit(55, 0, 0, 0);
+      cg_patch(jfalse, cg_code_length());
+      cg_compile_expr(fields["else"]);
+      cg_patch(jend, cg_code_length());
       return;
     }
     if (kind == "binary") {

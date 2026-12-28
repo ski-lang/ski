@@ -327,7 +327,8 @@ package parser {
 
   func parse_unary(toks, i) {
     let t = tok(toks, i);
-    if (t["kind"] == "bang" || t["kind"] == "minus" || t["kind"] == "plus") {
+    if (t["kind"] == "bang" || t["kind"] == "minus" ||
+        t["kind"] == "plus" || t["kind"] == "tilde") {
       let r = parse_unary(toks, i + 1);
       return [node("unary", span_dict(t["span"], r[0]["span"]),
                    {"op": t["text"], "expr": r[0]}), r[1]];
@@ -386,15 +387,34 @@ package parser {
     return [left, j];
   }
 
-  func parse_cmp(toks, i) {
+  func parse_shift(toks, i) {
     let r = parse_add(toks, i);
+    let left = r[0];
+    let j = r[1];
+    let done = false;
+    while (!done) {
+      let t = tok(toks, j);
+      if (t["kind"] == "shl" || t["kind"] == "shr") {
+        let rhs = parse_add(toks, j + 1);
+        left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                    {"op": t["text"], "left": left, "right": rhs[0]});
+        j = rhs[1];
+      } else {
+        done = true;
+      }
+    }
+    return [left, j];
+  }
+
+  func parse_cmp(toks, i) {
+    let r = parse_shift(toks, i);
     let left = r[0];
     let j = r[1];
     let t = tok(toks, j);
     if (t["kind"] == "eqeq" || t["kind"] == "neq" ||
         t["kind"] == "lt" || t["kind"] == "gt" ||
         t["kind"] == "lte" || t["kind"] == "gte") {
-      let rhs = parse_add(toks, j + 1);
+      let rhs = parse_shift(toks, j + 1);
       left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                   {"op": t["text"], "left": left, "right": rhs[0]});
       j = rhs[1];
@@ -402,15 +422,72 @@ package parser {
     return [left, j];
   }
 
-  func parse_and(toks, i) {
+  func parse_bitand(toks, i) {
     let r = parse_cmp(toks, i);
     let left = r[0];
     let j = r[1];
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "andand") {
+      if (t["kind"] == "amp") {
         let rhs = parse_cmp(toks, j + 1);
+        left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                    {"op": t["text"], "left": left, "right": rhs[0]});
+        j = rhs[1];
+      } else {
+        done = true;
+      }
+    }
+    return [left, j];
+  }
+
+  func parse_bitxor(toks, i) {
+    let r = parse_bitand(toks, i);
+    let left = r[0];
+    let j = r[1];
+    let done = false;
+    while (!done) {
+      let t = tok(toks, j);
+      if (t["kind"] == "caret") {
+        let rhs = parse_bitand(toks, j + 1);
+        left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                    {"op": t["text"], "left": left, "right": rhs[0]});
+        j = rhs[1];
+      } else {
+        done = true;
+      }
+    }
+    return [left, j];
+  }
+
+  func parse_bitor(toks, i) {
+    let r = parse_bitxor(toks, i);
+    let left = r[0];
+    let j = r[1];
+    let done = false;
+    while (!done) {
+      let t = tok(toks, j);
+      if (t["kind"] == "pipe") {
+        let rhs = parse_bitxor(toks, j + 1);
+        left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                    {"op": t["text"], "left": left, "right": rhs[0]});
+        j = rhs[1];
+      } else {
+        done = true;
+      }
+    }
+    return [left, j];
+  }
+
+  func parse_and(toks, i) {
+    let r = parse_bitor(toks, i);
+    let left = r[0];
+    let j = r[1];
+    let done = false;
+    while (!done) {
+      let t = tok(toks, j);
+      if (t["kind"] == "andand") {
+        let rhs = parse_bitor(toks, j + 1);
         left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                     {"op": t["text"], "left": left, "right": rhs[0]});
         j = rhs[1];
@@ -440,7 +517,21 @@ package parser {
     return [left, j];
   }
 
-  func parse_expr(toks, i) { return parse_or(toks, i); }
+  func parse_expr(toks, i) {
+    let r = parse_or(toks, i);
+    let cond = r[0];
+    let j = r[1];
+    if (tok(toks, j)["kind"] == "question") {
+      let then_r = parse_expr(toks, j + 1);
+      let k = then_r[1];
+      if (tok(toks, k)["kind"] == "colon") { k += 1; }
+      let else_r = parse_expr(toks, k);
+      return [node("ternary", span_dict(cond["span"], else_r[0]["span"]),
+                   {"cond": cond, "then": then_r[0], "else": else_r[0]}),
+              else_r[1]];
+    }
+    return r;
+  }
 
   func parse_block(toks, i) {
     let t = tok(toks, i);
