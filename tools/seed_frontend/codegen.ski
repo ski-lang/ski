@@ -363,6 +363,12 @@ package codegen {
     if (op == "-=") { return "-"; }
     if (op == "*=") { return "*"; }
     if (op == "/=") { return "/"; }
+    if (op == "%=") { return "%"; }
+    if (op == "&=") { return "&"; }
+    if (op == "|=") { return "|"; }
+    if (op == "^=") { return "^"; }
+    if (op == "<<=") { return "<<"; }
+    if (op == ">>=") { return ">>"; }
     return "";
   }
 
@@ -707,6 +713,40 @@ package codegen {
     }
   }
 
+  func cg_compile_incdec(node) {
+    let fields = node["fields"];
+    let op = fields["op"];
+    let target = fields["target"];
+    if (target == null || target["kind"] != "ident") {
+      cg_error("codegen supports ++/-- only on names", node);
+      cg_emit(1, 0, 0, 0);
+      return;
+    }
+    let name = target["fields"]["value"];
+    let binding = cg_lookup_local(name);
+    let prefix = fields["prefix"];
+    if (!prefix) {
+      cg_hidden_counter += 1;
+      let old_slot = cg_add_slot("$inc" + str(cg_hidden_counter), false);
+      cg_load_binding(binding, name);
+      cg_emit(17, 1, 0, old_slot);
+      cg_emit(29, 0, 0, 0);
+      cg_load_binding(binding, name);
+      let one = cg_add_const({"kind": 0, "tag": 2, "value": 1});
+      cg_emit(2, 0, 0, one);
+      if (op == "++") { cg_emit(32, 0, 0, 0); } else { cg_emit(33, 0, 0, 0); }
+      cg_store_binding(binding, name);
+      cg_emit(29, 0, 0, 0);
+      cg_emit(18, 0, 0, old_slot);
+      return;
+    }
+    cg_load_binding(binding, name);
+    let one = cg_add_const({"kind": 0, "tag": 2, "value": 1});
+    cg_emit(2, 0, 0, one);
+    if (op == "++") { cg_emit(32, 0, 0, 0); } else { cg_emit(33, 0, 0, 0); }
+    cg_store_binding(binding, name);
+  }
+
   func cg_compile_expr(node) {
     if (node == null) {
       cg_emit(1, 0, 0, 0);
@@ -817,6 +857,10 @@ package codegen {
     }
     if (kind == "lambda") {
       cg_compile_lambda(node);
+      return;
+    }
+    if (kind == "incdec") {
+      cg_compile_incdec(node);
       return;
     }
     if (kind == "call") {

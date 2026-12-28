@@ -722,6 +722,17 @@ package typecheck {
       return "bool";
     }
     if (kind == "binary") { return tc_check_binary(node); }
+    if (kind == "incdec") {
+      let fields = node["fields"];
+      let ty = tc_check_node(fields["target"]);
+      if (ty != "any" && !tc_is_numeric(ty)) {
+        tc_add_error("TYP0001",
+                     "operator '" + fields["op"] + "' is not defined for " +
+                     ty, node);
+        return "any";
+      }
+      return ty;
+    }
     if (kind == "ternary") { return tc_check_ternary(node); }
     if (kind == "match") { return tc_check_match(node); }
     if (kind == "call") { return tc_check_call(node); }

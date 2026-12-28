@@ -404,6 +404,32 @@ println(str(add5(3)) + ":" + str(bump(2)) + ":" + str(bump(3)) + ":" + str(k) + 
         "8:12:15:15:8:21\n",
     ),
     (
+        "compound_assign_and_incdec",
+        '''
+let a: int = 17;
+a %= 5;
+a &= 7;
+a |= 8;
+a ^= 3;
+a <<= 2;
+a >>= 1;
+let b: int = 5;
+let c: int = b++;
+let d: int = ++b;
+let e: int = b--;
+let f: int = --b;
+let sum: int = 0;
+for (let i = 0; i < 4; i++) {
+  sum += i;
+}
+let dec: int = 3;
+let r1: int = dec--;
+let r2: int = --dec;
+println(str(a) + ":" + str(b) + ":" + str(c) + ":" + str(d) + ":" + str(e) + ":" + str(f) + ":" + str(sum) + ":" + str(r1) + ":" + str(r2) + ":" + str(dec));
+''',
+        "18:5:5:7:7:5:6:3:1:1\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;

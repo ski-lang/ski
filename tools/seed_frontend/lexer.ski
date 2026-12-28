@@ -46,6 +46,18 @@ package lexer {
     if (c1 == 45 && c2 == 61) { return "minuseq"; }
     if (c1 == 42 && c2 == 61) { return "stareq"; }
     if (c1 == 47 && c2 == 61) { return "slasheq"; }
+    if (c1 == 37 && c2 == 61) { return "percenteq"; }
+    if (c1 == 38 && c2 == 61) { return "ampeq"; }
+    if (c1 == 124 && c2 == 61) { return "pipeeq"; }
+    if (c1 == 94 && c2 == 61) { return "careteq"; }
+    if (c1 == 43 && c2 == 43) { return "plusplus"; }
+    if (c1 == 45 && c2 == 45) { return "minusminus"; }
+    return "";
+  }
+
+  func three_char_kind(c1, c2, c3) {
+    if (c1 == 60 && c2 == 60 && c3 == 61) { return "shl_eq"; }
+    if (c1 == 62 && c2 == 62 && c3 == 61) { return "shr_eq"; }
     return "";
   }
 
@@ -311,18 +323,28 @@ package lexer {
       } else {
         let c2 = -1;
         if (pos + 1 < n) { c2 = data[pos + 1] as int; }
-        let k2 = two_char_kind(c, c2);
-        if (k2 != "") {
-          pos += 2;
-          col += 2;
-          out.push(emit_token(source_name, k2, text_slice(data, so, pos),
+        let c3 = -1;
+        if (pos + 2 < n) { c3 = data[pos + 2] as int; }
+        let k3 = three_char_kind(c, c2, c3);
+        if (k3 != "") {
+          pos += 3;
+          col += 3;
+          out.push(emit_token(source_name, k3, text_slice(data, so, pos),
                               so, pos, sl, sc, line, col));
         } else {
-          pos += 1;
-          col += 1;
-          out.push(emit_token(source_name, one_char_kind(c),
-                              text_slice(data, so, pos),
-                              so, pos, sl, sc, line, col));
+          let k2 = two_char_kind(c, c2);
+          if (k2 != "") {
+            pos += 2;
+            col += 2;
+            out.push(emit_token(source_name, k2, text_slice(data, so, pos),
+                                so, pos, sl, sc, line, col));
+          } else {
+            pos += 1;
+            col += 1;
+            out.push(emit_token(source_name, one_char_kind(c),
+                                text_slice(data, so, pos),
+                                so, pos, sl, sc, line, col));
+          }
         }
       }
     }

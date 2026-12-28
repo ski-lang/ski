@@ -28,6 +28,16 @@ package parser {
   }
   func node(kind, sp, fields) { return {"kind": kind, "span": sp, "fields": fields}; }
 
+  func is_assign_op(kind) {
+    if (kind == "eq" || kind == "pluseq" || kind == "minuseq" ||
+        kind == "stareq" || kind == "slasheq" || kind == "percenteq" ||
+        kind == "ampeq" || kind == "pipeeq" || kind == "careteq" ||
+        kind == "shl_eq" || kind == "shr_eq") {
+      return true;
+    }
+    return false;
+  }
+
   func skip_balanced(toks, i, open_kind, close_kind) {
     let j = i;
     if (tok(toks, j)["kind"] != open_kind) { return j; }
@@ -176,6 +186,12 @@ package parser {
         if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
         out = node("index", span_dict(out["span"], tok(toks, j - 1)["span"]),
                    {"target": out, "index": index[0]});
+      } else if (t["kind"] == "plusplus" || t["kind"] == "minusminus") {
+        let op = "++";
+        if (t["kind"] == "minusminus") { op = "--"; }
+        out = node("incdec", span_dict(out["span"], t["span"]),
+                   {"op": op, "prefix": false, "target": out});
+        j += 1;
       } else {
         done = true;
       }
@@ -425,6 +441,13 @@ package parser {
 
   func parse_unary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "plusplus" || t["kind"] == "minusminus") {
+      let r = parse_unary(toks, i + 1);
+      let op = "++";
+      if (t["kind"] == "minusminus") { op = "--"; }
+      return [node("incdec", span_dict(t["span"], r[0]["span"]),
+                   {"op": op, "prefix": true, "target": r[0]}), r[1]];
+    }
     if (t["kind"] == "bang" || t["kind"] == "minus" ||
         t["kind"] == "plus" || t["kind"] == "tilde") {
       let r = parse_unary(toks, i + 1);
@@ -985,9 +1008,7 @@ package parser {
       return [null, i];
     }
     let nk = tok(toks, i + 1)["kind"];
-    if (t["kind"] == "ident" &&
-        (nk == "eq" || nk == "pluseq" || nk == "minuseq" ||
-         nk == "stareq" || nk == "slasheq")) {
+    if (t["kind"] == "ident" && is_assign_op(nk)) {
       let op = tok(toks, i + 1)["text"];
       let rhs = parse_expr(toks, i + 2);
       let fields = {"name": t["text"], "value": rhs[0]};
@@ -998,8 +1019,7 @@ package parser {
     let ex = parse_expr(toks, i);
     let j = ex[1];
     let ak = tok(toks, j)["kind"];
-    if (ak == "eq" || ak == "pluseq" || ak == "minuseq" ||
-        ak == "stareq" || ak == "slasheq") {
+    if (is_assign_op(ak)) {
       let op = tok(toks, j)["text"];
       let rhs = parse_expr(toks, j + 1);
       let fields = {"target": ex[0], "value": rhs[0]};
@@ -1242,9 +1262,7 @@ package parser {
       return parse_block(toks, i);
     }
     let nk = tok(toks, i + 1)["kind"];
-    if (t["kind"] == "ident" &&
-        (nk == "eq" || nk == "pluseq" || nk == "minuseq" ||
-         nk == "stareq" || nk == "slasheq")) {
+    if (t["kind"] == "ident" && is_assign_op(nk)) {
       let op = tok(toks, i + 1)["text"];
       let rhs = parse_expr(toks, i + 2);
       let j = rhs[1];
@@ -1256,8 +1274,7 @@ package parser {
     let ex = parse_expr(toks, i);
     let j = ex[1];
     let ak = tok(toks, j)["kind"];
-    if (ak == "eq" || ak == "pluseq" || ak == "minuseq" ||
-        ak == "stareq" || ak == "slasheq") {
+    if (is_assign_op(ak)) {
       let op = tok(toks, j)["text"];
       let rhs = parse_expr(toks, j + 1);
       j = rhs[1];
