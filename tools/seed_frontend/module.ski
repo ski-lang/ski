@@ -2,4 +2,6 @@ module seed_frontend {
   export package lexer as lexer;
   export package parser as parser;
   export package typecheck as typecheck;
+  export package bytecode as bytecode;
+  export package codegen as codegen;
 }

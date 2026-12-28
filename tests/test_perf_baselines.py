@@ -24,6 +24,7 @@ startup = load_tool("startup_profile")
 native_ipc = load_tool("bench_native_ipc")
 bootstrap_frontend = load_tool("bench_bootstrap_frontend")
 stage0_frontend = load_tool("bench_stage0_frontend")
+stage1_frontend = load_tool("bench_stage1_frontend")
 
 
 def test_bench_compare():
@@ -154,6 +155,49 @@ def test_stage0_frontend_baseline():
 
     changed = {"metrics": dict(metrics, stage0_image_sha256="0" * 64)}
     failures, _ = stage0_frontend.compare_baseline(
+        changed["metrics"], baseline, 0.25)
+    assert not failures, failures
+
+
+def test_stage1_frontend_baseline():
+    baseline = json.loads(
+        (ROOT / "benchmarks" / "bench_stage1_frontend_baseline.json").read_text(
+            encoding="utf-8"))
+    assert baseline["schema"] == stage1_frontend.BASELINE_SCHEMA
+    assert baseline["source"]["files"] >= 7
+    assert baseline["source"]["lines"] > 0
+    assert baseline["source"]["bytes"] > 0
+    metrics = baseline["metrics"]
+    for name in ("stage1_build_ms", "stage1_image_bytes",
+                 "stage1_native_provider_bytes", "stage1_compile_ms",
+                 "stage1_compile_rss_mb", "stage1_compile_output_bytes",
+                 "stage1_generated_image_bytes", "stage1_run_ms",
+                 "stage1_run_rss_mb", "stage1_run_output_bytes"):
+        assert metrics[name] > 0, name
+    assert len(metrics["stage1_image_sha256"]) == 64
+    assert len(metrics["stage1_generated_image_sha256"]) == 64
+
+    same = {"metrics": dict(metrics)}
+    failures, checked = stage1_frontend.compare_baseline(
+        same["metrics"], baseline, 0.25)
+    assert not failures, failures
+    assert checked == 10, checked
+
+    slower = {"metrics": dict(metrics, stage1_compile_ms=99999.0)}
+    failures, _ = stage1_frontend.compare_baseline(
+        slower["metrics"], baseline, 0.25)
+    assert any("stage1_compile_ms" in item for item in failures), failures
+
+    missing = {"metrics": dict(metrics)}
+    del missing["metrics"]["stage1_generated_image_bytes"]
+    failures, _ = stage1_frontend.compare_baseline(
+        missing["metrics"], baseline, 0.25)
+    assert any("stage1_generated_image_bytes" in item and "missing" in item
+               for item in failures), failures
+
+    changed = {"metrics": dict(metrics,
+                               stage1_generated_image_sha256="0" * 64)}
+    failures, _ = stage1_frontend.compare_baseline(
         changed["metrics"], baseline, 0.25)
     assert not failures, failures
 
@@ -311,6 +355,8 @@ def test_startup_cli(binary):
 def main():
     test_bench_compare()
     test_bootstrap_frontend_baseline()
+    test_stage0_frontend_baseline()
+    test_stage1_frontend_baseline()
     test_native_ipc_compare()
     test_startup_compare()
     if len(sys.argv) > 1:

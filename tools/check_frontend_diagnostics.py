@@ -264,6 +264,8 @@ def main() -> int:
         ROOT / "tools" / "seed_frontend" / "lexer.ski",
         ROOT / "tools" / "seed_frontend" / "parser.ski",
         ROOT / "tools" / "seed_frontend" / "typecheck.ski",
+        ROOT / "tools" / "seed_frontend" / "bytecode.ski",
+        ROOT / "tools" / "seed_frontend" / "codegen.ski",
         ROOT / "tools" / "seed_frontend" / "module.ski",
     ]
     rc, out, err = run(

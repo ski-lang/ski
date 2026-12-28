@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+"""Minimal stage1 frontend closure check.
+
+Runs ``tools/ski_frontend_stage1.ski`` (seed lexer + parser + typechecker +
+codegen + image encoder) to compile Ski sources into standalone ``.skim``
+bytecode images, then executes each generated image and verifies its output
+matches both the expected value and direct source execution.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+STAGE1_SOURCE = ROOT / "tools" / "ski_frontend_stage1.ski"
+
+# (name, source, expected stdout)
+CASES = [
+    (
+        "arithmetic_functions",
+        '''
+func add(a: int, b: int): int {
+  return a + b;
+}
+
+func mul(a: int, b: int): int {
+  return a * b;
+}
+
+let base: int = 41;
+println(str(add(mul(6, 7), base - 40)));
+''',
+        "43\n",
+    ),
+    (
+        "control_flow",
+        '''
+func sum_even(n: int): int {
+  let i: int = 0;
+  let total: int = 0;
+  while (i < n) {
+    i += 1;
+    if (i % 2 == 0) {
+      total += i;
+    } else {
+      continue;
+    }
+    if (total > 20) { break; }
+  }
+  return total;
+}
+
+println(str(sum_even(10)));
+''',
+        "30\n",
+    ),
+    (
+        "globals_short_circuit",
+        '''
+let counter: int = 0;
+
+func bump(n: int): int {
+  counter = counter + n;
+  return counter;
+}
+
+func check(a: int, b: int): bool {
+  return (a > 0 && b > 0) || a == b;
+}
+
+func boom(): int {
+  println("boom");
+  return 1;
+}
+
+println(str(bump(4)) + ":" + str(bump(5)) + ":" + str(check(1, 2)));
+let zero: int = 0;
+if (zero != 0 && boom() == 1) { println("bad"); } else { println("ok"); }
+''',
+        "4:9:true\nok\n",
+    ),
+    (
+        "recursion",
+        '''
+func fact(n: int): int {
+  if (n <= 1) { return 1; }
+  return n * fact(n - 1);
+}
+
+println(str(fact(6)));
+''',
+        "720\n",
+    ),
+    (
+        "collections",
+        '''
+let xs: list[int] = [3, 1, 2];
+let m: dict = {"a": 1, "b": 2};
+println(str(xs[1]) + ":" + str(xs.length()) + ":" + str(m["b"]));
+''',
+        "1:3:2\n",
+    ),
+    (
+        "strings_floats_chars",
+        '''
+let s: string = "a\\nb\\t\\"c\\"";
+let f: float = 1.5 + 2.25;
+println(str(f) + "|" + s + "|" + str('A'));
+''',
+        '3.75|a\nb\t"c"|A\n',
+    ),
+    (
+        "shadowed_blocks",
+        '''
+func pick(flag: bool): int {
+  let x: int = 1;
+  if (flag) {
+    let x: int = 2;
+    return x;
+  }
+  return x;
+}
+
+println(str(pick(true)) + ":" + str(pick(false)));
+''',
+        "2:1\n",
+    ),
+    (
+        "std_console_and_const",
+        '''
+const step: int = 3;
+
+func total(n: int): int {
+  let sum: int = 0;
+  let i: int = 0;
+  while (i < n) {
+    sum = sum + step;
+    i = i + 1;
+  }
+  return sum;
+}
+
+std.console.write_line("total=" + str(total(4)));
+''',
+        "total=12\n",
+    ),
+]
+
+# (name, source, expected diagnostic code)
+ERROR_CASES = [
+    (
+        "typecheck_error",
+        'let x: int = "oops";\n',
+        "TYP0001",
+    ),
+    (
+        "unsupported_assignment_target",
+        'let xs: list[int] = [1, 2];\nxs[0] = 9;\n',
+        "CG0001",
+    ),
+    (
+        "unsupported_struct",
+        'struct P { x: int; }\nlet p = P { x: 1 };\n',
+        "CG0001",
+    ),
+    (
+        "return_outside_function",
+        "return 1;\n",
+        "CG0001",
+    ),
+]
+
+
+def run(cmd: list[str], env: dict | None = None):
+    proc = subprocess.run(
+        [str(part) for part in cmd], cwd=ROOT, env=env,
+        capture_output=True, text=True, timeout=120)
+    return proc.returncode, proc.stdout, proc.stderr
+
+
+def driver_env() -> dict:
+    env = dict(os.environ)
+    env.pop("SKI_JIT", None)
+    env.pop("SKI_VM", None)
+    return env
+
+
+def check_case(ski: str, name: str, source: str, expected: str) -> None:
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        src = temp / f"{name}.ski"
+        image = temp / f"{name}.skim"
+        src.write_text(source, encoding="utf-8")
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc != 0:
+            raise AssertionError(
+                f"{name}: stage1 compile failed ({rc})\n{out}\n{err}")
+        if out.strip() != "[]":
+            raise AssertionError(
+                f"{name}: unexpected compile diagnostics: {out!r}")
+        if not image.is_file() or image.stat().st_size == 0:
+            raise AssertionError(f"{name}: no image produced")
+        rc_img, out_img, err_img = run([ski, image], env=driver_env())
+        if rc_img != 0:
+            raise AssertionError(
+                f"{name}: generated image failed ({rc_img})\n"
+                f"{out_img}\n{err_img}")
+        if out_img != expected:
+            raise AssertionError(
+                f"{name}: image output mismatch\n"
+                f"expected={expected!r}\nactual  ={out_img!r}")
+        rc_src, out_src, err_src = run([ski, src], env=driver_env())
+        if rc_src != 0 or out_src != expected:
+            raise AssertionError(
+                f"{name}: direct source mismatch ({rc_src})\n"
+                f"expected={expected!r}\nactual  ={out_src!r}\n{err_src}")
+    print(f"ok: stage1 {name}")
+
+
+def check_error_case(ski: str, name: str, source: str,
+                     expected_code: str) -> None:
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        src = temp / f"{name}.ski"
+        image = temp / f"{name}.skim"
+        src.write_text(source, encoding="utf-8")
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc == 0:
+            raise AssertionError(f"{name}: expected compile failure")
+        if image.exists():
+            raise AssertionError(f"{name}: image written despite diagnostics")
+        line = out.strip().splitlines()[-1] if out.strip() else ""
+        try:
+            diags = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise AssertionError(
+                f"{name}: invalid diagnostics JSON: {out!r}\n{err}") from exc
+        codes = [d.get("code") for d in diags]
+        if expected_code not in codes:
+            raise AssertionError(
+                f"{name}: expected {expected_code}, got {codes}: {diags}")
+    print(f"ok: stage1 error {name}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", default=str(ROOT / "build-wsl-jit" / "ski"))
+    parser.add_argument("--case", action="append", default=None)
+    args = parser.parse_args()
+    selected = set(args.case or [])
+    for name, source, expected in CASES:
+        if selected and name not in selected:
+            continue
+        check_case(args.bin, name, source, expected)
+    for name, source, code in ERROR_CASES:
+        if selected and name not in selected:
+            continue
+        check_error_case(args.bin, name, source, code)
+    print(f"stage1 frontend closure: {len(CASES)} programs and "
+          f"{len(ERROR_CASES)} error cases passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

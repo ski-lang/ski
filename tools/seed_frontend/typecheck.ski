@@ -102,6 +102,15 @@ package typecheck {
     tc_enums[name] = value;
   }
 
+  func tc_is_root_value(name) {
+    if (name == "print" || name == "println" || name == "input" ||
+        name == "list" || name == "dict" || name == "tuple" ||
+        name == "pair") {
+      return true;
+    }
+    return false;
+  }
+
   func tc_is_bool(ty) { return ty == "bool"; }
   func tc_is_numeric(ty) { return ty == "int" || ty == "float"; }
   func tc_is_any(ty) { return ty == "any"; }
@@ -496,7 +505,7 @@ package typecheck {
     let sig = tc_get_function(name);
     if (sig == null) {
       let bound = tc_lookup_var(name);
-      if (bound != null) {
+      if (bound != null || tc_is_root_value(name)) {
         tc_check_expr_list(args);
         return "any";
       }
@@ -619,6 +628,7 @@ package typecheck {
       let name = node["fields"]["value"];
       let ty = tc_lookup_var(name);
       if (ty != null) { return ty; }
+      if (tc_is_root_value(name)) { return "any"; }
       if (std.dict.has(tc_structs, name) == 1 ||
           std.dict.has(tc_enums, name) == 1 ||
           std.dict.has(tc_protos, name) == 1) {

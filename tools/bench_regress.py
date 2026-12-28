@@ -59,6 +59,11 @@ SUITES = {
         "cmd": ["tools/bench_stage0_frontend.py"],
         "description": "P4 minimal stage0 native-runtime frontend closure baseline",
     },
+    "frontend-stage1": {
+        "kind": "tool",
+        "cmd": ["tools/bench_stage1_frontend.py"],
+        "description": "Minimal stage1 seed-frontend codegen/image closure baseline",
+    },
 }
 
 DEFAULT_SUITES = ["backend-default", "backend-micro", "jit-gate", "frontend-seed"]

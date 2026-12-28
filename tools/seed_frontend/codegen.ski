@@ -1,0 +1,839 @@
+package codegen {
+  import std;
+  import .bytecode;
+
+  // Minimal seed AST -> BytecodeIr code generator.
+  //
+  // Covered subset:
+  //   - top-level and function-local let/const bindings
+  //   - assignments and compound assignments to names
+  //   - int/float/string/char/bool/null literals
+  //   - unary/binary arithmetic, comparisons, logical && / ||
+  //   - if/else, while, break, continue, return
+  //   - function declarations/calls, member calls, member reads, indexing
+  //   - list/dict literals (read from generated code)
+  //   - int/float/bool/str/char/byte/list/dict conversion calls
+  //
+  // Unsupported syntax produces CG0001 diagnostics instead of failing the
+  // driver process.
+
+  let cg_proto = {
+    "name": "",
+    "package": "",
+    "params": [],
+    "code": [],
+    "locs": [],
+    "consts": [],
+    "slots": [],
+    "decls": [],
+    "uses_names": true,
+    "uses_params": false,
+    "uses_slots": false,
+    "slots_direct_safe": true,
+    "params_direct": false,
+    "max_stack": 64
+  };
+  let cg_scopes = [];
+  let cg_loops = [];
+  let cg_diags = [];
+  let cg_in_function = false;
+  let cg_package = "main";
+  let cg_source = "";
+
+  func cg_error(message, node) {
+    let span = null;
+    if (node != null) {
+      span = std.dict.get(node, "span", null);
+    }
+    cg_diags.append_in_place({
+      "severity": "error",
+      "code": "CG0001",
+      "message": message,
+      "span": span,
+      "notes": []
+    });
+  }
+
+  func cg_emit(op, flags, a, b) {
+    cg_proto["code"].append_in_place({
+      "op": op,
+      "flags": flags,
+      "a": a,
+      "b": b
+    });
+    cg_proto["locs"].append_in_place({"line": 0, "col": 0});
+    return (cg_proto["code"]).length() - 1;
+  }
+
+  func cg_patch(index, target) {
+    cg_proto["code"][index]["b"] = target;
+  }
+
+  func cg_code_length() {
+    return (cg_proto["code"]).length();
+  }
+
+  func cg_add_const(c) {
+    cg_proto["consts"].append_in_place(c);
+    return (cg_proto["consts"]).length() - 1;
+  }
+
+  func cg_add_name(name) {
+    return cg_add_const({"kind": 1, "name": name});
+  }
+
+  func cg_add_function(payload) {
+    return cg_add_const({"kind": 3, "payload": payload});
+  }
+
+  func cg_add_param(name) {
+    cg_proto["params"].append_in_place(name);
+    cg_proto["uses_params"] = true;
+    return (cg_proto["params"]).length() - 1;
+  }
+
+  func cg_add_slot(name, is_const) {
+    cg_proto["slots"].append_in_place({"name": name, "is_const": is_const});
+    cg_proto["uses_slots"] = true;
+    return (cg_proto["slots"]).length() - 1;
+  }
+
+  func cg_add_decl(name, exported, is_const) {
+    cg_proto["decls"].append_in_place({
+      "name": name,
+      "exported": exported,
+      "is_const": is_const
+    });
+    return (cg_proto["decls"]).length() - 1;
+  }
+
+  func cg_push_scope() {
+    cg_scopes.append_in_place({});
+  }
+
+  func cg_pop_scope() {
+    cg_scopes.remove_at_in_place((cg_scopes).length() - 1);
+  }
+
+  func cg_bind_local(name, kind, index) {
+    let at = (cg_scopes).length() - 1;
+    if (at < 0) { return; }
+    cg_scopes[at][name] = {"kind": kind, "index": index};
+  }
+
+  func cg_lookup_local(name) {
+    let i = (cg_scopes).length() - 1;
+    while (i >= 0) {
+      let scope = cg_scopes[i];
+      let found = std.dict.get(scope, name, null);
+      if (found != null) { return found; }
+      i -= 1;
+    }
+    return null;
+  }
+
+  func cg_load_binding(binding, name) {
+    if (binding == null) {
+      let idx = cg_add_name(name);
+      cg_emit(3, 0, 0, idx);
+      return;
+    }
+    let kind = binding["kind"];
+    let index = binding["index"];
+    if (kind == "param") {
+      cg_emit(13, 0, 0, index);
+    } else {
+      cg_emit(18, 0, 0, index);
+    }
+  }
+
+  func cg_store_binding(binding, name) {
+    if (binding == null) {
+      let idx = cg_add_name(name);
+      cg_emit(4, 0, 0, idx);
+      return;
+    }
+    let kind = binding["kind"];
+    let index = binding["index"];
+    if (kind == "param") {
+      cg_emit(14, 0, 0, index);
+    } else {
+      cg_emit(19, 0, 0, index);
+    }
+  }
+
+  func cg_compound_binop(op) {
+    if (op == "+=") { return "+"; }
+    if (op == "-=") { return "-"; }
+    if (op == "*=") { return "*"; }
+    if (op == "/=") { return "/"; }
+    return "";
+  }
+
+  func cg_binary_opcode(op) {
+    if (op == "+") { return 32; }
+    if (op == "-") { return 33; }
+    if (op == "*") { return 34; }
+    if (op == "/") { return 35; }
+    if (op == "%") { return 36; }
+    if (op == "==") { return 46; }
+    if (op == "!=") { return 47; }
+    if (op == "<") { return 48; }
+    if (op == "<=") { return 49; }
+    if (op == ">") { return 50; }
+    if (op == ">=") { return 51; }
+    return 0;
+  }
+
+  func cg_conversion_builtin(name) {
+    if (name == "list") { return 76; }
+    if (name == "dict") { return 77; }
+    if (name == "int") { return 78; }
+    if (name == "float") { return 79; }
+    if (name == "bool") { return 80; }
+    if (name == "str") { return 81; }
+    if (name == "char") { return 82; }
+    if (name == "byte") { return 83; }
+    return 0;
+  }
+
+  func cg_hex_digit(c) {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return -1;
+  }
+
+  func cg_decode_escaped(raw, start, end) {
+    let data = std.string.as_bytes(raw);
+    let out = std.bytes.builder();
+    let i = start;
+    while (i < end) {
+      let b = int(data[i]);
+      if (b == 92 && i + 1 < end) {
+        i += 1;
+        let e = int(data[i]);
+        if (e == 110) { out.push(10); }
+        else if (e == 116) { out.push(9); }
+        else if (e == 114) { out.push(13); }
+        else if (e == 48) { out.push(0); }
+        else if (e == 92) { out.push(92); }
+        else if (e == 34) { out.push(34); }
+        else if (e == 39) { out.push(39); }
+        else if (e == 120 && i + 2 < end) {
+          let hi = cg_hex_digit(int(data[i + 1]));
+          let lo = cg_hex_digit(int(data[i + 2]));
+          if (hi >= 0 && lo >= 0) {
+            out.push(hi * 16 + lo);
+            i += 2;
+          } else {
+            out.push(e);
+          }
+        } else {
+          out.push(e);
+        }
+      } else {
+        out.push(b);
+      }
+      i += 1;
+    }
+    return out.build();
+  }
+
+  func cg_decode_string_literal(raw) {
+    let data = std.string.as_bytes(raw);
+    let n = (data).length();
+    if (n < 2) { return raw; }
+    return std.bytes.to_string(cg_decode_escaped(raw, 1, n - 1));
+  }
+
+  func cg_decode_char_code(raw) {
+    let data = std.string.as_bytes(raw);
+    let n = (data).length();
+    if (n < 2) { return 0; }
+    let bytes = cg_decode_escaped(raw, 1, n - 1);
+    let len = (bytes).length();
+    if (len == 0) { return 0; }
+    let b0 = int(bytes[0]);
+    if (b0 < 128) { return b0; }
+    if (b0 >= 240 && len >= 4) {
+      let b1 = int(bytes[1]);
+      let b2 = int(bytes[2]);
+      let b3 = int(bytes[3]);
+      return (b0 - 240) * 262144 + (b1 - 128) * 4096 +
+             (b2 - 128) * 64 + (b3 - 128);
+    }
+    if (b0 >= 224 && len >= 3) {
+      let b1 = int(bytes[1]);
+      let b2 = int(bytes[2]);
+      return (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128);
+    }
+    if (b0 >= 192 && len >= 2) {
+      let b1 = int(bytes[1]);
+      return (b0 - 192) * 64 + (b1 - 128);
+    }
+    return b0;
+  }
+
+  func cg_parse_int_literal(raw) {
+    let data = std.string.as_bytes(raw);
+    let n = (data).length();
+    let i = 0;
+    let neg = false;
+    if (i < n && (int(data[i])) == 45) {
+      neg = true;
+      i += 1;
+    }
+    let value = 0;
+    let hex = false;
+    if (i + 2 <= n && (int(data[i])) == 48) {
+      let nx = int(data[i + 1]);
+      if (nx == 120 || nx == 88) {
+        hex = true;
+        i += 2;
+      }
+    }
+    if (hex) {
+      while (i < n) {
+        let d = cg_hex_digit(int(data[i]));
+        if (d >= 0) { value = value * 16 + d; }
+        i += 1;
+      }
+    } else {
+      while (i < n) {
+        let c = int(data[i]);
+        if (c >= 48 && c <= 57) { value = value * 10 + (c - 48); }
+        i += 1;
+      }
+    }
+    if (neg) { value = -value; }
+    return value;
+  }
+
+  func cg_parse_float_literal(raw) {
+    let data = std.string.as_bytes(raw);
+    let n = (data).length();
+    let i = 0;
+    let sign = 1.0;
+    if (i < n && (int(data[i])) == 45) {
+      sign = -1.0;
+      i += 1;
+    }
+    if (i < n && (int(data[i])) == 43) { i += 1; }
+    let value = 0.0;
+    while (i < n) {
+      let c = int(data[i]);
+      if (c >= 48 && c <= 57) {
+        value = value * 10.0 + float(c - 48);
+        i += 1;
+      } else {
+        break;
+      }
+    }
+    if (i < n && (int(data[i])) == 46) {
+      i += 1;
+      let scale = 0.1;
+      while (i < n) {
+        let c = int(data[i]);
+        if (c >= 48 && c <= 57) {
+          value = value + float(c - 48) * scale;
+          scale = scale * 0.1;
+          i += 1;
+        } else {
+          break;
+        }
+      }
+    }
+    if (i < n && ((int(data[i])) == 101 || (int(data[i])) == 69)) {
+      i += 1;
+      let esign = 1;
+      if (i < n && (int(data[i])) == 45) {
+        esign = -1;
+        i += 1;
+      } else if (i < n && (int(data[i])) == 43) {
+        i += 1;
+      }
+      let exp = 0;
+      while (i < n) {
+        let c = int(data[i]);
+        if (c >= 48 && c <= 57) {
+          exp = exp * 10 + (c - 48);
+          i += 1;
+        } else {
+          break;
+        }
+      }
+      let k = 0;
+      while (k < exp) {
+        if (esign > 0) {
+          value = value * 10.0;
+        } else {
+          value = value / 10.0;
+        }
+        k += 1;
+      }
+    }
+    return value * sign;
+  }
+
+  func cg_compile_expr(node) {
+    if (node == null) {
+      cg_emit(1, 0, 0, 0);
+      return;
+    }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "int") {
+      let value = cg_parse_int_literal(fields["value"]);
+      let idx = cg_add_const({"kind": 0, "tag": 2, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (kind == "float") {
+      let value = cg_parse_float_literal(fields["value"]);
+      let idx = cg_add_const({"kind": 0, "tag": 3, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (kind == "string") {
+      let value = cg_decode_string_literal(fields["value"]);
+      let idx = cg_add_const({"kind": 0, "tag": 6, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (kind == "char") {
+      let value = cg_decode_char_code(fields["value"]);
+      let idx = cg_add_const({"kind": 0, "tag": 4, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (kind == "literal") {
+      let value = fields["value"];
+      if (value == "null") {
+        cg_emit(1, 0, 0, 0);
+      } else if (value == "true") {
+        let idx = cg_add_const({"kind": 0, "tag": 1, "value": 1});
+        cg_emit(2, 0, 0, idx);
+      } else {
+        let idx = cg_add_const({"kind": 0, "tag": 1, "value": 0});
+        cg_emit(2, 0, 0, idx);
+      }
+      return;
+    }
+    if (kind == "ident") {
+      let name = fields["value"];
+      let binding = cg_lookup_local(name);
+      cg_load_binding(binding, name);
+      return;
+    }
+    if (kind == "group") {
+      cg_compile_expr(fields["expr"]);
+      return;
+    }
+    if (kind == "cast") {
+      cg_compile_expr(fields["expr"]);
+      return;
+    }
+    if (kind == "unary") {
+      let op = fields["op"];
+      cg_compile_expr(fields["expr"]);
+      if (op == "-") {
+        cg_emit(37, 0, 0, 0);
+      } else if (op == "!") {
+        cg_emit(45, 0, 0, 0);
+      }
+      return;
+    }
+    if (kind == "binary") {
+      let op = fields["op"];
+      if (op == "&&" || op == "||") {
+        cg_compile_expr(fields["left"]);
+        cg_emit(30, 0, 0, 0);
+        let jump_op = 56;
+        if (op == "||") { jump_op = 57; }
+        let jump = cg_emit(jump_op, 0, 0, 0);
+        cg_emit(29, 0, 0, 0);
+        cg_compile_expr(fields["right"]);
+        cg_patch(jump, cg_code_length());
+        return;
+      }
+      let opcode = cg_binary_opcode(op);
+      if (opcode == 0) {
+        cg_error("unsupported binary operator '" + op + "'", node);
+        cg_emit(1, 0, 0, 0);
+        return;
+      }
+      cg_compile_expr(fields["left"]);
+      cg_compile_expr(fields["right"]);
+      cg_emit(opcode, 0, 0, 0);
+      return;
+    }
+    if (kind == "call") {
+      cg_compile_call(node);
+      return;
+    }
+    if (kind == "member") {
+      cg_compile_expr(fields["target"]);
+      let name_idx = cg_add_name(fields["name"]);
+      cg_emit(64, 0, 0, name_idx);
+      return;
+    }
+    if (kind == "index") {
+      cg_compile_expr(fields["target"]);
+      cg_compile_expr(fields["index"]);
+      cg_emit(60, 0, 0, 0);
+      return;
+    }
+    if (kind == "list") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        cg_compile_expr(items[i]);
+        i += 1;
+      }
+      cg_emit(58, 0, 0, (items).length());
+      return;
+    }
+    if (kind == "dict") {
+      let entries = fields["fields"];
+      let i = 0;
+      while (i < (entries).length()) {
+        let key = entries[i]["name"];
+        let key_bytes = std.string.as_bytes(key);
+        if ((key_bytes).length() > 0 &&
+            (int(key_bytes[0]) == 34 || int(key_bytes[0]) == 39)) {
+          key = cg_decode_string_literal(key);
+        }
+        let key_idx = cg_add_const({"kind": 0, "tag": 6, "value": key});
+        cg_emit(2, 0, 0, key_idx);
+        cg_compile_expr(entries[i]["value"]);
+        i += 1;
+      }
+      cg_emit(59, 0, 0, (entries).length());
+      return;
+    }
+    cg_error("codegen does not support expression '" + kind + "'", node);
+    cg_emit(1, 0, 0, 0);
+  }
+
+  func cg_compile_call(node) {
+    let fields = node["fields"];
+    let callee = fields["callee"];
+    let args = fields["args"];
+    let handled = false;
+    if (callee["kind"] == "ident") {
+      let name = callee["fields"]["value"];
+      let builtin_id = cg_conversion_builtin(name);
+      if (builtin_id > 0) {
+        let idx = cg_add_const({"kind": 0, "tag": 14, "value": builtin_id});
+        cg_emit(2, 0, 0, idx);
+        handled = true;
+      }
+    }
+    if (!handled && callee["kind"] == "member") {
+      cg_compile_expr(callee["fields"]["target"]);
+      let i = 0;
+      while (i < (args).length()) {
+        cg_compile_expr(args[i]);
+        i += 1;
+      }
+      let name_idx = cg_add_name(callee["fields"]["name"]);
+      cg_emit(103, 0, (args).length(), name_idx);
+      return;
+    }
+    if (!handled) {
+      cg_compile_expr(callee);
+    }
+    let i = 0;
+    while (i < (args).length()) {
+      cg_compile_expr(args[i]);
+      i += 1;
+    }
+    let argc = (args).length();
+    cg_emit(102, 0, argc, argc);
+  }
+
+  func cg_compile_block(block) {
+    if (block == null) { return; }
+    if (cg_in_function) { cg_push_scope(); }
+    let items = block["fields"]["items"];
+    let i = 0;
+    while (i < (items).length()) {
+      cg_compile_stmt(items[i]);
+      i += 1;
+    }
+    if (cg_in_function) { cg_pop_scope(); }
+  }
+
+  func cg_compile_if(node) {
+    let fields = node["fields"];
+    cg_compile_expr(fields["cond"]);
+    let jfalse = cg_emit(56, 0, 0, 0);
+    cg_compile_block(fields["then"]);
+    let else_branch = fields["else"];
+    if (else_branch != null) {
+      let jend = cg_emit(55, 0, 0, 0);
+      cg_patch(jfalse, cg_code_length());
+      cg_compile_block(else_branch);
+      cg_patch(jend, cg_code_length());
+    } else {
+      cg_patch(jfalse, cg_code_length());
+    }
+  }
+
+  func cg_compile_while(node) {
+    let fields = node["fields"];
+    let start = cg_code_length();
+    cg_compile_expr(fields["cond"]);
+    let jfalse = cg_emit(56, 0, 0, 0);
+    cg_loops.append_in_place({
+      "break_patches": [],
+      "continue_patches": [],
+      "continue_target": start
+    });
+    cg_compile_block(fields["body"]);
+    let at = (cg_loops).length() - 1;
+    let break_patches = cg_loops[at]["break_patches"];
+    let continue_patches = cg_loops[at]["continue_patches"];
+    let continue_target = cg_loops[at]["continue_target"];
+    cg_loops.remove_at_in_place(at);
+    cg_emit(55, 0, 0, start);
+    let end = cg_code_length();
+    cg_patch(jfalse, end);
+    let i = 0;
+    while (i < (break_patches).length()) {
+      cg_patch(break_patches[i], end);
+      i += 1;
+    }
+    i = 0;
+    while (i < (continue_patches).length()) {
+      cg_patch(continue_patches[i], continue_target);
+      i += 1;
+    }
+  }
+
+  func cg_compile_break_continue(node, is_break) {
+    if ((cg_loops).length() == 0) {
+      cg_error("break/continue outside loop", node);
+      return;
+    }
+    let at = (cg_loops).length() - 1;
+    let jump = cg_emit(55, 0, 0, 0);
+    if (is_break) {
+      cg_loops[at]["break_patches"].append_in_place(jump);
+    } else {
+      cg_loops[at]["continue_patches"].append_in_place(jump);
+    }
+  }
+
+  func cg_compile_binding(node, is_const, exported) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    cg_compile_expr(fields["value"]);
+    if (cg_in_function) {
+      let slot = cg_add_slot(name, is_const);
+      cg_bind_local(name, "slot", slot);
+      cg_emit(17, 1, 0, slot);
+      cg_emit(29, 0, 0, 0);
+    } else {
+      let decl = cg_add_decl(name, exported, is_const);
+      cg_emit(11, 1, 0, decl);
+      cg_emit(29, 0, 0, 0);
+    }
+  }
+
+  func cg_compile_assign(target, value_node, op, node) {
+    if (target == null || target["kind"] != "ident") {
+      cg_error("codegen supports assignment only to names", node);
+      cg_compile_expr(value_node);
+      cg_emit(29, 0, 0, 0);
+      return;
+    }
+    let name = target["fields"]["value"];
+    let binding = cg_lookup_local(name);
+    if (op == "=") {
+      cg_compile_expr(value_node);
+    } else {
+      let binop = cg_compound_binop(op);
+      if (binop == "") {
+        cg_error("unsupported assignment operator '" + op + "'", node);
+        cg_emit(1, 0, 0, 0);
+        cg_emit(29, 0, 0, 0);
+        return;
+      }
+      let opcode = cg_binary_opcode(binop);
+      cg_load_binding(binding, name);
+      cg_compile_expr(value_node);
+      cg_emit(opcode, 0, 0, 0);
+    }
+    cg_store_binding(binding, name);
+    cg_emit(29, 0, 0, 0);
+  }
+
+  func cg_compile_func(node, exported) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let params = fields["params"];
+    let body = fields["body"];
+    let saved_proto = cg_proto;
+    let saved_scopes = cg_scopes;
+    let saved_loops = cg_loops;
+    let saved_in_function = cg_in_function;
+    cg_proto = bytecode.new_proto(name, cg_package);
+    cg_scopes = [];
+    cg_loops = [];
+    cg_in_function = true;
+    cg_push_scope();
+    let i = 0;
+    while (i < (params).length()) {
+      cg_add_param(params[i]);
+      cg_bind_local(params[i], "param", i);
+      i += 1;
+    }
+    cg_compile_block(body);
+    cg_pop_scope();
+    let code = cg_proto["code"];
+    let last_op = -1;
+    if ((code).length() > 0) {
+      last_op = code[(code).length() - 1]["op"];
+    }
+    if (last_op != 112) {
+      cg_emit(1, 0, 0, 0);
+      cg_emit(112, 0, 0, 0);
+    }
+    let fn_bytes = bytecode.encode_proto(cg_proto);
+    let fn_payload = bytecode.encode_function_payload(fn_bytes);
+    cg_proto = saved_proto;
+    cg_scopes = saved_scopes;
+    cg_loops = saved_loops;
+    cg_in_function = saved_in_function;
+    let const_idx = cg_add_function(fn_payload);
+    cg_emit(96, 0, 0, const_idx);
+    let name_idx = cg_add_name(name);
+    let export_flag = 0;
+    if (exported) { export_flag = 1; }
+    cg_emit(97, export_flag, 0, name_idx);
+    cg_emit(29, 0, 0, 0);
+  }
+
+  func cg_compile_stmt(node) {
+    if (node == null) { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "import" || kind == "export_package") {
+      return;
+    }
+    if (kind == "package" || kind == "module") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        cg_compile_stmt(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "export") {
+      let item = fields["item"];
+      if (item != null && item["kind"] == "func") {
+        cg_compile_func(item, true);
+      } else if (item != null &&
+                 (item["kind"] == "let" || item["kind"] == "const")) {
+        let is_const = item["kind"] == "const";
+        cg_compile_binding(item, is_const, true);
+      } else {
+        cg_error("codegen does not support this export form", node);
+      }
+      return;
+    }
+    if (kind == "func") {
+      cg_compile_func(node, false);
+      return;
+    }
+    if (kind == "let") {
+      cg_compile_binding(node, false, false);
+      return;
+    }
+    if (kind == "const") {
+      cg_compile_binding(node, true, false);
+      return;
+    }
+    if (kind == "assign") {
+      let op = std.dict.get(fields, "op", "=");
+      let target = {"kind": "ident", "fields": {"value": fields["name"]},
+                    "span": node["span"]};
+      cg_compile_assign(target, fields["value"], op, node);
+      return;
+    }
+    if (kind == "assign_target") {
+      let op = std.dict.get(fields, "op", "=");
+      cg_compile_assign(fields["target"], fields["value"], op, node);
+      return;
+    }
+    if (kind == "expr_stmt") {
+      cg_compile_expr(fields["expr"]);
+      cg_emit(29, 0, 0, 0);
+      return;
+    }
+    if (kind == "return") {
+      if (!cg_in_function) {
+        cg_error("return outside function", node);
+        return;
+      }
+      let value = fields["value"];
+      if (value == null) {
+        cg_emit(1, 0, 0, 0);
+      } else {
+        cg_compile_expr(value);
+      }
+      cg_emit(112, 0, 0, 0);
+      return;
+    }
+    if (kind == "if") {
+      cg_compile_if(node);
+      return;
+    }
+    if (kind == "while") {
+      cg_compile_while(node);
+      return;
+    }
+    if (kind == "break") {
+      cg_compile_break_continue(node, true);
+      return;
+    }
+    if (kind == "continue") {
+      cg_compile_break_continue(node, false);
+      return;
+    }
+    if (kind == "block") {
+      cg_compile_block(node);
+      return;
+    }
+    cg_error("codegen does not support statement '" + kind + "'", node);
+  }
+
+  export func compile_program(program, package_name, source_name) {
+    cg_package = package_name;
+    cg_source = source_name;
+    cg_proto = bytecode.new_proto("<main>", package_name);
+    cg_scopes = [];
+    cg_loops = [];
+    cg_diags = [];
+    cg_in_function = false;
+    let items = program["fields"]["items"];
+    let i = 0;
+    while (i < (items).length()) {
+      cg_compile_stmt(items[i]);
+      i += 1;
+    }
+    let diags = cg_diags;
+    let result = {
+      "ok": (diags).length() == 0,
+      "payload": null,
+      "diagnostics": diags
+    };
+    if ((diags).length() == 0) {
+      result["payload"] = bytecode.encode_proto(cg_proto);
+    }
+    return result;
+  }
+}

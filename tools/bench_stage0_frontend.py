@@ -38,6 +38,8 @@ SELF_SOURCES = [
     SEED_FRONTEND / "lexer.ski",
     SEED_FRONTEND / "parser.ski",
     SEED_FRONTEND / "typecheck.ski",
+    SEED_FRONTEND / "bytecode.ski",
+    SEED_FRONTEND / "codegen.ski",
     SEED_FRONTEND / "module.ski",
 ]
 VALID_INPUT = ROOT / "tests" / "frontend_oracle" / "typecheck" / "valid.ski"

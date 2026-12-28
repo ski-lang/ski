@@ -1,0 +1,288 @@
+package bytecode {
+  import std;
+
+  // Portable BytecodeIr payload and .skim application image encoder.
+  // The wire layout mirrors src/interpreter/bytecode_ir_codec.cpp and
+  // src/interpreter/image_store.cpp for the minimal self-hosted subset.
+
+  export func new_proto(name, package_name) {
+    return {
+      "name": name,
+      "package": package_name,
+      "params": [],
+      "code": [],
+      "locs": [],
+      "consts": [],
+      "slots": [],
+      "decls": [],
+      "uses_names": true,
+      "uses_params": false,
+      "uses_slots": false,
+      "slots_direct_safe": true,
+      "params_direct": false,
+      "max_stack": 64
+    };
+  }
+
+  export func encode_function_payload(proto_bytes) {
+    let out = std.bytes.builder();
+    out.push(1);
+    out.push(proto_bytes);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    out.push(0);
+    enc_u32(out, 0);
+    return out.build();
+  }
+
+  func enc_u8(out, value) {
+    out.push(value % 256);
+  }
+
+  func enc_u16(out, value) {
+    out.push(std.bytes.from_int(value, 2, std.bytes.ByteOrder.Little));
+  }
+
+  func enc_u32(out, value) {
+    out.push(std.bytes.from_int(value, 4, std.bytes.ByteOrder.Little));
+  }
+
+  func enc_i64(out, value) {
+    out.push(std.bytes.from_int(value, 8, std.bytes.ByteOrder.Little));
+  }
+
+  func enc_f64(out, value) {
+    out.push(std.bytes.from_f64(value, std.bytes.ByteOrder.Little));
+  }
+
+  func enc_str(out, text) {
+    let data = std.bytes.from_string(text);
+    enc_u32(out, (data).length());
+    out.push(data);
+  }
+
+  func enc_bytes_field(out, data) {
+    enc_u32(out, (data).length());
+    out.push(data);
+  }
+
+  func enc_flag(out, value) {
+    if (value) {
+      enc_u8(out, 1);
+    } else {
+      enc_u8(out, 0);
+    }
+  }
+
+  func bc_encode_const(out, c) {
+    let kind = c["kind"];
+    if (kind == 0) {
+      enc_u8(out, 0);
+      let tag = c["tag"];
+      enc_u8(out, tag);
+      let value = c["value"];
+      if (tag == 0) {
+        // null: no payload
+      } else if (tag == 1) {
+        if (value) { enc_u8(out, 1); } else { enc_u8(out, 0); }
+      } else if (tag == 2) {
+        enc_i64(out, value);
+      } else if (tag == 3) {
+        enc_f64(out, value);
+      } else if (tag == 4) {
+        enc_u32(out, value);
+      } else if (tag == 6) {
+        enc_str(out, value);
+      } else if (tag == 14) {
+        enc_u32(out, value);
+      }
+      enc_u8(out, 0);  // constant type: any
+    } else if (kind == 1) {
+      enc_u8(out, 1);
+      enc_str(out, c["name"]);
+      enc_u8(out, 0);
+    } else if (kind == 3) {
+      enc_u8(out, 3);
+      out.push(c["payload"]);
+      enc_u8(out, 0);
+    }
+  }
+
+  export func encode_proto(p) {
+    let out = std.bytes.builder();
+    enc_str(out, p["name"]);
+    enc_str(out, p["package"]);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 1);
+
+    let code = p["code"];
+    enc_u32(out, (code).length());
+    let i = 0;
+    while (i < (code).length()) {
+      let ins = code[i];
+      enc_u8(out, ins["op"]);
+      enc_u8(out, ins["flags"]);
+      enc_u16(out, ins["a"]);
+      enc_u32(out, ins["b"]);
+      i += 1;
+    }
+
+    let consts = p["consts"];
+    enc_u32(out, (consts).length());
+    i = 0;
+    while (i < (consts).length()) {
+      bc_encode_const(out, consts[i]);
+      i += 1;
+    }
+
+    let locs = p["locs"];
+    enc_u32(out, (locs).length());
+    i = 0;
+    while (i < (locs).length()) {
+      enc_u32(out, locs[i]["line"]);
+      enc_u32(out, locs[i]["col"]);
+      i += 1;
+    }
+
+    // Meta section: iters, index ops, store-backs, imports, constructs,
+    // field/enum names, call descriptors, patterns, match arms.
+    i = 0;
+    while (i < 9) {
+      enc_u32(out, 0);
+      i += 1;
+    }
+    // Packages.
+    enc_u32(out, 0);
+
+    // Symbols / declarations.
+    let params = p["params"];
+    enc_u32(out, (params).length());
+    i = 0;
+    while (i < (params).length()) {
+      enc_str(out, params[i]);
+      i += 1;
+    }
+    enc_u32(out, (params).length());
+    i = 0;
+    while (i < (params).length()) {
+      enc_u8(out, 0);
+      i += 1;
+    }
+    enc_u8(out, 0);  // return type
+    enc_u32(out, 0);  // generic params
+    enc_u32(out, 0);  // generic constraints
+    enc_u32(out, 0);  // upvalues
+    enc_u8(out, 0);  // param_patterns_bound
+    enc_u32(out, 0);  // param_patterns
+
+    let slots = p["slots"];
+    enc_u32(out, (slots).length());
+    i = 0;
+    while (i < (slots).length()) {
+      let slot = slots[i];
+      enc_str(out, slot["name"]);
+      enc_u8(out, 0);
+      enc_flag(out, slot["is_const"]);
+      i += 1;
+    }
+
+    let decls = p["decls"];
+    enc_u32(out, (decls).length());
+    i = 0;
+    while (i < (decls).length()) {
+      let decl = decls[i];
+      enc_str(out, decl["name"]);
+      enc_u8(out, 0);
+      enc_flag(out, decl["exported"]);
+      enc_flag(out, decl["is_const"]);
+      i += 1;
+    }
+
+    enc_flag(out, p["uses_names"]);
+    enc_flag(out, p["uses_params"]);
+    enc_u8(out, 0);  // uses_defers
+    enc_flag(out, p["uses_slots"]);
+    enc_flag(out, p["slots_direct_safe"]);
+    enc_flag(out, p["params_direct"]);
+    enc_u8(out, 0);  // has_closures
+    enc_u8(out, 0);  // uses_handlers
+    enc_u8(out, 0);  // variadic
+    enc_u8(out, 0);  // is_generator
+    enc_u8(out, 0);  // is_method
+    enc_u8(out, 0);  // fast_frame_blocked
+    enc_u8(out, 0);  // inout_receiver
+    enc_u8(out, 0);  // suppress_inout_capture
+    enc_u8(out, 0);  // checks_return_type
+    enc_u8(out, 0);  // may_need_type_env
+    enc_u8(out, 0);  // inout_self_unchanged
+    enc_u8(out, 0);  // uses_block_scope_names
+    enc_u32(out, (params).length());
+    enc_u32(out, (params).length());
+    enc_u32(out, (slots).length());
+    enc_u32(out, p["max_stack"]);
+    enc_u32(out, 0);  // stack_depth (recomputed by the verifier)
+
+    // ScalarPlan: version must be 1 even when not eligible.
+    enc_u32(out, 1);
+    enc_u8(out, 0);
+    enc_u8(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+
+    // Declaration metadata (struct/enum/protocol/impl) and defers.
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    enc_u32(out, 0);
+    return out.build();
+  }
+
+  func bc_build_image_body(payloads, source_name, header_size) {
+    let out = std.bytes.builder();
+    out.push(std.bytes.from_string("SKIIMG"));
+    enc_u16(out, 10);  // image format version
+    enc_u32(out, header_size);
+    enc_u32(out, 0);  // flags
+    enc_u32(out, 0);  // runtime ABI hash
+    enc_u32(out, 3010);  // BytecodeIr ABI version
+    enc_u32(out, 0);  // typecheck mode
+    enc_u32(out, 0);
+    enc_u32(out, 0);  // build id (u64)
+    enc_u32(out, 0);  // std hash
+    enc_u32(out, 0);  // compiler hash
+    enc_str(out, "");  // platform key
+    enc_str(out, source_name);
+    enc_str(out, "");  // entry source (stripped)
+    enc_u32(out, 0);  // entry line count
+    enc_u32(out, (payloads).length());
+    let i = 0;
+    while (i < (payloads).length()) {
+      enc_bytes_field(out, payloads[i]);
+      i += 1;
+    }
+    enc_u32(out, 0);  // entry native code ids
+    enc_str(out, "");  // native provider
+    enc_u32(out, 0);  // modules
+    out.push(std.bytes.from_string("BCX1"));
+    enc_u32(out, 1);
+    enc_u8(out, 1);
+    enc_u32(out, 4);
+    enc_u32(out, 3010);
+    return out.build();
+  }
+
+  export func encode_image(payloads, source_name) {
+    let probe = bc_build_image_body(payloads, source_name, 0);
+    let header_size = (probe).length();
+    let body = bc_build_image_body(payloads, source_name, header_size);
+    let out = std.bytes.builder();
+    out.push(body);
+    out.push(std.crypto.sha256_bytes(body));
+    return out.build();
+  }
+}
