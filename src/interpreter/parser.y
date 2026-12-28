@@ -200,10 +200,12 @@ static bool name_is(const char *name, const char *word) {
     return name && std::strcmp(name, word) == 0;
 }
 
-static void expect_contextual_keyword(const char *name, const char *word) {
+static void expect_contextual_keyword(const char *name, const char *word,
+                                      int line, int column) {
     if (!name_is(name, word)) {
-        diag_set_location(g_token_line, g_token_column);
-        yyerror("syntax error expected '%s'", word);
+        diag_set_location(line, column);
+        yyerror("syntax error expected '%s', got '%s'", word,
+                name ? name : "");
     }
 }
 
@@ -3253,21 +3255,21 @@ struct_field: NAME ':' exp               { $$ = newstructinit($1, $3); }
 for_in: IN {
       }
     | NAME {
-        expect_contextual_keyword($1, "in");
+        expect_contextual_keyword($1, "in", @1.first_line, @1.first_column);
         free($1);
       }
     ;
 
 /* `export` is contextual: only a declaration-leading NAME is the modifier. */
 export_kw: NAME {
-        expect_contextual_keyword($1, "export");
+        expect_contextual_keyword($1, "export", @1.first_line, @1.first_column);
         free($1);
       }
     ;
 
 /* `from` is contextual: only the separator after an import selection list. */
 from_kw: NAME {
-        expect_contextual_keyword($1, "from");
+        expect_contextual_keyword($1, "from", @1.first_line, @1.first_column);
         free($1);
       }
     ;
