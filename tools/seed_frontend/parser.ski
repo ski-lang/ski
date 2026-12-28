@@ -183,8 +183,80 @@ package parser {
     return [out, j];
   }
 
+  func parse_match_pattern(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "ident") {
+      if (t["text"] == "_") {
+        return [node("match_wildcard", t["span"], {}), i + 1];
+      }
+      return [node("match_binding", t["span"], {"name": t["text"]}), i + 1];
+    }
+    let r = parse_unary(toks, i);
+    return [node("match_lit", r[0]["span"], {"value": r[0]}), r[1]];
+  }
+
+  func parse_match_body(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "lbrace") {
+      let k1 = tok(toks, i + 1);
+      let k2 = tok(toks, i + 2);
+      if ((k1["kind"] == "string" || k1["kind"] == "ident" ||
+           k1["kind"] == "int") && k2["kind"] == "colon") {
+        return parse_expr(toks, i);
+      }
+      return parse_block(toks, i);
+    }
+    return parse_expr(toks, i);
+  }
+
+  func parse_match(toks, i) {
+    let t = tok(toks, i);
+    let j = i + 1;
+    let saved_ns = parse_no_struct;
+    parse_no_struct = true;
+    let subject = parse_expr(toks, j);
+    parse_no_struct = saved_ns;
+    j = subject[1];
+    if (tok(toks, j)["kind"] == "lbrace") { j += 1; }
+    let arms = std.list.builder();
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let pat = null;
+      let guard = null;
+      if (tok(toks, j)["text"] == "case") {
+        j += 1;
+        let pr = parse_match_pattern(toks, j);
+        pat = pr[0];
+        j = pr[1];
+        if (tok(toks, j)["kind"] == "keyword" &&
+            tok(toks, j)["text"] == "if") {
+          let gr = parse_expr(toks, j + 1);
+          guard = gr[0];
+          j = gr[1];
+        }
+      } else {
+        pat = node("match_wildcard", tok(toks, j)["span"], {});
+        if (tok(toks, j)["text"] == "default") { j += 1; }
+      }
+      if (tok(toks, j)["kind"] == "fat_arrow") { j += 1; }
+      let br = parse_match_body(toks, j);
+      let body = br[0];
+      j = br[1];
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      arms.push({"pattern": pat, "guard": guard, "body": body});
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+    let fields = {"expr": subject[0], "arms": arms.build()};
+    return [node("match", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                 fields), j];
+  }
+
   func parse_primary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "keyword" && t["text"] == "match") {
+      let r = parse_match(toks, i);
+      return parse_postfix(toks, r[1], r[0]);
+    }
     if (t["kind"] == "ident") {
       if (tok(toks, i + 1)["kind"] == "lbrace" && !parse_no_struct) {
         return parse_struct_literal(toks, i, t);

@@ -204,6 +204,81 @@ println(str(acc) + ":" + str(nested));
 ''',
         "14:72\n",
     ),
+    (
+        "match_bindings_guards",
+        '''
+func pick(x: int): int {
+  return match (x) {
+    case 1 => 10;
+    case 2 => {
+      return 20;
+    }
+    default => 99;
+  };
+}
+
+let s: string = "";
+let i: int = 0;
+while (i < 4) {
+  let label: string = match (i) {
+    case 0 => "zero";
+    case 1 => "one";
+    case 3 => {
+      break;
+    }
+    case n if n > 2 => "big";
+    default => "other";
+  };
+  if (s != "") { s += ","; }
+  s += label;
+  i += 1;
+}
+
+let w: int = match (5) {
+  case _ => 42;
+};
+let d: dict = match (1) {
+  case 1 => {"ok": true};
+  default => {"ok": false};
+};
+let nested: string = match (1) {
+  case 1 => match (2) {
+    case 2 => "yes";
+    default => "no";
+  };
+  default => "no";
+};
+println(str(pick(1)) + ":" + str(pick(2)) + ":" + str(pick(7)) + ":" + s + ":" + str(w) + ":" + str(d["ok"]) + ":" + nested);
+''',
+        "10:20:99:zero,one,other:42:true:yes\n",
+    ),
+    (
+        "match_literals_statement",
+        '''
+func classify(v: any): string {
+  return match (v) {
+    case true => "true";
+    case false => "false";
+    case null => "null";
+    case "a" => "str_a";
+    case 'b' => "chr_b";
+    case _ => "other";
+  };
+}
+
+let hits: int = 0;
+match (1) {
+  case 1 => {
+    hits += 2;
+  }
+  default => {
+    hits += 10;
+  }
+};
+println(classify(true) + ":" + classify(false) + ":" + classify(null) + ":" + classify("a") + ":" + classify('b') + ":" + classify(7) + ":" + str(hits));
+''',
+        "true:false:null:str_a:chr_b:other:2\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)

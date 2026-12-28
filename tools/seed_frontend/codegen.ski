@@ -522,6 +522,78 @@ package codegen {
     return value * sign;
   }
 
+  func cg_compile_match_body(body) {
+    if (body["kind"] != "block") {
+      cg_compile_expr(body);
+      return;
+    }
+    cg_push_scope();
+    let items = body["fields"]["items"];
+    let last_expr = false;
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (i + 1 == (items).length() && it != null &&
+          it["kind"] == "expr_stmt") {
+        cg_compile_expr(it["fields"]["expr"]);
+        last_expr = true;
+      } else {
+        cg_compile_stmt(it);
+      }
+      i += 1;
+    }
+    cg_pop_scope();
+    if (!last_expr) { cg_emit(1, 0, 0, 0); }
+  }
+
+  func cg_compile_match(node) {
+    let fields = node["fields"];
+    cg_hidden_counter += 1;
+    let subject_slot = cg_add_slot("$match" + str(cg_hidden_counter), false);
+    cg_compile_expr(fields["expr"]);
+    cg_emit(17, 1, 0, subject_slot);
+    cg_emit(29, 0, 0, 0);
+    let arms = fields["arms"];
+    let end_jumps = [];
+    let i = 0;
+    while (i < (arms).length()) {
+      let arm = arms[i];
+      cg_push_scope();
+      let false_jumps = [];
+      let pat = arm["pattern"];
+      let pk = pat["kind"];
+      if (pk == "match_binding") {
+        cg_bind_local(pat["fields"]["name"], "slot", subject_slot);
+      } else if (pk == "match_lit") {
+        cg_emit(18, 0, 0, subject_slot);
+        cg_compile_expr(pat["fields"]["value"]);
+        cg_emit(46, 0, 0, 0);
+        false_jumps.append_in_place(cg_emit(56, 0, 0, 0));
+      }
+      if (arm["guard"] != null) {
+        cg_compile_expr(arm["guard"]);
+        false_jumps.append_in_place(cg_emit(56, 0, 0, 0));
+      }
+      cg_compile_match_body(arm["body"]);
+      end_jumps.append_in_place(cg_emit(55, 0, 0, 0));
+      cg_pop_scope();
+      let next_arm = cg_code_length();
+      let fj = 0;
+      while (fj < (false_jumps).length()) {
+        cg_patch(false_jumps[fj], next_arm);
+        fj += 1;
+      }
+      i += 1;
+    }
+    cg_emit(1, 0, 0, 0);
+    let end = cg_code_length();
+    let ej = 0;
+    while (ej < (end_jumps).length()) {
+      cg_patch(end_jumps[ej], end);
+      ej += 1;
+    }
+  }
+
   func cg_compile_expr(node) {
     if (node == null) {
       cg_emit(1, 0, 0, 0);
@@ -612,6 +684,10 @@ package codegen {
       cg_compile_expr(fields["left"]);
       cg_compile_expr(fields["right"]);
       cg_emit(opcode, 0, 0, 0);
+      return;
+    }
+    if (kind == "match") {
+      cg_compile_match(node);
       return;
     }
     if (kind == "call") {

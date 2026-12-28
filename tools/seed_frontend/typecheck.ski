@@ -621,6 +621,37 @@ package typecheck {
     return name;
   }
 
+  func tc_check_match(node) {
+    let fields = node["fields"];
+    tc_check_node(fields["expr"]);
+    let arms = fields["arms"];
+    let result = "void";
+    let seen = false;
+    let i = 0;
+    while (i < (arms).length()) {
+      let arm = arms[i];
+      tc_push_scope();
+      let pat = arm["pattern"];
+      if (pat["kind"] == "match_binding") {
+        tc_define_var(pat["fields"]["name"], "any", pat, false);
+      }
+      if (arm["guard"] != null) { tc_check_node(arm["guard"]); }
+      let ty = tc_check_node(arm["body"]);
+      tc_pop_scope();
+      if (ty != "void") {
+        if (!seen) {
+          result = ty;
+          seen = true;
+        } else if (!tc_compatible(result, ty) &&
+                   !tc_compatible(ty, result)) {
+          result = "any";
+        }
+      }
+      i += 1;
+    }
+    return result;
+  }
+
   func tc_check_node(node) {
     if (node == null) { return "any"; }
     let kind = std.dict.get(node, "kind", "");
@@ -647,6 +678,7 @@ package typecheck {
       return "bool";
     }
     if (kind == "binary") { return tc_check_binary(node); }
+    if (kind == "match") { return tc_check_match(node); }
     if (kind == "call") { return tc_check_call(node); }
     if (kind == "group") { return tc_check_node(node["fields"]["expr"]); }
     if (kind == "member") { return tc_check_member(node); }
