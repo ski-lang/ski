@@ -379,6 +379,31 @@ println(str(pick(1)) + ":" + str(pick(3)) + ":" + str(pick(7)) + ":" + out + ":"
         "10:23:99:zmmd:5:0.X.3.:ok:0:true:null:no-default\n",
     ),
     (
+        "lambdas_and_captures",
+        '''
+func make_adder(n: int) {
+  return func(x: int) {
+    return x + n;
+  };
+}
+func apply(f, x: int): int {
+  return f(x);
+}
+let add5 = make_adder(5);
+let k: int = 10;
+let bump = func(x: int) {
+  k += x;
+  return k;
+};
+let f2 = func(x) {
+  return x * 2;
+};
+let r = apply(func(y: int) { return y * 3; }, 7);
+println(str(add5(3)) + ":" + str(bump(2)) + ":" + str(bump(3)) + ":" + str(k) + ":" + str(f2(4)) + ":" + str(r));
+''',
+        "8:12:15:15:8:21\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;

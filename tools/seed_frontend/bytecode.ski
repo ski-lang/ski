@@ -17,6 +17,9 @@ package bytecode {
       "decls": [],
       "imports": [],
       "packages": [],
+      "upvalues": [],
+      "upvalue_slots": [],
+      "has_closures": false,
       "iters": [],
       "index_ops": [],
       "store_back_descs": [],
@@ -30,15 +33,20 @@ package bytecode {
     };
   }
 
-  export func encode_function_payload(proto_bytes) {
+  export func encode_function_payload(proto_bytes, upvalue_slots) {
     let out = std.bytes.builder();
     out.push(1);
     out.push(proto_bytes);
-    enc_u32(out, 0);
-    enc_u32(out, 0);
-    enc_u32(out, 0);
-    out.push(0);
-    enc_u32(out, 0);
+    enc_u32(out, 0);  // captures
+    enc_u32(out, (upvalue_slots).length());
+    let i = 0;
+    while (i < (upvalue_slots).length()) {
+      enc_u32(out, upvalue_slots[i]);
+      i += 1;
+    }
+    enc_u32(out, 0);  // defaults
+    out.push(0);  // has_patterns
+    enc_u32(out, 0);  // pattern_roots
     return out.build();
   }
 
@@ -277,7 +285,13 @@ package bytecode {
     enc_u8(out, 0);  // return type
     enc_u32(out, 0);  // generic params
     enc_u32(out, 0);  // generic constraints
-    enc_u32(out, 0);  // upvalues
+    let upvalues = p["upvalues"];
+    enc_u32(out, (upvalues).length());
+    i = 0;
+    while (i < (upvalues).length()) {
+      enc_str(out, upvalues[i]);
+      i += 1;
+    }
     enc_u8(out, 0);  // param_patterns_bound
     enc_u32(out, 0);  // param_patterns
 
@@ -310,7 +324,7 @@ package bytecode {
     enc_flag(out, p["uses_slots"]);
     enc_flag(out, p["slots_direct_safe"]);
     enc_flag(out, p["params_direct"]);
-    enc_u8(out, 0);  // has_closures
+    enc_flag(out, p["has_closures"]);
     enc_u8(out, 0);  // uses_handlers
     enc_u8(out, 0);  // variadic
     enc_u8(out, 0);  // is_generator

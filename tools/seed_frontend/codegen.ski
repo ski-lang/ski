@@ -31,6 +31,9 @@ package codegen {
     "index_ops": [],
     "store_back_descs": [],
     "field_or_enum": [],
+    "upvalues": [],
+    "upvalue_slots": [],
+    "has_closures": false,
     "uses_names": true,
     "uses_params": false,
     "uses_slots": false,
@@ -39,6 +42,7 @@ package codegen {
     "max_stack": 64
   };
   let cg_scopes = [];
+  let cg_outer_frames = [];
   let cg_loops = [];
   let cg_diags = [];
   let cg_in_function = false;
@@ -128,6 +132,43 @@ package codegen {
     cg_scopes[at][name] = {"kind": kind, "index": index};
   }
 
+  func cg_find_upvalue(name) {
+    let ups = cg_proto["upvalues"];
+    let i = 0;
+    while (i < (ups).length()) {
+      if (ups[i] == name) { return i; }
+      i += 1;
+    }
+    return -1;
+  }
+
+  func cg_capture_upvalue(name) {
+    let idx = cg_find_upvalue(name);
+    if (idx >= 0) { return idx; }
+    cg_proto["upvalues"].append_in_place(name);
+    cg_proto["upvalue_slots"].append_in_place(-1);
+    cg_proto["has_closures"] = true;
+    return (cg_proto["upvalues"]).length() - 1;
+  }
+
+  func cg_lookup_outer(name) {
+    let fi = (cg_outer_frames).length() - 1;
+    while (fi >= 0) {
+      let scopes = cg_outer_frames[fi]["scopes"];
+      let si = (scopes).length() - 1;
+      while (si >= 0) {
+        let found = std.dict.get(scopes[si], name, null);
+        if (found != null) {
+          let idx = cg_capture_upvalue(name);
+          return {"kind": "upvalue", "index": idx};
+        }
+        si -= 1;
+      }
+      fi -= 1;
+    }
+    return null;
+  }
+
   func cg_lookup_local(name) {
     let i = (cg_scopes).length() - 1;
     while (i >= 0) {
@@ -136,7 +177,7 @@ package codegen {
       if (found != null) { return found; }
       i -= 1;
     }
-    return null;
+    return cg_lookup_outer(name);
   }
 
   func cg_add_iter(key_name, value_name, two_vars, key_slot, value_slot) {
@@ -231,6 +272,9 @@ package codegen {
       if (kind == "param") {
         return {"base_kind": 2, "base_index": index, "base_name": name};
       }
+      if (kind == "upvalue") {
+        return {"base_kind": 3, "base_index": index, "base_name": name};
+      }
       return {"base_kind": 1, "base_index": index, "base_name": name};
     }
     return {
@@ -255,6 +299,8 @@ package codegen {
     let index = binding["index"];
     if (kind == "param") {
       cg_emit(13, 0, 0, index);
+    } else if (kind == "upvalue") {
+      cg_emit(25, 0, 0, index);
     } else {
       cg_emit(18, 0, 0, index);
     }
@@ -270,6 +316,8 @@ package codegen {
     let index = binding["index"];
     if (kind == "param") {
       cg_emit(14, 0, 0, index);
+    } else if (kind == "upvalue") {
+      cg_emit(26, 0, 0, index);
     } else {
       cg_emit(19, 0, 0, index);
     }
@@ -285,6 +333,8 @@ package codegen {
     let index = binding["index"];
     if (kind == "param") {
       cg_emit(op, 1, 0, index);
+    } else if (kind == "upvalue") {
+      cg_emit(op, 2, 0, index);
     } else {
       cg_emit(op, 0, 0, index);
     }
@@ -763,6 +813,10 @@ package codegen {
     }
     if (kind == "match") {
       cg_compile_match(node);
+      return;
+    }
+    if (kind == "lambda") {
+      cg_compile_lambda(node);
       return;
     }
     if (kind == "call") {
@@ -1274,15 +1328,16 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
-  func cg_compile_func(node, exported) {
-    let fields = node["fields"];
-    let name = fields["name"];
-    let params = fields["params"];
-    let body = fields["body"];
+  func cg_compile_function_body(name, params, body) {
     let saved_proto = cg_proto;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
     let saved_in_function = cg_in_function;
+    let pushed_outer = false;
+    if (cg_in_function || (cg_scopes).length() > 0) {
+      cg_outer_frames.append_in_place({"scopes": cg_scopes});
+      pushed_outer = true;
+    }
     cg_proto = bytecode.new_proto(name, cg_package);
     cg_scopes = [];
     cg_loops = [];
@@ -1306,11 +1361,24 @@ package codegen {
       cg_emit(112, 0, 0, 0);
     }
     let fn_bytes = bytecode.encode_proto(cg_proto);
-    let fn_payload = bytecode.encode_function_payload(fn_bytes);
+    let fn_slots = cg_proto["upvalue_slots"];
+    let fn_payload = bytecode.encode_function_payload(fn_bytes, fn_slots);
     cg_proto = saved_proto;
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
     cg_in_function = saved_in_function;
+    if (pushed_outer) {
+      cg_outer_frames.remove_at_in_place((cg_outer_frames).length() - 1);
+    }
+    return fn_payload;
+  }
+
+  func cg_compile_func(node, exported) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let params = fields["params"];
+    let body = fields["body"];
+    let fn_payload = cg_compile_function_body(name, params, body);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -1318,6 +1386,17 @@ package codegen {
     if (exported) { export_flag = 1; }
     cg_emit(97, export_flag, 0, name_idx);
     cg_emit(29, 0, 0, 0);
+    cg_proto["has_closures"] = true;
+  }
+
+  func cg_compile_lambda(node) {
+    let fields = node["fields"];
+    let params = fields["params"];
+    let body = fields["body"];
+    let fn_payload = cg_compile_function_body("<lambda>", params, body);
+    let const_idx = cg_add_function(fn_payload);
+    cg_emit(96, 0, 0, const_idx);
+    cg_proto["has_closures"] = true;
   }
 
   func cg_emit_import(node) {

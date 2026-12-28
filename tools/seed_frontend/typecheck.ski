@@ -910,6 +910,7 @@ package typecheck {
       return "void";
     }
     if (kind == "func") { tc_check_function(node, null); return "void"; }
+    if (kind == "lambda") { tc_check_function(node, null); return "any"; }
     if (kind == "struct") { tc_check_struct_node(node); return "void"; }
     if (kind == "enum") { tc_check_enum_node(node); return "void"; }
     if (kind == "proto") { return "void"; }

@@ -293,8 +293,64 @@ package parser {
                  fields), j];
   }
 
+  func parse_func_expr(toks, i) {
+    let t = tok(toks, i);
+    let j = i + 1;
+    let params = std.list.builder();
+    let param_types = std.list.builder();
+    let any_typed = false;
+    if (tok(toks, j)["kind"] == "lparen") {
+      j += 1;
+      if (tok(toks, j)["kind"] != "rparen") {
+        let pdone = false;
+        while (!pdone) {
+          let p = tok(toks, j);
+          params.push(p["text"]);
+          j += 1;
+          let ptype = "";
+          if (tok(toks, j)["kind"] == "colon") {
+            j += 1;
+            let tr = parse_type_name(toks, j);
+            ptype = tr[0];
+            j = tr[1];
+            any_typed = true;
+          }
+          param_types.push(ptype);
+          if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+          } else {
+            pdone = true;
+          }
+        }
+      }
+      if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+    }
+    let ret = "";
+    if (tok(toks, j)["kind"] == "colon" ||
+        tok(toks, j)["kind"] == "arrow") {
+      let tr = parse_type_name(toks, j + 1);
+      ret = tr[0];
+      j = tr[1];
+    }
+    let body = parse_block(toks, j);
+    j = body[1];
+    let fields = {
+      "name": "<lambda>",
+      "params": params.build(),
+      "body": body[0]
+    };
+    if (any_typed) { fields["param_types"] = param_types.build(); }
+    if (ret != "") { fields["return_type"] = ret; }
+    return [node("lambda", span_dict(t["span"], body[0]["span"]), fields),
+            j];
+  }
+
   func parse_primary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "keyword" && t["text"] == "func") {
+      let r = parse_func_expr(toks, i);
+      return parse_postfix(toks, r[1], r[0]);
+    }
     if (t["kind"] == "keyword" && t["text"] == "match") {
       let r = parse_match(toks, i);
       return parse_postfix(toks, r[1], r[0]);
