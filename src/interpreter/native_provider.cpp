@@ -4170,8 +4170,53 @@ void *new_list(void **items, long long count, long long tuple) {
     return list;
 }
 
+struct literal_string_cache_entry {
+    const char *data = nullptr;
+    std::size_t length = 0;
+    struct value_t *value = nullptr;
+};
+
+constexpr std::size_t kLiteralStringCacheSize = 512;
+
+struct literal_string_cache {
+    literal_string_cache_entry entries[kLiteralStringCacheSize];
+};
+
+SKI_THREAD_LOCAL literal_string_cache g_literal_string_cache;
+
+std::size_t literal_string_cache_slot(const char *data, std::size_t length) {
+    std::uintptr_t bits = reinterpret_cast<std::uintptr_t>(data);
+    bits ^= bits >> 7;
+    bits ^= bits >> 17;
+    bits ^= length * 0x9e3779b97f4a7c15ULL;
+    return (std::size_t)bits & (kLiteralStringCacheSize - 1);
+}
+
 void *make_string(const char *data, long long length) {
-    return newstrval(data, (std::size_t)(length > 0 ? length : 0));
+    const std::size_t len = (std::size_t)(length > 0 ? length : 0);
+    if (!data)
+        return newstrval(data, len);
+    literal_string_cache_entry &entry =
+        g_literal_string_cache.entries[literal_string_cache_slot(data, len)];
+    if (entry.value && entry.data == data && entry.length == len)
+        return dupval(entry.value);
+    struct value_t *value = newstrval(data, len);
+    if (entry.value)
+        freeval(entry.value);
+    entry.data = data;
+    entry.length = len;
+    entry.value = value;
+    return dupval(value);
+}
+
+void clear_literal_string_cache() {
+    for (literal_string_cache_entry &entry :
+         g_literal_string_cache.entries) {
+        if (!entry.value)
+            continue;
+        freeval(entry.value);
+        entry = literal_string_cache_entry{};
+    }
 }
 
 void *make_bytes(const char *data, long long length) {
@@ -9139,6 +9184,7 @@ struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
 
 void set_active_native_provider(native_provider *provider) {
     g_active_provider = provider;
+    clear_literal_string_cache();
     clear_native_call_cache();
     for (field_index_cache_entry &entry : field_index_cache)
         entry = field_index_cache_entry{};

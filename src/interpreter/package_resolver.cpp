@@ -209,6 +209,11 @@ bool relative_import_allowed(const fs::path &base, std::string &error) {
     const std::string &source = diag_current_source_name();
     if (source.empty())
         return true;
+    /* Application images already validated their module boundaries when they
+     * were built.  Runtime resolution is confined to the image, so avoid
+     * walking the build-time source tree on every relative import. */
+    if (ski::bc::store::image_active() && ski::bc::store::image_hermetic())
+        return true;
     fs::path module_root;
     std::string module_name;
     bool found = false;

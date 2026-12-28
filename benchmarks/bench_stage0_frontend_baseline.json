@@ -4,17 +4,17 @@
   "source": {
     "files": 5,
     "lines": 2128,
-    "bytes": 66856
+    "bytes": 66831
   },
   "metrics": {
-    "stage0_build_ms": 16111.925,
-    "stage0_image_bytes": 2083463,
-    "stage0_native_provider_bytes": 1692816,
-    "stage0_image_sha256": "7c44995538c52d29fb13237a457aef5d534dbd89e1062b45da8f9b862728794d",
-    "stage0_self_ms": 534.35,
-    "stage0_self_rss_mb": 59.203,
+    "stage0_build_ms": 16455.118,
+    "stage0_image_bytes": 2082367,
+    "stage0_native_provider_bytes": 1691904,
+    "stage0_image_sha256": "187211c6c23185576b35f894c285ae0143ee3f678b946de24a67078bd8bf14d1",
+    "stage0_self_ms": 390.446,
+    "stage0_self_rss_mb": 47.133,
     "stage0_self_output_bytes": 3,
-    "stage0_valid_ms": 109.651,
-    "stage0_valid_rss_mb": 28.574
+    "stage0_valid_ms": 83.596,
+    "stage0_valid_rss_mb": 28.461
   }
 }

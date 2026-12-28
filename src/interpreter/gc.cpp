@@ -558,9 +558,13 @@ void collect_cycles(scope_context &context) {
      * shrink back when collection is actually productive. */
     if ((live_scopes > 4096 || collector.value_mark_calls > 4096) &&
         cleared_scopes * 2 < live_scopes) {
+        const std::size_t cap = std::min(
+            gc_scope_base * 128, (std::size_t)1 << 20);
+        std::size_t next = gc_scope_budget * 2;
+        if (cleared_scopes == 0 && collector.value_mark_calls > 4096)
+            next = gc_scope_budget * 4;
         gc_scope_budget = std::min(
-            std::max(gc_scope_budget * 2, live_scopes / 4),
-            gc_scope_base * 8);
+            std::max(next, live_scopes / 4), std::max(gc_scope_base, cap));
     } else if (cleared_scopes > live_scopes) {
         gc_scope_budget = std::max(gc_scope_base, gc_scope_budget / 2);
     }

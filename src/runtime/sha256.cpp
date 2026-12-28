@@ -3,6 +3,39 @@
 #include <cstdint>
 #include <cstring>
 
+#if (defined(__x86_64__) || defined(__i386__)) && \
+    (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define SKI_SHA256_HAVE_SHAEXT 1
+#else
+#define SKI_SHA256_HAVE_SHAEXT 0
+#endif
+
+#if defined(__aarch64__) && (defined(__GNUC__) || defined(__clang__))
+#include <arm_neon.h>
+#define SKI_SHA256_HAVE_ARMV8_SHA2 1
+#if defined(__linux__) || defined(__ANDROID__)
+#include <sys/auxv.h>
+#if defined(__has_include)
+#if __has_include(<asm/hwcap.h>)
+#include <asm/hwcap.h>
+#endif
+#endif
+#ifndef HWCAP_SHA2
+#define HWCAP_SHA2 (1UL << 6)
+#endif
+#elif defined(__APPLE__)
+#include <sys/sysctl.h>
+#elif defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+#else
+#define SKI_SHA256_HAVE_ARMV8_SHA2 0
+#endif
+
 namespace {
 
 constexpr uint32_t kSha256K[64] = {
@@ -48,7 +81,7 @@ void sha256_init(sha256_context &context) {
     context.buffer_length = 0;
 }
 
-void sha256_transform(sha256_context &context, const unsigned char *block) {
+void sha256_transform(uint32_t state[8], const unsigned char *block) {
     uint32_t w[64];
     for (int i = 0; i < 16; ++i) {
         w[i] = ((uint32_t)block[i * 4] << 24) |
@@ -64,14 +97,14 @@ void sha256_transform(sha256_context &context, const unsigned char *block) {
         w[i] = w[i - 16] + s0 + w[i - 7] + s1;
     }
 
-    uint32_t a = context.state[0];
-    uint32_t b = context.state[1];
-    uint32_t c = context.state[2];
-    uint32_t d = context.state[3];
-    uint32_t e = context.state[4];
-    uint32_t f = context.state[5];
-    uint32_t g = context.state[6];
-    uint32_t h = context.state[7];
+    uint32_t a = state[0];
+    uint32_t b = state[1];
+    uint32_t c = state[2];
+    uint32_t d = state[3];
+    uint32_t e = state[4];
+    uint32_t f = state[5];
+    uint32_t g = state[6];
+    uint32_t h = state[7];
 
     for (int i = 0; i < 64; ++i) {
         uint32_t s1 = rotate_right(e, 6) ^ rotate_right(e, 11) ^
@@ -92,19 +125,248 @@ void sha256_transform(sha256_context &context, const unsigned char *block) {
         a = t1 + t2;
     }
 
-    context.state[0] += a;
-    context.state[1] += b;
-    context.state[2] += c;
-    context.state[3] += d;
-    context.state[4] += e;
-    context.state[5] += f;
-    context.state[6] += g;
-    context.state[7] += h;
+    state[0] += a;
+    state[1] += b;
+    state[2] += c;
+    state[3] += d;
+    state[4] += e;
+    state[5] += f;
+    state[6] += g;
+    state[7] += h;
+}
+
+#if SKI_SHA256_HAVE_SHAEXT
+__attribute__((target("sha,sse4.1")))
+void sha256_transform_shaext(uint32_t state[8], const unsigned char *data,
+                             size_t blocks) {
+    __m128i STATE0, STATE1, ABEF_SAVE, CDGH_SAVE;
+    __m128i MSG, TMP, MSG0, MSG1, MSG2, MSG3;
+    const __m128i MASK = _mm_set_epi64x(0x0c0d0e0f08090a0bULL,
+                                        0x0405060700010203ULL);
+
+    TMP = _mm_loadu_si128((const __m128i *)&state[0]);
+    STATE1 = _mm_loadu_si128((const __m128i *)&state[4]);
+    TMP = _mm_shuffle_epi32(TMP, 0xB1);
+    STATE1 = _mm_shuffle_epi32(STATE1, 0x1B);
+    STATE0 = _mm_alignr_epi8(TMP, STATE1, 8);
+    STATE1 = _mm_blend_epi16(STATE1, TMP, 0xF0);
+
+#define SKI_SHA256_RND4(M, K3, K2, K1, K0)                                \
+    do {                                                                  \
+        MSG = _mm_add_epi32(                                              \
+            (M), _mm_set_epi64x(                                          \
+                     ((uint64_t)(K3) << 32) | (uint64_t)(K2),             \
+                     ((uint64_t)(K1) << 32) | (uint64_t)(K0)));           \
+        STATE1 = _mm_sha256rnds2_epu32(STATE1, STATE0, MSG);              \
+        MSG = _mm_shuffle_epi32(MSG, 0x0E);                               \
+        STATE0 = _mm_sha256rnds2_epu32(STATE0, STATE1, MSG);              \
+    } while (0)
+
+    while (blocks--) {
+        ABEF_SAVE = STATE0;
+        CDGH_SAVE = STATE1;
+
+        MSG0 = _mm_shuffle_epi8(
+            _mm_loadu_si128((const __m128i *)(data + 0)), MASK);
+        SKI_SHA256_RND4(MSG0, kSha256K[3], kSha256K[2], kSha256K[1],
+                        kSha256K[0]);
+        MSG1 = _mm_shuffle_epi8(
+            _mm_loadu_si128((const __m128i *)(data + 16)), MASK);
+        SKI_SHA256_RND4(MSG1, kSha256K[7], kSha256K[6], kSha256K[5],
+                        kSha256K[4]);
+        MSG0 = _mm_sha256msg1_epu32(MSG0, MSG1);
+        MSG2 = _mm_shuffle_epi8(
+            _mm_loadu_si128((const __m128i *)(data + 32)), MASK);
+        SKI_SHA256_RND4(MSG2, kSha256K[11], kSha256K[10], kSha256K[9],
+                        kSha256K[8]);
+        MSG1 = _mm_sha256msg1_epu32(MSG1, MSG2);
+        MSG3 = _mm_shuffle_epi8(
+            _mm_loadu_si128((const __m128i *)(data + 48)), MASK);
+        SKI_SHA256_RND4(MSG3, kSha256K[15], kSha256K[14], kSha256K[13],
+                        kSha256K[12]);
+        TMP = _mm_alignr_epi8(MSG3, MSG2, 4);
+        MSG0 = _mm_add_epi32(MSG0, TMP);
+        MSG0 = _mm_sha256msg2_epu32(MSG0, MSG3);
+        MSG2 = _mm_sha256msg1_epu32(MSG2, MSG3);
+
+#define SKI_SHA256_SCHEDULE(MSG_CUR, MSG_OLD, MSG_NEXT, MSG_PREV,          \
+                            K3, K2, K1, K0)                               \
+    do {                                                                  \
+        SKI_SHA256_RND4(MSG_CUR, K3, K2, K1, K0);                         \
+        TMP = _mm_alignr_epi8(MSG_CUR, MSG_PREV, 4);                      \
+        MSG_NEXT = _mm_add_epi32(MSG_NEXT, TMP);                          \
+        MSG_NEXT = _mm_sha256msg2_epu32(MSG_NEXT, MSG_CUR);               \
+        MSG_OLD = _mm_sha256msg1_epu32(MSG_OLD, MSG_CUR);                 \
+    } while (0)
+
+        SKI_SHA256_SCHEDULE(MSG0, MSG3, MSG1, MSG3, kSha256K[19],
+                            kSha256K[18], kSha256K[17], kSha256K[16]);
+        SKI_SHA256_SCHEDULE(MSG1, MSG0, MSG2, MSG0, kSha256K[23],
+                            kSha256K[22], kSha256K[21], kSha256K[20]);
+        SKI_SHA256_SCHEDULE(MSG2, MSG1, MSG3, MSG1, kSha256K[27],
+                            kSha256K[26], kSha256K[25], kSha256K[24]);
+        SKI_SHA256_SCHEDULE(MSG3, MSG2, MSG0, MSG2, kSha256K[31],
+                            kSha256K[30], kSha256K[29], kSha256K[28]);
+        SKI_SHA256_SCHEDULE(MSG0, MSG3, MSG1, MSG3, kSha256K[35],
+                            kSha256K[34], kSha256K[33], kSha256K[32]);
+        SKI_SHA256_SCHEDULE(MSG1, MSG0, MSG2, MSG0, kSha256K[39],
+                            kSha256K[38], kSha256K[37], kSha256K[36]);
+        SKI_SHA256_SCHEDULE(MSG2, MSG1, MSG3, MSG1, kSha256K[43],
+                            kSha256K[42], kSha256K[41], kSha256K[40]);
+        SKI_SHA256_SCHEDULE(MSG3, MSG2, MSG0, MSG2, kSha256K[47],
+                            kSha256K[46], kSha256K[45], kSha256K[44]);
+        SKI_SHA256_SCHEDULE(MSG0, MSG3, MSG1, MSG3, kSha256K[51],
+                            kSha256K[50], kSha256K[49], kSha256K[48]);
+        SKI_SHA256_SCHEDULE(MSG1, MSG0, MSG2, MSG0, kSha256K[55],
+                            kSha256K[54], kSha256K[53], kSha256K[52]);
+        SKI_SHA256_SCHEDULE(MSG2, MSG1, MSG3, MSG1, kSha256K[59],
+                            kSha256K[58], kSha256K[57], kSha256K[56]);
+        SKI_SHA256_SCHEDULE(MSG3, MSG2, MSG0, MSG2, kSha256K[63],
+                            kSha256K[62], kSha256K[61], kSha256K[60]);
+
+#undef SKI_SHA256_SCHEDULE
+        STATE0 = _mm_add_epi32(STATE0, ABEF_SAVE);
+        STATE1 = _mm_add_epi32(STATE1, CDGH_SAVE);
+        data += 64;
+    }
+#undef SKI_SHA256_RND4
+
+    TMP = _mm_shuffle_epi32(STATE0, 0x1B);
+    STATE1 = _mm_shuffle_epi32(STATE1, 0xB1);
+    STATE0 = _mm_blend_epi16(TMP, STATE1, 0xF0);
+    STATE1 = _mm_alignr_epi8(STATE1, TMP, 8);
+    _mm_storeu_si128((__m128i *)&state[0], STATE0);
+    _mm_storeu_si128((__m128i *)&state[4], STATE1);
+}
+
+bool shaext_available() {
+    static const bool available = [] {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("sha") &&
+               __builtin_cpu_supports("sse4.1");
+    }();
+    return available;
+}
+#endif
+
+#if SKI_SHA256_HAVE_ARMV8_SHA2
+#if defined(__clang__)
+#define SKI_SHA256_ARMV8_TARGET __attribute__((target("sha2,neon")))
+#else
+#define SKI_SHA256_ARMV8_TARGET __attribute__((target("arch=armv8-a+crypto")))
+#endif
+
+SKI_SHA256_ARMV8_TARGET
+void sha256_transform_armv8_sha2(uint32_t state[8],
+                                 const unsigned char *data, size_t blocks) {
+    uint32x4_t abcd = vld1q_u32(&state[0]);
+    uint32x4_t efgh = vld1q_u32(&state[4]);
+    while (blocks--) {
+        const uint32x4_t abcd_orig = abcd;
+        const uint32x4_t efgh_orig = efgh;
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        uint32x4_t s0 = vreinterpretq_u32_u8(vld1q_u8(data + 0));
+        uint32x4_t s1 = vreinterpretq_u32_u8(vld1q_u8(data + 16));
+        uint32x4_t s2 = vreinterpretq_u32_u8(vld1q_u8(data + 32));
+        uint32x4_t s3 = vreinterpretq_u32_u8(vld1q_u8(data + 48));
+#else
+        uint32x4_t s0 =
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 0)));
+        uint32x4_t s1 =
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 16)));
+        uint32x4_t s2 =
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 32)));
+        uint32x4_t s3 =
+            vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(data + 48)));
+#endif
+
+#define SKI_SHA256_ARM_ROUND(SCHEDULE, K_OFFSET)                         \
+        do {                                                             \
+            const uint32x4_t wk = vaddq_u32(                             \
+                (SCHEDULE), vld1q_u32(&kSha256K[(K_OFFSET)]));           \
+            const uint32x4_t prev = abcd;                                \
+            abcd = vsha256hq_u32(prev, efgh, wk);                        \
+            efgh = vsha256h2q_u32(efgh, prev, wk);                       \
+        } while (0)
+
+        SKI_SHA256_ARM_ROUND(s0, 0);
+        SKI_SHA256_ARM_ROUND(s1, 4);
+        SKI_SHA256_ARM_ROUND(s2, 8);
+        SKI_SHA256_ARM_ROUND(s3, 12);
+
+        for (size_t offset = 16; offset < 64; offset += 16) {
+            s0 = vsha256su1q_u32(vsha256su0q_u32(s0, s1), s2, s3);
+            SKI_SHA256_ARM_ROUND(s0, offset);
+            s1 = vsha256su1q_u32(vsha256su0q_u32(s1, s2), s3, s0);
+            SKI_SHA256_ARM_ROUND(s1, offset + 4);
+            s2 = vsha256su1q_u32(vsha256su0q_u32(s2, s3), s0, s1);
+            SKI_SHA256_ARM_ROUND(s2, offset + 8);
+            s3 = vsha256su1q_u32(vsha256su0q_u32(s3, s0), s1, s2);
+            SKI_SHA256_ARM_ROUND(s3, offset + 12);
+        }
+
+#undef SKI_SHA256_ARM_ROUND
+
+        abcd = vaddq_u32(abcd, abcd_orig);
+        efgh = vaddq_u32(efgh, efgh_orig);
+        data += 64;
+    }
+    vst1q_u32(&state[0], abcd);
+    vst1q_u32(&state[4], efgh);
+}
+
+#undef SKI_SHA256_ARMV8_TARGET
+
+bool armv8_sha2_available() {
+    static const bool available = [] {
+#if defined(__linux__) || defined(__ANDROID__)
+        return (getauxval(AT_HWCAP) & HWCAP_SHA2) != 0;
+#elif defined(__APPLE__)
+        int value = 0;
+        size_t size = sizeof(value);
+        return sysctlbyname("hw.optional.armv8_2_sha256", &value, &size,
+                            nullptr, 0) == 0 && value != 0;
+#elif defined(_WIN32)
+#if defined(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)
+        return IsProcessorFeaturePresent(
+                   PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0;
+#else
+        return false;
+#endif
+#else
+        return false;
+#endif
+    }();
+    return available;
+}
+#endif
+
+void sha256_transform_blocks(uint32_t state[8], const unsigned char *data,
+                             size_t blocks) {
+#if SKI_SHA256_HAVE_SHAEXT
+    if (blocks > 0 && shaext_available()) {
+        sha256_transform_shaext(state, data, blocks);
+        return;
+    }
+#elif SKI_SHA256_HAVE_ARMV8_SHA2
+    if (blocks > 0 && armv8_sha2_available()) {
+        sha256_transform_armv8_sha2(state, data, blocks);
+        return;
+    }
+#endif
+    for (size_t i = 0; i < blocks; ++i)
+        sha256_transform(state, data + i * 64);
 }
 
 void sha256_update(sha256_context &context, const unsigned char *data,
                    size_t length) {
     context.bit_length += (uint64_t)length * 8;
+    if (context.buffer_length == 0 && length >= 64) {
+        const size_t blocks = length / 64;
+        sha256_transform_blocks(context.state, data, blocks);
+        data += blocks * 64;
+        length -= blocks * 64;
+    }
     while (length > 0) {
         size_t take = 64 - context.buffer_length;
         if (take > length)
@@ -114,7 +376,7 @@ void sha256_update(sha256_context &context, const unsigned char *data,
         data += take;
         length -= take;
         if (context.buffer_length == 64) {
-            sha256_transform(context, context.buffer);
+            sha256_transform_blocks(context.state, context.buffer, 1);
             context.buffer_length = 0;
         }
     }
@@ -126,7 +388,7 @@ void sha256_final(sha256_context &context, unsigned char digest[32]) {
     if (i > 56) {
         while (i < 64)
             context.buffer[i++] = 0;
-        sha256_transform(context, context.buffer);
+        sha256_transform_blocks(context.state, context.buffer, 1);
         i = 0;
     }
     while (i < 56)
@@ -134,7 +396,7 @@ void sha256_final(sha256_context &context, unsigned char digest[32]) {
     uint64_t bit_length = context.bit_length;
     for (int j = 7; j >= 0; --j)
         context.buffer[56 + (7 - j)] = (unsigned char)(bit_length >> (j * 8));
-    sha256_transform(context, context.buffer);
+    sha256_transform_blocks(context.state, context.buffer, 1);
 
     for (size_t j = 0; j < 8; ++j) {
         digest[j * 4] = (unsigned char)(context.state[j] >> 24);

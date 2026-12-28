@@ -390,7 +390,7 @@ const module_manifest *load_module_manifest(const fs::path &root,
                            "'";
         }
     }
-    if (entry->ok) {
+    if (entry->ok && !image_source) {
         std::error_code ec;
         const std::string &module_name = entry->manifest.name;
         fs::path root_package;
@@ -415,7 +415,7 @@ const module_manifest *load_module_manifest(const fs::path &root,
                            "; move it into a package directory";
         }
     }
-    if (entry->ok) {
+    if (entry->ok && !image_source) {
         fs::path nested;
         if (find_nested_module_manifest(root, nested)) {
             entry->ok = false;

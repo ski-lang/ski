@@ -15,14 +15,22 @@ struct value_t *call_dict_builtin(
                 break;
             }
             struct dict_value_t *dict = (struct dict_value_t *)args[0];
-            if (!dict_key_allowed(args[1])) {
-                yyerror("%s: %s, got %s",
-                        functype == B_dict_get ? "std.dict.get"
-                                               : "std.dict.has",
-                        dict_key_error(), typename_of(args[1]));
-                break;
+            int found_index = -1;
+            if (args[1]->type == T_string) {
+                found_index = dict_find_index_string_fast(dict, args[1]);
+                if (found_index < 0 && dict->payload &&
+                    dict->payload->lazy_member)
+                    found_index = dict_find_index(dict, args[1]);
+            } else {
+                if (!dict_key_allowed(args[1])) {
+                    yyerror("%s: %s, got %s",
+                            functype == B_dict_get ? "std.dict.get"
+                                                   : "std.dict.has",
+                            dict_key_error(), typename_of(args[1]));
+                    break;
+                }
+                found_index = dict_find_index(dict, args[1]);
             }
-            int found_index = dict_find_index(dict, args[1]);
             struct value_t *found =
                 found_index >= 0
                     ? dict->payload->items[(size_t)found_index].second

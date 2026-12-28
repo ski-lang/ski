@@ -630,27 +630,64 @@ const std::string *image_manifest_source(const std::string &directory) {
     return &module->source;
 }
 
-const image_module *find_image_module_by_source_file(
-    const std::string &file) {
-    if (g_source_root.empty() || !g_active_image)
-        return nullptr;
-    std::error_code ec;
-    std::filesystem::path relative =
-        std::filesystem::relative(std::filesystem::path(file),
-                                 g_source_root, ec);
-    if (ec || relative.empty())
-        return nullptr;
+namespace {
+
+std::filesystem::path lexical_absolute_path(const std::string &text) {
+    std::filesystem::path path = path_from_utf8(text).lexically_normal();
+    if (path.is_relative()) {
+        std::error_code ec;
+        const std::filesystem::path cwd = std::filesystem::current_path(ec);
+        if (!ec)
+            path = (cwd / path).lexically_normal();
+    }
+    return path;
+}
+
+bool relative_stays_within(const std::filesystem::path &relative) {
+    if (relative.empty())
+        return false;
     auto first = relative.begin();
-    if (first != relative.end() && *first == "..")
-        return nullptr;
-    relative.replace_extension();
+    return first == relative.end() || *first != "..";
+}
+
+std::string dotted_from_relative(const std::filesystem::path &relative) {
     std::string dotted;
     for (const std::filesystem::path &part : relative) {
+        if (part == ".")
+            continue;
         if (!dotted.empty())
             dotted += '.';
         dotted += part.string();
     }
-    return dotted.empty() ? nullptr : find_image_module(dotted);
+    return dotted;
+}
+
+} // namespace
+
+const image_module *find_image_module_by_source_file(
+    const std::string &file) {
+    if (g_source_root.empty() || !g_active_image)
+        return nullptr;
+    const std::filesystem::path file_path =
+        lexical_absolute_path(file);
+    const std::filesystem::path relative =
+        file_path.lexically_relative(g_source_root.lexically_normal());
+    if (!relative.empty() && relative_stays_within(relative)) {
+        std::filesystem::path module_relative = relative;
+        module_relative.replace_extension();
+        const std::string dotted = dotted_from_relative(module_relative);
+        if (!dotted.empty()) {
+            if (const image_module *module = find_image_module(dotted))
+                return module;
+        }
+    }
+    for (const image_module &module : g_active_image->modules) {
+        if (module.source_name.empty() || module.source_name[0] == '<')
+            continue;
+        if (lexical_absolute_path(module.source_name) == file_path)
+            return &module;
+    }
+    return nullptr;
 }
 
 std::string image_module_prefix(const std::string &directory) {
@@ -661,67 +698,39 @@ std::string image_module_prefix(const std::string &directory) {
         return dot == std::string::npos ? std::string()
                                         : dotted.substr(0, dot);
     };
+    const std::filesystem::path dir_path = lexical_absolute_path(directory);
     if (!g_source_root.empty()) {
-        std::error_code ec;
-        const std::filesystem::path relative =
-            std::filesystem::relative(std::filesystem::path(directory),
-                                     g_source_root, ec);
-        if (!ec && !relative.empty()) {
-            auto first = relative.begin();
-            if (first == relative.end() || *first != "..") {
-                std::string prefix;
-                for (const std::filesystem::path &part : relative) {
-                    if (part == ".")
-                        continue;
-                    if (!prefix.empty())
-                        prefix += '.';
-                    prefix += part.string();
-                }
+        const std::filesystem::path relative = dir_path.lexically_relative(
+            g_source_root.lexically_normal());
+        if (relative_stays_within(relative)) {
+            const std::string prefix = dotted_from_relative(relative);
+            if (!prefix.empty())
                 return prefix;
-            }
         }
     }
     /* Import descriptors captured the build-time source directory.  Map it
-     * onto the virtual module prefix so relative imports resolve inside the
-     * packed image. */
-    std::error_code ec;
-    const std::filesystem::path dir_path =
-        std::filesystem::weakly_canonical(
-            std::filesystem::path(path_from_utf8(directory)), ec);
-    const std::string dir_key =
-        ec ? normalized_key(std::filesystem::path(path_from_utf8(directory)))
-           : normalized_key(dir_path);
+     * onto the virtual module prefix using lexical path comparison only; the
+     * image may be hermetic and must not pay filesystem canonicalization for
+     * every relative import. */
     for (const image_module &module : g_active_image->modules) {
-        if (module.source_name.empty())
+        if (module.source_name.empty() || module.source_name[0] == '<')
             continue;
-        const std::filesystem::path source(path_from_utf8(module.source_name));
+        const std::filesystem::path source =
+            lexical_absolute_path(module.source_name);
         const std::filesystem::path parent = source.parent_path();
         if (parent.empty())
             continue;
-        std::error_code parent_ec;
-        const std::filesystem::path canonical_parent =
-            std::filesystem::weakly_canonical(parent, parent_ec);
-        const std::string parent_key =
-            parent_ec ? normalized_key(parent) : normalized_key(canonical_parent);
-        if (dir_key != parent_key &&
-            dir_key.rfind(parent_key + "/", 0) != 0)
+        const std::filesystem::path relative =
+            dir_path.lexically_relative(parent);
+        if (!relative_stays_within(relative))
             continue;
-        std::string suffix = dir_key == parent_key
-                                 ? std::string()
-                                 : dir_key.substr(parent_key.size() + 1);
         const std::string base =
             source.filename() == "module.ski" ? module.path
                                               : strip_last(module.path);
         if (base.empty())
             continue;
-        std::string prefix = base;
-        if (!suffix.empty()) {
-            for (char &ch : suffix)
-                if (ch == '/' || ch == '\\')
-                    ch = '.';
-            prefix += "." + suffix;
-        }
-        return prefix;
+        const std::string suffix = dotted_from_relative(relative);
+        return suffix.empty() ? base : base + "." + suffix;
     }
     return std::string();
 }

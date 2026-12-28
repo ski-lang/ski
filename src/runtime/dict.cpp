@@ -598,15 +598,41 @@ bool dict_key_equals(const struct value_t *a, const struct value_t *b) {
     return key_equals_inner(a, b, 0);
 }
 
+static bool string_key_equals_value(const struct value_t *left,
+                                    const struct value_t *right) {
+    if (!left || !right || left->type != T_string ||
+        right->type != T_string)
+        return false;
+    const auto *ls = (const struct string_value_t *)left;
+    const auto *rs = (const struct string_value_t *)right;
+    if (ls->value == rs->value)
+        return true;
+    if (ls->storage && rs->storage) {
+        if (ls->storage == rs->storage)
+            return true;
+        if (ls->storage->data.size() != rs->storage->data.size())
+            return false;
+        if (string_storage_hash(ls->storage.get()) !=
+            string_storage_hash(rs->storage.get()))
+            return false;
+    }
+    return std::strcmp(ls->value, rs->value) == 0;
+}
+
 static int dict_find_index_raw(const struct dict_value_t *dict,
                                const struct value_t *key) {
     struct dict_payload *payload = dict->payload.get();
     const auto &items = payload->items;
+    const bool string_key = key->type == T_string;
 
     if (items.size() < kDictIndexThreshold) {
         for (std::size_t i = 0; i < items.size(); ++i) {
-            if (dict_key_equals(items[i].first, key))
+            if (string_key) {
+                if (string_key_equals_value(items[i].first, key))
+                    return (int)i;
+            } else if (dict_key_equals(items[i].first, key)) {
                 return (int)i;
+            }
         }
         return -1;
     }
@@ -621,9 +647,14 @@ static int dict_find_index_raw(const struct dict_value_t *dict,
     if (it == payload->index.end())
         return -1;
     for (std::size_t index : it->second) {
-        if (index < items.size() &&
-            dict_key_equals(items[index].first, key))
+        if (index >= items.size())
+            continue;
+        if (string_key) {
+            if (string_key_equals_value(items[index].first, key))
+                return (int)index;
+        } else if (dict_key_equals(items[index].first, key)) {
             return (int)index;
+        }
     }
     return -1;
 }

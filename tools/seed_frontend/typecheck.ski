@@ -21,11 +21,11 @@ package typecheck {
   }
 
   func tc_push_scope() {
-    tc_scopes = std.list.append(tc_scopes, {});
+    tc_scopes.append_in_place({});
   }
 
   func tc_pop_scope() {
-    tc_scopes = std.list.slice(tc_scopes, 0, (tc_scopes).length() - 1);
+    tc_scopes.remove_at_in_place((tc_scopes).length() - 1);
   }
 
   func tc_define_var(name, ty, node, annotated) {
