@@ -1,5 +1,5 @@
 import std;
-include "seed_frontend/lexer.ski";
+import seed_frontend.lexer as lexer;
 
 let path = "input.ski";
 let text = "let x = 1;\n";
@@ -8,4 +8,4 @@ if ((args).length() > 0) {
   path = args[0];
   text = std.fs.read_text(path);
 }
-std.console.write_line(std.json.stringify(lex_all(path, text)));
+std.console.write_line(std.json.stringify(lexer.lex_all(path, text)));

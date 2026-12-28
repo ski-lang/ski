@@ -1,10 +1,9 @@
 import std;
-include "seed_frontend/lexer.ski";
-include "seed_frontend/parser.ski";
+import seed_frontend.parser as parser;
 
 let path = "input.ski";
 let text = "let x = 1;\n";
 let args = std.sys.args();
 if ((args).length() > 0) { path = args[0]; text = std.fs.read_text(path); }
-let toks = lex_parse_tokens(path, text);
-std.console.write_line(std.json.stringify(parse_program(toks)));
+let toks = parser.lex_parse_tokens(path, text);
+std.console.write_line(std.json.stringify(parser.parse_program(toks)));

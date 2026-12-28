@@ -394,7 +394,7 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 #### P4 实施记录（基线、seed 前端优化、typechecker 原型与共享模块，2026-12-28）
 
 - **真实前端基线接入**：新增 `tools/bench_bootstrap_frontend.py` 与 `benchmarks/bench_bootstrap_frontend_baseline.json`，对 seed lexer / parser / typechecker 在 VM、JIT、Native AOT 三后端验证输出逐字节一致；同时以 C++ `ski lex --format=json` 与 `ski lint --format=json --typecheck=strict` 作为前端对照。语料为 60 个声明块（360 行、11871 字节）的带类型标注合法 Ski 子集。
-- **共享 seed 前端**：将 lexer / parser / typechecker 源码拆为 `tools/seed_frontend/{lexer,parser,typecheck}.ski` include 片段，三个 driver（`tools/ski_frontend_seed_*.ski`）只保留入口逻辑，消除源代码重复；同时修复 application image 构建时 include 声明未记录进 entry IR 导致 bytecode / native image 运行失败的问题，并让 include 声明统一走 `ski_vm_eval_statement` 编译路径。`tests/cases/include_files.py` 增加 bytecode / native 镜像中的 include 回归测试。
+- **共享 seed 前端模块**：将 lexer / parser / typechecker 源码拆为正式 package module `tools/seed_frontend/`（`module.ski` 导出 `lexer` / `parser` / `typecheck` 三个 package），三个 driver（`tools/ski_frontend_seed_*.ski`）只保留入口逻辑，使用 `import seed_frontend.*` 复用代码，消除源码重复。另修复语言 `include` 逃生通道在 application image 构建时 included declarations 未记录进 entry IR 的问题（`package_eval.cpp` 统一走 `ski_vm_eval_statement`），并在 `tests/cases/include_files.py` 增加 bytecode / native image 的 include 回归测试；seed 前端本身不使用 include。
 - **seed 前端优化**：将 seed lexer / parser 改为直接基于 `std.string.as_bytes` 的字节扫描和 `std.list.builder()`，直接构建 token dict；移除热路径上逐字节 `std.syntax.peek/advance/make_span/make_token/token_to_dict` 的类型校验及 Cursor / Span / Token 中间结构（`std.syntax` 公共 API 与测试不变）；修复 AOT `make_string` helper 通过临时 `std::string` + `c_str()` 二次拷贝/`strlen` 的问题，改为直接 `newstrval(data, length)`。
 - **typechecker 热点优化**：将 typechecker 状态从 `tc` 大字典改为顶层全局表，避免每次更新 `scopes` / 函数表时把容器存入容器触发 `value_reaches_single` 全图环检测；函数签名不再保存 AST `node`，结构体表不再保存 `method_nodes`，枚举表只保存变体名；作用域更新改为直接嵌套字典赋值；`tc_check_node` 热表达式分支前置；参数/表达式列表改用 builder。分段 profile 显示 typecheck 阶段 AOT 47ms→约 16ms。
 - **语法覆盖与 typechecker 原型**：扩展 seed parser 支持 `import` / `export`、`const`、类型标注（`let`、参数、返回类型、`ref` / `weak`、可空、泛型类型名、并集）、`struct` 字段/内联方法、`enum` 变体、`proto` 签名、`impl`、成员/方法/索引访问、列表与结构体字面量、一元与逻辑运算；新增 `tools/ski_frontend_seed_typecheck.ski`，检查变量作用域/重定义/未定义、函数与方法的参数个数和类型、返回类型、条件类型、字段/方法/索引、结构体字面量字段与类型、二元/一元运算，并输出统一诊断 JSON。新增 `tests/frontend_oracle/typecheck/{valid,errors}.ski` 及对应预期；`tools/check_frontend_diagnostics.py` 纳入 typecheck 用例。
@@ -402,13 +402,13 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 
   | 工具 | AOT(ms) | VM(ms) | JIT(ms) | AOT build(ms) | AOT image(bytes) | RSS(MB) |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-  | C++ `ski lex` | 56.1 | - | - | - | - | 19.3 |
-  | C++ `ski lint --typecheck=strict` | 86.9 | - | - | - | - | 21.0 |
-  | seed lexer | 121.3 | 166.8 | 140.3 | 3693.7 | 327975 | 33.3 |
-  | seed parser | 156.3 | 207.8 | 166.2 | 8296.4 | 1205337 | 40.4 |
-  | seed typechecker | 185.4 | 233.6 | 188.1 | 11434.2 | 1895552 | 44.9 |
+  | C++ `ski lex` | 53.5 | - | - | - | - | 19.5 |
+  | C++ `ski lint --typecheck=strict` | 84.1 | - | - | - | - | 21.3 |
+  | seed lexer | 124.7 | 191.3 | 164.8 | 4726.2 | 318770 | 33.9 |
+  | seed parser | 180.2 | 249.3 | 209.3 | 8933.4 | 1159986 | 40.6 |
+  | seed typechecker | 203.6 | 291.0 | 249.6 | 11987.7 | 1807464 | 43.8 |
 
-- **结论与下一步**：seed lexer / parser / typechecker 均可在现有 `ski_native_runtime` 上构建并保持 VM/JIT/AOT 输出一致；共享 include 片段消除了源码重复并修复了应用镜像中的 include 支持。当前 AOT image 体积和构建时间仍主要来自真实前端代码本身，下一步补 seed typechecker 与 C++ 诊断差分测试，再校准真实自举原型性能门槛。
+- **结论与下一步**：seed lexer / parser / typechecker 现已作为正式 module package 共享，均可在现有 `ski_native_runtime` 上构建并保持 VM/JIT/AOT 输出一致；typechecker AOT 已与 JIT 处于同量级。module package 相比内联脚本增加了一定额外的 package 初始化 / 跨 package 调用成本（AOT 约 10%–20%），下一步可在不影响模块边界的前提下优化 package 启动/调用开销，并补 seed typechecker 与 C++ 诊断差分测试，再校准真实自举原型性能门槛。
 - **Native IPC 复测**：v0.3.1 后 `entry_bytes=298` 不变，`repeat_p50≈0.88ms`、`repeat_p95≈0.98ms` 稳定；当前宿主上 `image_bytes=80692` 与旧基线 `69419` 存在 +16% 漂移，`aot_build_ms`/`worker_start_ms` 也高于旧基线，判断为后续 std 增量与宿主环境/固定机器基线未刷新所致，需在固定机器上复核后再决定重记基线或做 worker 侧类型注册缓存优化。
 
 ## 5. 测试与回归矩阵
