@@ -1,0 +1,22 @@
+# Seed typechecker differential fixtures
+
+These fixtures are run by `tools/check_frontend_diagnostics.py` against both:
+
+- C++ backend: `ski lint --typecheck=strict --format=json`
+- pure-Ski seed frontend: `tools/ski_frontend_seed_typecheck.ski`
+
+The harness compares `severity`, `code`, `message`, and `line`, and requires the
+C++ diagnostic column to fall inside the seed diagnostic span. Fixtures with no
+C++ diagnostics also assert that the seed checker produces no diagnostics.
+
+Covered parity cases: typed `let`/`const`, `return`, assignment, function and
+method argument mismatch, too many function/method arguments, list element
+mismatch, struct field mismatch, nested call return, global declarations,
+member assignment, and valid untyped reassignment/mixed-list inference.
+
+Known differences being tracked separately:
+
+- Seed currently reports earlier diagnostics for undefined names, duplicate
+  declarations, unknown fields/members, some operator mismatches, and too few
+  arguments where the C++ strict typechecker defers to runtime or stays silent.
+- Seed does not yet parse enum variant literals such as `Color.Blue { ... }`.

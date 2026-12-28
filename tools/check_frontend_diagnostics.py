@@ -191,8 +191,6 @@ def check_typecheck_diff_case(ski: str, source_path: Path) -> None:
     if rc not in (0, 1):
         raise AssertionError(f"diff {source_path.name}: cpp lint failed\n{err or out}")
     cpp = normalize_diff_diags_cpp(json.loads(out).get("diagnostics", []))
-    if not cpp:
-        raise AssertionError(f"diff {source_path.name}: cpp produced no diagnostics")
     rc, out, err = run([ski, str(ROOT / "tools" / "ski_frontend_seed_typecheck.ski"), str(source_path)])
     if rc != 0:
         raise AssertionError(f"diff {source_path.name}: seed checker failed\n{err or out}")

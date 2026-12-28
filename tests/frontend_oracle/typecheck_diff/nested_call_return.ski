@@ -1,0 +1,3 @@
+func g(a: int): int { return a; }
+func h(x: string): int { return 0; }
+func f(): int { return h(g(1)); }

@@ -1,0 +1,5 @@
+struct P {
+  x: int;
+  func add(self, y: int): int { return self.x + y; }
+}
+func f(p: P): int { return p.add("a"); }

@@ -1,0 +1,4 @@
+func f() {
+  let xs: list[int] = [1];
+  xs = ["a"];
+}

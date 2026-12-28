@@ -733,6 +733,14 @@ package parser {
     }
     let ex = parse_expr(toks, i);
     let j = ex[1];
+    if (tok(toks, j)["kind"] == "eq") {
+      let rhs = parse_expr(toks, j + 1);
+      j = rhs[1];
+      if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+      return [node("assign_target",
+                   span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"target": ex[0], "value": rhs[0]}), j];
+    }
     if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
     return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
   }

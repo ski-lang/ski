@@ -1,0 +1,4 @@
+struct P { x: int; }
+func f(p: P) {
+  p.x = 1;
+}
