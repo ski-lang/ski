@@ -260,7 +260,13 @@ bool read_bool_env(const char *name, bool fallback) {
 }
 
 [[maybe_unused]] bool keep_function_ast() {
-    return read_bool_env("SKI_KEEP_AST", false);
+    if (read_bool_env("SKI_KEEP_AST", false))
+        return true;
+    /* Type checking runs incrementally (including interactive sessions),
+     * so call-site instantiation may still need function bodies after the
+     * VM has compiled an earlier call.  Keep the AST tree for all functions
+     * together so nested lambda bodies never outlive their parents. */
+    return ski::typecheck::mode() != ski::typecheck::Mode::Off;
 }
 
 #ifdef SKI_ENABLE_JIT

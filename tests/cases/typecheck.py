@@ -1459,6 +1459,13 @@ def run_cases():
           "std.console.write_line(str(f(3)));\n",
           stdout_all=["9"])
 
+    check("generic body still checked after a prior successful call",
+          "func x(a) { return a ** 2; }\n"
+          "let f = x;\n"
+          "f(1);\n"
+          "f('a');\n",
+          stderr="type error: expected number, got char")
+
     check("pow distributes over a numeric union",
           "func f(x: int | float): number { return x ** 2; }\n"
           "std.console.write_line(str(f(3)));\n",
