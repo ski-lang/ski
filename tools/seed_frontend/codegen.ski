@@ -969,7 +969,8 @@ package codegen {
     cg_loops.append_in_place({
       "break_patches": [],
       "continue_patches": [],
-      "continue_target": start
+      "continue_target": start,
+      "is_switch": false
     });
     cg_compile_block(fields["body"]);
     let at = (cg_loops).length() - 1;
@@ -1014,7 +1015,8 @@ package codegen {
     cg_loops.append_in_place({
       "break_patches": [],
       "continue_patches": [],
-      "continue_target": next_pc
+      "continue_target": next_pc,
+      "is_switch": false
     });
     cg_compile_block(fields["body"]);
     cg_emit(55, 0, 0, next_pc);
@@ -1054,7 +1056,8 @@ package codegen {
     cg_loops.append_in_place({
       "break_patches": [],
       "continue_patches": [],
-      "continue_target": 0
+      "continue_target": 0,
+      "is_switch": false
     });
     cg_compile_block(fields["body"]);
     let step_start = cg_code_length();
@@ -1080,12 +1083,101 @@ package codegen {
     cg_pop_scope();
   }
 
+  func cg_compile_switch(node) {
+    let fields = node["fields"];
+    cg_hidden_counter += 1;
+    let subject_slot = cg_add_slot("$switch" + str(cg_hidden_counter), false);
+    cg_compile_expr(fields["expr"]);
+    cg_emit(17, 1, 0, subject_slot);
+    cg_emit(29, 0, 0, 0);
+    cg_loops.append_in_place({
+      "break_patches": [],
+      "continue_patches": [],
+      "continue_target": 0,
+      "is_switch": true
+    });
+    let cases = fields["cases"];
+    let default_body = null;
+    let pending_fail = [];
+    let end_jumps = [];
+    let i = 0;
+    while (i < (cases).length()) {
+      let item = cases[i];
+      let values = item["values"];
+      if (values == null) {
+        default_body = item["body"];
+      } else {
+        let pj = 0;
+        while (pj < (pending_fail).length()) {
+          cg_patch(pending_fail[pj], cg_code_length());
+          pj += 1;
+        }
+        pending_fail = [];
+        let success_jumps = [];
+        let vi = 0;
+        while (vi < (values).length()) {
+          cg_emit(18, 0, 0, subject_slot);
+          cg_compile_expr(values[vi]);
+          cg_emit(46, 0, 0, 0);
+          success_jumps.append_in_place(cg_emit(57, 0, 0, 0));
+          vi += 1;
+        }
+        pending_fail.append_in_place(cg_emit(55, 0, 0, 0));
+        let body_start = cg_code_length();
+        let sj = 0;
+        while (sj < (success_jumps).length()) {
+          cg_patch(success_jumps[sj], body_start);
+          sj += 1;
+        }
+        cg_push_scope();
+        cg_compile_stmt(item["body"]);
+        cg_pop_scope();
+        end_jumps.append_in_place(cg_emit(55, 0, 0, 0));
+      }
+      i += 1;
+    }
+    let df = 0;
+    while (df < (pending_fail).length()) {
+      cg_patch(pending_fail[df], cg_code_length());
+      df += 1;
+    }
+    if (default_body != null) {
+      cg_push_scope();
+      cg_compile_stmt(default_body);
+      cg_pop_scope();
+    }
+    let at = (cg_loops).length() - 1;
+    let break_patches = cg_loops[at]["break_patches"];
+    cg_loops.remove_at_in_place(at);
+    let end = cg_code_length();
+    let ej = 0;
+    while (ej < (end_jumps).length()) {
+      cg_patch(end_jumps[ej], end);
+      ej += 1;
+    }
+    let bj = 0;
+    while (bj < (break_patches).length()) {
+      cg_patch(break_patches[bj], end);
+      bj += 1;
+    }
+  }
+
   func cg_compile_break_continue(node, is_break) {
-    if ((cg_loops).length() == 0) {
+    let at = -1;
+    if (is_break) {
+      if ((cg_loops).length() > 0) { at = (cg_loops).length() - 1; }
+    } else {
+      let i = (cg_loops).length() - 1;
+      while (i >= 0 && at < 0) {
+        let is_sw = cg_loops[i]["is_switch"];
+        if (!is_sw) { at = i; }
+        i -= 1;
+      }
+    }
+    if (at < 0) {
       cg_error("break/continue outside loop", node);
       return;
     }
-    let at = (cg_loops).length() - 1;
     let jump = cg_emit(55, 0, 0, 0);
     if (is_break) {
       cg_loops[at]["break_patches"].append_in_place(jump);
@@ -1328,6 +1420,10 @@ package codegen {
     }
     if (kind == "for") {
       cg_compile_for(node);
+      return;
+    }
+    if (kind == "switch") {
+      cg_compile_switch(node);
       return;
     }
     if (kind == "break") {

@@ -1027,6 +1027,57 @@ package parser {
             body[1]];
   }
 
+  func parse_switch_body(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "lbrace") { return parse_block(toks, i); }
+    if (t["kind"] == "semi") {
+      return [node("block", t["span"], {"items": []}), i + 1];
+    }
+    return parse_stmt(toks, i);
+  }
+
+  func parse_switch_stmt(toks, i) {
+    let t = tok(toks, i);
+    let j = i + 1;
+    let saved_ns = parse_no_struct;
+    parse_no_struct = true;
+    let subject = parse_expr(toks, j);
+    parse_no_struct = saved_ns;
+    j = subject[1];
+    if (tok(toks, j)["kind"] == "lbrace") { j += 1; }
+    let cases = std.list.builder();
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let values = null;
+      if (tok(toks, j)["text"] == "case") {
+        j += 1;
+        let vals = std.list.builder();
+        let done_values = false;
+        while (!done_values) {
+          let vr = parse_expr(toks, j);
+          vals.push(vr[0]);
+          j = vr[1];
+          if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+          } else {
+            done_values = true;
+          }
+        }
+        values = vals.build();
+      } else {
+        if (tok(toks, j)["text"] == "default") { j += 1; }
+      }
+      if (tok(toks, j)["kind"] == "fat_arrow") { j += 1; }
+      let br = parse_switch_body(toks, j);
+      j = br[1];
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      cases.push({"values": values, "body": br[0]});
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+    return [node("switch", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                 {"expr": subject[0], "cases": cases.build()}), j];
+  }
+
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "keyword" && t["text"] == "let") {
@@ -1100,6 +1151,9 @@ package parser {
     }
     if (t["kind"] == "keyword" && t["text"] == "for") {
       return parse_for_stmt(toks, i);
+    }
+    if (t["kind"] == "keyword" && t["text"] == "switch") {
+      return parse_switch_stmt(toks, i);
     }
     if (t["kind"] == "keyword" && t["text"] == "func") {
       return parse_func_decl(toks, i);

@@ -168,7 +168,8 @@ package lexer {
             word == "impl" || word == "proto" || word == "package" ||
             word == "module" || word == "as" ||
             word == "const" || word == "defer" || word == "async" ||
-            word == "await") {
+            word == "await" || word == "switch" || word == "case" ||
+            word == "default") {
           kind = "keyword";
         }
         out.push(emit_token(source_name, kind, word, so, pos, sl, sc, line, col));

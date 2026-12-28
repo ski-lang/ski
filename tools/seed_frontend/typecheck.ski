@@ -863,6 +863,26 @@ package typecheck {
       tc_pop_scope();
       return "void";
     }
+    if (kind == "switch") {
+      let fields = node["fields"];
+      tc_check_node(fields["expr"]);
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length()) {
+        let item = cases[i];
+        if (item["values"] != null) {
+          let values = item["values"];
+          let k = 0;
+          while (k < (values).length()) {
+            tc_check_node(values[k]);
+            k += 1;
+          }
+        }
+        tc_check_node(item["body"]);
+        i += 1;
+      }
+      return "void";
+    }
     if (kind == "break" || kind == "continue") { return "void"; }
     if (kind == "block") {
       tc_push_scope();

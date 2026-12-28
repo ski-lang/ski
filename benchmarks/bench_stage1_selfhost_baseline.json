@@ -3,18 +3,18 @@
   "platform": "linux-x86_64",
   "source": {
     "files": 7,
-    "lines": 4672,
-    "bytes": 138982
+    "lines": 4843,
+    "bytes": 144012
   },
   "metrics": {
-    "stage1_to_stage2_ms": 3372.623,
-    "stage1_to_stage2_rss_mb": 93.215,
-    "stage2_to_stage3_ms": 4088.878,
-    "stage2_to_stage3_rss_mb": 85.477,
-    "stage2_image_bytes": 507302,
-    "stage3_image_bytes": 507302,
-    "stage2_image_sha256": "2d39b1496aa527a992d9b75802cd0d8c3298794a0b21af1ca492106c7ff6f0cc",
-    "stage3_image_sha256": "2d39b1496aa527a992d9b75802cd0d8c3298794a0b21af1ca492106c7ff6f0cc",
+    "stage1_to_stage2_ms": 3534.997,
+    "stage1_to_stage2_rss_mb": 94.719,
+    "stage2_to_stage3_ms": 4178.634,
+    "stage2_to_stage3_rss_mb": 87.527,
+    "stage2_image_bytes": 524887,
+    "stage3_image_bytes": 524887,
+    "stage2_image_sha256": "7af9a5e9442adf0a7d1f7bd87557036ed2924eae5206d7c57e82ad6a3d61581d",
+    "stage3_image_sha256": "7af9a5e9442adf0a7d1f7bd87557036ed2924eae5206d7c57e82ad6a3d61581d",
     "stage2_modules": 6,
     "fixed_point": 1
   }

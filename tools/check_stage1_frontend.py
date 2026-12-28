@@ -309,6 +309,76 @@ println(s + str(v) + ":" + str(w));
         "none;low;low;low;mid;mid;mid;high:7;high:8;20:17\n",
     ),
     (
+        "switch_cases_and_control",
+        '''
+func pick(x: int): int {
+  switch (x) {
+    case 1 => return 10;
+    case 2, 3 => return 23;
+    default => return 99;
+  }
+}
+
+let out: string = "";
+let i: int = 0;
+while (i < 5) {
+  switch (i) {
+    case 0 => out += "z";
+    case 1, 2 => {
+      out += "m";
+    }
+    case 3 => break;
+    default => out += "d";
+  }
+  i += 1;
+}
+
+let cont: string = "";
+for (let j = 0; j < 4; j += 1) {
+  switch (j) {
+    case 1 => continue;
+    case 2 => {
+      cont += "X";
+      break;
+    }
+    default => cont += str(j);
+  }
+  cont += ".";
+}
+
+let nested: string = "";
+switch (1) {
+  case 1 => switch ("a") {
+    case "a" => nested = "ok";
+    default => nested = "bad";
+  }
+  default => nested = "bad";
+}
+
+let emptyhits: int = 0;
+switch (1) {
+  case 1 => {}
+}
+switch (2) {
+  case 1 => ;
+}
+let boolout: string = "";
+switch (true) {
+  case false => boolout = "bad";
+  case true => boolout = "true";
+}
+switch (null) {
+  case null => boolout += ":null";
+}
+let label: string = "";
+switch (7) {
+  case 7 => label = "no-default";
+}
+println(str(pick(1)) + ":" + str(pick(3)) + ":" + str(pick(7)) + ":" + out + ":" + str(i) + ":" + cont + ":" + nested + ":" + str(emptyhits) + ":" + boolout + ":" + label);
+''',
+        "10:23:99:zmmd:5:0.X.3.:ok:0:true:null:no-default\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;
