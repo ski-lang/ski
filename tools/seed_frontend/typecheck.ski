@@ -286,7 +286,7 @@ package typecheck {
     while (i < (items).length()) {
       let actual = tc_check_node(items[i]);
       if (!tc_compatible(elem, actual) && !tc_compatible(actual, elem)) {
-        tc_require(elem, actual, items[i], "list element");
+        tc_require(elem, actual, items[i], "");
       }
       i += 1;
     }
@@ -298,7 +298,6 @@ package typecheck {
     let op = fields["op"];
     let ty = tc_check_node(fields["expr"]);
     if (op == "!") {
-      tc_require("bool", ty, node, "operator '!'");
       return "bool";
     }
     if (op == "-" || op == "+") {
@@ -317,8 +316,6 @@ package typecheck {
     let left = tc_check_node(fields["left"]);
     let right = tc_check_node(fields["right"]);
     if (op == "&&" || op == "||") {
-      tc_require("bool", left, fields["left"], "operator '" + op + "'");
-      tc_require("bool", right, fields["right"], "operator '" + op + "'");
       return "bool";
     }
     if (op == "==" || op == "!=") {
@@ -420,7 +417,7 @@ package typecheck {
     while (i < (arg_types).length() && i + offset < (ptypes).length()) {
       let exp = ptypes[i + offset];
       if (exp != "any") {
-        tc_require(exp, arg_types[i], args[i], "argument " + str(i + 1));
+        tc_require(exp, arg_types[i], args[i], "");
       }
       i += 1;
     }
@@ -459,7 +456,13 @@ package typecheck {
     let arg_types = tc_check_expr_list(args);
     let params = sig["params"];
     let ptypes = sig["param_types"];
-    if ((arg_types).length() != (params).length()) {
+    if ((arg_types).length() > (params).length()) {
+      let extra = args[(params).length()];
+      tc_add_error("TYP0001",
+                   "function expects " + str((params).length()) +
+                   " argument(s), got " + str((arg_types).length()),
+                   extra);
+    } else if ((arg_types).length() < (params).length()) {
       tc_add_error("TYP0001",
                    "function '" + name + "' expects " + str((params).length()) +
                    " arguments, got " + str((arg_types).length()), node);
@@ -467,7 +470,7 @@ package typecheck {
     let i = 0;
     while (i < (arg_types).length() && i < (ptypes).length()) {
       if (ptypes[i] != "any") {
-        tc_require(ptypes[i], arg_types[i], args[i], "argument " + str(i + 1));
+        tc_require(ptypes[i], arg_types[i], args[i], "");
       }
       i += 1;
     }
@@ -541,11 +544,12 @@ package typecheck {
       let fty = std.dict.get(fmap, fname, null);
       if (fty == null) {
         tc_add_error("TYP0001",
-                     "struct " + name + " has no field '" + fname + "'", f);
+                     "struct " + name + " has no field '" + fname + "'",
+                     f["value"]);
         tc_check_node(f["value"]);
       } else {
         let actual = tc_check_node(f["value"]);
-        tc_require(fty, actual, f["value"], "field '" + fname + "'");
+        tc_require(fty, actual, f["value"], "");
       }
       provided[fname] = true;
       i += 1;
@@ -602,7 +606,7 @@ package typecheck {
       let declared = std.dict.get(fields, "type", null);
       let ty = actual;
       if (declared != null) {
-        tc_require(declared, actual, node, "let '" + name + "'");
+        tc_require(declared, actual, fields["value"], "");
         ty = declared;
       }
       tc_define_var(name, ty, node);
@@ -617,7 +621,7 @@ package typecheck {
         tc_check_node(fields["value"]);
       } else {
         let actual = tc_check_node(fields["value"]);
-        tc_require(expected, actual, fields["value"], "assignment to '" + name + "'");
+        tc_require(expected, actual, fields["value"], "");
       }
       return "void";
     }
@@ -625,7 +629,7 @@ package typecheck {
       let ty = tc_check_node(node["fields"]["value"]);
       let expect = tc_return_expect;
       if (expect != null) {
-        tc_require(expect, ty, node, "return");
+        tc_require(expect, ty, node["fields"]["value"], "");
       } else if (tc_return_inferred == "") {
         tc_return_inferred = ty;
       } else if (!tc_compatible(tc_return_inferred, ty) &&
@@ -636,16 +640,14 @@ package typecheck {
     }
     if (kind == "if") {
       let fields = node["fields"];
-      let cond_ty = tc_check_node(fields["cond"]);
-      tc_require("bool", cond_ty, fields["cond"], "if condition");
+      tc_check_node(fields["cond"]);
       tc_check_node(fields["then"]);
       if (fields["else"] != null) { tc_check_node(fields["else"]); }
       return "void";
     }
     if (kind == "while") {
       let fields = node["fields"];
-      let cond_ty = tc_check_node(fields["cond"]);
-      tc_require("bool", cond_ty, fields["cond"], "while condition");
+      tc_check_node(fields["cond"]);
       tc_check_node(fields["body"]);
       return "void";
     }

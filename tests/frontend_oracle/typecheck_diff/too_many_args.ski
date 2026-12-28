@@ -1,0 +1,4 @@
+func g(a: int): int { return a; }
+func f(): int {
+  return g(1, 2);
+}

@@ -156,6 +156,73 @@ def check_typecheck_case(ski: str, source_path: Path, expected_path: Path) -> No
     print(f"ok: typecheck {source_path.name}")
 
 
+def normalize_diff_diags_cpp(diags: list[dict]) -> list[dict]:
+    out = []
+    for d in diags:
+        out.append({
+            "severity": d["severity"],
+            "code": d["code"],
+            "message": d["message"],
+            "line": d["line"],
+            "column": d["column"],
+        })
+    return sorted(out, key=lambda item: (item["line"], item["message"], item["code"], item["severity"]))
+
+
+def normalize_diff_diags_seed(diags: list[dict]) -> list[dict]:
+    out = []
+    for d in diags:
+        span = d["span"]
+        out.append({
+            "severity": d["severity"],
+            "code": d["code"],
+            "message": d["message"],
+            "line": span["endLine"],
+            "startLine": span["startLine"],
+            "startCol": span["startCol"],
+            "endCol": span["endCol"],
+        })
+    return sorted(out, key=lambda item: (item["line"], item["message"], item["code"], item["severity"]))
+
+
+def check_typecheck_diff_case(ski: str, source_path: Path) -> None:
+    rc, out, err = run(
+        [ski, "lint", "--typecheck=strict", "--format=json", str(source_path)])
+    if rc not in (0, 1):
+        raise AssertionError(f"diff {source_path.name}: cpp lint failed\n{err or out}")
+    cpp = normalize_diff_diags_cpp(json.loads(out).get("diagnostics", []))
+    if not cpp:
+        raise AssertionError(f"diff {source_path.name}: cpp produced no diagnostics")
+    rc, out, err = run([ski, str(ROOT / "tools" / "ski_frontend_seed_typecheck.ski"), str(source_path)])
+    if rc != 0:
+        raise AssertionError(f"diff {source_path.name}: seed checker failed\n{err or out}")
+    seed = normalize_diff_diags_seed(json.loads(out.strip().splitlines()[-1]))
+    if len(seed) != len(cpp):
+        raise AssertionError(
+            f"diff {source_path.name}: diagnostic count mismatch\n"
+            f"cpp ={json.dumps(cpp, ensure_ascii=False)}\n"
+            f"seed={json.dumps(seed, ensure_ascii=False)}")
+    for cpp_diag, seed_diag in zip(cpp, seed):
+        for key in ("severity", "code", "message", "line"):
+            if cpp_diag[key] != seed_diag[key]:
+                raise AssertionError(
+                    f"diff {source_path.name}: {key} mismatch\n"
+                    f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
+                    f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
+        if not (seed_diag["startLine"] <= cpp_diag["line"] <= seed_diag["line"]):
+            raise AssertionError(
+                f"diff {source_path.name}: line outside span\n"
+                f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
+                f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
+        if seed_diag["startLine"] == seed_diag["line"]:
+            if not (seed_diag["startCol"] <= cpp_diag["column"] <= seed_diag["endCol"]):
+                raise AssertionError(
+                    f"diff {source_path.name}: column outside span\n"
+                    f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
+                    f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
+    print(f"ok: diff {source_path.name}")
+
+
 def main() -> int:
     ski = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "build-wsl-jit" / "ski")
     diag_cases = [
@@ -189,7 +256,12 @@ def main() -> int:
             raise AssertionError(f"missing expected JSON for {src.name}")
         check_typecheck_case(ski, src, expected)
 
-    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck case(s) passed")
+    diff_dir = ROOT / "tests" / "frontend_oracle" / "typecheck_diff"
+    diff_sources = sorted(diff_dir.glob("*.ski")) if diff_dir.exists() else []
+    for src in diff_sources:
+        check_typecheck_diff_case(ski, src)
+
+    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck, {len(diff_sources)} typecheck-diff case(s) passed")
     return 0
 
 
