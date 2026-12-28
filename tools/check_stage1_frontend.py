@@ -430,6 +430,22 @@ println(str(a) + ":" + str(b) + ":" + str(c) + ":" + str(d) + ":" + str(e) + ":"
         "18:5:5:7:7:5:6:3:1:1\n",
     ),
     (
+        "struct_fields_basic",
+        '''
+struct Point {
+  x: int;
+  y: int;
+}
+func make(px: int, py: int): Point {
+  return Point { x: px, y: py };
+}
+let p: Point = make(3, 4);
+let q = Point { x: p.x + 5, y: p.y * 2 };
+println(str(p.x) + ":" + str(q.x) + ":" + str(q.y) + ":" + str(make(4, 5).y));
+''',
+        "3:8:8:5\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;
@@ -465,8 +481,8 @@ ERROR_CASES = [
         "CG0001",
     ),
     (
-        "unsupported_struct",
-        'struct P { x: int; }\nlet p = P { x: 1 };\n',
+        "unsupported_enum",
+        'enum E { A; }\n',
         "CG0001",
     ),
     (

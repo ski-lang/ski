@@ -31,6 +31,8 @@ package codegen {
     "index_ops": [],
     "store_back_descs": [],
     "field_or_enum": [],
+    "constructs": [],
+    "struct_decls": [],
     "upvalues": [],
     "upvalue_slots": [],
     "has_closures": false,
@@ -178,6 +180,57 @@ package codegen {
       i -= 1;
     }
     return cg_lookup_outer(name);
+  }
+
+  func cg_add_construct(source, name, variant, fields) {
+    let spread = [];
+    let i = 0;
+    while (i < (fields).length()) {
+      spread.append_in_place(0);
+      i += 1;
+    }
+    cg_proto["constructs"].append_in_place({
+      "source": source,
+      "name": name,
+      "variant": variant,
+      "is_ref": 0,
+      "fields": fields,
+      "spread": spread,
+      "type_args": []
+    });
+    return (cg_proto["constructs"]).length() - 1;
+  }
+
+  func cg_compile_struct_decl(node, exported) {
+    let node_fields = node["fields"];
+    let name = node_fields["name"];
+    let fields = node_fields["fields"];
+    let methods = node_fields["methods"];
+    if ((methods).length() > 0) {
+      cg_error("struct methods are not supported yet", node);
+      return;
+    }
+    let decl_fields = [];
+    let i = 0;
+    while (i < (fields).length()) {
+      let field = fields[i];
+      if (field["default"] != null) {
+        cg_error("struct field defaults are not supported yet", node);
+        return;
+      }
+      decl_fields.append_in_place({"name": field["name"]});
+      i += 1;
+    }
+    cg_proto["struct_decls"].append_in_place({
+      "source": cg_source,
+      "module": cg_package,
+      "name": name,
+      "exported": exported,
+      "fields": decl_fields
+    });
+    let idx = (cg_proto["struct_decls"]).length() - 1;
+    cg_emit(92, 0, 0, idx);
+    cg_emit(29, 0, 0, 0);
   }
 
   func cg_add_iter(key_name, value_name, two_vars, key_slot, value_slot) {
@@ -859,6 +912,20 @@ package codegen {
       cg_compile_lambda(node);
       return;
     }
+    if (kind == "struct_literal") {
+      let entries = fields["fields"];
+      let names = [];
+      let i = 0;
+      while (i < (entries).length()) {
+        names.append_in_place(entries[i]["name"]);
+        cg_compile_expr(entries[i]["value"]);
+        i += 1;
+      }
+      let cons = cg_add_construct(
+        cg_source, fields["name"], "", names);
+      cg_emit(90, 0, 0, cons);
+      return;
+    }
     if (kind == "incdec") {
       cg_compile_incdec(node);
       return;
@@ -1481,6 +1548,8 @@ package codegen {
                  (item["kind"] == "let" || item["kind"] == "const")) {
         let is_const = item["kind"] == "const";
         cg_compile_binding(item, is_const, true);
+      } else if (item != null && item["kind"] == "struct") {
+        cg_compile_struct_decl(item, true);
       } else {
         cg_error("codegen does not support this export form", node);
       }
@@ -1488,6 +1557,10 @@ package codegen {
     }
     if (kind == "func") {
       cg_compile_func(node, false);
+      return;
+    }
+    if (kind == "struct") {
+      cg_compile_struct_decl(node, false);
       return;
     }
     if (kind == "let") {
