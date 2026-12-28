@@ -201,8 +201,10 @@ static bool name_is(const char *name, const char *word) {
 }
 
 static void expect_contextual_keyword(const char *name, const char *word) {
-    if (!name_is(name, word))
-        yyerror("expected '%s'", word);
+    if (!name_is(name, word)) {
+        diag_set_location(g_token_line, g_token_column);
+        yyerror("syntax error expected '%s'", word);
+    }
 }
 
 bool ski_consume_generic_payload(void);
