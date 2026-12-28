@@ -82,6 +82,10 @@ struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
 
 /* Provider consulted by the call path on this thread. */
 void set_active_native_provider(native_provider *provider);
+/* Release thread-local values cached by native helpers.  Worker threads call
+ * this before value_runtime_thread_shutdown() so pooled value wrappers are
+ * flushed by the normal thread cleanup instead of leaking. */
+void clear_literal_string_cache();
 native_provider *active_native_provider();
 /* Number of calls that actually entered native code. */
 void note_native_call();

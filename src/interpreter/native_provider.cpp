@@ -4180,6 +4180,12 @@ constexpr std::size_t kLiteralStringCacheSize = 512;
 
 struct literal_string_cache {
     literal_string_cache_entry entries[kLiteralStringCacheSize];
+    ~literal_string_cache() {
+        for (literal_string_cache_entry &entry : entries) {
+            if (entry.value)
+                freeval(entry.value);
+        }
+    }
 };
 
 SKI_THREAD_LOCAL literal_string_cache g_literal_string_cache;
@@ -4209,7 +4215,7 @@ void *make_string(const char *data, long long length) {
     return dupval(value);
 }
 
-void clear_literal_string_cache() {
+void clear_literal_string_cache_impl() {
     for (literal_string_cache_entry &entry :
          g_literal_string_cache.entries) {
         if (!entry.value)
@@ -9184,7 +9190,7 @@ struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
 
 void set_active_native_provider(native_provider *provider) {
     g_active_provider = provider;
-    clear_literal_string_cache();
+    clear_literal_string_cache_impl();
     clear_native_call_cache();
     for (field_index_cache_entry &entry : field_index_cache)
         entry = field_index_cache_entry{};
@@ -9293,6 +9299,8 @@ static SKI_AOT_ALWAYS_INLINE const std::string *interned_package_for_code(
 }
 
 } // namespace
+
+void clear_literal_string_cache() { clear_literal_string_cache_impl(); }
 
 native_call_scope::native_call_scope(const ski::bc::BytecodeIr *ir,
                                      function_def *def, bool top_level)

@@ -1126,6 +1126,7 @@ void thread_entry_main(
     ski_context_set(nullptr);
     context.reset();
     package_clear_import_seeds();
+    ski::aot::clear_literal_string_cache();
     value_runtime_thread_shutdown();
 }
 
@@ -2207,6 +2208,7 @@ void native_worker_execute_invoke(
     struct value_pool_cleanup {
         ~value_pool_cleanup() {
             ski_vm_shutdown();
+            ski::aot::clear_literal_string_cache();
             value_runtime_thread_shutdown();
         }
     } value_pool_cleanup_instance;

@@ -13,6 +13,7 @@
 #include "gc_roots.h"
 #include "gc.h"
 #include "native_async.h"
+#include "native_provider.h"
 #include "os_info_builtin.h"
 #include "package.h"
 #include "parser_lock.h"
@@ -832,6 +833,7 @@ void thread_worker_end() {
     ski_context_set(nullptr);
     worker_runtime_context.reset();
     package_clear_import_seeds();
+    ski::aot::clear_literal_string_cache();
     value_runtime_thread_shutdown();
 }
 
