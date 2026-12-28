@@ -1,0 +1,31 @@
+import std;
+import seed_frontend.parser as parser;
+import seed_frontend.typecheck as typecheck;
+
+let args = std.sys.args();
+let paths = [];
+if ((args).length() > 0) {
+  paths = args;
+} else {
+  paths = ["input.ski"];
+}
+let all = std.list.builder();
+let i = 0;
+while (i < (paths).length()) {
+  let path = paths[i];
+  let text = std.fs.read_text(path);
+  let toks = parser.lex_parse_tokens(path, text);
+  let program = parser.parse_program(toks);
+  let diags = typecheck.typecheck_program(program);
+  let j = 0;
+  while (j < (diags).length()) {
+    all.push(diags[j]);
+    j += 1;
+  }
+  i += 1;
+}
+let result = all.build();
+std.console.write_line(std.json.stringify(result));
+if ((result).length() > 0) {
+  std.sys.exit(1);
+}

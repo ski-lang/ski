@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "platform": "linux-x86_64",
+  "source": {
+    "files": 5,
+    "lines": 2128,
+    "bytes": 66856
+  },
+  "metrics": {
+    "stage0_build_ms": 16111.925,
+    "stage0_image_bytes": 2083463,
+    "stage0_native_provider_bytes": 1692816,
+    "stage0_image_sha256": "7c44995538c52d29fb13237a457aef5d534dbd89e1062b45da8f9b862728794d",
+    "stage0_self_ms": 534.35,
+    "stage0_self_rss_mb": 59.203,
+    "stage0_self_output_bytes": 3,
+    "stage0_valid_ms": 109.651,
+    "stage0_valid_rss_mb": 28.574
+  }
+}

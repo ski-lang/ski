@@ -285,12 +285,13 @@ package typecheck {
       return;
     }
     if (path == "") { return; }
-    let dot = std.string.find(path, ".");
-    if (dot < 0) {
-      tc_set_global(path, "any");
-    } else {
-      tc_set_global(std.string.substr(path, 0, dot), "any");
+    let name = path;
+    if (std.string.starts_with(name, ".")) {
+      name = std.string.substr(name, 1);
     }
+    let dot = std.string.find(name, ".");
+    if (dot >= 0) { name = std.string.substr(name, 0, dot); }
+    if (name != "") { tc_set_global(name, "any"); }
   }
 
   func tc_collect(items) {
@@ -323,11 +324,12 @@ package typecheck {
     let items = node["fields"]["items"];
     if ((items).length() == 0) { return "list[any]"; }
     let elem = tc_check_node(items[0]);
-    let homogeneous = true;
+    let homogeneous = elem != "any";
     let i = 1;
     while (i < (items).length()) {
       let actual = tc_check_node(items[i]);
-      if (!tc_compatible(elem, actual) && !tc_compatible(actual, elem)) {
+      if (actual == "any" ||
+          (!tc_compatible(elem, actual) && !tc_compatible(actual, elem))) {
         homogeneous = false;
       }
       i += 1;
@@ -561,13 +563,17 @@ package typecheck {
     let fields = node["fields"];
     let target_ty = tc_check_node(fields["target"]);
     let index_ty = tc_check_node(fields["index"]);
-    tc_require("int", index_ty, fields["index"], "index");
     if (target_ty == "any") { return "any"; }
     if (std.string.starts_with(target_ty, "list[")) {
+      tc_require("int", index_ty, fields["index"], "index");
       return std.string.substr(target_ty, 5, (target_ty).length() - 6);
     }
-    if (target_ty == "string" || target_ty == "bytes") { return "int"; }
+    if (target_ty == "string" || target_ty == "bytes") {
+      tc_require("int", index_ty, fields["index"], "index");
+      return "int";
+    }
     if (target_ty == "dict") { return "any"; }
+    tc_require("int", index_ty, fields["index"], "index");
     tc_add_error("TYP0001", "cannot index type " + target_ty, node);
     return "any";
   }
@@ -608,7 +614,7 @@ package typecheck {
 
   func tc_check_node(node) {
     if (node == null) { return "any"; }
-    let kind = node["kind"];
+    let kind = std.dict.get(node, "kind", "");
     if (kind == "ident") {
       let name = node["fields"]["value"];
       let ty = tc_lookup_var(name);
@@ -638,6 +644,20 @@ package typecheck {
     if (kind == "unary") { return tc_check_unary(node); }
     if (kind == "list") { return tc_check_list_literal(node); }
     if (kind == "struct_literal") { return tc_check_struct_literal(node); }
+    if (kind == "dict") {
+      let list = node["fields"]["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        tc_check_node(list[i]["value"]);
+        i += 1;
+      }
+      return "dict";
+    }
+    if (kind == "cast") {
+      let fields = node["fields"];
+      tc_check_node(fields["expr"]);
+      return fields["type"];
+    }
     if (kind == "let" || kind == "const") {
       let fields = node["fields"];
       let name = fields["name"];
@@ -654,10 +674,33 @@ package typecheck {
     if (kind == "assign") {
       let fields = node["fields"];
       let name = fields["name"];
+      let op = std.dict.get(fields, "op", "=");
       let raw = tc_lookup_var_raw(name);
       if (raw == null) {
         tc_add_error("TYP0001", "undefined name '" + name + "'", node);
         tc_check_node(fields["value"]);
+      } else if (op != "=") {
+        let actual = tc_check_node(fields["value"]);
+        let untyped = std.string.starts_with(raw, "~");
+        let expected = raw;
+        if (untyped) { expected = std.string.substr(raw, 1); }
+        let result = expected;
+        if (expected != "any" && actual != "any") {
+          if (op == "+=" && expected == "string" && actual == "string") {
+            result = "string";
+          } else if (tc_is_numeric(expected) && tc_is_numeric(actual) &&
+                     expected == actual) {
+            result = expected;
+          } else {
+            tc_add_error("TYP0001",
+                         "operator '" + op + "' is not defined for " +
+                         expected + " and " + actual, node);
+            result = "any";
+          }
+        } else {
+          result = "any";
+        }
+        if (untyped) { tc_set_var_type(name, "~" + result); }
       } else if (std.string.starts_with(raw, "~")) {
         let actual = tc_check_node(fields["value"]);
         tc_set_var_type(name, "~" + actual);
@@ -671,14 +714,25 @@ package typecheck {
       let fields = node["fields"];
       let expected = tc_check_node(fields["target"]);
       let actual = tc_check_node(fields["value"]);
-      tc_require_node(expected, actual, fields["value"], "");
+      let op = std.dict.get(fields, "op", "=");
+      if (op == "=") {
+        tc_require_node(expected, actual, fields["value"], "");
+      } else if (expected != "any" && actual != "any" &&
+                 !(tc_is_numeric(expected) && tc_is_numeric(actual) &&
+                   expected == actual)) {
+        tc_add_error("TYP0001",
+                     "operator '" + op + "' is not defined for " +
+                     expected + " and " + actual, node);
+      }
       return "void";
     }
     if (kind == "return") {
-      let ty = tc_check_node(node["fields"]["value"]);
+      let value = node["fields"]["value"];
+      if (value == null) { return "void"; }
+      let ty = tc_check_node(value);
       let expect = tc_return_expect;
       if (expect != null) {
-        tc_require_node(expect, ty, node["fields"]["value"], "");
+        tc_require_node(expect, ty, value, "");
       } else if (tc_return_inferred == "") {
         tc_return_inferred = ty;
       } else if (!tc_compatible(tc_return_inferred, ty) &&
@@ -700,6 +754,7 @@ package typecheck {
       tc_check_node(fields["body"]);
       return "void";
     }
+    if (kind == "break" || kind == "continue") { return "void"; }
     if (kind == "block") {
       tc_push_scope();
       let items = node["fields"]["items"];
@@ -730,7 +785,18 @@ package typecheck {
     if (kind == "enum") { tc_check_enum_node(node); return "void"; }
     if (kind == "proto") { return "void"; }
     if (kind == "impl") { tc_check_impl_node(node); return "void"; }
+    if (kind == "package" || kind == "module") {
+      let items = node["fields"]["items"];
+      tc_collect(items);
+      let i = 0;
+      while (i < (items).length()) {
+        tc_check_node(items[i]);
+        i += 1;
+      }
+      return "void";
+    }
     if (kind == "export") { return tc_check_node(node["fields"]["item"]); }
+    if (kind == "export_package") { return "void"; }
     if (kind == "import") { tc_bind_import(node); return "void"; }
     if (kind == "error") {
       tc_add_error("PAR0001",

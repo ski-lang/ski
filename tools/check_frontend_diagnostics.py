@@ -259,7 +259,22 @@ def main() -> int:
     for src in diff_sources:
         check_typecheck_diff_case(ski, src)
 
-    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck, {len(diff_sources)} typecheck-diff case(s) passed")
+    self_sources = [
+        ROOT / "tools" / "ski_frontend_stage0.ski",
+        ROOT / "tools" / "seed_frontend" / "lexer.ski",
+        ROOT / "tools" / "seed_frontend" / "parser.ski",
+        ROOT / "tools" / "seed_frontend" / "typecheck.ski",
+        ROOT / "tools" / "seed_frontend" / "module.ski",
+    ]
+    rc, out, err = run(
+        [ski, str(ROOT / "tools" / "ski_frontend_stage0.ski"),
+         *[str(path) for path in self_sources]])
+    if rc != 0 or out.strip().splitlines()[-1:] != ["[]"]:
+        raise AssertionError(
+            f"self-check failed: rc={rc}\n{out}\n{err}")
+    print(f"ok: self-check {len(self_sources)} source(s)")
+
+    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck, {len(diff_sources)} typecheck-diff, {len(self_sources)} self-source case(s) passed")
     return 0
 
 

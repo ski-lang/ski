@@ -54,6 +54,11 @@ SUITES = {
         "cmd": ["tools/bench_bootstrap_frontend.py"],
         "description": "P4 pure-Ski seed lexer/parser/typechecker VM/JIT/AOT vs C++ frontend baseline",
     },
+    "frontend-stage0": {
+        "kind": "tool",
+        "cmd": ["tools/bench_stage0_frontend.py"],
+        "description": "P4 minimal stage0 native-runtime frontend closure baseline",
+    },
 }
 
 DEFAULT_SUITES = ["backend-default", "backend-micro", "jit-gate", "frontend-seed"]

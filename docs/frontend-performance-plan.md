@@ -397,18 +397,19 @@ Native IPC 基线（`benchmarks/bench_native_ipc_baseline.json`，`--samples 3 -
 - **共享 seed 前端模块**：将 lexer / parser / typechecker 源码拆为正式 package module `tools/seed_frontend/`（`module.ski` 导出 `lexer` / `parser` / `typecheck` 三个 package），三个 driver（`tools/ski_frontend_seed_*.ski`）只保留入口逻辑，使用 `import seed_frontend.*` 复用代码，消除源码重复。另修复语言 `include` 逃生通道在 application image 构建时 included declarations 未记录进 entry IR 的问题（`package_eval.cpp` 统一走 `ski_vm_eval_statement`），并在 `tests/cases/include_files.py` 增加 bytecode / native image 的 include 回归测试；seed 前端本身不使用 include。
 - **seed 前端优化**：将 seed lexer / parser 改为直接基于 `std.string.as_bytes` 的字节扫描和 `std.list.builder()`，直接构建 token dict；移除热路径上逐字节 `std.syntax.peek/advance/make_span/make_token/token_to_dict` 的类型校验及 Cursor / Span / Token 中间结构（`std.syntax` 公共 API 与测试不变）；修复 AOT `make_string` helper 通过临时 `std::string` + `c_str()` 二次拷贝/`strlen` 的问题，改为直接 `newstrval(data, length)`。
 - **typechecker 热点优化**：将 typechecker 状态从 `tc` 大字典改为顶层全局表，避免每次更新 `scopes` / 函数表时把容器存入容器触发 `value_reaches_single` 全图环检测；函数签名不再保存 AST `node`，结构体表不再保存 `method_nodes`，枚举表只保存变体名；作用域更新改为直接嵌套字典赋值；`tc_check_node` 热表达式分支前置；参数/表达式列表改用 builder。分段 profile 显示 typecheck 阶段 AOT 47ms→约 16ms。
-- **语法覆盖与 typechecker 原型**：扩展 seed parser 支持 `import` / `export`、`const`、类型标注（`let`、参数、返回类型、`ref` / `weak`、可空、泛型类型名、并集）、`struct` 字段/内联方法、`enum` 变体、`proto` 签名、`impl`、成员/方法/索引访问、列表与结构体字面量、一元与逻辑运算；新增 `tools/ski_frontend_seed_typecheck.ski`，检查变量作用域/重定义/未定义、函数与方法的参数个数和类型、返回类型、字段/方法/索引、结构体字面量字段与类型、二元/一元运算，并输出统一诊断 JSON。新增 `tests/frontend_oracle/typecheck/{valid,errors}.ski` 及对应预期；`tools/check_frontend_diagnostics.py` 纳入 typecheck 用例。
+- **语法覆盖与 typechecker 原型**：扩展 seed parser 支持 `import` / `export`、`const`、类型标注（`let`、参数、返回类型、`ref` / `weak`、可空、泛型类型名、并集）、`struct` 字段/内联方法、`enum` 变体、`proto` 签名、`impl`、成员/方法/索引访问、列表与结构体字面量、字典字面量、`as` 类型转换、复合赋值、`package` / `module` 声明、一元与逻辑运算；新增 `tools/ski_frontend_seed_typecheck.ski`，检查变量作用域/重定义/未定义、函数与方法的参数个数和类型、返回类型、字段/方法/索引、结构体字面量字段与类型、二元/一元运算，并输出统一诊断 JSON。新增 `tests/frontend_oracle/typecheck/{valid,errors}.ski` 及对应预期；`tools/check_frontend_diagnostics.py` 纳入 typecheck 用例。
 - **C++ 诊断差分**：`tests/frontend_oracle/typecheck_diff/` 扩展为 20 个 differential fixtures，覆盖 `let` / `const` / `return` / assignment / member assignment / function & method argument / too-many-args / list element / struct field / nested call return / global declaration 以及无诊断的 untyped reassign / mixed list 用例；`tools/check_frontend_diagnostics.py` 同时运行 C++ `ski lint --typecheck=strict --format=json` 与 seed typechecker，比较 severity / code / message / line 并校验 C++ column 落在 seed 诊断 span 内。已对齐列表字面量（标注上下文按元素报错、未标注异构列表推导为 `list[any]`）、untyped 赋值类型更新、方法过多参数文案/定位、缺失结构体字段允许默认填充，并按 Ski 真值语义放宽条件与逻辑运算检查；已知 seed 更严格的未定义名称 / 重复声明 / 未知成员 / 部分运算符推断 / 参数过少及尚未解析的 enum variant literal 差异记录在 `tests/frontend_oracle/typecheck_diff/README.md` 中继续收敛。
 - **结果**（Linux x86-64 Release，`--repeats 3`，端到端进程墙钟含启动，基线文件已更新）：
 
   | 工具 | AOT(ms) | VM(ms) | JIT(ms) | AOT build(ms) | AOT image(bytes) | RSS(MB) |
   | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-  | C++ `ski lex` | 52.0 | - | - | - | - | 17.3 |
-  | C++ `ski lint --typecheck=strict` | 81.3 | - | - | - | - | 21.5 |
-  | seed lexer | 121.9 | 191.4 | 158.0 | 4968.2 | 318770 | 35.5 |
-  | seed parser | 176.0 | 247.1 | 207.5 | 8931.1 | 1159986 | 40.1 |
-  | seed typechecker | 200.7 | 291.7 | 243.7 | 11835.4 | 1794243 | 43.8 |
+  | C++ `ski lex` | 55.7 | - | - | - | - | 17.7 |
+  | C++ `ski lint --typecheck=strict` | 86.2 | - | - | - | - | 20.9 |
+  | seed lexer | 125.2 | 190.2 | 166.7 | 4204.0 | 324520 | 33.0 |
+  | seed parser | 190.2 | 254.5 | 212.9 | 10926.0 | 1334994 | 41.2 |
+  | seed typechecker | 217.9 | 301.0 | 260.1 | 16197.8 | 2071597 | 44.7 |
 
+- **最小 stage0 前端闭环**：新增 `tools/ski_frontend_stage0.ski`，经 package module 导入 `seed_frontend.*`，聚合多个输入文件的 parse/typecheck 诊断并对错误返回非零码；扩展 seed parser / typechecker 支持自举所需语法与语义（`package` / `module`、`export package`、字典字面量、`expr as type`、复合赋值、`break` / `continue`、裸 `return`、`dict` / `any` 字符串键索引、相对 package import、`any` 与异构列表推导），使 seed 前端在 VM/JIT/AOT 下对自身 driver 与 `tools/seed_frontend/{lexer,parser,typecheck,module}.ski`（5 文件、2128 行、66856 字节）输出 `[]` 诊断。新增 `tools/bench_stage0_frontend.py` 与 `benchmarks/bench_stage0_frontend_baseline.json`，用 C++ AOT 构建 native 应用镜像并经 `ski_native_runtime` 运行自身源码、合法 fixture（`[]`）与错误 fixture（非空且与源码模式输出逐字节一致），记录 AOT build / image / native provider 大小、执行耗时与 RSS，并纳入 `bench_regress.py --suite frontend-stage0`。Linux x86-64 Release 当前结果（`--repeats 3`）：AOT build 16111.9ms、image 2083463 bytes、native provider 1692816 bytes、self 534.4ms / RSS 59.2MB、valid 109.7ms / RSS 28.6MB。
 - **结论与下一步**：seed lexer / parser / typechecker 现已作为正式 module package 共享，均可在现有 `ski_native_runtime` 上构建并保持 VM/JIT/AOT 输出一致；typechecker 已通过首批 C++ 诊断差分用例。module package 相比内联脚本增加了一定额外的 package 初始化 / 跨 package 调用成本（AOT 约 10%–20%），下一步可在不影响模块边界的前提下优化 package 启动/调用开销，继续扩展诊断差分覆盖面，再校准真实自举原型性能门槛。
 - **Native IPC 复测**：v0.3.1 后 `entry_bytes=298` 不变，`repeat_p50≈0.88ms`、`repeat_p95≈0.98ms` 稳定；当前宿主上 `image_bytes=80692` 与旧基线 `69419` 存在 +16% 漂移，`aot_build_ms`/`worker_start_ms` 也高于旧基线，判断为后续 std 增量与宿主环境/固定机器基线未刷新所致，需在固定机器上复核后再决定重记基线或做 worker 侧类型注册缓存优化。
 
