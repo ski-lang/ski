@@ -26,6 +26,7 @@
 #include "unicode_ident.h"
 #include "user_macros.h"
 #include "valuetype.h"
+#include "vm.h"
 #include "vm_internal.h"
 #include "bytecode_ir_store.h"
 #include "image_store.h"
@@ -281,7 +282,7 @@ bool evaluate_include_source_impl(const char *path, std::string &error) {
               diag_error_count() == errors_before;
     if (ok) {
         for (struct ast *statement : g_include_statements) {
-            struct value_t *value = eval(statement);
+            struct value_t *value = ski_vm_eval_statement(statement);
             freeval(value);
             if (diag_error_count() != errors_before) {
                 ok = false;

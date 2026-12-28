@@ -1,0 +1,749 @@
+import std;
+
+func lex_parse_tokens(source_name, text) {
+  let all = lex_all(source_name, text);
+  let out = std.list.builder();
+  let i = 0;
+  while (i < (all).length()) {
+    let t = all[i];
+    if (t["kind"] != "comment" && t["kind"] != "newline") {
+      out.push(t);
+    }
+    i += 1;
+  }
+  return out.build();
+}
+
+func tok(toks, i) {
+  if (i < 0 || i >= (toks).length()) { return toks[(toks).length() - 1]; }
+  return toks[i];
+}
+
+func span_dict(a, b) {
+  return {"file": a["file"], "startOffset": a["startOffset"], "startLine": a["startLine"], "startCol": a["startCol"], "endOffset": b["endOffset"], "endLine": b["endLine"], "endCol": b["endCol"]};
+}
+func node(kind, sp, fields) { return {"kind": kind, "span": sp, "fields": fields}; }
+
+func skip_balanced(toks, i, open_kind, close_kind) {
+  let j = i;
+  if (tok(toks, j)["kind"] != open_kind) { return j; }
+  let depth = 0;
+  while (tok(toks, j)["kind"] != "eof") {
+    let k = tok(toks, j)["kind"];
+    if (k == open_kind) { depth += 1; }
+    if (k == close_kind) {
+      depth -= 1;
+      j += 1;
+      if (depth == 0) { return j; }
+    } else {
+      j += 1;
+    }
+  }
+  return j;
+}
+
+func skip_optional_generics(toks, i) {
+  if (tok(toks, i)["kind"] == "lbracket") {
+    return skip_balanced(toks, i, "lbracket", "rbracket");
+  }
+  return i;
+}
+
+func parse_type_name(toks, i) {
+  let j = i;
+  let prefix = "";
+  let t = tok(toks, i);
+  if (t["kind"] == "ident" &&
+      (t["text"] == "ref" || t["text"] == "weak")) {
+    prefix = t["text"] + " ";
+    j += 1;
+    t = tok(toks, j);
+  }
+  let out = "";
+  if (t["kind"] == "ident" || t["kind"] == "keyword") {
+    out = prefix + t["text"];
+    j += 1;
+  } else {
+    return ["", i];
+  }
+  while (tok(toks, j)["kind"] == "dot") {
+    let name = tok(toks, j + 1);
+    out = out + "." + name["text"];
+    j += 2;
+  }
+  if (tok(toks, j)["kind"] == "question") {
+    out = out + "?";
+    j += 1;
+  }
+  if (tok(toks, j)["kind"] == "lbracket") {
+    out = out + "[";
+    j += 1;
+    let more = true;
+    while (more && tok(toks, j)["kind"] != "rbracket" &&
+           tok(toks, j)["kind"] != "eof") {
+      let r = parse_type_name(toks, j);
+      out = out + r[0];
+      j = r[1];
+      if (tok(toks, j)["kind"] == "comma") {
+        out = out + ",";
+        j += 1;
+      } else {
+        more = false;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbracket") {
+      out = out + "]";
+      j += 1;
+    }
+  }
+  while (tok(toks, j)["kind"] == "pipe") {
+    out = out + "|";
+    j += 1;
+    let r = parse_type_name(toks, j);
+    out = out + r[0];
+    j = r[1];
+  }
+  return [out, j];
+}
+
+func parse_struct_literal(toks, i, name_token) {
+  let j = i + 1;
+  let fields = std.list.builder();
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let field_name = tok(toks, j);
+      j += 1;
+      if (tok(toks, j)["kind"] == "colon") { j += 1; }
+      let value = parse_expr(toks, j);
+      fields.push({
+        "name": field_name["text"],
+        "value": value[0]
+      });
+      j = value[1];
+      if (tok(toks, j)["kind"] == "comma" ||
+          tok(toks, j)["kind"] == "semi") {
+        j += 1;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  let sp = span_dict(name_token["span"], tok(toks, j - 1)["span"]);
+  return [node("struct_literal", sp, {
+    "name": name_token["text"],
+    "fields": fields.build()
+  }), j];
+}
+
+func parse_postfix(toks, i, expr) {
+  let j = i;
+  let out = expr;
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "lparen") {
+      j += 1;
+      let args = std.list.builder();
+      if (tok(toks, j)["kind"] != "rparen") {
+        let adone = false;
+        while (!adone) {
+          let ar = parse_expr(toks, j);
+          args.push(ar[0]);
+          j = ar[1];
+          if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+          } else {
+            adone = true;
+          }
+        }
+      }
+      if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+      out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
+                 {"callee": out, "args": args.build()});
+    } else if (t["kind"] == "dot") {
+      let name = tok(toks, j + 1);
+      j += 2;
+      out = node("member", span_dict(out["span"], name["span"]),
+                 {"target": out, "name": name["text"]});
+    } else if (t["kind"] == "lbracket") {
+      let index = parse_expr(toks, j + 1);
+      j = index[1];
+      if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
+      out = node("index", span_dict(out["span"], tok(toks, j - 1)["span"]),
+                 {"target": out, "index": index[0]});
+    } else {
+      done = true;
+    }
+  }
+  return [out, j];
+}
+
+func parse_primary(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "ident") {
+    if (tok(toks, i + 1)["kind"] == "lbrace") {
+      return parse_struct_literal(toks, i, t);
+    }
+    let n = node("ident", t["span"], {"value": t["text"]});
+    return parse_postfix(toks, i + 1, n);
+  }
+  if (t["kind"] == "int" || t["kind"] == "float" || t["kind"] == "string") {
+    return parse_postfix(toks, i + 1, node(t["kind"], t["span"], {"value": t["text"]}));
+  }
+  if (t["kind"] == "char") {
+    return parse_postfix(toks, i + 1, node("char", t["span"], {"value": t["text"]}));
+  }
+  if (t["kind"] == "keyword" &&
+      (t["text"] == "true" || t["text"] == "false" || t["text"] == "null")) {
+    return parse_postfix(toks, i + 1, node("literal", t["span"], {"value": t["text"]}));
+  }
+  if (t["kind"] == "lparen") {
+    let r = parse_expr(toks, i + 1);
+    let j = r[1];
+    if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+    let g = node("group", span_dict(t["span"], tok(toks, j - 1)["span"]), {"expr": r[0]});
+    return parse_postfix(toks, j, g);
+  }
+  if (t["kind"] == "lbracket") {
+    let j = i + 1;
+    let items = std.list.builder();
+    if (tok(toks, j)["kind"] != "rbracket") {
+      let done = false;
+      while (!done) {
+        let item = parse_expr(toks, j);
+        items.push(item[0]);
+        j = item[1];
+        if (tok(toks, j)["kind"] == "comma") { j += 1; } else { done = true; }
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
+    let lst = node("list", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"items": items.build()});
+    return parse_postfix(toks, j, lst);
+  }
+  return [node("error", t["span"], {"message": "unexpected token", "token": t["text"]}), i + 1];
+}
+
+func parse_unary(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "bang" || t["kind"] == "minus" || t["kind"] == "plus") {
+    let r = parse_unary(toks, i + 1);
+    return [node("unary", span_dict(t["span"], r[0]["span"]),
+                 {"op": t["text"], "expr": r[0]}), r[1]];
+  }
+  return parse_primary(toks, i);
+}
+
+func parse_mul(toks, i) {
+  let r = parse_unary(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "star" || t["kind"] == "slash" ||
+        t["kind"] == "percent") {
+      let rhs = parse_unary(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_add(toks, i) {
+  let r = parse_mul(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "plus" || t["kind"] == "minus") {
+      let rhs = parse_mul(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_cmp(toks, i) {
+  let r = parse_add(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let t = tok(toks, j);
+  if (t["kind"] == "eqeq" || t["kind"] == "neq" ||
+      t["kind"] == "lt" || t["kind"] == "gt" ||
+      t["kind"] == "lte" || t["kind"] == "gte") {
+    let rhs = parse_add(toks, j + 1);
+    left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                {"op": t["text"], "left": left, "right": rhs[0]});
+    j = rhs[1];
+  }
+  return [left, j];
+}
+
+func parse_and(toks, i) {
+  let r = parse_cmp(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "andand") {
+      let rhs = parse_cmp(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_or(toks, i) {
+  let r = parse_and(toks, i);
+  let left = r[0];
+  let j = r[1];
+  let done = false;
+  while (!done) {
+    let t = tok(toks, j);
+    if (t["kind"] == "oror") {
+      let rhs = parse_and(toks, j + 1);
+      left = node("binary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": t["text"], "left": left, "right": rhs[0]});
+      j = rhs[1];
+    } else {
+      done = true;
+    }
+  }
+  return [left, j];
+}
+
+func parse_expr(toks, i) { return parse_or(toks, i); }
+
+func parse_block(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] != "lbrace") {
+    let s = parse_stmt(toks, i);
+    return [node("block", s[0]["span"], {"items": [s[0]]}), s[1]];
+  }
+  let j = i + 1;
+  let items = std.list.builder();
+  while (tok(toks, j)["kind"] != "rbrace" &&
+         tok(toks, j)["kind"] != "eof") {
+    let r = parse_stmt(toks, j);
+    items.push(r[0]);
+    if (r[1] == j) { j = j + 1; } else { j = r[1]; }
+  }
+  if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  return [node("block", span_dict(t["span"], tok(toks, j - 1)["span"]),
+               {"items": items.build()}), j];
+}
+
+func parse_func_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = i + 2;
+  j = skip_optional_generics(toks, j);
+  let params = std.list.builder();
+  let param_types = std.list.builder();
+  let any_typed = false;
+  if (tok(toks, j)["kind"] == "lparen") {
+    j += 1;
+    if (tok(toks, j)["kind"] != "rparen") {
+      let pdone = false;
+      while (!pdone) {
+        let p = tok(toks, j);
+        params.push(p["text"]);
+        j += 1;
+        let ptype = "";
+        if (tok(toks, j)["kind"] == "colon") {
+          j += 1;
+          let tr = parse_type_name(toks, j);
+          ptype = tr[0];
+          j = tr[1];
+          any_typed = true;
+        }
+        param_types.push(ptype);
+        if (tok(toks, j)["kind"] == "comma") {
+          j += 1;
+        } else {
+          pdone = true;
+        }
+      }
+    }
+    if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+  }
+  let ret = "";
+  if (tok(toks, j)["kind"] == "colon" ||
+      tok(toks, j)["kind"] == "arrow") {
+    let tr = parse_type_name(toks, j + 1);
+    ret = tr[0];
+    j = tr[1];
+  }
+  let body = parse_block(toks, j);
+  j = body[1];
+  let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
+  if (any_typed) { fields["param_types"] = param_types.build(); }
+  if (ret != "") { fields["return_type"] = ret; }
+  return [node("func", span_dict(t["span"], body[0]["span"]), fields), j];
+}
+
+func parse_struct_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = skip_optional_generics(toks, i + 2);
+  let fields = std.list.builder();
+  let methods = std.list.builder();
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let it = tok(toks, j);
+      if (it["kind"] == "keyword" && it["text"] == "func") {
+        let fr = parse_func_decl(toks, j);
+        methods.push(fr[0]);
+        j = fr[1];
+        continue;
+      }
+      let field_name = it["text"];
+      j += 1;
+      let field_type = "any";
+      if (tok(toks, j)["kind"] == "colon") {
+        let tr = parse_type_name(toks, j + 1);
+        field_type = tr[0];
+        j = tr[1];
+      }
+      let defval = null;
+      if (tok(toks, j)["kind"] == "eq") {
+        let dr = parse_expr(toks, j + 1);
+        defval = dr[0];
+        j = dr[1];
+      }
+      fields.push({
+        "name": field_name,
+        "type": field_type,
+        "default": defval
+      });
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("struct", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "name": name["text"],
+    "fields": fields.build(),
+    "methods": methods.build()
+  }), j];
+}
+
+func parse_enum_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = skip_optional_generics(toks, i + 2);
+  let variants = std.list.builder();
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let vname = tok(toks, j)["text"];
+      j += 1;
+      let vfields = std.list.builder();
+      if (tok(toks, j)["kind"] == "lbrace") {
+        j += 1;
+        while (tok(toks, j)["kind"] != "rbrace" &&
+               tok(toks, j)["kind"] != "eof") {
+          let fname = tok(toks, j)["text"];
+          j += 1;
+          let ftype = "any";
+          if (tok(toks, j)["kind"] == "colon") {
+            let tr = parse_type_name(toks, j + 1);
+            ftype = tr[0];
+            j = tr[1];
+          }
+          let defval = null;
+          if (tok(toks, j)["kind"] == "eq") {
+            let dr = parse_expr(toks, j + 1);
+            defval = dr[0];
+            j = dr[1];
+          }
+          vfields.push({
+            "name": fname,
+            "type": ftype,
+            "default": defval
+          });
+          if (tok(toks, j)["kind"] == "semi") { j += 1; }
+        }
+        if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+      } else if (tok(toks, j)["kind"] == "lparen") {
+        j = skip_balanced(toks, j, "lparen", "rparen");
+      }
+      variants.push({
+        "name": vname,
+        "fields": vfields.build()
+      });
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("enum", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "name": name["text"],
+    "variants": variants.build()
+  }), j];
+}
+
+func parse_proto_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = skip_optional_generics(toks, i + 2);
+  let methods = std.list.builder();
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let mt = tok(toks, j);
+      if (mt["kind"] == "keyword" && mt["text"] == "func") {
+        let mname = tok(toks, j + 1)["text"];
+        let k = j + 2;
+        let params = std.list.builder();
+        let param_types = std.list.builder();
+        let any_typed = false;
+        if (tok(toks, k)["kind"] == "lparen") {
+          k += 1;
+          if (tok(toks, k)["kind"] != "rparen") {
+            let pdone = false;
+            while (!pdone) {
+              let p = tok(toks, k);
+              params.push(p["text"]);
+              k += 1;
+              let ptype = "";
+              if (tok(toks, k)["kind"] == "colon") {
+                let tr = parse_type_name(toks, k + 1);
+                ptype = tr[0];
+                k = tr[1];
+                any_typed = true;
+              }
+              param_types.push(ptype);
+              if (tok(toks, k)["kind"] == "comma") { k += 1; } else { pdone = true; }
+            }
+          }
+          if (tok(toks, k)["kind"] == "rparen") { k += 1; }
+        }
+        let ret = "";
+        if (tok(toks, k)["kind"] == "colon" ||
+            tok(toks, k)["kind"] == "arrow") {
+          let tr = parse_type_name(toks, k + 1);
+          ret = tr[0];
+          k = tr[1];
+        }
+        if (tok(toks, k)["kind"] == "lbrace") {
+          k = skip_balanced(toks, k, "lbrace", "rbrace");
+        } else if (tok(toks, k)["kind"] == "semi") {
+          k += 1;
+        }
+        let mfields = {"name": mname, "params": params.build()};
+        if (any_typed) { mfields["param_types"] = param_types.build(); }
+        mfields["return_type"] = ret;
+        methods.push(mfields);
+        j = k;
+      } else {
+        j += 1;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("proto", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "name": name["text"],
+    "methods": methods.build()
+  }), j];
+}
+
+func parse_impl_decl(toks, i) {
+  let t = tok(toks, i);
+  let type_name = parse_type_name(toks, i + 1);
+  let j = skip_optional_generics(toks, type_name[1]);
+  let methods = std.list.builder();
+  if (tok(toks, j)["kind"] == "lbrace") {
+    j += 1;
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let it = tok(toks, j);
+      if (it["kind"] == "keyword" && it["text"] == "func") {
+        let fr = parse_func_decl(toks, j);
+        methods.push(fr[0]);
+        j = fr[1];
+      } else {
+        j += 1;
+      }
+    }
+    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+  }
+  return [node("impl", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "type_name": type_name[0],
+    "methods": methods.build()
+  }), j];
+}
+
+func parse_import_decl(toks, i) {
+  let t = tok(toks, i);
+  let j = i + 1;
+  let path = "";
+  let alias = null;
+  while (tok(toks, j)["kind"] != "semi" &&
+         tok(toks, j)["kind"] != "eof") {
+    let it = tok(toks, j);
+    if (it["text"] == "as") {
+      alias = tok(toks, j + 1)["text"];
+      j += 2;
+    } else if (it["kind"] == "lbrace") {
+      j = skip_balanced(toks, j, "lbrace", "rbrace");
+      path = path + "{}";
+    } else {
+      path = path + it["text"];
+      j += 1;
+    }
+  }
+  if (tok(toks, j)["kind"] == "semi") { j += 1; }
+  return [node("import", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    "path": path,
+    "alias": alias
+  }), j];
+}
+
+func parse_export_decl(toks, i) {
+  let t = tok(toks, i);
+  let r = parse_stmt(toks, i + 1);
+  return [node("export", span_dict(t["span"], r[0]["span"]), {"item": r[0]}), r[1]];
+}
+
+func parse_const_decl(toks, i) {
+  let t = tok(toks, i);
+  let name = tok(toks, i + 1);
+  let j = i + 2;
+  let typ = "";
+  if (tok(toks, j)["kind"] == "colon") {
+    let tr = parse_type_name(toks, j + 1);
+    typ = tr[0];
+    j = tr[1];
+  }
+  if (tok(toks, j)["kind"] == "eq") { j += 1; }
+  let rhs = parse_expr(toks, j);
+  j = rhs[1];
+  if (tok(toks, j)["kind"] == "semi") { j += 1; }
+  let fields = {"name": name["text"], "value": rhs[0]};
+  if (typ != "") { fields["type"] = typ; }
+  return [node("const", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
+}
+
+func parse_stmt(toks, i) {
+  let t = tok(toks, i);
+  if (t["kind"] == "keyword" && t["text"] == "let") {
+    let name = tok(toks, i + 1);
+    let j = i + 2;
+    let typ = "";
+    if (tok(toks, j)["kind"] == "colon") {
+      let tr = parse_type_name(toks, j + 1);
+      typ = tr[0];
+      j = tr[1];
+    }
+    if (tok(toks, j)["kind"] == "eq") { j = j + 1; }
+    let rhs = parse_expr(toks, j);
+    j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    let fields = {"name": name["text"], "value": rhs[0]};
+    if (typ != "") { fields["type"] = typ; }
+    return [node("let", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "const") {
+    return parse_const_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "return") {
+    let rhs = parse_expr(toks, i + 1);
+    let j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]), {"value": rhs[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "if") {
+    let j = i + 1;
+    if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+    let cond = parse_expr(toks, j);
+    j = cond[1];
+    if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    let thenb = parse_block(toks, j);
+    j = thenb[1];
+    let elseb = null;
+    if (tok(toks, j)["kind"] == "keyword" && tok(toks, j)["text"] == "else") {
+      let er = parse_block(toks, j + 1);
+      elseb = er[0];
+      j = er[1];
+    }
+    let endspan = thenb[0]["span"];
+    if (elseb != null) { endspan = elseb["span"]; }
+    return [node("if", span_dict(t["span"], endspan), {"cond": cond[0], "then": thenb[0], "else": elseb}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "while") {
+    let j = i + 1;
+    if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+    let cond = parse_expr(toks, j);
+    j = cond[1];
+    if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
+    let body = parse_block(toks, j);
+    j = body[1];
+    return [node("while", span_dict(t["span"], body[0]["span"]), {"cond": cond[0], "body": body[0]}), j];
+  }
+  if (t["kind"] == "keyword" && t["text"] == "func") {
+    return parse_func_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "struct") {
+    return parse_struct_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "enum") {
+    return parse_enum_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "proto") {
+    return parse_proto_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "impl") {
+    return parse_impl_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "import") {
+    return parse_import_decl(toks, i);
+  }
+  if (t["kind"] == "keyword" && t["text"] == "export") {
+    return parse_export_decl(toks, i);
+  }
+  if (t["kind"] == "lbrace") {
+    return parse_block(toks, i);
+  }
+  if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "eq") {
+    let rhs = parse_expr(toks, i + 2);
+    let j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    return [node("assign", span_dict(t["span"], tok(toks, j - 1)["span"]), {"name": t["text"], "value": rhs[0]}), j];
+  }
+  let ex = parse_expr(toks, i);
+  let j = ex[1];
+  if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+  return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
+}
+
+func parse_program(toks) {
+  let i = 0;
+  let items = std.list.builder();
+  while (tok(toks, i)["kind"] != "eof") {
+    let r = parse_stmt(toks, i);
+    items.push(r[0]);
+    if (r[1] == i) { i = i + 1; } else { i = r[1]; }
+  }
+  let start = tok(toks, 0)["span"];
+  let end = tok(toks, (toks).length() - 1)["span"];
+  return node("program", span_dict(start, end), {"items": items.build()});
+}

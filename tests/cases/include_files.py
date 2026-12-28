@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Declaration-only include files."""
+import glob
 import os
+import subprocess
 import tempfile
 
 from harness import *  # noqa: F401,F403
@@ -160,4 +162,29 @@ def run_cases():
         proc = run_file(main)
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout == "6\n", repr(proc.stdout)
+
+    # Included declarations are recorded into bytecode and native images and
+    # remain usable when the image runs without the source tree.
+    with tempfile.TemporaryDirectory() as tmp:
+        write(tmp, "shared/helper.ski",
+              "func included_add(a, b) { return a + b; }\n")
+        main = write(tmp, "main_image.ski",
+                     "import std;\n"
+                     'include "shared/helper.ski";\n'
+                     "std.console.write_line(str(included_add(20, 22)));\n")
+        isolated = os.path.join(tmp, "isolated")
+        os.makedirs(isolated)
+        for level in ("bytecode", "native"):
+            base = os.path.join(tmp, f"inc_{level}")
+            built = subprocess.run(
+                [BIN, "image", "build", f"--level={level}", main, "-o", base],
+                text=True, capture_output=True, timeout=60)
+            assert built.returncode == 0, built.stderr
+            images = sorted(glob.glob(base + "*.skim"))
+            assert len(images) == 1, images
+            ran = subprocess.run(
+                [os.path.abspath(BIN), "image", "run", images[0]],
+                text=True, capture_output=True, cwd=isolated, timeout=60)
+            assert ran.returncode == 0, ran.stderr
+            assert ran.stdout.strip() == "42", (level, ran.stdout)
 
