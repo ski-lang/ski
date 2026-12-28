@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "platform": "linux-x86_64",
+  "source": {
+    "files": 7,
+    "lines": 3983,
+    "bytes": 117876
+  },
+  "metrics": {
+    "stage1_to_stage2_ms": 2777.674,
+    "stage1_to_stage2_rss_mb": 84.492,
+    "stage2_to_stage3_ms": 3248.896,
+    "stage2_to_stage3_rss_mb": 72.699,
+    "stage2_image_bytes": 430022,
+    "stage3_image_bytes": 430022,
+    "stage2_image_sha256": "844d610ebca64bbb489f6138132aa3234e5cd9e5015c093cab32e8093b05626d",
+    "stage3_image_sha256": "844d610ebca64bbb489f6138132aa3234e5cd9e5015c093cab32e8093b05626d",
+    "stage2_modules": 6,
+    "fixed_point": 1
+  }
+}

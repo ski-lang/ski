@@ -25,6 +25,7 @@ native_ipc = load_tool("bench_native_ipc")
 bootstrap_frontend = load_tool("bench_bootstrap_frontend")
 stage0_frontend = load_tool("bench_stage0_frontend")
 stage1_frontend = load_tool("bench_stage1_frontend")
+stage1_selfhost = load_tool("bench_stage1_selfhost")
 
 
 def test_bench_compare():
@@ -202,6 +203,48 @@ def test_stage1_frontend_baseline():
     assert not failures, failures
 
 
+def test_stage1_selfhost_baseline():
+    baseline = json.loads(
+        (ROOT / "benchmarks" / "bench_stage1_selfhost_baseline.json").read_text(
+            encoding="utf-8"))
+    assert baseline["schema"] == stage1_selfhost.BASELINE_SCHEMA
+    assert baseline["source"]["files"] >= 7
+    assert baseline["source"]["lines"] > 0
+    assert baseline["source"]["bytes"] > 0
+    metrics = baseline["metrics"]
+    for name in ("stage1_to_stage2_ms", "stage1_to_stage2_rss_mb",
+                 "stage2_to_stage3_ms", "stage2_to_stage3_rss_mb",
+                 "stage2_image_bytes", "stage3_image_bytes",
+                 "stage2_modules", "fixed_point"):
+        assert metrics[name] > 0, name
+    assert metrics["stage2_image_bytes"] == metrics["stage3_image_bytes"]
+    assert len(metrics["stage2_image_sha256"]) == 64
+    assert metrics["stage2_image_sha256"] == metrics["stage3_image_sha256"]
+
+    same = {"metrics": dict(metrics)}
+    failures, checked = stage1_selfhost.compare_baseline(
+        same["metrics"], baseline, 0.25)
+    assert not failures, failures
+    assert checked == 8, checked
+
+    slower = {"metrics": dict(metrics, stage2_to_stage3_ms=99999.0)}
+    failures, _ = stage1_selfhost.compare_baseline(
+        slower["metrics"], baseline, 0.25)
+    assert any("stage2_to_stage3_ms" in item for item in failures), failures
+
+    missing = {"metrics": dict(metrics)}
+    del missing["metrics"]["stage2_image_bytes"]
+    failures, _ = stage1_selfhost.compare_baseline(
+        missing["metrics"], baseline, 0.25)
+    assert any("stage2_image_bytes" in item and "missing" in item
+               for item in failures), failures
+
+    changed = {"metrics": dict(metrics, stage2_image_sha256="0" * 64)}
+    failures, _ = stage1_selfhost.compare_baseline(
+        changed["metrics"], baseline, 0.25)
+    assert not failures, failures
+
+
 def test_native_ipc_compare():
     metrics = {
         "result": "ok",
@@ -357,6 +400,7 @@ def main():
     test_bootstrap_frontend_baseline()
     test_stage0_frontend_baseline()
     test_stage1_frontend_baseline()
+    test_stage1_selfhost_baseline()
     test_native_ipc_compare()
     test_startup_compare()
     if len(sys.argv) > 1:

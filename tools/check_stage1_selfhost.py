@@ -2,10 +2,12 @@
 """Stage1 self-hosting / stage2 fixed-point check.
 
 Compiles the complete seed frontend package closure plus the stage1 driver into
-a monolithic bytecode image (``stage2``), then runs that stage2 compiler on the
-same source bundle to produce ``stage3``.  The two images must be byte-for-byte
-identical (fixed point), and stage2 must still compile and execute the stage1
-closure test programs and diagnostics.
+a module-graph bytecode image (``stage2``): the ``seed_frontend`` manifest is
+carried as a source module and each imported package is carried as its own
+BytecodeIr module payload with ``DeclarePackage`` metadata.  The stage2 image
+is then run on the same source tree to produce ``stage3``.  The two images must
+be byte-for-byte identical (fixed point), and stage2 must still compile and
+execute the stage1 closure test programs and diagnostics.
 """
 from __future__ import annotations
 
@@ -24,15 +26,23 @@ import check_stage1_frontend as stage1  # noqa: E402
 
 STAGE1_SOURCE = ROOT / "tools" / "ski_frontend_stage1.ski"
 SEED_FRONTEND = ROOT / "tools" / "seed_frontend"
-BUNDLE_SOURCES = [
+REQUIRED_SOURCES = [
+    SEED_FRONTEND / "module.ski",
     SEED_FRONTEND / "lexer.ski",
     SEED_FRONTEND / "parser.ski",
     SEED_FRONTEND / "typecheck.ski",
     SEED_FRONTEND / "bytecode.ski",
     SEED_FRONTEND / "codegen.ski",
-    SEED_FRONTEND / "module.ski",
     STAGE1_SOURCE,
 ]
+EXPECTED_MODULES = {
+    "seed_frontend": "source",
+    "seed_frontend.lexer": "ir",
+    "seed_frontend.parser": "ir",
+    "seed_frontend.typecheck": "ir",
+    "seed_frontend.bytecode": "ir",
+    "seed_frontend.codegen": "ir",
+}
 
 
 def default_bin() -> str:
@@ -57,28 +67,52 @@ def driver_env() -> dict:
     return env
 
 
-def compile_bundle(ski: str, compiler_image: str | None, output: Path):
-    if compiler_image is None:
-        cmd = [ski, str(STAGE1_SOURCE), "--bundle", str(output),
-               *[str(path) for path in BUNDLE_SOURCES]]
-    else:
-        cmd = [ski, compiler_image, "--bundle", str(output),
-               *[str(path) for path in BUNDLE_SOURCES]]
-    return run(cmd, env=driver_env())
+def check_module_graph(ski: str, image: Path) -> None:
+    rc, out, err = run(
+        [ski, "image", "inspect", "--json", str(image)], env=driver_env())
+    if rc != 0:
+        raise AssertionError(
+            f"stage2 image inspect failed ({rc}): {out!r}\n{err}")
+    try:
+        info = json.loads(out)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(
+            f"stage2 image inspect invalid JSON: {out!r}\n{err}") from exc
+    modules = {entry["path"]: entry["kind"]
+               for entry in info.get("modules", [])}
+    for path, kind in EXPECTED_MODULES.items():
+        if modules.get(path) != kind:
+            raise AssertionError(
+                f"stage2 module graph mismatch for {path}: expected {kind}, "
+                f"got {modules.get(path)!r} (modules={sorted(modules)})")
+    if len(modules) != len(EXPECTED_MODULES):
+        raise AssertionError(
+            f"stage2 module graph has unexpected modules: {sorted(modules)}")
+    rc, out, err = run(
+        [ski, "image", "verify", str(image)], env=driver_env())
+    if rc != 0:
+        raise AssertionError(
+            f"stage2 image verify failed ({rc}): {out!r}\n{err}")
+    print(f"ok: stage2 module graph ({len(modules)} modules)")
 
 
 def check_fixed_point(ski: str, temp: Path) -> tuple[Path, bytes]:
     stage2 = temp / "stage2.skim"
-    rc, out, err = compile_bundle(ski, None, stage2)
+    rc, out, err = run(
+        [ski, str(STAGE1_SOURCE), str(STAGE1_SOURCE), str(stage2)],
+        env=driver_env())
     if rc != 0 or out.strip() != "[]":
         raise AssertionError(
-            f"stage1 bundle compile failed ({rc}): out={out!r}\n{err}")
+            f"stage1 self compile failed ({rc}): out={out!r}\n{err}")
     if not stage2.is_file():
         raise AssertionError("stage1 did not emit stage2 image")
     stage2_bytes = stage2.read_bytes()
+    check_module_graph(ski, stage2)
 
     stage3 = temp / "stage3.skim"
-    rc, out, err = compile_bundle(ski, str(stage2), stage3)
+    rc, out, err = run(
+        [ski, str(stage2), str(STAGE1_SOURCE), str(stage3)],
+        env=driver_env())
     if rc != 0 or out.strip() != "[]":
         raise AssertionError(
             f"stage2 self compile failed ({rc}): out={out!r}\n{err}")
@@ -142,7 +176,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default=default_bin())
     args = parser.parse_args()
-    for path in BUNDLE_SOURCES:
+    for path in REQUIRED_SOURCES:
         if not path.is_file():
             raise AssertionError(f"missing self-host source: {path}")
     with tempfile.TemporaryDirectory(prefix="ski-stage1-selfhost-") as raw:

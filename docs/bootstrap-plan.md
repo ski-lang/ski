@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 实施中：stage0 前端闭环、最小 stage1 代码生成 / `.skim` 镜像闭环与 stage1 自编译 / stage2 固定点已落地，继续推进完整前端 parity 与正式 package module / 镜像模块图；触发背景见 [`roadmap.md`](roadmap.md) |
+| 状态 | 实施中：stage0 前端闭环、最小 stage1 代码生成 / `.skim` 镜像闭环、正式 package module / 镜像模块图与 stage1 自编译 / stage2 固定点已落地，继续推进完整前端 parity 与诊断差分；触发背景见 [`roadmap.md`](roadmap.md) |
 | 关联 | [`roadmap.md`](roadmap.md)、[`architecture.md`](architecture.md)、[`aot-plan.md`](aot-plan.md)、[`embedding.md`](embedding.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 | 定位 | 记录前端 / 中端自举的实现顺序、lexer / parser 路线，以及嵌入式执行与 AOT / 共享库的交付边界 |
 
@@ -62,6 +62,9 @@
 - 用现有 C++ AOT 后端把 Ski 前端编译成 native provider / 应用镜像；
 - 先产出独立 `ski_native_runtime` 执行文件作为 stage1 自举编译器；
 - stage1 编译自身得到 stage2，比较 stage1 / stage2 的输出与语义，形成固定点；
+- stage1 生成的 `.skim` 以正式模块图携带入口脚本、`module.ski` 清单与各
+  package 的 BytecodeIr payload（`DeclarePackage` / `Import`），stage2 通过
+  `Op::Import` 从镜像加载模块而非静态合并源码；
 - 自举阶段不依赖通用 `.so/.dll` 功能；镜像与 native provider 继续使用现有
   AOT / helper table / 版本校验机制。
 

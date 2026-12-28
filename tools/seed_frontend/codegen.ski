@@ -13,6 +13,8 @@ package codegen {
   //   - function declarations/calls, member calls, member reads, indexing
   //   - list/dict literals (read from generated code)
   //   - int/float/bool/str/char/byte/list/dict conversion calls
+  //   - package modules (`DeclarePackage` payloads) via compile_package
+  //   - entry scripts with dynamic `Import` descriptors via compile_entry
   //
   // Unsupported syntax produces CG0001 diagnostics instead of failing the
   // driver process.
@@ -42,9 +44,7 @@ package codegen {
   let cg_in_function = false;
   let cg_package = "main";
   let cg_source = "";
-  let cg_current_package = "";
-  let cg_aliases = {};
-  let cg_package_symbols = {};
+  let cg_base_dir = ".";
   let cg_hidden_counter = 0;
 
   func cg_error(message, node) {
@@ -139,85 +139,6 @@ package codegen {
     return null;
   }
 
-  func cg_mangle_package(pkg, name) {
-    if (pkg == "") { return name; }
-    return "__pkg_" + pkg + "__" + name;
-  }
-
-  func cg_current_name(name) {
-    if (cg_current_package != "") {
-      let table = std.dict.get(cg_package_symbols, cg_current_package, null);
-      if (table != null && std.dict.has(table, name) == 1) {
-        return cg_mangle_package(cg_current_package, name);
-      }
-    }
-    return name;
-  }
-
-  func cg_alias_target(name) {
-    return std.dict.get(cg_aliases, name, "");
-  }
-
-  func cg_last_segment(path) {
-    let data = std.string.as_bytes(path);
-    let n = (data).length();
-    let i = 0;
-    let last = -1;
-    while (i < n) {
-      if (int(data[i]) == 46) { last = i; }
-      i += 1;
-    }
-    if (last < 0) { return path; }
-    return std.bytes.to_string(std.bytes.slice(data, last + 1, n - last - 1));
-  }
-
-  func cg_bind_import_node(it) {
-    if (it == null || it["kind"] != "import") { return; }
-    let fields = it["fields"];
-    let path = fields["path"];
-    if (path == "std" || std.string.starts_with(path, "std.") == 1) {
-      return;
-    }
-    let target = cg_last_segment(path);
-    if (target == "") { return; }
-    let local = fields["alias"];
-    if (local == null || local == "") { local = target; }
-    cg_aliases[local] = target;
-  }
-
-  func cg_collect_imports(items) {
-    let i = 0;
-    while (i < (items).length()) {
-      cg_bind_import_node(items[i]);
-      i += 1;
-    }
-  }
-
-  func cg_collect_symbols(pkg, items) {
-    if (std.dict.has(cg_package_symbols, pkg) != 1) {
-      cg_package_symbols[pkg] = {};
-    }
-    let i = 0;
-    while (i < (items).length()) {
-      let it = items[i];
-      if (it != null) {
-        let kind = it["kind"];
-        if (kind == "export") {
-          let item = it["fields"]["item"];
-          if (item != null) {
-            let ik = item["kind"];
-            if (ik == "func" || ik == "let" || ik == "const") {
-              cg_package_symbols[pkg][item["fields"]["name"]] = true;
-            }
-          }
-        } else if (kind == "func" || kind == "let" || kind == "const") {
-          cg_package_symbols[pkg][it["fields"]["name"]] = true;
-        }
-      }
-      i += 1;
-    }
-  }
-
   func cg_add_index_desc(base_name, base_kind, base_index, fields, slices) {
     cg_proto["index_ops"].append_in_place({
       "base_name": base_name,
@@ -304,13 +225,13 @@ package codegen {
     return {
       "base_kind": 0,
       "base_index": 0,
-      "base_name": cg_current_name(name)
+      "base_name": name
     };
   }
 
   func cg_load_base(name) {
     let binding = cg_lookup_local(name);
-    cg_load_binding(binding, cg_current_name(name));
+    cg_load_binding(binding, name);
   }
 
   func cg_load_binding(binding, name) {
@@ -346,7 +267,7 @@ package codegen {
   func cg_emit_store_back_ident(op, name) {
     let binding = cg_lookup_local(name);
     if (binding == null) {
-      cg_emit(op, 4, 0, cg_add_name(cg_current_name(name)));
+      cg_emit(op, 4, 0, cg_add_name(name));
       return;
     }
     let kind = binding["kind"];
@@ -637,7 +558,7 @@ package codegen {
     if (kind == "ident") {
       let name = fields["value"];
       let binding = cg_lookup_local(name);
-      cg_load_binding(binding, cg_current_name(name));
+      cg_load_binding(binding, name);
       return;
     }
     if (kind == "group") {
@@ -689,14 +610,6 @@ package codegen {
     if (kind == "member") {
       let target = fields["target"];
       let member_name = fields["name"];
-      if (target != null && target["kind"] == "ident") {
-        let pkg = cg_alias_target(target["fields"]["value"]);
-        if (pkg != "") {
-          let idx = cg_add_name(cg_mangle_package(pkg, member_name));
-          cg_emit(3, 0, 0, idx);
-          return;
-        }
-      }
       let full_path = cg_member_path(node);
       if (full_path == "std.bytes.ByteOrder.Little" ||
           full_path == "std.bytes.ByteOrder.Big") {
@@ -843,23 +756,6 @@ package codegen {
       }
     }
     if (!handled && callee["kind"] == "member") {
-      let target = callee["fields"]["target"];
-      let method_name = callee["fields"]["name"];
-      if (target != null && target["kind"] == "ident") {
-        let pkg = cg_alias_target(target["fields"]["value"]);
-        if (pkg != "") {
-          let idx = cg_add_name(cg_mangle_package(pkg, method_name));
-          cg_emit(3, 0, 0, idx);
-          let i = 0;
-          while (i < (args).length()) {
-            cg_compile_expr(args[i]);
-            i += 1;
-          }
-          let argc = (args).length();
-          cg_emit(102, 0, argc, argc);
-          return;
-        }
-      }
       cg_compile_method_call(callee, args);
       return;
     }
@@ -958,7 +854,7 @@ package codegen {
       cg_emit(17, 1, 0, slot);
       cg_emit(29, 0, 0, 0);
     } else {
-      let decl = cg_add_decl(cg_current_name(name), exported, is_const);
+      let decl = cg_add_decl(name, exported, is_const);
       cg_emit(11, 1, 0, decl);
       cg_emit(29, 0, 0, 0);
     }
@@ -1015,7 +911,7 @@ package codegen {
       return;
     }
     let name = target["fields"]["value"];
-    let store_name = cg_current_name(name);
+    let store_name = name;
     let binding = cg_lookup_local(name);
     if (op == "=") {
       cg_compile_expr(value_node);
@@ -1075,47 +971,38 @@ package codegen {
     cg_in_function = saved_in_function;
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
-    let name_idx = cg_add_name(cg_current_name(name));
+    let name_idx = cg_add_name(name);
     let export_flag = 0;
     if (exported) { export_flag = 1; }
     cg_emit(97, export_flag, 0, name_idx);
     cg_emit(29, 0, 0, 0);
   }
 
-  func cg_compile_package_block(node) {
+  func cg_emit_import(node) {
     let fields = node["fields"];
-    let pkg = fields["name"];
-    let items = fields["items"];
-    let saved_pkg = cg_current_package;
-    let saved_aliases = cg_aliases;
-    cg_current_package = pkg;
-    cg_aliases = {};
-    cg_collect_imports(items);
-    let i = 0;
-    while (i < (items).length()) {
-      let it = items[i];
-      if (it != null) {
-        let k = it["kind"];
-        if (k != "import" && k != "export_package" &&
-            k != "module" && k != "package") {
-          cg_compile_stmt(it);
-        }
-      }
-      i += 1;
-    }
-    cg_current_package = saved_pkg;
-    cg_aliases = saved_aliases;
+    let path = fields["path"];
+    let alias = fields["alias"];
+    if (alias == null) { alias = ""; }
+    cg_proto["imports"].append_in_place({
+      "path": path,
+      "alias": alias,
+      "base": cg_base_dir,
+      "selections": []
+    });
+    let idx = (cg_proto["imports"]).length() - 1;
+    cg_emit(101, 0, idx, -1);
+    cg_emit(29, 0, 0, 0);
   }
 
   func cg_compile_stmt(node) {
     if (node == null) { return; }
     let kind = node["kind"];
     let fields = node["fields"];
-    if (kind == "import" || kind == "export_package") {
+    if (kind == "import") {
+      cg_emit_import(node);
       return;
     }
-    if (kind == "package") {
-      cg_compile_package_block(node);
+    if (kind == "export_package") {
       return;
     }
     if (kind == "module") {
@@ -1200,72 +1087,27 @@ package codegen {
     cg_error("codegen does not support statement '" + kind + "'", node);
   }
 
-  export func compile_bundle(programs, package_name, source_name) {
+  export func compile_entry(program, package_name, base_dir, source_name) {
     cg_package = package_name;
     cg_source = source_name;
+    cg_base_dir = base_dir;
     cg_proto = bytecode.new_proto("<main>", package_name);
     cg_scopes = [];
     cg_loops = [];
     cg_diags = [];
     cg_in_function = false;
-    cg_current_package = "";
-    cg_aliases = {};
-    cg_package_symbols = {};
     cg_hidden_counter = 0;
-    let p = 0;
-    while (p < (programs).length()) {
-      let items = programs[p]["fields"]["items"];
-      let i = 0;
-      while (i < (items).length()) {
-        let it = items[i];
-        if (it != null && it["kind"] == "package") {
-          cg_collect_symbols(it["fields"]["name"], it["fields"]["items"]);
+    let items = program["fields"]["items"];
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null) {
+        let k = it["kind"];
+        if (k != "package" && k != "module") {
+          cg_compile_stmt(it);
         }
-        i += 1;
       }
-      p += 1;
-    }
-    p = 0;
-    while (p < (programs).length()) {
-      let items = programs[p]["fields"]["items"];
-      let i = 0;
-      while (i < (items).length()) {
-        let it = items[i];
-        if (it != null && it["kind"] == "package") {
-          cg_compile_package_block(it);
-        }
-        i += 1;
-      }
-      p += 1;
-    }
-    cg_current_package = "";
-    cg_aliases = {};
-    p = 0;
-    while (p < (programs).length()) {
-      let items = programs[p]["fields"]["items"];
-      let i = 0;
-      while (i < (items).length()) {
-        let it = items[i];
-        if (it != null) { cg_bind_import_node(it); }
-        i += 1;
-      }
-      p += 1;
-    }
-    p = 0;
-    while (p < (programs).length()) {
-      let items = programs[p]["fields"]["items"];
-      let i = 0;
-      while (i < (items).length()) {
-        let it = items[i];
-        if (it != null) {
-          let k = it["kind"];
-          if (k != "import" && k != "package" && k != "module") {
-            cg_compile_stmt(it);
-          }
-        }
-        i += 1;
-      }
-      p += 1;
+      i += 1;
     }
     let diags = cg_diags;
     let result = {
@@ -1279,7 +1121,64 @@ package codegen {
     return result;
   }
 
-  export func compile_program(program, package_name, source_name) {
-    return compile_bundle([program], package_name, source_name);
+  func cg_compile_module_items(items) {
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null) {
+        let k = it["kind"];
+        if (k != "module" && k != "package") {
+          cg_compile_stmt(it);
+        }
+      }
+      i += 1;
+    }
+  }
+
+  export func compile_package(program, dotted_name, base_dir, source_name) {
+    cg_package = dotted_name;
+    cg_source = source_name;
+    cg_base_dir = base_dir;
+    cg_diags = [];
+    cg_hidden_counter = 0;
+    let items = program["fields"]["items"];
+    let pkg_node = null;
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null && it["kind"] == "package") { pkg_node = it; }
+      i += 1;
+    }
+    if (pkg_node == null) {
+      cg_error("package module has no package block", program);
+      let missing = {
+        "ok": false,
+        "payload": null,
+        "diagnostics": cg_diags
+      };
+      return missing;
+    }
+    let pkg_fields = pkg_node["fields"];
+    let local = pkg_fields["name"];
+    cg_proto = bytecode.new_proto("package " + local, dotted_name);
+    cg_scopes = [];
+    cg_loops = [];
+    cg_in_function = false;
+    cg_compile_module_items(pkg_fields["items"]);
+    let body = cg_proto;
+    cg_proto = bytecode.new_proto("<top>", dotted_name);
+    cg_proto["packages"].append_in_place({"name": local, "body": body});
+    cg_emit(100, 0, 0, 0);
+    cg_emit(1, 0, 0, 0);
+    let diags = cg_diags;
+    let result = {
+      "ok": (diags).length() == 0,
+      "payload": null,
+      "diagnostics": diags
+    };
+    if ((diags).length() == 0) {
+      result["payload"] = bytecode.encode_proto(cg_proto);
+    }
+    return result;
   }
 }

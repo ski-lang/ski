@@ -2965,6 +2965,39 @@ if(BUILD_TESTING)
         RUN_SERIAL TRUE
         TIMEOUT 180
       )
+      add_test(
+        NAME frontend_diagnostics_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_frontend_diagnostics.py
+                $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(frontend_diagnostics_test PROPERTIES
+        LABELS "core;frontend"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
+      add_test(
+        NAME frontend_stage1_closure_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_stage1_frontend.py
+                --bin $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(frontend_stage1_closure_test PROPERTIES
+        LABELS "core;frontend"
+        RUN_SERIAL TRUE
+        TIMEOUT 300
+      )
+      add_test(
+        NAME frontend_stage1_selfhost_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_stage1_selfhost.py
+                --bin $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(frontend_stage1_selfhost_test PROPERTIES
+        LABELS "core;frontend"
+        RUN_SERIAL TRUE
+        TIMEOUT 600
+      )
       if(SKI_ENABLE_JIT)
         add_test(
           NAME jit_smoke_test

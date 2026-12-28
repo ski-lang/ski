@@ -15,6 +15,8 @@ package bytecode {
       "consts": [],
       "slots": [],
       "decls": [],
+      "imports": [],
+      "packages": [],
       "index_ops": [],
       "store_back_descs": [],
       "field_or_enum": [],
@@ -194,7 +196,26 @@ package bytecode {
       }
       i += 1;
     }
-    enc_u32(out, 0);  // imports
+    let imports = p["imports"];
+    enc_u32(out, (imports).length());
+    i = 0;
+    while (i < (imports).length()) {
+      let imp = imports[i];
+      enc_str(out, imp["path"]);
+      enc_str(out, imp["alias"]);
+      enc_str(out, imp["base"]);
+      let selections = imp["selections"];
+      enc_u32(out, (selections).length());
+      let k = 0;
+      while (k < (selections).length()) {
+        let sel = selections[k];
+        enc_str(out, sel["name"]);
+        enc_str(out, sel["alias"]);
+        enc_u32(out, sel["slot"]);
+        k += 1;
+      }
+      i += 1;
+    }
     enc_u32(out, 0);  // constructs
     let field_or_enum = p["field_or_enum"];
     enc_u32(out, (field_or_enum).length());
@@ -210,7 +231,22 @@ package bytecode {
     enc_u32(out, 0);  // patterns
     enc_u32(out, 0);  // match_arms
     // Packages.
-    enc_u32(out, 0);
+    let packages = p["packages"];
+    enc_u32(out, (packages).length());
+    i = 0;
+    while (i < (packages).length()) {
+      let pkg = packages[i];
+      enc_str(out, pkg["name"]);
+      let body = pkg["body"];
+      if (body == null) {
+        enc_u8(out, 0);
+      } else {
+        enc_u8(out, 1);
+        enc_u8(out, 0);
+        out.push(encode_proto(body));
+      }
+      i += 1;
+    }
 
     // Symbols / declarations.
     let params = p["params"];
@@ -298,7 +334,7 @@ package bytecode {
     return out.build();
   }
 
-  func bc_build_image_body(payloads, source_name, header_size) {
+  func bc_build_image_body(payloads, source_name, modules, header_size) {
     let out = std.bytes.builder();
     out.push(std.bytes.from_string("SKIIMG"));
     enc_u16(out, 10);  // image format version
@@ -323,7 +359,20 @@ package bytecode {
     }
     enc_u32(out, 0);  // entry native code ids
     enc_str(out, "");  // native provider
-    enc_u32(out, 0);  // modules
+    enc_u32(out, (modules).length());
+    i = 0;
+    while (i < (modules).length()) {
+      let entry = modules[i];
+      enc_str(out, entry["path"]);
+      enc_str(out, entry["version"]);
+      enc_str(out, entry["key"]);
+      enc_str(out, entry["source_name"]);
+      enc_u8(out, entry["kind"]);
+      let data = entry["data"];
+      enc_u32(out, (data).length());
+      enc_u8(out, 0);  // no native code id
+      i += 1;
+    }
     out.push(std.bytes.from_string("BCX1"));
     enc_u32(out, 1);
     enc_u8(out, 1);
@@ -332,13 +381,26 @@ package bytecode {
     return out.build();
   }
 
-  export func encode_image(payloads, source_name) {
-    let probe = bc_build_image_body(payloads, source_name, 0);
+  export func encode_image_modules(payloads, source_name, modules) {
+    let probe = bc_build_image_body(payloads, source_name, modules, 0);
     let header_size = (probe).length();
-    let body = bc_build_image_body(payloads, source_name, header_size);
+    let header = bc_build_image_body(
+      payloads, source_name, modules, header_size);
+    let body_builder = std.bytes.builder();
+    body_builder.push(header);
+    let i = 0;
+    while (i < (modules).length()) {
+      body_builder.push(modules[i]["data"]);
+      i += 1;
+    }
+    let body = body_builder.build();
     let out = std.bytes.builder();
     out.push(body);
     out.push(std.crypto.sha256_bytes(body));
     return out.build();
+  }
+
+  export func encode_image(payloads, source_name) {
+    return encode_image_modules(payloads, source_name, []);
   }
 }

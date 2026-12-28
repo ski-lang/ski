@@ -4,75 +4,272 @@ import seed_frontend.typecheck as typecheck;
 import seed_frontend.codegen as codegen;
 import seed_frontend.bytecode as bytecode;
 
-let args = std.sys.args();
-let all = std.list.builder();
-let bundle_mode = false;
-if ((args).length() >= 3 && args[0] == "--bundle") { bundle_mode = true; }
+let drv_seen = {};
+let drv_manifest_seen = {};
+let drv_manifests = [];
+let drv_modules = [];
+let drv_entry_program = null;
+let drv_diags = [];
+let drv_entry_dir = ".";
 
-if (bundle_mode) {
-  let output = args[1];
-  let programs = std.list.builder();
-  let i = 2;
-  while (i < (args).length()) {
-    let path = args[i];
-    let text = std.fs.read_text(path);
-    let toks = parser.lex_parse_tokens(path, text);
-    let program = parser.parse_program(toks);
-    let diags = typecheck.typecheck_program(program);
-    let j = 0;
-    while (j < (diags).length()) {
-      all.push(diags[j]);
-      j += 1;
-    }
-    programs.push(program);
+func drv_last_separator(path) {
+  let data = std.string.as_bytes(path);
+  let i = (data).length() - 1;
+  while (i >= 0) {
+    let c = int(data[i]);
+    if (c == 47 || c == 92) { return i; }
+    i -= 1;
+  }
+  return -1;
+}
+
+func drv_dir_name(path) {
+  let at = drv_last_separator(path);
+  if (at < 0) { return "."; }
+  if (at == 0) { return "/"; }
+  let data = std.string.as_bytes(path);
+  return std.bytes.to_string(std.bytes.slice(data, 0, at));
+}
+
+func drv_find_dot(text, from) {
+  let data = std.string.as_bytes(text);
+  let i = from;
+  while (i < (data).length()) {
+    if (int(data[i]) == 46) { return i; }
     i += 1;
   }
-  let prelim = all.build();
-  if ((prelim).length() == 0) {
-    let program_list = programs.build();
-    let compiled = codegen.compile_bundle(program_list, "main", "bundle");
-    let codegen_diags = compiled["diagnostics"];
-    let j = 0;
-    while (j < (codegen_diags).length()) {
-      all.push(codegen_diags[j]);
-      j += 1;
-    }
-    if (compiled["ok"]) {
-      let payloads = [compiled["payload"]];
-      let image = bytecode.encode_image(payloads, "bundle");
-      std.fs.write_bytes(output, image);
-    }
-  }
-} else {
-  let input = "input.ski";
-  let output = "output.skim";
-  if ((args).length() > 0) { input = args[0]; }
-  if ((args).length() > 1) { output = args[1]; }
-  let text = std.fs.read_text(input);
-  let toks = parser.lex_parse_tokens(input, text);
-  let program = parser.parse_program(toks);
-  let diags = typecheck.typecheck_program(program);
+  return -1;
+}
+
+func drv_last_dot(text) {
+  let data = std.string.as_bytes(text);
   let i = 0;
-  while (i < (diags).length()) {
-    all.push(diags[i]);
+  let last = -1;
+  while (i < (data).length()) {
+    if (int(data[i]) == 46) { last = i; }
     i += 1;
   }
-  if ((diags).length() == 0) {
-    let compiled = codegen.compile_program(program, "main", input);
-    let codegen_diags = compiled["diagnostics"];
-    i = 0;
-    while (i < (codegen_diags).length()) {
-      all.push(codegen_diags[i]);
-      i += 1;
+  return last;
+}
+
+func drv_slice_text(text, start, length) {
+  let data = std.string.as_bytes(text);
+  return std.bytes.to_string(std.bytes.slice(data, start, length));
+}
+
+func drv_is_std_import(path) {
+  if (path == "std") { return true; }
+  if (std.string.starts_with(path, "std.") == 1) { return true; }
+  return false;
+}
+
+func drv_manifest_package_file(module_dir, package_name) {
+  let manifest = module_dir + "/module.ski";
+  if (!std.fs.exists(manifest)) {
+    return package_name + ".ski";
+  }
+  let text = std.fs.read_text(manifest);
+  let toks = parser.lex_parse_tokens(manifest, text);
+  let program = parser.parse_program(toks);
+  let items = program["fields"]["items"];
+  let i = 0;
+  while (i < (items).length()) {
+    let it = items[i];
+    if (it != null && (it["kind"] == "module" || it["kind"] == "package")) {
+      let sub = it["fields"]["items"];
+      let j = 0;
+      while (j < (sub).length()) {
+        let exp = sub[j];
+        if (exp != null && exp["kind"] == "export_package") {
+          let ef = exp["fields"];
+          if (ef["alias"] == package_name || ef["name"] == package_name) {
+            return ef["name"] + ".ski";
+          }
+        }
+        j += 1;
+      }
     }
-    if (compiled["ok"]) {
-      let payloads = [compiled["payload"]];
-      let image = bytecode.encode_image(payloads, input);
-      std.fs.write_bytes(output, image);
+    i += 1;
+  }
+  return package_name + ".ski";
+}
+
+func drv_record_manifest(module_dir, module_name) {
+  let manifest = module_dir + "/module.ski";
+  if (!std.fs.exists(manifest)) { return; }
+  if (std.dict.has(drv_manifest_seen, manifest) == 1) { return; }
+  drv_manifest_seen[manifest] = true;
+  let text = std.fs.read_text(manifest);
+  drv_manifests.append_in_place({
+    "path": module_name,
+    "source_name": manifest,
+    "data": std.bytes.from_string(text)
+  });
+}
+
+func drv_resolve_import(current_path, current_dotted, import_path) {
+  if (drv_is_std_import(import_path)) {
+    return {"file": "", "dotted": ""};
+  }
+  let n = (import_path).length();
+  if (n > 0 && int(std.string.as_bytes(import_path)[0]) == 46) {
+    let relative = drv_slice_text(import_path, 1, n - 1);
+    let file = drv_dir_name(current_path) + "/" + relative + ".ski";
+    let dotted = relative;
+    let at = drv_last_dot(current_dotted);
+    if (at >= 0) {
+      dotted = drv_slice_text(current_dotted, 0, at) + "." + relative;
     }
+    return {"file": file, "dotted": dotted};
+  }
+  let first_dot = drv_find_dot(import_path, 0);
+  let module_name = import_path;
+  if (first_dot >= 0) {
+    module_name = drv_slice_text(import_path, 0, first_dot);
+  }
+  let last_dot = drv_last_dot(import_path);
+  let package_name = import_path;
+  if (last_dot >= 0) {
+    package_name = drv_slice_text(
+      import_path, last_dot + 1, n - last_dot - 1);
+  }
+  let module_dir = drv_entry_dir + "/" + module_name;
+  drv_record_manifest(module_dir, module_name);
+  let file_name = drv_manifest_package_file(module_dir, package_name);
+  let stem = file_name;
+  if (std.string.ends_with(file_name, ".ski") == 1) {
+    stem = drv_slice_text(file_name, 0, (file_name).length() - 4);
+  }
+  return {
+    "file": module_dir + "/" + file_name,
+    "dotted": module_name + "." + stem
+  };
+}
+
+func drv_collect_imports(items, current_path, current_dotted, out) {
+  let i = 0;
+  while (i < (items).length()) {
+    let it = items[i];
+    if (it != null) {
+      let kind = it["kind"];
+      if (kind == "import") {
+        let target = drv_resolve_import(
+          current_path, current_dotted, it["fields"]["path"]);
+        if (target["file"] != "") { out.push(target); }
+      } else if (kind == "package" || kind == "module") {
+        drv_collect_imports(
+          it["fields"]["items"], current_path, current_dotted, out);
+      }
+    }
+    i += 1;
   }
 }
-let result = all.build();
+
+func drv_collect_file(path, dotted) {
+  if (std.dict.has(drv_seen, path) == 1) { return; }
+  drv_seen[path] = true;
+  let text = std.fs.read_text(path);
+  let toks = parser.lex_parse_tokens(path, text);
+  let program = parser.parse_program(toks);
+  let import_builder = std.list.builder();
+  drv_collect_imports(
+    program["fields"]["items"], path, dotted, import_builder);
+  let imports = import_builder.build();
+  let i = 0;
+  while (i < (imports).length()) {
+    let imp = imports[i];
+    drv_collect_file(imp["file"], imp["dotted"]);
+    i += 1;
+  }
+  let diags = typecheck.typecheck_program(program);
+  i = 0;
+  while (i < (diags).length()) {
+    drv_diags.append_in_place(diags[i]);
+    i += 1;
+  }
+  if (dotted == "") {
+    drv_entry_program = program;
+  } else {
+    drv_modules.append_in_place({
+      "path": path,
+      "dotted": dotted,
+      "base_dir": drv_dir_name(path),
+      "program": program
+    });
+  }
+}
+
+let args = std.sys.args();
+let input = "input.ski";
+let output = "output.skim";
+if ((args).length() > 0) { input = args[0]; }
+if ((args).length() > 1) { output = args[1]; }
+
+drv_entry_dir = drv_dir_name(input);
+drv_seen = {};
+drv_manifest_seen = {};
+drv_manifests = [];
+drv_modules = [];
+drv_entry_program = null;
+drv_diags = [];
+drv_collect_file(input, "");
+
+let image_modules = [];
+if ((drv_diags).length() == 0) {
+  let mi = 0;
+  while (mi < (drv_manifests).length()) {
+    let m = drv_manifests[mi];
+    image_modules.append_in_place({
+      "path": m["path"],
+      "version": "",
+      "key": "",
+      "source_name": m["source_name"],
+      "kind": 2,
+      "data": m["data"]
+    });
+    mi += 1;
+  }
+  let pj = 0;
+  while (pj < (drv_modules).length()) {
+    let rec = drv_modules[pj];
+    let compiled = codegen.compile_package(
+      rec["program"], rec["dotted"], rec["base_dir"], rec["path"]);
+    let mod_diags = compiled["diagnostics"];
+    let dk = 0;
+    while (dk < (mod_diags).length()) {
+      drv_diags.append_in_place(mod_diags[dk]);
+      dk += 1;
+    }
+    if (compiled["ok"]) {
+      image_modules.append_in_place({
+        "path": rec["dotted"],
+        "version": "dev",
+        "key": "",
+        "source_name": rec["path"],
+        "kind": 1,
+        "data": compiled["payload"]
+      });
+    }
+    pj += 1;
+  }
+}
+if ((drv_diags).length() == 0) {
+  let compiled_entry = codegen.compile_entry(
+    drv_entry_program, "main", drv_entry_dir, input);
+  let entry_diags = compiled_entry["diagnostics"];
+  let ei = 0;
+  while (ei < (entry_diags).length()) {
+    drv_diags.append_in_place(entry_diags[ei]);
+    ei += 1;
+  }
+  if (compiled_entry["ok"]) {
+    let payloads = [compiled_entry["payload"]];
+    let image = bytecode.encode_image_modules(
+      payloads, input, image_modules);
+    std.fs.write_bytes(output, image);
+  }
+}
+let result = drv_diags;
 std.console.write_line(std.json.stringify(result));
 if ((result).length() > 0) {
   std.sys.exit(1);
