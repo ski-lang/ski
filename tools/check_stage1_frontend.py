@@ -280,6 +280,35 @@ println(classify(true) + ":" + classify(false) + ":" + classify(null) + ":" + cl
         "true:false:null:str_a:chr_b:other:2\n",
     ),
     (
+        "match_or_range_as",
+        '''
+func bucket(x: int): string {
+  return match (x) {
+    case 1..3 => "low";
+    case 4 | 5 | 6 => "mid";
+    case n if n > 6 => "high:" + str(n);
+    default => "none";
+  };
+}
+
+let s: string = "";
+for (let i = 0; i < 9; i += 1) {
+  s += bucket(i) + ";";
+}
+let v: int = match (4) {
+  case 2 as two => two * 3;
+  case 4 as four => four * 5;
+  default => 0;
+};
+let w: int = match (7) {
+  case 1 | 2 | 3 => 1;
+  case n => n + 10;
+};
+println(s + str(v) + ":" + str(w));
+''',
+        "none;low;low;low;mid;mid;mid;high:7;high:8;20:17\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;

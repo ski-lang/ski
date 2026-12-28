@@ -183,7 +183,7 @@ package parser {
     return [out, j];
   }
 
-  func parse_match_pattern(toks, i) {
+  func parse_match_pattern_atom(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "ident") {
       if (t["text"] == "_") {
@@ -191,8 +191,50 @@ package parser {
       }
       return [node("match_binding", t["span"], {"name": t["text"]}), i + 1];
     }
+    if (t["kind"] == "int") {
+      let low = parse_primary(toks, i);
+      if (tok(toks, low[1])["kind"] == "dotdot") {
+        let high = parse_primary(toks, low[1] + 1);
+        let sp = span_dict(low[0]["span"], high[0]["span"]);
+        return [node("match_range", sp,
+                     {"low": low[0], "high": high[0]}), high[1]];
+      }
+      return [node("match_lit", low[0]["span"], {"value": low[0]}), low[1]];
+    }
     let r = parse_unary(toks, i);
     return [node("match_lit", r[0]["span"], {"value": r[0]}), r[1]];
+  }
+
+  func parse_match_pattern_as(toks, i) {
+    let r = parse_match_pattern_atom(toks, i);
+    let out = r[0];
+    let j = r[1];
+    while (tok(toks, j)["kind"] == "keyword" &&
+           tok(toks, j)["text"] == "as") {
+      let name_tok = tok(toks, j + 1);
+      if (name_tok["kind"] != "ident") { break; }
+      out = node("match_as", span_dict(out["span"], name_tok["span"]),
+                 {"pattern": out, "name": name_tok["text"]});
+      j += 2;
+    }
+    return [out, j];
+  }
+
+  func parse_match_pattern(toks, i) {
+    let r = parse_match_pattern_as(toks, i);
+    let first = r[0];
+    let j = r[1];
+    if (tok(toks, j)["kind"] != "pipe") { return [first, j]; }
+    let items = std.list.builder();
+    items.push(first);
+    while (tok(toks, j)["kind"] == "pipe") {
+      let nr = parse_match_pattern_as(toks, j + 1);
+      items.push(nr[0]);
+      j = nr[1];
+    }
+    let list = items.build();
+    let sp = span_dict(first["span"], list[(list).length() - 1]["span"]);
+    return [node("match_or", sp, {"items": list}), j];
   }
 
   func parse_match_body(toks, i) {

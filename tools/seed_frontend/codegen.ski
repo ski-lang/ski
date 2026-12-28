@@ -551,6 +551,73 @@ package codegen {
     if (!last_expr) { cg_emit(1, 0, 0, 0); }
   }
 
+  func cg_compile_pattern_test(pat, subject_slot) {
+    let false_jumps = [];
+    let pk = pat["kind"];
+    if (pk == "match_binding") {
+      cg_bind_local(pat["fields"]["name"], "slot", subject_slot);
+      return false_jumps;
+    }
+    if (pk == "match_wildcard") { return false_jumps; }
+    if (pk == "match_as") {
+      let inner = cg_compile_pattern_test(
+        pat["fields"]["pattern"], subject_slot);
+      cg_bind_local(pat["fields"]["name"], "slot", subject_slot);
+      return inner;
+    }
+    if (pk == "match_lit") {
+      cg_emit(18, 0, 0, subject_slot);
+      cg_compile_expr(pat["fields"]["value"]);
+      cg_emit(46, 0, 0, 0);
+      false_jumps.append_in_place(cg_emit(56, 0, 0, 0));
+      return false_jumps;
+    }
+    if (pk == "match_range") {
+      cg_emit(18, 0, 0, subject_slot);
+      cg_compile_expr(pat["fields"]["low"]);
+      cg_emit(51, 0, 0, 0);
+      false_jumps.append_in_place(cg_emit(56, 0, 0, 0));
+      cg_emit(18, 0, 0, subject_slot);
+      cg_compile_expr(pat["fields"]["high"]);
+      cg_emit(49, 0, 0, 0);
+      false_jumps.append_in_place(cg_emit(56, 0, 0, 0));
+      return false_jumps;
+    }
+    if (pk == "match_or") {
+      let items = pat["fields"]["items"];
+      let success_jumps = [];
+      let always = false;
+      let i = 0;
+      while (i < (items).length() && !always) {
+        let alt_false = cg_compile_pattern_test(items[i], subject_slot);
+        if ((alt_false).length() == 0) {
+          always = true;
+        } else {
+          success_jumps.append_in_place(cg_emit(55, 0, 0, 0));
+          let next_alt = cg_code_length();
+          let j = 0;
+          while (j < (alt_false).length()) {
+            cg_patch(alt_false[j], next_alt);
+            j += 1;
+          }
+        }
+        i += 1;
+      }
+      let success_pos = cg_code_length();
+      if (!always) {
+        false_jumps.append_in_place(cg_emit(55, 0, 0, 0));
+        success_pos = cg_code_length();
+      }
+      let k = 0;
+      while (k < (success_jumps).length()) {
+        cg_patch(success_jumps[k], success_pos);
+        k += 1;
+      }
+      return false_jumps;
+    }
+    return false_jumps;
+  }
+
   func cg_compile_match(node) {
     let fields = node["fields"];
     cg_hidden_counter += 1;
@@ -564,17 +631,8 @@ package codegen {
     while (i < (arms).length()) {
       let arm = arms[i];
       cg_push_scope();
-      let false_jumps = [];
-      let pat = arm["pattern"];
-      let pk = pat["kind"];
-      if (pk == "match_binding") {
-        cg_bind_local(pat["fields"]["name"], "slot", subject_slot);
-      } else if (pk == "match_lit") {
-        cg_emit(18, 0, 0, subject_slot);
-        cg_compile_expr(pat["fields"]["value"]);
-        cg_emit(46, 0, 0, 0);
-        false_jumps.append_in_place(cg_emit(56, 0, 0, 0));
-      }
+      let false_jumps = cg_compile_pattern_test(
+        arm["pattern"], subject_slot);
       if (arm["guard"] != null) {
         cg_compile_expr(arm["guard"]);
         false_jumps.append_in_place(cg_emit(56, 0, 0, 0));

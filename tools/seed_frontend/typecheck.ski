@@ -646,6 +646,27 @@ package typecheck {
     return name;
   }
 
+  func tc_bind_match_pattern(pat) {
+    let pk = pat["kind"];
+    if (pk == "match_binding") {
+      tc_define_var(pat["fields"]["name"], "any", pat, false);
+      return;
+    }
+    if (pk == "match_as") {
+      tc_bind_match_pattern(pat["fields"]["pattern"]);
+      tc_define_var(pat["fields"]["name"], "any", pat, false);
+      return;
+    }
+    if (pk == "match_or") {
+      let items = pat["fields"]["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_bind_match_pattern(items[i]);
+        i += 1;
+      }
+    }
+  }
+
   func tc_check_match(node) {
     let fields = node["fields"];
     tc_check_node(fields["expr"]);
@@ -657,9 +678,7 @@ package typecheck {
       let arm = arms[i];
       tc_push_scope();
       let pat = arm["pattern"];
-      if (pat["kind"] == "match_binding") {
-        tc_define_var(pat["fields"]["name"], "any", pat, false);
-      }
+      tc_bind_match_pattern(pat);
       if (arm["guard"] != null) { tc_check_node(arm["guard"]); }
       let ty = tc_check_node(arm["body"]);
       tc_pop_scope();
