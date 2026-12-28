@@ -101,9 +101,11 @@ println(str(fact(6)));
         '''
 let xs: list[int] = [3, 1, 2];
 let m: dict = {"a": 1, "b": 2};
-println(str(xs[1]) + ":" + str(xs.length()) + ":" + str(m["b"]));
+xs[1] = 7;
+m["c"] = 5;
+println(str(xs[1]) + ":" + str(xs.length()) + ":" + str(m["b"]) + ":" + str(m["c"]));
 ''',
-        "1:3:2\n",
+        "7:3:2:5\n",
     ),
     (
         "strings_floats_chars",
@@ -159,8 +161,8 @@ ERROR_CASES = [
         "TYP0001",
     ),
     (
-        "unsupported_assignment_target",
-        'let xs: list[int] = [1, 2];\nxs[0] = 9;\n',
+        "unsupported_compound_index_assign",
+        'let xs: list[int] = [1, 2];\nxs[0] += 1;\n',
         "CG0001",
     ),
     (

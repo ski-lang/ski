@@ -5,33 +5,71 @@ import seed_frontend.codegen as codegen;
 import seed_frontend.bytecode as bytecode;
 
 let args = std.sys.args();
-let input = "input.ski";
-let output = "output.skim";
-if ((args).length() > 0) { input = args[0]; }
-if ((args).length() > 1) { output = args[1]; }
-
-let text = std.fs.read_text(input);
-let toks = parser.lex_parse_tokens(input, text);
-let program = parser.parse_program(toks);
-let diags = typecheck.typecheck_program(program);
 let all = std.list.builder();
-let i = 0;
-while (i < (diags).length()) {
-  all.push(diags[i]);
-  i += 1;
-}
-if ((diags).length() == 0) {
-  let compiled = codegen.compile_program(program, "main", input);
-  let codegen_diags = compiled["diagnostics"];
-  i = 0;
-  while (i < (codegen_diags).length()) {
-    all.push(codegen_diags[i]);
+let bundle_mode = false;
+if ((args).length() >= 3 && args[0] == "--bundle") { bundle_mode = true; }
+
+if (bundle_mode) {
+  let output = args[1];
+  let programs = std.list.builder();
+  let i = 2;
+  while (i < (args).length()) {
+    let path = args[i];
+    let text = std.fs.read_text(path);
+    let toks = parser.lex_parse_tokens(path, text);
+    let program = parser.parse_program(toks);
+    let diags = typecheck.typecheck_program(program);
+    let j = 0;
+    while (j < (diags).length()) {
+      all.push(diags[j]);
+      j += 1;
+    }
+    programs.push(program);
     i += 1;
   }
-  if (compiled["ok"]) {
-    let payloads = [compiled["payload"]];
-    let image = bytecode.encode_image(payloads, input);
-    std.fs.write_bytes(output, image);
+  let prelim = all.build();
+  if ((prelim).length() == 0) {
+    let program_list = programs.build();
+    let compiled = codegen.compile_bundle(program_list, "main", "bundle");
+    let codegen_diags = compiled["diagnostics"];
+    let j = 0;
+    while (j < (codegen_diags).length()) {
+      all.push(codegen_diags[j]);
+      j += 1;
+    }
+    if (compiled["ok"]) {
+      let payloads = [compiled["payload"]];
+      let image = bytecode.encode_image(payloads, "bundle");
+      std.fs.write_bytes(output, image);
+    }
+  }
+} else {
+  let input = "input.ski";
+  let output = "output.skim";
+  if ((args).length() > 0) { input = args[0]; }
+  if ((args).length() > 1) { output = args[1]; }
+  let text = std.fs.read_text(input);
+  let toks = parser.lex_parse_tokens(input, text);
+  let program = parser.parse_program(toks);
+  let diags = typecheck.typecheck_program(program);
+  let i = 0;
+  while (i < (diags).length()) {
+    all.push(diags[i]);
+    i += 1;
+  }
+  if ((diags).length() == 0) {
+    let compiled = codegen.compile_program(program, "main", input);
+    let codegen_diags = compiled["diagnostics"];
+    i = 0;
+    while (i < (codegen_diags).length()) {
+      all.push(codegen_diags[i]);
+      i += 1;
+    }
+    if (compiled["ok"]) {
+      let payloads = [compiled["payload"]];
+      let image = bytecode.encode_image(payloads, input);
+      std.fs.write_bytes(output, image);
+    }
   }
 }
 let result = all.build();

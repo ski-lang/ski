@@ -903,6 +903,14 @@ package typecheck {
   }
 
   export func typecheck_program(program) {
+    tc_diags = std.list.builder();
+    tc_scopes = [{"std": "any"}];
+    tc_functions = {};
+    tc_structs = {};
+    tc_enums = {};
+    tc_protos = {};
+    tc_return_expect = null;
+    tc_return_inferred = "";
     let items = program["fields"]["items"];
     tc_collect(items);
     let i = 0;

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 实施中：stage0 前端闭环与最小 stage1 代码生成 / `.skim` 镜像闭环已落地，继续推进 stage1 自编译 / stage2 固定点；触发背景见 [`roadmap.md`](roadmap.md) |
+| 状态 | 实施中：stage0 前端闭环、最小 stage1 代码生成 / `.skim` 镜像闭环与 stage1 自编译 / stage2 固定点已落地，继续推进完整前端 parity 与正式 package module / 镜像模块图；触发背景见 [`roadmap.md`](roadmap.md) |
 | 关联 | [`roadmap.md`](roadmap.md)、[`architecture.md`](architecture.md)、[`aot-plan.md`](aot-plan.md)、[`embedding.md`](embedding.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 | 定位 | 记录前端 / 中端自举的实现顺序、lexer / parser 路线，以及嵌入式执行与 AOT / 共享库的交付边界 |
 

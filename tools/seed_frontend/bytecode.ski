@@ -15,6 +15,9 @@ package bytecode {
       "consts": [],
       "slots": [],
       "decls": [],
+      "index_ops": [],
+      "store_back_descs": [],
+      "field_or_enum": [],
       "uses_names": true,
       "uses_params": false,
       "uses_slots": false,
@@ -148,11 +151,64 @@ package bytecode {
 
     // Meta section: iters, index ops, store-backs, imports, constructs,
     // field/enum names, call descriptors, patterns, match arms.
+    enc_u32(out, 0);  // iters
+    let index_ops = p["index_ops"];
+    enc_u32(out, (index_ops).length());
     i = 0;
-    while (i < 9) {
-      enc_u32(out, 0);
+    while (i < (index_ops).length()) {
+      let desc = index_ops[i];
+      enc_str(out, desc["base_name"]);
+      let fields = desc["fields"];
+      enc_u32(out, (fields).length());
+      let k = 0;
+      while (k < (fields).length()) {
+        enc_u8(out, fields[k]);
+        k += 1;
+      }
+      let slices = desc["slices"];
+      enc_u32(out, (slices).length());
+      k = 0;
+      while (k < (slices).length()) {
+        enc_u8(out, slices[k]);
+        k += 1;
+      }
+      enc_u8(out, desc["base_kind"]);
+      enc_u32(out, desc["base_index"]);
+      enc_u32(out, -1);  // read_cache
+      enc_u32(out, desc["const_key"]);
+      enc_u16(out, 0);  // field_hint
       i += 1;
     }
+    let store_back_descs = p["store_back_descs"];
+    enc_u32(out, (store_back_descs).length());
+    i = 0;
+    while (i < (store_back_descs).length()) {
+      let sb = store_back_descs[i];
+      enc_u32(out, sb["index_desc"]);
+      let slots = sb["index_slots"];
+      enc_u32(out, (slots).length());
+      let k = 0;
+      while (k < (slots).length()) {
+        enc_u32(out, slots[k]);
+        k += 1;
+      }
+      i += 1;
+    }
+    enc_u32(out, 0);  // imports
+    enc_u32(out, 0);  // constructs
+    let field_or_enum = p["field_or_enum"];
+    enc_u32(out, (field_or_enum).length());
+    i = 0;
+    while (i < (field_or_enum).length()) {
+      let item = field_or_enum[i];
+      enc_str(out, item["source"]);
+      enc_str(out, item["base"]);
+      enc_str(out, item["field"]);
+      i += 1;
+    }
+    enc_u32(out, 0);  // call_descs
+    enc_u32(out, 0);  // patterns
+    enc_u32(out, 0);  // match_arms
     // Packages.
     enc_u32(out, 0);
 
