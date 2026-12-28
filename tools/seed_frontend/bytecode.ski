@@ -17,6 +17,7 @@ package bytecode {
       "decls": [],
       "imports": [],
       "packages": [],
+      "iters": [],
       "index_ops": [],
       "store_back_descs": [],
       "field_or_enum": [],
@@ -153,7 +154,18 @@ package bytecode {
 
     // Meta section: iters, index ops, store-backs, imports, constructs,
     // field/enum names, call descriptors, patterns, match arms.
-    enc_u32(out, 0);  // iters
+    let iters = p["iters"];
+    enc_u32(out, (iters).length());
+    i = 0;
+    while (i < (iters).length()) {
+      let iter = iters[i];
+      enc_str(out, iter["key_name"]);
+      enc_str(out, iter["value_name"]);
+      enc_u8(out, iter["two_vars"]);
+      enc_u32(out, iter["key_slot"]);
+      enc_u32(out, iter["value_slot"]);
+      i += 1;
+    }
     let index_ops = p["index_ops"];
     enc_u32(out, (index_ops).length());
     i = 0;

@@ -2,6 +2,8 @@ package parser {
   import std;
   import .lexer;
 
+  let parse_no_struct = false;
+
   export func lex_parse_tokens(source_name, text) {
     let all = lexer.lex_all(source_name, text);
     let out = std.list.builder();
@@ -184,7 +186,7 @@ package parser {
   func parse_primary(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "ident") {
-      if (tok(toks, i + 1)["kind"] == "lbrace") {
+      if (tok(toks, i + 1)["kind"] == "lbrace" && !parse_no_struct) {
         return parse_struct_literal(toks, i, t);
       }
       let n = node("ident", t["span"], {"value": t["text"]});
@@ -201,7 +203,10 @@ package parser {
       return parse_postfix(toks, i + 1, node("literal", t["span"], {"value": t["text"]}));
     }
     if (t["kind"] == "lparen") {
+      let saved_ns = parse_no_struct;
+      parse_no_struct = false;
       let r = parse_expr(toks, i + 1);
+      parse_no_struct = saved_ns;
       let j = r[1];
       if (tok(toks, j)["kind"] == "rparen") { j += 1; }
       let g = node("group", span_dict(t["span"], tok(toks, j - 1)["span"]), {"expr": r[0]});
@@ -713,6 +718,110 @@ package parser {
     return [node("const", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
   }
 
+  func parse_for_step(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "rparen" || t["kind"] == "lbrace") {
+      return [null, i];
+    }
+    let nk = tok(toks, i + 1)["kind"];
+    if (t["kind"] == "ident" &&
+        (nk == "eq" || nk == "pluseq" || nk == "minuseq" ||
+         nk == "stareq" || nk == "slasheq")) {
+      let op = tok(toks, i + 1)["text"];
+      let rhs = parse_expr(toks, i + 2);
+      let fields = {"name": t["text"], "value": rhs[0]};
+      if (op != "=") { fields["op"] = op; }
+      return [node("assign", span_dict(t["span"], rhs[0]["span"]), fields),
+              rhs[1]];
+    }
+    let ex = parse_expr(toks, i);
+    let j = ex[1];
+    let ak = tok(toks, j)["kind"];
+    if (ak == "eq" || ak == "pluseq" || ak == "minuseq" ||
+        ak == "stareq" || ak == "slasheq") {
+      let op = tok(toks, j)["text"];
+      let rhs = parse_expr(toks, j + 1);
+      let fields = {"target": ex[0], "value": rhs[0]};
+      if (op != "=") { fields["op"] = op; }
+      return [node("assign_target",
+                   span_dict(t["span"], rhs[0]["span"]), fields), rhs[1]];
+    }
+    return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
+  }
+
+  func parse_for_stmt(toks, i) {
+    let t = tok(toks, i);
+    let j = i + 1;
+    let paren = false;
+    if (tok(toks, j)["kind"] == "lparen") {
+      paren = true;
+      j += 1;
+    }
+    let probe = j;
+    if (tok(toks, probe)["kind"] == "keyword" &&
+        tok(toks, probe)["text"] == "let") {
+      probe += 1;
+    }
+    let name_tok = tok(toks, probe);
+    if (name_tok["kind"] == "ident") {
+      let after = probe + 1;
+      let second_name = "";
+      if (tok(toks, after)["kind"] == "comma") {
+        let vname = tok(toks, after + 1);
+        if (vname["kind"] == "ident") {
+          second_name = vname["text"];
+          after += 2;
+        }
+      }
+      let in_tok = tok(toks, after);
+      if (in_tok["kind"] == "keyword" && in_tok["text"] == "in") {
+        let saved_ns = parse_no_struct;
+        if (!paren) { parse_no_struct = true; }
+        let iterable = parse_expr(toks, after + 1);
+        parse_no_struct = saved_ns;
+        let k = iterable[1];
+        if (paren && tok(toks, k)["kind"] == "rparen") { k += 1; }
+        let body = parse_block(toks, k);
+        let fields = {
+          "name": name_tok["text"],
+          "value_name": second_name,
+          "iterable": iterable[0],
+          "body": body[0]
+        };
+        return [node("forin", span_dict(t["span"], body[0]["span"]), fields),
+                body[1]];
+      }
+    }
+    let init = null;
+    if (tok(toks, j)["kind"] != "semi") {
+      let init_r = parse_stmt(toks, j);
+      init = init_r[0];
+      j = init_r[1];
+    } else {
+      j += 1;
+    }
+    let cond = null;
+    if (tok(toks, j)["kind"] != "semi") {
+      let cond_r = parse_expr(toks, j);
+      cond = cond_r[0];
+      j = cond_r[1];
+    }
+    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    let step_r = parse_for_step(toks, j);
+    let step = step_r[0];
+    j = step_r[1];
+    if (paren && tok(toks, j)["kind"] == "rparen") { j += 1; }
+    let body = parse_block(toks, j);
+    let fields = {
+      "init": init,
+      "cond": cond,
+      "step": step,
+      "body": body[0]
+    };
+    return [node("for", span_dict(t["span"], body[0]["span"]), fields),
+            body[1]];
+  }
+
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "keyword" && t["text"] == "let") {
@@ -783,6 +892,9 @@ package parser {
       let body = parse_block(toks, j);
       j = body[1];
       return [node("while", span_dict(t["span"], body[0]["span"]), {"cond": cond[0], "body": body[0]}), j];
+    }
+    if (t["kind"] == "keyword" && t["text"] == "for") {
+      return parse_for_stmt(toks, i);
     }
     if (t["kind"] == "keyword" && t["text"] == "func") {
       return parse_func_decl(toks, i);

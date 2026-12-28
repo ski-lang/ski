@@ -151,6 +151,59 @@ std.console.write_line("total=" + str(total(4)));
 ''',
         "total=12\n",
     ),
+    (
+        "for_in_loops",
+        '''
+func sum_pos(xs: list[int]): int {
+  let total: int = 0;
+  for (let x in xs) {
+    if (x < 0) { continue; }
+    if (x > 10) { break; }
+    total += x;
+  }
+  return total;
+}
+
+let xs: list[int] = [3, -1, 4, 12, 5];
+let total: int = 0;
+for x in xs {
+  total += x;
+}
+let m: dict = {"a": 1, "b": 2};
+let keys: int = 0;
+for k, v in m {
+  if (v > 1) { keys += v; }
+}
+let chars: int = 0;
+for ch in "abc" {
+  chars += 1;
+}
+println(str(sum_pos(xs)) + ":" + str(total) + ":" + str(keys) + ":" + str(chars));
+''',
+        "7:23:2:3\n",
+    ),
+    (
+        "for_c_loops",
+        '''
+let acc: int = 0;
+for (let i = 0; i < 6; i += 1) {
+  if (i == 2) { continue; }
+  if (i == 5) { break; }
+  acc += i;
+}
+let nested: int = 0;
+for (let i = 0; i < 3; i = i + 1) {
+  for (let x in [1, 2, 3]) {
+    if (x == 2) { continue; }
+    nested += i * 10 + x;
+  }
+  let j = 0;
+  while (j < 2) { acc += 1; j += 1; }
+}
+println(str(acc) + ":" + str(nested));
+''',
+        "14:72\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)

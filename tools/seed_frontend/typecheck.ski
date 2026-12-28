@@ -764,6 +764,28 @@ package typecheck {
       tc_check_node(fields["body"]);
       return "void";
     }
+    if (kind == "forin") {
+      let fields = node["fields"];
+      tc_check_node(fields["iterable"]);
+      tc_push_scope();
+      tc_define_var(fields["name"], "any", node, false);
+      if (fields["value_name"] != "") {
+        tc_define_var(fields["value_name"], "any", node, false);
+      }
+      tc_check_node(fields["body"]);
+      tc_pop_scope();
+      return "void";
+    }
+    if (kind == "for") {
+      let fields = node["fields"];
+      tc_push_scope();
+      if (fields["init"] != null) { tc_check_node(fields["init"]); }
+      if (fields["cond"] != null) { tc_check_node(fields["cond"]); }
+      tc_check_node(fields["body"]);
+      if (fields["step"] != null) { tc_check_node(fields["step"]); }
+      tc_pop_scope();
+      return "void";
+    }
     if (kind == "break" || kind == "continue") { return "void"; }
     if (kind == "block") {
       tc_push_scope();

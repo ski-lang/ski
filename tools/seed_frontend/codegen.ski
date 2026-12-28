@@ -139,6 +139,17 @@ package codegen {
     return null;
   }
 
+  func cg_add_iter(key_name, value_name, two_vars, key_slot, value_slot) {
+    cg_proto["iters"].append_in_place({
+      "key_name": key_name,
+      "value_name": value_name,
+      "two_vars": two_vars,
+      "key_slot": key_slot,
+      "value_slot": value_slot
+    });
+    return (cg_proto["iters"]).length() - 1;
+  }
+
   func cg_add_index_desc(base_name, base_kind, base_index, fields, slices) {
     cg_proto["index_ops"].append_in_place({
       "base_name": base_name,
@@ -830,6 +841,94 @@ package codegen {
     }
   }
 
+  func cg_compile_forin(node) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let value_name = fields["value_name"];
+    let two_vars = 0;
+    if (value_name != "") { two_vars = 1; }
+    cg_compile_expr(fields["iterable"]);
+    cg_push_scope();
+    let key_slot = cg_add_slot(name, false);
+    cg_bind_local(name, "slot", key_slot);
+    let value_slot = key_slot;
+    if (two_vars == 1) {
+      value_slot = cg_add_slot(value_name, false);
+      cg_bind_local(value_name, "slot", value_slot);
+    }
+    let desc = cg_add_iter(name, value_name, two_vars, key_slot, value_slot);
+    cg_emit(66, 0, desc, 0);
+    let next_pc = cg_code_length();
+    let jend = cg_emit(67, 0, desc, 0);
+    cg_loops.append_in_place({
+      "break_patches": [],
+      "continue_patches": [],
+      "continue_target": next_pc
+    });
+    cg_compile_block(fields["body"]);
+    cg_emit(55, 0, 0, next_pc);
+    let at = (cg_loops).length() - 1;
+    let break_patches = cg_loops[at]["break_patches"];
+    let continue_patches = cg_loops[at]["continue_patches"];
+    let continue_target = cg_loops[at]["continue_target"];
+    cg_loops.remove_at_in_place(at);
+    let end = cg_code_length();
+    cg_patch(jend, end);
+    let i = 0;
+    while (i < (continue_patches).length()) {
+      cg_patch(continue_patches[i], continue_target);
+      i += 1;
+    }
+    i = 0;
+    while (i < (break_patches).length()) {
+      cg_patch(break_patches[i], end);
+      i += 1;
+    }
+    cg_emit(68, 0, desc, 0);
+    cg_pop_scope();
+  }
+
+  func cg_compile_for(node) {
+    let fields = node["fields"];
+    cg_push_scope();
+    let init = fields["init"];
+    if (init != null) { cg_compile_stmt(init); }
+    let start = cg_code_length();
+    let cond = fields["cond"];
+    let jfalse = -1;
+    if (cond != null) {
+      cg_compile_expr(cond);
+      jfalse = cg_emit(56, 0, 0, 0);
+    }
+    cg_loops.append_in_place({
+      "break_patches": [],
+      "continue_patches": [],
+      "continue_target": 0
+    });
+    cg_compile_block(fields["body"]);
+    let step_start = cg_code_length();
+    let at = (cg_loops).length() - 1;
+    let break_patches = cg_loops[at]["break_patches"];
+    let continue_patches = cg_loops[at]["continue_patches"];
+    cg_loops.remove_at_in_place(at);
+    let i = 0;
+    while (i < (continue_patches).length()) {
+      cg_patch(continue_patches[i], step_start);
+      i += 1;
+    }
+    let step = fields["step"];
+    if (step != null) { cg_compile_stmt(step); }
+    cg_emit(55, 0, 0, start);
+    let end = cg_code_length();
+    if (jfalse >= 0) { cg_patch(jfalse, end); }
+    i = 0;
+    while (i < (break_patches).length()) {
+      cg_patch(break_patches[i], end);
+      i += 1;
+    }
+    cg_pop_scope();
+  }
+
   func cg_compile_break_continue(node, is_break) {
     if ((cg_loops).length() == 0) {
       cg_error("break/continue outside loop", node);
@@ -1070,6 +1169,14 @@ package codegen {
     }
     if (kind == "while") {
       cg_compile_while(node);
+      return;
+    }
+    if (kind == "forin") {
+      cg_compile_forin(node);
+      return;
+    }
+    if (kind == "for") {
+      cg_compile_for(node);
       return;
     }
     if (kind == "break") {
