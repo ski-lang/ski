@@ -4171,8 +4171,7 @@ void *new_list(void **items, long long count, long long tuple) {
 }
 
 void *make_string(const char *data, long long length) {
-    return newstrval(std::string(data ? data : "", (std::size_t)length)
-                         .c_str());
+    return newstrval(data, (std::size_t)(length > 0 ? length : 0));
 }
 
 void *make_bytes(const char *data, long long length) {

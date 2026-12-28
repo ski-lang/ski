@@ -8,46 +8,46 @@
   },
   "benchmarks": {
     "cpp_lex": {
-      "ms": 52.538,
-      "rss_mb": 18.691,
+      "ms": 54.812,
+      "rss_mb": 21.055,
       "output_bytes": 249849
     },
     "cpp_lint": {
-      "ms": 82.227,
-      "rss_mb": 21.438,
+      "ms": 87.23,
+      "rss_mb": 21.109,
       "output_bytes": 19
     },
     "seed_lex": {
-      "vm_ms": 157.182,
-      "vm_rss_mb": 29.094,
-      "jit_ms": 128.343,
-      "jit_rss_mb": 30.648,
-      "aot_ms": 118.285,
-      "aot_build_ms": 4389.129,
+      "vm_ms": 161.5,
+      "vm_rss_mb": 30.324,
+      "jit_ms": 135.055,
+      "jit_rss_mb": 30.227,
+      "aot_ms": 119.904,
+      "aot_build_ms": 4461.52,
       "aot_image_bytes": 326861,
-      "aot_rss_mb": 32.926,
+      "aot_rss_mb": 32.828,
       "output_bytes": 849271
     },
     "seed_parse": {
-      "vm_ms": 190.315,
-      "vm_rss_mb": 32.121,
-      "jit_ms": 150.55,
-      "jit_rss_mb": 33.273,
-      "aot_ms": 153.764,
-      "aot_build_ms": 8550.133,
-      "aot_image_bytes": 1212817,
-      "aot_rss_mb": 38.902,
+      "vm_ms": 196.465,
+      "vm_rss_mb": 31.977,
+      "jit_ms": 155.036,
+      "jit_rss_mb": 33.309,
+      "aot_ms": 153.904,
+      "aot_build_ms": 8936.292,
+      "aot_image_bytes": 1199201,
+      "aot_rss_mb": 40.434,
       "output_bytes": 405101
     },
     "seed_typecheck": {
-      "vm_ms": 236.882,
-      "vm_rss_mb": 34.844,
-      "jit_ms": 190.03,
-      "jit_rss_mb": 36.98,
-      "aot_ms": 206.41,
-      "aot_build_ms": 11895.038,
-      "aot_image_bytes": 1955784,
-      "aot_rss_mb": 45.234,
+      "vm_ms": 219.303,
+      "vm_rss_mb": 34.824,
+      "jit_ms": 175.958,
+      "jit_rss_mb": 36.086,
+      "aot_ms": 175.563,
+      "aot_build_ms": 12146.915,
+      "aot_image_bytes": 1907483,
+      "aot_rss_mb": 41.105,
       "output_bytes": 3
     }
   }

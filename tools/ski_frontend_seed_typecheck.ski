@@ -431,7 +431,7 @@ func parse_type_name(toks, i) {
 
 func parse_struct_literal(toks, i, name_token) {
   let j = i + 1;
-  let fields = [];
+  let fields = std.list.builder();
   if (tok(toks, j)["kind"] == "lbrace") {
     j += 1;
     while (tok(toks, j)["kind"] != "rbrace" &&
@@ -440,7 +440,7 @@ func parse_struct_literal(toks, i, name_token) {
       j += 1;
       if (tok(toks, j)["kind"] == "colon") { j += 1; }
       let value = parse_expr(toks, j);
-      fields = std.list.append(fields, {
+      fields.push({
         "name": field_name["text"],
         "value": value[0]
       });
@@ -455,7 +455,7 @@ func parse_struct_literal(toks, i, name_token) {
   let sp = span_dict(name_token["span"], tok(toks, j - 1)["span"]);
   return [node("struct_literal", sp, {
     "name": name_token["text"],
-    "fields": fields
+    "fields": fields.build()
   }), j];
 }
 
@@ -467,12 +467,12 @@ func parse_postfix(toks, i, expr) {
     let t = tok(toks, j);
     if (t["kind"] == "lparen") {
       j += 1;
-      let args = [];
+      let args = std.list.builder();
       if (tok(toks, j)["kind"] != "rparen") {
         let adone = false;
         while (!adone) {
           let ar = parse_expr(toks, j);
-          args = std.list.append(args, ar[0]);
+          args.push(ar[0]);
           j = ar[1];
           if (tok(toks, j)["kind"] == "comma") {
             j += 1;
@@ -483,7 +483,7 @@ func parse_postfix(toks, i, expr) {
       }
       if (tok(toks, j)["kind"] == "rparen") { j += 1; }
       out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
-                 {"callee": out, "args": args});
+                 {"callee": out, "args": args.build()});
     } else if (t["kind"] == "dot") {
       let name = tok(toks, j + 1);
       j += 2;
@@ -530,19 +530,19 @@ func parse_primary(toks, i) {
   }
   if (t["kind"] == "lbracket") {
     let j = i + 1;
-    let items = [];
+    let items = std.list.builder();
     if (tok(toks, j)["kind"] != "rbracket") {
       let done = false;
       while (!done) {
         let item = parse_expr(toks, j);
-        items = std.list.append(items, item[0]);
+        items.push(item[0]);
         j = item[1];
         if (tok(toks, j)["kind"] == "comma") { j += 1; } else { done = true; }
       }
     }
     if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
     let lst = node("list", span_dict(t["span"], tok(toks, j - 1)["span"]),
-                   {"items": items});
+                   {"items": items.build()});
     return parse_postfix(toks, j, lst);
   }
   return [node("error", t["span"], {"message": "unexpected token", "token": t["text"]}), i + 1];
@@ -660,16 +660,16 @@ func parse_block(toks, i) {
     return [node("block", s[0]["span"], {"items": [s[0]]}), s[1]];
   }
   let j = i + 1;
-  let items = [];
+  let items = std.list.builder();
   while (tok(toks, j)["kind"] != "rbrace" &&
          tok(toks, j)["kind"] != "eof") {
     let r = parse_stmt(toks, j);
-    items = std.list.append(items, r[0]);
+    items.push(r[0]);
     if (r[1] == j) { j = j + 1; } else { j = r[1]; }
   }
   if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
   return [node("block", span_dict(t["span"], tok(toks, j - 1)["span"]),
-               {"items": items}), j];
+               {"items": items.build()}), j];
 }
 
 func parse_func_decl(toks, i) {
@@ -677,8 +677,8 @@ func parse_func_decl(toks, i) {
   let name = tok(toks, i + 1);
   let j = i + 2;
   j = skip_optional_generics(toks, j);
-  let params = [];
-  let param_types = [];
+  let params = std.list.builder();
+  let param_types = std.list.builder();
   let any_typed = false;
   if (tok(toks, j)["kind"] == "lparen") {
     j += 1;
@@ -686,7 +686,7 @@ func parse_func_decl(toks, i) {
       let pdone = false;
       while (!pdone) {
         let p = tok(toks, j);
-        params = std.list.append(params, p["text"]);
+        params.push(p["text"]);
         j += 1;
         let ptype = "";
         if (tok(toks, j)["kind"] == "colon") {
@@ -696,7 +696,7 @@ func parse_func_decl(toks, i) {
           j = tr[1];
           any_typed = true;
         }
-        param_types = std.list.append(param_types, ptype);
+        param_types.push(ptype);
         if (tok(toks, j)["kind"] == "comma") {
           j += 1;
         } else {
@@ -715,8 +715,8 @@ func parse_func_decl(toks, i) {
   }
   let body = parse_block(toks, j);
   j = body[1];
-  let fields = {"name": name["text"], "params": params, "body": body[0]};
-  if (any_typed) { fields["param_types"] = param_types; }
+  let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
+  if (any_typed) { fields["param_types"] = param_types.build(); }
   if (ret != "") { fields["return_type"] = ret; }
   return [node("func", span_dict(t["span"], body[0]["span"]), fields), j];
 }
@@ -725,8 +725,8 @@ func parse_struct_decl(toks, i) {
   let t = tok(toks, i);
   let name = tok(toks, i + 1);
   let j = skip_optional_generics(toks, i + 2);
-  let fields = [];
-  let methods = [];
+  let fields = std.list.builder();
+  let methods = std.list.builder();
   if (tok(toks, j)["kind"] == "lbrace") {
     j += 1;
     while (tok(toks, j)["kind"] != "rbrace" &&
@@ -734,7 +734,7 @@ func parse_struct_decl(toks, i) {
       let it = tok(toks, j);
       if (it["kind"] == "keyword" && it["text"] == "func") {
         let fr = parse_func_decl(toks, j);
-        methods = std.list.append(methods, fr[0]);
+        methods.push(fr[0]);
         j = fr[1];
         continue;
       }
@@ -752,7 +752,7 @@ func parse_struct_decl(toks, i) {
         defval = dr[0];
         j = dr[1];
       }
-      fields = std.list.append(fields, {
+      fields.push({
         "name": field_name,
         "type": field_type,
         "default": defval
@@ -763,8 +763,8 @@ func parse_struct_decl(toks, i) {
   }
   return [node("struct", span_dict(t["span"], tok(toks, j - 1)["span"]), {
     "name": name["text"],
-    "fields": fields,
-    "methods": methods
+    "fields": fields.build(),
+    "methods": methods.build()
   }), j];
 }
 
@@ -772,14 +772,14 @@ func parse_enum_decl(toks, i) {
   let t = tok(toks, i);
   let name = tok(toks, i + 1);
   let j = skip_optional_generics(toks, i + 2);
-  let variants = [];
+  let variants = std.list.builder();
   if (tok(toks, j)["kind"] == "lbrace") {
     j += 1;
     while (tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
       let vname = tok(toks, j)["text"];
       j += 1;
-      let vfields = [];
+      let vfields = std.list.builder();
       if (tok(toks, j)["kind"] == "lbrace") {
         j += 1;
         while (tok(toks, j)["kind"] != "rbrace" &&
@@ -798,7 +798,7 @@ func parse_enum_decl(toks, i) {
             defval = dr[0];
             j = dr[1];
           }
-          vfields = std.list.append(vfields, {
+          vfields.push({
             "name": fname,
             "type": ftype,
             "default": defval
@@ -809,9 +809,9 @@ func parse_enum_decl(toks, i) {
       } else if (tok(toks, j)["kind"] == "lparen") {
         j = skip_balanced(toks, j, "lparen", "rparen");
       }
-      variants = std.list.append(variants, {
+      variants.push({
         "name": vname,
-        "fields": vfields
+        "fields": vfields.build()
       });
       if (tok(toks, j)["kind"] == "semi") { j += 1; }
     }
@@ -819,7 +819,7 @@ func parse_enum_decl(toks, i) {
   }
   return [node("enum", span_dict(t["span"], tok(toks, j - 1)["span"]), {
     "name": name["text"],
-    "variants": variants
+    "variants": variants.build()
   }), j];
 }
 
@@ -827,7 +827,7 @@ func parse_proto_decl(toks, i) {
   let t = tok(toks, i);
   let name = tok(toks, i + 1);
   let j = skip_optional_generics(toks, i + 2);
-  let methods = [];
+  let methods = std.list.builder();
   if (tok(toks, j)["kind"] == "lbrace") {
     j += 1;
     while (tok(toks, j)["kind"] != "rbrace" &&
@@ -836,8 +836,8 @@ func parse_proto_decl(toks, i) {
       if (mt["kind"] == "keyword" && mt["text"] == "func") {
         let mname = tok(toks, j + 1)["text"];
         let k = j + 2;
-        let params = [];
-        let param_types = [];
+        let params = std.list.builder();
+        let param_types = std.list.builder();
         let any_typed = false;
         if (tok(toks, k)["kind"] == "lparen") {
           k += 1;
@@ -845,7 +845,7 @@ func parse_proto_decl(toks, i) {
             let pdone = false;
             while (!pdone) {
               let p = tok(toks, k);
-              params = std.list.append(params, p["text"]);
+              params.push(p["text"]);
               k += 1;
               let ptype = "";
               if (tok(toks, k)["kind"] == "colon") {
@@ -854,7 +854,7 @@ func parse_proto_decl(toks, i) {
                 k = tr[1];
                 any_typed = true;
               }
-              param_types = std.list.append(param_types, ptype);
+              param_types.push(ptype);
               if (tok(toks, k)["kind"] == "comma") { k += 1; } else { pdone = true; }
             }
           }
@@ -872,10 +872,10 @@ func parse_proto_decl(toks, i) {
         } else if (tok(toks, k)["kind"] == "semi") {
           k += 1;
         }
-        let mfields = {"name": mname, "params": params};
-        if (any_typed) { mfields["param_types"] = param_types; }
+        let mfields = {"name": mname, "params": params.build()};
+        if (any_typed) { mfields["param_types"] = param_types.build(); }
         mfields["return_type"] = ret;
-        methods = std.list.append(methods, mfields);
+        methods.push(mfields);
         j = k;
       } else {
         j += 1;
@@ -885,7 +885,7 @@ func parse_proto_decl(toks, i) {
   }
   return [node("proto", span_dict(t["span"], tok(toks, j - 1)["span"]), {
     "name": name["text"],
-    "methods": methods
+    "methods": methods.build()
   }), j];
 }
 
@@ -893,7 +893,7 @@ func parse_impl_decl(toks, i) {
   let t = tok(toks, i);
   let type_name = parse_type_name(toks, i + 1);
   let j = skip_optional_generics(toks, type_name[1]);
-  let methods = [];
+  let methods = std.list.builder();
   if (tok(toks, j)["kind"] == "lbrace") {
     j += 1;
     while (tok(toks, j)["kind"] != "rbrace" &&
@@ -901,7 +901,7 @@ func parse_impl_decl(toks, i) {
       let it = tok(toks, j);
       if (it["kind"] == "keyword" && it["text"] == "func") {
         let fr = parse_func_decl(toks, j);
-        methods = std.list.append(methods, fr[0]);
+        methods.push(fr[0]);
         j = fr[1];
       } else {
         j += 1;
@@ -911,7 +911,7 @@ func parse_impl_decl(toks, i) {
   }
   return [node("impl", span_dict(t["span"], tok(toks, j - 1)["span"]), {
     "type_name": type_name[0],
-    "methods": methods
+    "methods": methods.build()
   }), j];
 }
 
@@ -1060,15 +1060,15 @@ func parse_stmt(toks, i) {
 
 func parse_program(toks) {
   let i = 0;
-  let items = [];
+  let items = std.list.builder();
   while (tok(toks, i)["kind"] != "eof") {
     let r = parse_stmt(toks, i);
-    items = std.list.append(items, r[0]);
+    items.push(r[0]);
     if (r[1] == i) { i = i + 1; } else { i = r[1]; }
   }
   let start = tok(toks, 0)["span"];
   let end = tok(toks, (toks).length() - 1)["span"];
-  return node("program", span_dict(start, end), {"items": items});
+  return node("program", span_dict(start, end), {"items": items.build()});
 }
 
 // Minimal pure-Ski typechecker prototype for the seed frontend.
@@ -1076,19 +1076,17 @@ func parse_program(toks) {
 // typed/untyped lets, functions, blocks, if/while, numeric/string/bool ops,
 // struct/enum/proto declarations, field/method access, calls and list literals.
 
-let tc = {
-  "diags": std.list.builder(),
-  "scopes": [{}],
-  "functions": {},
-  "structs": {},
-  "enums": {},
-  "protos": {},
-  "return_expect": null,
-  "return_inferred": ""
-};
+let tc_diags = std.list.builder();
+let tc_scopes = [{}];
+let tc_functions = {};
+let tc_structs = {};
+let tc_enums = {};
+let tc_protos = {};
+let tc_return_expect = null;
+let tc_return_inferred = "";
 
 func tc_add_error(code, message, node) {
-  tc["diags"].push({
+  tc_diags.push({
     "severity": "error",
     "code": code,
     "message": message,
@@ -1098,41 +1096,31 @@ func tc_add_error(code, message, node) {
 }
 
 func tc_push_scope() {
-  let scopes = tc["scopes"];
-  tc["scopes"] = std.list.append(scopes, {});
+  tc_scopes = std.list.append(tc_scopes, {});
 }
 
 func tc_pop_scope() {
-  let scopes = tc["scopes"];
-  tc["scopes"] = std.list.slice(scopes, 0, (scopes).length() - 1);
+  tc_scopes = std.list.slice(tc_scopes, 0, (tc_scopes).length() - 1);
 }
 
 func tc_define_var(name, ty, node) {
-  let scopes = tc["scopes"];
-  let idx = (scopes).length() - 1;
-  let cur = scopes[idx];
+  let idx = (tc_scopes).length() - 1;
+  let cur = tc_scopes[idx];
   if (std.dict.has(cur, name) == 1) {
     tc_add_error("TYP0001", "redefinition of '" + name + "'", node);
     return;
   }
-  cur[name] = ty;
-  scopes[idx] = cur;
-  tc["scopes"] = scopes;
+  tc_scopes[idx][name] = ty;
 }
 
 func tc_set_global(name, ty) {
-  let scopes = tc["scopes"];
-  let first = scopes[0];
-  first[name] = ty;
-  scopes[0] = first;
-  tc["scopes"] = scopes;
+  tc_scopes[0][name] = ty;
 }
 
 func tc_lookup_var(name) {
-  let scopes = tc["scopes"];
-  let i = (scopes).length() - 1;
+  let i = (tc_scopes).length() - 1;
   while (i >= 0) {
-    let sc = scopes[i];
+    let sc = tc_scopes[i];
     let value = std.dict.get(sc, name, null);
     if (value != null) { return value; }
     i -= 1;
@@ -1140,20 +1128,28 @@ func tc_lookup_var(name) {
   return null;
 }
 
-func tc_table_get(table_name, name) {
-  let table = tc[table_name];
-  return std.dict.get(table, name, null);
+func tc_get_function(name) {
+  return std.dict.get(tc_functions, name, null);
 }
 
-func tc_table_set(table_name, name, value) {
-  let table = tc[table_name];
-  table[name] = value;
-  tc[table_name] = table;
+func tc_set_function(name, value) {
+  tc_functions[name] = value;
 }
 
-func tc_table_has(table_name, name) {
-  let table = tc[table_name];
-  return std.dict.has(table, name) == 1;
+func tc_get_struct(name) {
+  return std.dict.get(tc_structs, name, null);
+}
+
+func tc_set_struct(name, value) {
+  tc_structs[name] = value;
+}
+
+func tc_get_enum(name) {
+  return std.dict.get(tc_enums, name, null);
+}
+
+func tc_set_enum(name, value) {
+  tc_enums[name] = value;
 }
 
 func tc_is_bool(ty) { return ty == "bool"; }
@@ -1194,7 +1190,7 @@ func tc_param_types(node) {
   let fields = node["fields"];
   let params = fields["params"];
   let annotated = std.dict.get(fields, "param_types", null);
-  let out = [];
+  let out = std.list.builder();
   let i = 0;
   while (i < (params).length()) {
     let ty = "any";
@@ -1202,10 +1198,10 @@ func tc_param_types(node) {
       ty = annotated[i];
       if (ty == "") { ty = "any"; }
     }
-    out = std.list.append(out, ty);
+    out.push(ty);
     i += 1;
   }
-  return out;
+  return out.build();
 }
 
 func tc_make_sig(node, owner) {
@@ -1220,9 +1216,7 @@ func tc_make_sig(node, owner) {
   return {
     "params": params,
     "param_types": ptypes,
-    "return": ret,
-    "node": node,
-    "checked": false
+    "return": ret
   };
 }
 
@@ -1239,7 +1233,7 @@ func tc_make_method_sig(node, owner) {
 
 func tc_predeclare_func(node) {
   let name = node["fields"]["name"];
-  tc_table_set("functions", name, tc_make_sig(node, null));
+  tc_set_function(name, tc_make_sig(node, null));
 }
 
 func tc_predeclare_struct(node) {
@@ -1258,22 +1252,19 @@ func tc_predeclare_struct(node) {
     i += 1;
   }
   let methods = {};
-  let method_nodes = [];
   let ms = fields["methods"];
   i = 0;
   while (i < (ms).length()) {
     let m = ms[i];
     let mname = m["fields"]["name"];
     methods[mname] = tc_make_method_sig(m, name);
-    method_nodes = std.list.append(method_nodes, m);
     i += 1;
   }
-  tc_table_set("structs", name, {
+  tc_set_struct(name, {
     "fields": fmap,
     "field_order": order,
     "defaults": defaults,
-    "methods": methods,
-    "method_nodes": method_nodes
+    "methods": methods
   });
 }
 
@@ -1285,36 +1276,33 @@ func tc_predeclare_enum(node) {
   let i = 0;
   while (i < (list).length()) {
     let v = list[i];
-    variants[v["name"]] = v["fields"];
+    variants[v["name"]] = true;
     i += 1;
   }
-  tc_table_set("enums", name, {"variants": variants});
+  tc_set_enum(name, {"variants": variants});
 }
 
 func tc_predeclare_proto(node) {
   let name = node["fields"]["name"];
-  tc_table_set("protos", name, {"node": node});
+  tc_protos[name] = true;
 }
 
 func tc_predeclare_impl(node) {
   let fields = node["fields"];
   let name = fields["type_name"];
-  let info = tc_table_get("structs", name);
+  let info = tc_get_struct(name);
   if (info == null) { return; }
   let methods = info["methods"];
-  let nodes = info["method_nodes"];
   let list = fields["methods"];
   let i = 0;
   while (i < (list).length()) {
     let m = list[i];
     let mname = m["fields"]["name"];
     methods[mname] = tc_make_method_sig(m, name);
-    nodes = std.list.append(nodes, m);
     i += 1;
   }
   info["methods"] = methods;
-  info["method_nodes"] = nodes;
-  tc_table_set("structs", name, info);
+  tc_set_struct(name, info);
 }
 
 func tc_unwrap_export(node) {
@@ -1356,13 +1344,13 @@ func tc_collect(items) {
 }
 
 func tc_check_expr_list(items) {
-  let out = [];
+  let out = std.list.builder();
   let i = 0;
   while (i < (items).length()) {
-    out = std.list.append(out, tc_check_node(items[i]));
+    out.push(tc_check_node(items[i]));
     i += 1;
   }
-  return out;
+  return out.build();
 }
 
 func tc_check_list_literal(node) {
@@ -1480,7 +1468,7 @@ func tc_check_call_member(node) {
     }
     return "any";
   }
-  let info = tc_table_get("structs", target_ty);
+  let info = tc_get_struct(target_ty);
   if (info == null) {
     tc_add_error("TYP0001",
                  "type " + target_ty + " has no method '" + mname + "'", node);
@@ -1532,7 +1520,7 @@ func tc_check_call(node) {
       name == "string") {
     return tc_builtin_call(name, args, node);
   }
-  let sig = tc_table_get("functions", name);
+  let sig = tc_get_function(name);
   if (sig == null) {
     let bound = tc_lookup_var(name);
     if (bound != null) {
@@ -1568,7 +1556,7 @@ func tc_check_member(node) {
   if (target_ty == "any") { return "any"; }
   if (std.string.starts_with(target_ty, "type:")) {
     let tname = std.string.substr(target_ty, 5);
-    let enum_info = tc_table_get("enums", tname);
+    let enum_info = tc_get_enum(tname);
     if (enum_info != null) {
       let variants = enum_info["variants"];
       if (std.dict.has(variants, name) == 1) { return tname; }
@@ -1576,7 +1564,7 @@ func tc_check_member(node) {
     tc_add_error("TYP0001", "type " + tname + " has no member '" + name + "'", node);
     return "any";
   }
-  let info = tc_table_get("structs", target_ty);
+  let info = tc_get_struct(target_ty);
   if (info != null) {
     let fmap = info["fields"];
     let fty = std.dict.get(fmap, name, null);
@@ -1610,7 +1598,7 @@ func tc_check_index(node) {
 func tc_check_struct_literal(node) {
   let fields = node["fields"];
   let name = fields["name"];
-  let info = tc_table_get("structs", name);
+  let info = tc_get_struct(name);
   if (info == null) {
     tc_add_error("TYP0001", "unknown struct '" + name + "'", node);
     tc_check_expr_list(fields["fields"]);
@@ -1653,29 +1641,35 @@ func tc_check_struct_literal(node) {
 func tc_check_node(node) {
   if (node == null) { return "any"; }
   let kind = node["kind"];
-  if (kind == "export") { return tc_check_node(node["fields"]["item"]); }
-  if (kind == "import") { tc_bind_import(node); return "void"; }
-  if (kind == "program") {
-    let items = node["fields"]["items"];
-    tc_collect(items);
-    let i = 0;
-    while (i < (items).length()) {
-      tc_check_node(items[i]);
-      i += 1;
+  if (kind == "ident") {
+    let name = node["fields"]["value"];
+    let ty = tc_lookup_var(name);
+    if (ty != null) { return ty; }
+    if (std.dict.has(tc_structs, name) == 1 ||
+        std.dict.has(tc_enums, name) == 1 ||
+        std.dict.has(tc_protos, name) == 1) {
+      return "type:" + name;
     }
-    return "void";
+    tc_add_error("TYP0001", "undefined name '" + name + "'", node);
+    return "any";
   }
-  if (kind == "block") {
-    tc_push_scope();
-    let items = node["fields"]["items"];
-    let i = 0;
-    while (i < (items).length()) {
-      tc_check_node(items[i]);
-      i += 1;
-    }
-    tc_pop_scope();
-    return "void";
+  if (kind == "int") { return "int"; }
+  if (kind == "float") { return "float"; }
+  if (kind == "string") { return "string"; }
+  if (kind == "char") { return "char"; }
+  if (kind == "literal") {
+    let value = node["fields"]["value"];
+    if (value == "null") { return "null"; }
+    return "bool";
   }
+  if (kind == "binary") { return tc_check_binary(node); }
+  if (kind == "call") { return tc_check_call(node); }
+  if (kind == "group") { return tc_check_node(node["fields"]["expr"]); }
+  if (kind == "member") { return tc_check_member(node); }
+  if (kind == "index") { return tc_check_index(node); }
+  if (kind == "unary") { return tc_check_unary(node); }
+  if (kind == "list") { return tc_check_list_literal(node); }
+  if (kind == "struct_literal") { return tc_check_struct_literal(node); }
   if (kind == "let" || kind == "const") {
     let fields = node["fields"];
     let name = fields["name"];
@@ -1704,14 +1698,14 @@ func tc_check_node(node) {
   }
   if (kind == "return") {
     let ty = tc_check_node(node["fields"]["value"]);
-    let expect = tc["return_expect"];
+    let expect = tc_return_expect;
     if (expect != null) {
       tc_require(expect, ty, node, "return");
-    } else if (tc["return_inferred"] == "") {
-      tc["return_inferred"] = ty;
-    } else if (!tc_compatible(tc["return_inferred"], ty) &&
-               !tc_compatible(ty, tc["return_inferred"])) {
-      tc["return_inferred"] = "any";
+    } else if (tc_return_inferred == "") {
+      tc_return_inferred = ty;
+    } else if (!tc_compatible(tc_return_inferred, ty) &&
+               !tc_compatible(ty, tc_return_inferred)) {
+      tc_return_inferred = "any";
     }
     return "void";
   }
@@ -1730,8 +1724,29 @@ func tc_check_node(node) {
     tc_check_node(fields["body"]);
     return "void";
   }
+  if (kind == "block") {
+    tc_push_scope();
+    let items = node["fields"]["items"];
+    let i = 0;
+    while (i < (items).length()) {
+      tc_check_node(items[i]);
+      i += 1;
+    }
+    tc_pop_scope();
+    return "void";
+  }
   if (kind == "expr_stmt") {
     tc_check_node(node["fields"]["expr"]);
+    return "void";
+  }
+  if (kind == "program") {
+    let items = node["fields"]["items"];
+    tc_collect(items);
+    let i = 0;
+    while (i < (items).length()) {
+      tc_check_node(items[i]);
+      i += 1;
+    }
     return "void";
   }
   if (kind == "func") { tc_check_function(node, null); return "void"; }
@@ -1739,34 +1754,8 @@ func tc_check_node(node) {
   if (kind == "enum") { tc_check_enum_node(node); return "void"; }
   if (kind == "proto") { return "void"; }
   if (kind == "impl") { tc_check_impl_node(node); return "void"; }
-  if (kind == "ident") {
-    let name = node["fields"]["value"];
-    let ty = tc_lookup_var(name);
-    if (ty != null) { return ty; }
-    if (tc_table_has("structs", name) || tc_table_has("enums", name) ||
-        tc_table_has("protos", name)) {
-      return "type:" + name;
-    }
-    tc_add_error("TYP0001", "undefined name '" + name + "'", node);
-    return "any";
-  }
-  if (kind == "int") { return "int"; }
-  if (kind == "float") { return "float"; }
-  if (kind == "string") { return "string"; }
-  if (kind == "char") { return "char"; }
-  if (kind == "literal") {
-    let value = node["fields"]["value"];
-    if (value == "null") { return "null"; }
-    return "bool";
-  }
-  if (kind == "group") { return tc_check_node(node["fields"]["expr"]); }
-  if (kind == "list") { return tc_check_list_literal(node); }
-  if (kind == "unary") { return tc_check_unary(node); }
-  if (kind == "binary") { return tc_check_binary(node); }
-  if (kind == "call") { return tc_check_call(node); }
-  if (kind == "member") { return tc_check_member(node); }
-  if (kind == "index") { return tc_check_index(node); }
-  if (kind == "struct_literal") { return tc_check_struct_literal(node); }
+  if (kind == "export") { return tc_check_node(node["fields"]["item"]); }
+  if (kind == "import") { tc_bind_import(node); return "void"; }
   if (kind == "error") {
     tc_add_error("PAR0001",
                  "unexpected token '" + node["fields"]["token"] + "'", node);
@@ -1777,13 +1766,13 @@ func tc_check_node(node) {
 
 func tc_check_function(node, owner) {
   let fields = node["fields"];
-  let old_expect = tc["return_expect"];
-  let old_inferred = tc["return_inferred"];
+  let old_expect = tc_return_expect;
+  let old_inferred = tc_return_inferred;
   let annotated = std.dict.get(fields, "return_type", "");
   let expect = null;
   if (annotated != "") { expect = annotated; }
-  tc["return_expect"] = expect;
-  tc["return_inferred"] = "";
+  tc_return_expect = expect;
+  tc_return_inferred = "";
   tc_push_scope();
   let params = fields["params"];
   let ptypes = tc_param_types(node);
@@ -1796,15 +1785,15 @@ func tc_check_function(node, owner) {
   }
   tc_check_node(fields["body"]);
   tc_pop_scope();
-  let inferred = tc["return_inferred"];
-  tc["return_expect"] = old_expect;
-  tc["return_inferred"] = old_inferred;
+  let inferred = tc_return_inferred;
+  tc_return_expect = old_expect;
+  tc_return_inferred = old_inferred;
   if (owner == null && annotated == "" && inferred != "") {
     let name = fields["name"];
-    let sig = tc_table_get("functions", name);
+    let sig = tc_get_function(name);
     if (sig != null) {
       sig["return"] = inferred;
-      tc_table_set("functions", name, sig);
+      tc_set_function(name, sig);
     }
   }
 }
@@ -1822,14 +1811,11 @@ func tc_check_struct_node(node) {
     }
     i += 1;
   }
-  let info = tc_table_get("structs", name);
-  if (info != null) {
-    let nodes = info["method_nodes"];
-    i = 0;
-    while (i < (nodes).length()) {
-      tc_check_function(nodes[i], name);
-      i += 1;
-    }
+  let methods = fields["methods"];
+  i = 0;
+  while (i < (methods).length()) {
+    tc_check_function(methods[i], name);
+    i += 1;
   }
 }
 
@@ -1872,7 +1858,7 @@ func typecheck_program(program) {
     tc_check_node(items[i]);
     i += 1;
   }
-  return tc["diags"].build();
+  return tc_diags.build();
 }
 
 let path = "input.ski";
