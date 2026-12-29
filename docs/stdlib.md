@@ -2419,11 +2419,12 @@ let p = std.struct.decode({"x": 1, "y": 2}, "Point");
 ```text
 import std;
 struct Box[T any] { value: T; }
-let a = std.struct.decode({"value": 1}, "Box[int]");
-let b = std.struct.decode({"value": [1, 2]}, "Box[list[int]]");
+let a = std.struct.decode({"value": 1}, "Box<int>");
+let b = std.struct.decode({"value": [1, 2]}, "Box<list<int>>");
+let old = std.struct.decode({"value": 3}, "Box[int]");
 ```
 
-类型描述符复用普通类型语法。裸泛型类型在参数都有默认值时使用默认实参；
+类型描述符复用普通类型语法，输入同时接受 C++ 风格 `<...>` 和旧 `[...]` 写法（规范化输出仍使用 `[...]`）。裸泛型类型在参数都有默认值时使用默认实参；
 没有完整实参时报错。反序列化按实参递归校验字段和容器元素。
 
 `options` 支持 `{"defaults": true}`：缺失且有默认值的字段在声明包作用域中求值。
@@ -2561,14 +2562,14 @@ Ref），与 `std.type.kind_of(value)` 的**运行时值 kind** 字符串（`"in
 
 ```text
 import std;
-std.meta.generic_info("Box[int]")   // 参数名、实参、是否实例化
-std.meta.type_args("Box[int]")      // ["int"]
-std.meta.type_params("Box[int]")    // ["T"]
+std.meta.generic_info("Box<int>")   // 参数名、实参、是否实例化
+std.meta.type_args("Box<int>")      // ["int"]
+std.meta.type_params("Box<int>")    // ["T"]
 std.meta.type_args("Box")           // 有默认实参时返回默认值
 std.meta.type_args(box_value)       // null；运行时值不携带类型实参
 ```
 
-类型描述符复用普通类型语法，例如 `"Box[int]"`、`"Option[list[string]]"`。
+类型描述符复用普通类型语法，例如 `"Box<int>"`、`"Option<list<string>>"`，并兼容旧写法 `"Box[int]"`、`"Option[list[string]]"`。
 泛型信息属于类型层；运行时值仍然完全擦除类型实参，因此不能从值反推类型实参。
 
 内建容器同样参与统一查询：

@@ -1171,18 +1171,21 @@ a[0] = "x";         // 允许
 
 #### 5.1.1 容器泛型约束
 
-内建容器可以写类型参数，泛型参数只用于静态检查，运行时会擦除：
+内建容器可以写类型参数，泛型参数只用于静态检查，运行时会擦除。泛型参数列表支持 C++ 风格 `<...>`，并暂时兼容旧 `[...]` 写法；两种写法可以混用，语义相同，新代码推荐使用 `<...>`：
 
 ```text
 import std;
-let xs: list[int] = [1, 2];
-let d: dict[string, list[int]] = {"a": [1]};
-let s: set[int] = std.set.from_list([1, 2]);
-let q: deque[int] = std.deque.from_list([1, 2]);
-let h: heap[int] = std.heap.from_list([1, 2], less);
+let xs: list<int> = [1, 2];
+let d: dict<string, list<int>> = {"a": [1]};
+let s: set<int> = std.set.from_list([1, 2]);
+let q: deque<int> = std.deque.from_list([1, 2]);
+let h: heap<int> = std.heap.from_list([1, 2], less);
+
+let old_xs: list[int] = [1, 2];       // 兼容旧写法
+let old_d: dict[string, list[int]] = {"a": [1]};
 ```
 
-- 支持 `list[T]`、`dict[K,V]`、`set[T]`、`deque[T]`、`heap[T]`、`task[T]`、`generator[T]`、`generator[T, S]`、`pair[A, B]`、`tuple[A, B, ...]`、`union[A, B, ...]`（`A | B` 是语法糖），以及嵌套和可空形式，例如 `list[int?]`、`dict[int, list[int]]`、`list[int]?`、`union[int, string]?`、`(int | string)?`；
+- 支持 `list<T>`、`dict<K, V>`、`set<T>`、`deque<T>`、`heap<T>`、`task<T>`、`generator<T>`、`generator<T, S>`、`pair<A, B>`、`tuple<A, B, ...>`、`union<A, B, ...>`（以及对应的 `[...]` 兼容写法；`A | B` 是语法糖），包括嵌套和可空形式，例如 `list<int?>`、`dict<int, list<int>>`、`list<int>?`、`union<int, string>?`、`(int | string)?`；嵌套闭合的 `>>` / `>>>` 可连续书写，不影响 `>`、`>=`、`>>`、`>>>` 等表达式运算符；
 - 支持内建容器类型参数，也支持用户自定义泛型 `struct` / `enum` / `proto` / 函数，见下文“用户自定义泛型”；
 - 用户类型可以作为参数，例如 `list[Point]`、`dict[string, Point]`；
 - 不带参数的 `list` / `dict` / `set` / `deque` / `heap` 仍然表示无元素约束。
@@ -1213,32 +1216,34 @@ h = std.heap.push(h, "a");                            // 错误
 
 #### 5.1.2 用户自定义泛型
 
-`struct`、`enum`、`proto` 和自由函数都可以声明类型参数：
+`struct`、`enum`、`proto` 和自由函数都可以声明类型参数。声明、类型标注、显式泛型调用、泛型函数值、struct/enum 字面量以及类型描述符字符串都支持 C++ 风格 `<...>`，同时暂时兼容旧 `[...]` 写法；两种语法可混用，推荐新代码使用 `<...>`：
 
 ```text
-struct Box[T any] { value: T; }
-enum Option[T any] { None; Some { value: T; } }
+struct Box<T any> { value: T; }
+enum Option<T any> { None; Some { value: T; } }
 
-proto Keyed[K any] {
+proto Keyed<K any> {
   func key(self): K;
 }
 
-func identity[T any](x: T): T {
+func identity<T any>(x: T): T {
   return x;
 }
 ```
 
-类型参数写法：
+旧写法 `struct Box[T any]`、`Option[T]`、`identity[T](x)` 等仍然可用。
+
+类型参数写法（尖括号和方括号等价）：
 
 ```text
-[T any]
-[T = any]                 // 默认类型实参
-[K int | string]     // 具体类型集合
-[V Drawable]        // proto 组
-[T Hashable]
-[T Iterable]
-[T Hashable & Drawable]
-[T Iterable & Drawable]
+<T any>                   // 等价于 [T any]
+<T = any>                 // 默认类型实参
+<K int | string>          // 具体类型集合
+<V Drawable>              // proto 组
+<T Hashable>
+<T Iterable>
+<T Hashable & Drawable>
+<T Iterable & Drawable>
 ```
 
 - `[T]` 不合法；约束必须给出类型或协议名，`type` / `proto` 不再是约束标记；
@@ -1269,20 +1274,24 @@ func make_list[T = int](): list[T] { return []; }
 实例化和推断：
 
 ```text
-let a: Box[int] = Box { value: 1 };
-let b = Box[int] { value: 2 };
-let c = Option[int].Some { value: 3 };
-let d = Option[int].None;
+let a: Box<int> = Box { value: 1 };
+let b = Box<int> { value: 2 };
+let c = Option<int>.Some { value: 3 };
+let d = Option<int>.None;
 
 identity(1);
-identity[int](1);
+identity<int>(1);
 
-let g = identity[int];
+let g = identity<int>;
 g(1);
+
+let old_b = Box[int] { value: 2 };  // 旧方括号写法继续兼容
+identity[int](1);
 ```
 
-显式类型实参使用完整类型表达式：`identity[int & string]`、`identity[ref T]`、
-`identity[A | B]` 都可以解析；`&` 的优先级高于 `|`。
+显式类型实参使用完整类型表达式：`identity<int & string>`、`identity<ref T>`、
+`identity<A | B>` 都可以解析（也兼容对应的 `[...]` 写法）；`&` 的优先级高于 `|`。
+`ski fmt` 会把泛型角度括号规范化为紧凑形式（例如 `Box<int> = ...`）。
 
 - 泛型实参按兼容性匹配（协变）：`Box[int]` 可赋给 `Box[any]`、`Box[number]`、`Box[int|string]`，反向不允许；裸名在匹配时等价于全 `any`；写入通过 COW 分离，不会破坏原值；
 - 运行时擦除类型实参，`Box[int]` 和 `Box[string]` 共享同一运行时形状；
@@ -1308,13 +1317,16 @@ impl Box {
 
 ```text
 import std;
-std.meta.generic_info("Box[int]")
-std.meta.type_args("Box[int]")       // ["int"]
-std.meta.type_params("Box[int]")     // ["T"]
+std.meta.generic_info("Box<int>")
+std.meta.type_args("Box<int>")       // ["int"]
+std.meta.type_params("Box<int>")     // ["T"]
 
-std.struct.decode({"value": 1}, "Box[int]")
-std.struct.encode(box, "Box[int]")   // {"$version": 1, "$type": "Box[int]", ...}
+std.struct.decode({"value": 1}, "Box<int>")
+std.struct.encode(box, "Box<int>")   // {"$version": 1, "$type": "Box[int]", ...}
 ```
+
+类型描述符和反射字符串的输入同时接受 `Box<int>` 与 `Box[int]`；当前规范化输出
+（例如 `std.meta.type_args` 的嵌套实参和 `$type`）仍使用 `Box[int]` 形式。
 
 类型实参只在类型描述符或 envelope 中出现；普通 payload 不保存类型实参。
 

@@ -116,7 +116,7 @@ twice(inc, 1);              // 3：函数是一等值，可组合高阶函数/�
 - **函数式核心**：函数类型、闭包、高阶函数、匿名 lambda/rest 参数、装饰器、`|>` 管道、`std.fn.compose/pipe`；`struct` / `enum`（含载荷变体）与 `match` 模式匹配；generator 基于 fiber，既是惰性序列也是可发送值的协程；同时保留受控的命令式赋值、循环、I/O 与 `ref` 共享可变状态。
 - **标量极简**：通用数值标量只有 64 位有符号 `int` 与 IEEE 754 `double` `float`（8 字节成本换来统一语义与更低心智负担）；`byte` 是 `0..255` 语义专用类型，`char` 是 Unicode 标量值；多种紧凑 dtype 与**原生向量/矩阵运算**由原生内建的 `tensor` 类型统一承载，而非外部库对象。
 - **容器与值语义**：`string` / `bytes`、`list` / `dict` / `set` / `deque` / `heap` / `struct` / `enum` / `tensor`；容器与 tensor 使用写时复制（COW）：读取共享底层存储，写入时分离，避免隐藏别名。
-- **渐进类型与结构协议**：不写类型也能运行；支持 `list[T]`、`dict[K, V]`、`task[T]`、`generator[T, S]`、`pair`、`tuple`、`union`，以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数、调用点泛型实例化、结构式 `proto` 协议。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
+- **渐进类型与结构协议**：不写类型也能运行；支持 `list<T>`、`dict<K, V>`、`task<T>`、`generator<T, S>`、`pair`、`tuple`、`union`（并暂时兼容旧 `[...]` 泛型写法），以及 `|` / `&`、`is` / `as`、`match` 收窄、泛型约束与默认类型参数、调用点泛型实例化、结构式 `proto` 协议。检查强度可用 `--typecheck=off|loose|warn|strict` 或 `SKI_TYPECHECK`。
 - **共享与生命周期（GC 托管 `ref`）**：`ref T` / `weak T` 显式建模共享可变身份与弱观察；`ref` 强引用由引用计数管理，强引用环由环回收器处理，不是移动式 tracing GC；`?.` 可选链、`ref` / `weak` 不能跨线程传递、`std.ref.snapshot()` 与 owner 线程消息协议保护并发边界。
 - **对象与协议**：`struct` / `impl` / `proto` / enum 穷尽匹配；`std.ops` 支持用户类型重载算术、比较、位运算、移位与 `++` / `--`；没有类继承体系，结构化协议按签名匹配。
 - **语法抽象**：hygienic 用户宏 `name!(...)`、`macro` / `postfix macro`、内置 `try!` / `catch!` / `wait!` / `lock!` 等；`|>` 管道、模式匹配、结构化 `on error` 错误恢复。

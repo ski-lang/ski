@@ -390,21 +390,23 @@ let e: int | string? = null;
 
 #### Container Generics
 
-Containers can take generic parameters; the parameters only participate in static checking and are erased at runtime:
+Containers can take generic parameters; the parameters only participate in static checking and are erased at runtime. Generic parameters support C++-style `<...>` and temporarily remain compatible with the legacy `[...]` spelling; both forms can be mixed with identical semantics, and new code should prefer `<...>`:
 
 ```text
-let xs: list[int] = [1, 2];
-let d: dict[int, list[int]] = {1: [2]};
-let s: set[int] = std.set.from_list([1, 2]);
-let q: deque[int] = std.deque.from_list([1, 2]);
-let h: heap[int] = std.heap.from_list([1, 2], less);
+let xs: list<int> = [1, 2];
+let d: dict<int, list<int>> = {1: [2]};
+let s: set<int> = std.set.from_list([1, 2]);
+let q: deque<int> = std.deque.from_list([1, 2]);
+let h: heap<int> = std.heap.from_list([1, 2], less);
+
+let old_xs: list[int] = [1, 2];  // legacy square-bracket spelling remains accepted
 
 let raw = std.json.parse(text);
-let ys = raw as list[int];          // explicit trust boundary
-let first = (raw as list[int])[0];  // Parentheses are required when indexing a cast result
+let ys = raw as list<int>;          // explicit trust boundary
+let first = (raw as list<int>)[0];  // Parentheses are required when indexing a cast result
 ```
 
-- Supports `list[T]` / `dict[K,V]` / `set[T]` / `deque[T]` / `heap[T]` / `task[T]` / `generator[T]` / `generator[T, S]` / `pair[A, B]` / `tuple[A, B, ...]` / `union[A, B, ...]` (`A | B` is syntactic sugar), including nested and nullable forms;
+- Supports `list<T>` / `dict<K,V>` / `set<T>` / `deque<T>` / `heap<T>` / `task<T>` / `generator<T>` / `generator<T, S>` / `pair<A, B>` / `tuple<A, B, ...>` / `union<A, B, ...>` (and the equivalent legacy `[...]` forms; `A | B` is syntactic sugar), including nested and nullable forms; nested closings `>>` / `>>>` can be written consecutively without affecting expression operators such as `>`, `>=`, `>>`, and `>>>`;
 - Supports built-in container type arguments as well as user-defined generic `struct` / `enum` / `proto` / functions; see "User-Defined Generics" below;
 - User types can be used as arguments, for example `list[Point]`; `list` still means no element constraint;
 - Checks initialization (literals, `from_list`, constructed fields, function arguments, default values) and insertion (index assignment, `append`, `+=`, `set.add`, `push`, `merge`);
@@ -426,32 +428,34 @@ let first = (raw as list[int])[0];  // Parentheses are required when indexing a 
 
 #### User-Defined Generics
 
-`struct`, `enum`, `proto`, and free functions can all declare type parameters:
+`struct`, `enum`, `proto`, and free functions can all declare type parameters. Declarations, type annotations, explicit generic calls, generic function values, struct/enum literals, and type descriptor strings support C++-style `<...>` while temporarily remaining compatible with the legacy `[...]` spelling; both forms can be mixed, and new code should prefer `<...>`:
 
 ```text
-struct Box[T any] { value: T; }
-enum Option[T any] { None; Some { value: T; } }
+struct Box<T any> { value: T; }
+enum Option<T any> { None; Some { value: T; } }
 
-proto Keyed[K any] {
+proto Keyed<K any> {
   func key(self): K;
 }
 
-func identity[T any](x: T): T {
+func identity<T any>(x: T): T {
   return x;
 }
 ```
 
-Constraint syntax:
+Legacy forms such as `struct Box[T any]`, `Option[T]`, and `identity[T](x)` remain valid.
+
+Constraint syntax (angle and square brackets are equivalent):
 
 ```text
-[T any]
-[T = any]                 // default type argument
-[K int | string]     // concrete type set
-[V Drawable]        // proto group
-[T Hashable]
-[T Iterable]
-[T Hashable & Drawable]
-[T Iterable & Drawable]
+<T any>
+<T = any>                 // default type argument
+<K int | string>          // concrete type set
+<V Drawable>              // proto group
+<T Hashable>
+<T Iterable>
+<T Hashable & Drawable>
+<T Iterable & Drawable>
 ```
 
 Constraints are written directly as type or protocol names: `[K int | string]` is a concrete type set, `[V Drawable]` matches by protocol, and `[T Hashable & Drawable]` requires satisfying multiple protocols simultaneously. `&` has higher precedence than `|`, and the two kinds of branches can be mixed, for example `[T Drawable & Keyed | int]`. `T` by default represents only value types, and so does `[T]` (equivalent to `[T any]`): when a ref needs to be accepted, write `[T any | ref any]` or, for a concrete protocol, `[T Hashable | ref Hashable]`; writing `ref T` as the parameter type binds `T` to the inner type, and an unannotated parameter is equivalent to `[T any | ref any | weak any]` during implicit generic inference. Type parameters can access members through constraints inside a function body / method body: under `[T Indexable[K, V]]`, `x[k]` yields `V`; under `[T Sliceable[S]]`, slicing yields `S`; under `[T Add[R, O]]`, `x + y` yields `O`. `Hashable`, `Iterable[T]`, and `Callable`
@@ -475,20 +479,24 @@ func make_list[T = int](): list[T] { return []; }
 Instantiation:
 
 ```text
-let a: Box[int] = Box { value: 1 };
-let b = Box[int] { value: 2 };
-let c = Option[int].Some { value: 3 };
-let d = Option[int].None;
+let a: Box<int> = Box { value: 1 };
+let b = Box<int> { value: 2 };
+let c = Option<int>.Some { value: 3 };
+let d = Option<int>.None;
 
 identity(1);
-identity[int](1);
+identity<int>(1);
 
-let g = identity[int];
+let g = identity<int>;
 g(1);
+
+let old_b = Box[int] { value: 2 };  // legacy square-bracket spelling remains accepted
+identity[int](1);
 ```
 
-Explicit type arguments use full type expressions: `identity[int & string]`, `identity[ref T]`,
-and `identity[A | B]` all parse; `&` has higher precedence than `|`.
+Explicit type arguments use full type expressions: `identity<int & string>`, `identity<ref T>`,
+and `identity<A | B>` all parse (with the equivalent legacy `[...]` forms also accepted); `&` has higher precedence than `|`.
+`ski fmt` normalizes generic angle brackets to their compact form (for example `Box<int> = ...`).
 
 Rules:
 
@@ -552,13 +560,15 @@ arguments are Comparable user values; explicit comparators still take precedence
 Metadata and serialization:
 
 ```text
-std.meta.generic_info("Box[int]")
-std.meta.type_args("Box[int]")       // ["int"]
-std.meta.type_params("Box[int]")     // ["T"]
+std.meta.generic_info("Box<int>")
+std.meta.type_args("Box<int>")       // ["int"]
+std.meta.type_params("Box<int>")     // ["T"]
 
-std.struct.decode({"value": 1}, "Box[int]")
-std.struct.encode(box, "Box[int]")   // envelope, including $type
+std.struct.decode({"value": 1}, "Box<int>")
+std.struct.encode(box, "Box<int>")   // envelope, including $type
 ```
+
+Type descriptor and reflection string inputs accept both `Box<int>` and `Box[int]`; current canonical output (such as nested arguments from `std.meta.type_args` and `$type`) still uses `Box[int]`.
 
 Ordinary payloads do not store type arguments; dynamic messages use the envelope's `$type`.
 

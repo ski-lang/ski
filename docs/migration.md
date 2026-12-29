@@ -458,6 +458,21 @@ r.x = 2;                         // 目标修改后旧 key 不再匹配
 
 具体类型不能出现在 `&` 组中，`any` 只能单独使用。旧标记会按普通名字解析并导致语法或类型错误，不保留兼容别名。
 
+## 泛型尖括号语法 `<...>`
+
+泛型声明、类型标注、显式泛型调用、泛型函数值、struct/enum 字面量和类型描述符字符串现在支持 C++ 风格 `<...>`：
+
+```text
+struct Box<T any> { value: T; }
+func identity<T any>(x: T): T { return x; }
+
+let a: Box<int> = Box<int> { value: 1 };
+identity<int>(1);
+std.meta.type_args("Box<int>");
+```
+
+旧的方括号写法（`struct Box[T any]`、`Box[int]`、`identity[int](1)` 等）仍然兼容，两种写法可以混用。类型描述符和反射输入同时接受两种写法；规范化显示字符串暂时仍输出 `Box[int]` 形式，因此不需要迁移现有代码或序列化数据。`ski fmt` 会把泛型角度括号格式化为紧凑形式（例如 `Box<int> = ...`）。
+
 ## std.raw
 
 `std.raw` is no longer public. The container adapter uses private `std._raw`; scripts should use `std.list` / `std.dict` / `std.bytes` directly.
