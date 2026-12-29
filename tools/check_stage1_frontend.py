@@ -467,6 +467,24 @@ println(str(p.sum(10)) + ":" + str(q.scaled()) + ":" + str(p.x + q.y));
         "17:56:9\n",
     ),
     (
+        "enum_variants_fields",
+        '''
+enum Color {
+  Red;
+  Blue;
+}
+enum Option {
+  None;
+  Some { value: int; }
+}
+let c = Color.Red;
+let s = Option.Some { value: 42 };
+let n = Option.None;
+println(str(c) + ":" + str(s) + ":" + str(n) + ":" + str(s.value));
+''',
+        "Color.Red:Option.Some { value: 42 }:Option.None:42\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;
@@ -502,8 +520,8 @@ ERROR_CASES = [
         "CG0001",
     ),
     (
-        "unsupported_enum",
-        'enum E { A; }\n',
+        "unsupported_proto",
+        'proto P { func f(self); }\n',
         "CG0001",
     ),
     (

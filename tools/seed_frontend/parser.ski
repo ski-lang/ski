@@ -176,10 +176,35 @@ package parser {
         out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
                    {"callee": out, "args": args.build()});
       } else if (t["kind"] == "dot") {
+        let base = out;
         let name = tok(toks, j + 1);
         j += 2;
-        out = node("member", span_dict(out["span"], name["span"]),
-                   {"target": out, "name": name["text"]});
+        if (base["kind"] == "ident" && tok(toks, j)["kind"] == "lbrace") {
+          j += 1;
+          let efields = std.list.builder();
+          while (tok(toks, j)["kind"] != "rbrace" &&
+                 tok(toks, j)["kind"] != "eof") {
+            let field_name = tok(toks, j);
+            j += 1;
+            if (tok(toks, j)["kind"] == "colon") { j += 1; }
+            let value = parse_expr(toks, j);
+            efields.push({"name": field_name["text"], "value": value[0]});
+            j = value[1];
+            if (tok(toks, j)["kind"] == "comma" ||
+                tok(toks, j)["kind"] == "semi") {
+              j += 1;
+            }
+          }
+          if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+          out = node("enum_literal",
+                     span_dict(base["span"], tok(toks, j - 1)["span"]),
+                     {"type": base["fields"]["value"],
+                      "variant": name["text"],
+                      "fields": efields.build()});
+        } else {
+          out = node("member", span_dict(base["span"], name["span"]),
+                     {"target": base, "name": name["text"]});
+        }
       } else if (t["kind"] == "lbracket") {
         let index = parse_expr(toks, j + 1);
         j = index[1];

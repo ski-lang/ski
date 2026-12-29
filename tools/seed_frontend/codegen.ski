@@ -33,6 +33,7 @@ package codegen {
     "field_or_enum": [],
     "constructs": [],
     "struct_decls": [],
+    "enum_decls": [],
     "impl_decls": [],
     "upvalues": [],
     "upvalue_slots": [],
@@ -46,6 +47,7 @@ package codegen {
   };
   let cg_scopes = [];
   let cg_outer_frames = [];
+  let cg_enum_types = {};
   let cg_loops = [];
   let cg_diags = [];
   let cg_in_function = false;
@@ -200,6 +202,63 @@ package codegen {
       "type_args": []
     });
     return (cg_proto["constructs"]).length() - 1;
+  }
+
+  func cg_collect_enum_decls(items) {
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null && it["kind"] == "enum") {
+        let nf = it["fields"];
+        let variants = {};
+        let vs = nf["variants"];
+        let k = 0;
+        while (k < (vs).length()) {
+          variants[vs[k]["name"]] = true;
+          k += 1;
+        }
+        cg_enum_types[nf["name"]] = variants;
+      }
+      i += 1;
+    }
+  }
+
+  func cg_compile_enum_decl(node, exported) {
+    let nf = node["fields"];
+    let name = nf["name"];
+    let variants = nf["variants"];
+    let decl_variants = [];
+    let i = 0;
+    while (i < (variants).length()) {
+      let variant = variants[i];
+      let vfields = variant["fields"];
+      let decl_fields = [];
+      let k = 0;
+      while (k < (vfields).length()) {
+        let field = vfields[k];
+        if (field["default"] != null) {
+          cg_error("enum field defaults are not supported yet", node);
+          return;
+        }
+        decl_fields.append_in_place({"name": field["name"]});
+        k += 1;
+      }
+      decl_variants.append_in_place({
+        "name": variant["name"],
+        "fields": decl_fields
+      });
+      i += 1;
+    }
+    cg_proto["enum_decls"].append_in_place({
+      "source": cg_source,
+      "module": cg_package,
+      "name": name,
+      "exported": exported,
+      "variants": decl_variants
+    });
+    let idx = (cg_proto["enum_decls"]).length() - 1;
+    cg_emit(93, 0, 0, idx);
+    cg_emit(29, 0, 0, 0);
   }
 
   func cg_compile_impl_decl(node) {
@@ -954,6 +1013,20 @@ package codegen {
       cg_emit(90, 0, 0, cons);
       return;
     }
+    if (kind == "enum_literal") {
+      let entries = fields["fields"];
+      let names = [];
+      let i = 0;
+      while (i < (entries).length()) {
+        names.append_in_place(entries[i]["name"]);
+        cg_compile_expr(entries[i]["value"]);
+        i += 1;
+      }
+      let cons = cg_add_construct(
+        cg_source, fields["type"], fields["variant"], names);
+      cg_emit(91, 0, 0, cons);
+      return;
+    }
     if (kind == "incdec") {
       cg_compile_incdec(node);
       return;
@@ -965,6 +1038,16 @@ package codegen {
     if (kind == "member") {
       let target = fields["target"];
       let member_name = fields["name"];
+      if (target != null && target["kind"] == "ident") {
+        let tname = target["fields"]["value"];
+        let variants = std.dict.get(cg_enum_types, tname, null);
+        if (variants != null && std.dict.has(variants, member_name) == 1) {
+          let cons = cg_add_construct(
+            cg_source, tname, member_name, []);
+          cg_emit(91, 0, 0, cons);
+          return;
+        }
+      }
       let full_path = cg_member_path(node);
       if (full_path == "std.bytes.ByteOrder.Little" ||
           full_path == "std.bytes.ByteOrder.Big") {
@@ -1578,6 +1661,8 @@ package codegen {
         cg_compile_binding(item, is_const, true);
       } else if (item != null && item["kind"] == "struct") {
         cg_compile_struct_decl(item, true);
+      } else if (item != null && item["kind"] == "enum") {
+        cg_compile_enum_decl(item, true);
       } else if (item != null && item["kind"] == "impl") {
         cg_compile_impl_decl(item);
       } else {
@@ -1591,6 +1676,10 @@ package codegen {
     }
     if (kind == "struct") {
       cg_compile_struct_decl(node, false);
+      return;
+    }
+    if (kind == "enum") {
+      cg_compile_enum_decl(node, false);
       return;
     }
     if (kind == "impl") {
@@ -1681,7 +1770,9 @@ package codegen {
     cg_diags = [];
     cg_in_function = false;
     cg_hidden_counter = 0;
+    cg_enum_types = {};
     let items = program["fields"]["items"];
+    cg_collect_enum_decls(items);
     let i = 0;
     while (i < (items).length()) {
       let it = items[i];
@@ -1748,6 +1839,8 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_in_function = false;
+    cg_enum_types = {};
+    cg_collect_enum_decls(pkg_fields["items"]);
     cg_compile_module_items(pkg_fields["items"]);
     let body = cg_proto;
     cg_proto = bytecode.new_proto("<top>", dotted_name);

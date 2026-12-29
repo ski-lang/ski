@@ -247,14 +247,30 @@ package typecheck {
     let fields = node["fields"];
     let name = fields["name"];
     let variants = {};
+    let all_fields = {};
+    let variant_fields = {};
     let list = fields["variants"];
     let i = 0;
     while (i < (list).length()) {
       let v = list[i];
       variants[v["name"]] = true;
+      let vfields = v["fields"];
+      let fmap = {};
+      let j = 0;
+      while (j < (vfields).length()) {
+        let f = vfields[j];
+        fmap[f["name"]] = f["type"];
+        all_fields[f["name"]] = f["type"];
+        j += 1;
+      }
+      variant_fields[v["name"]] = fmap;
       i += 1;
     }
-    tc_set_enum(name, {"variants": variants});
+    tc_set_enum(name, {
+      "variants": variants,
+      "fields": all_fields,
+      "variant_fields": variant_fields
+    });
   }
 
   func tc_predeclare_proto(node) {
@@ -588,6 +604,17 @@ package typecheck {
       }
       return fty;
     }
+    let einfo = tc_get_enum(target_ty);
+    if (einfo != null) {
+      let emap = einfo["fields"];
+      let ety = std.dict.get(emap, name, null);
+      if (ety == null) {
+        tc_add_error("TYP0001",
+                     "type " + target_ty + " has no field '" + name + "'", node);
+        return "any";
+      }
+      return ety;
+    }
     tc_add_error("TYP0001",
                  "type " + target_ty + " has no field '" + name + "'", node);
     return "any";
@@ -667,6 +694,46 @@ package typecheck {
     }
   }
 
+  func tc_check_enum_literal(node) {
+    let fields = node["fields"];
+    let tname = fields["type"];
+    let variant = fields["variant"];
+    let info = tc_get_enum(tname);
+    if (info == null) {
+      tc_add_error("TYP0001", "unknown enum '" + tname + "'", node);
+    } else {
+      let variants = info["variants"];
+      if (std.dict.has(variants, variant) != 1) {
+        tc_add_error("TYP0001",
+                     "enum " + tname + " has no variant '" + variant + "'",
+                     node);
+      }
+    }
+    let entries = fields["fields"];
+    let i = 0;
+    let vmap = null;
+    if (info != null) {
+      let vfields = info["variant_fields"];
+      vmap = std.dict.get(vfields, variant, null);
+    }
+    while (i < (entries).length()) {
+      let entry = entries[i];
+      let actual = tc_check_node(entry["value"]);
+      if (vmap != null) {
+        let fty = std.dict.get(vmap, entry["name"], null);
+        if (fty == null) {
+          tc_add_error("TYP0001",
+                       "enum " + tname + "." + variant +
+                       " has no field '" + entry["name"] + "'", node);
+        } else {
+          tc_require_node(fty, actual, entry["value"], "");
+        }
+      }
+      i += 1;
+    }
+    return tname;
+  }
+
   func tc_check_match(node) {
     let fields = node["fields"];
     tc_check_node(fields["expr"]);
@@ -742,6 +809,7 @@ package typecheck {
     if (kind == "unary") { return tc_check_unary(node); }
     if (kind == "list") { return tc_check_list_literal(node); }
     if (kind == "struct_literal") { return tc_check_struct_literal(node); }
+    if (kind == "enum_literal") { return tc_check_enum_literal(node); }
     if (kind == "dict") {
       let list = node["fields"]["fields"];
       let i = 0;
