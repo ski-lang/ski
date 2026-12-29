@@ -19,6 +19,7 @@ package bytecode {
       "packages": [],
       "constructs": [],
       "struct_decls": [],
+      "impl_decls": [],
       "upvalues": [],
       "upvalue_slots": [],
       "has_closures": false,
@@ -405,7 +406,26 @@ package bytecode {
     }
     enc_u32(out, 0);  // enum decls
     enc_u32(out, 0);  // protocol decls
-    enc_u32(out, 0);  // impl decls
+    let impl_decls = p["impl_decls"];
+    enc_u32(out, (impl_decls).length());
+    i = 0;
+    while (i < (impl_decls).length()) {
+      let decl = impl_decls[i];
+      enc_str(out, decl["source"]);
+      enc_str(out, decl["type_name"]);
+      enc_str(out, decl["protocol_name"]);
+      enc_u8(out, decl["has_protocol"]);
+      let methods = decl["methods"];
+      enc_u32(out, (methods).length());
+      let k = 0;
+      while (k < (methods).length()) {
+        let method = methods[k];
+        enc_str(out, method["name"]);
+        out.push(method["payload"]);
+        k += 1;
+      }
+      i += 1;
+    }
     enc_u32(out, 0);  // defer protos
     enc_u32(out, 0);  // defer captures
     return out.build();

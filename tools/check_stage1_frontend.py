@@ -446,6 +446,27 @@ println(str(p.x) + ":" + str(q.x) + ":" + str(q.y) + ":" + str(make(4, 5).y));
         "3:8:8:5\n",
     ),
     (
+        "struct_impl_methods",
+        '''
+struct Point {
+  x: int;
+  y: int;
+}
+impl Point {
+  func sum(self, z: int): int {
+    return self.x + self.y + z;
+  }
+  func scaled(self): int {
+    return self.x * 10 + self.y;
+  }
+}
+let p = Point { x: 3, y: 4 };
+let q = Point { x: 5, y: 6 };
+println(str(p.sum(10)) + ":" + str(q.scaled()) + ":" + str(p.x + q.y));
+''',
+        "17:56:9\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;

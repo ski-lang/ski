@@ -33,6 +33,7 @@ package codegen {
     "field_or_enum": [],
     "constructs": [],
     "struct_decls": [],
+    "impl_decls": [],
     "upvalues": [],
     "upvalue_slots": [],
     "has_closures": false,
@@ -199,6 +200,33 @@ package codegen {
       "type_args": []
     });
     return (cg_proto["constructs"]).length() - 1;
+  }
+
+  func cg_compile_impl_decl(node) {
+    let fields = node["fields"];
+    let type_name = fields["type_name"];
+    let methods = fields["methods"];
+    let decl_methods = [];
+    let i = 0;
+    while (i < (methods).length()) {
+      let method = methods[i];
+      let mfields = method["fields"];
+      let name = mfields["name"];
+      let payload = cg_compile_function_body(
+        name, mfields["params"], mfields["body"]);
+      decl_methods.append_in_place({"name": name, "payload": payload});
+      i += 1;
+    }
+    cg_proto["impl_decls"].append_in_place({
+      "source": cg_source,
+      "type_name": type_name,
+      "protocol_name": "",
+      "has_protocol": 0,
+      "methods": decl_methods
+    });
+    let idx = (cg_proto["impl_decls"]).length() - 1;
+    cg_emit(95, 0, 0, idx);
+    cg_emit(29, 0, 0, 0);
   }
 
   func cg_compile_struct_decl(node, exported) {
@@ -1550,6 +1578,8 @@ package codegen {
         cg_compile_binding(item, is_const, true);
       } else if (item != null && item["kind"] == "struct") {
         cg_compile_struct_decl(item, true);
+      } else if (item != null && item["kind"] == "impl") {
+        cg_compile_impl_decl(item);
       } else {
         cg_error("codegen does not support this export form", node);
       }
@@ -1561,6 +1591,10 @@ package codegen {
     }
     if (kind == "struct") {
       cg_compile_struct_decl(node, false);
+      return;
+    }
+    if (kind == "impl") {
+      cg_compile_impl_decl(node);
       return;
     }
     if (kind == "let") {
