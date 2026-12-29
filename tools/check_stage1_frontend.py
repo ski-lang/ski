@@ -864,6 +864,24 @@ println(p1 + ":" + p2 + ":" + p3 + ":" + p4 + ":" + p5 + ":" + p6);
         "idle:limit:a:no\nl:l:u:i:no:t\n",
     ),
     (
+        "generic_functions_basic",
+        '''
+func identity<T any>(x: T): T { return x; }
+func choose<T any, U any>(a: T, b: U): T { return a; }
+func limited<T int | string>(x: T): T { return x; }
+func make_list<T = int>(): list<T> { return []; }
+func add_one<T>(x: T) { return x + 1; }
+let a = identity(1);
+let b = identity<string>("x");
+let c = limited<string>("y");
+let d = choose<int, string>(1, "s");
+let xs: list<int> = make_list();
+let e = add_one(4);
+println(str(a) + ":" + identity("hi") + ":" + b + ":" + c + ":" + str(d) + ":" + str(xs.length()) + ":" + str(e));
+''',
+        "1:hi:x:y:1:0:5\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1347,6 +1365,12 @@ ERROR_CASES = [
     (
         "match_value_undefined",
         'let x = match (1) { case == NOPE => 1; default => 0; };\n',
+        "TYP0001",
+    ),
+    (
+        "generic_type_arg_count",
+        'func identity<T any>(x: T): T { return x; }\n'
+        'let a = identity<int, string>(1);\n',
         "TYP0001",
     ),
 ]

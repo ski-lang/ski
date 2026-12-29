@@ -25,6 +25,9 @@ package bytecode {
       "param_types": [],
       "return_type": null,
       "checks_return_type": false,
+      "generic_params": [],
+      "generic_constraints": [],
+      "call_descs": [],
       "upvalues": [],
       "upvalue_slots": [],
       "has_closures": false,
@@ -431,7 +434,40 @@ package bytecode {
       enc_str(out, item["field"]);
       i += 1;
     }
-    enc_u32(out, 0);  // call_descs
+    let call_descs = ir["call_descs"];
+    enc_u32(out, (call_descs).length());
+    i = 0;
+    while (i < (call_descs).length()) {
+      let cd = call_descs[i];
+      let spread = cd["spread"];
+      enc_u32(out, (spread).length());
+      let k = 0;
+      while (k < (spread).length()) {
+        enc_u8(out, spread[k]);
+        k += 1;
+      }
+      let targs = cd["type_args"];
+      enc_u32(out, (targs).length());
+      k = 0;
+      while (k < (targs).length()) {
+        enc_type_constraint(out, targs[k]);
+        k += 1;
+      }
+      enc_str(out, cd["method_name"]);
+      enc_flag(out, cd["method_write_back"]);
+      enc_u32(out, 0);
+      enc_u32(out, 0);
+      enc_flag(out, cd["scalar_direct"]);
+      enc_u8(out, cd["scalar_return_kind"]);
+      let kinds = cd["scalar_param_kinds"];
+      enc_u32(out, (kinds).length());
+      k = 0;
+      while (k < (kinds).length()) {
+        enc_u8(out, kinds[k]);
+        k += 1;
+      }
+      i += 1;
+    }
     let patterns = ir["patterns"];
     enc_u32(out, (patterns).length());
     i = 0;
@@ -492,8 +528,20 @@ package bytecode {
       i += 1;
     }
     enc_type_constraint(out, ir["return_type"]);
-    enc_u32(out, 0);  // generic params
-    enc_u32(out, 0);  // generic constraints
+    let generic_params = ir["generic_params"];
+    enc_u32(out, (generic_params).length());
+    i = 0;
+    while (i < (generic_params).length()) {
+      enc_str(out, generic_params[i]);
+      i += 1;
+    }
+    let generic_constraints = ir["generic_constraints"];
+    enc_u32(out, (generic_constraints).length());
+    i = 0;
+    while (i < (generic_constraints).length()) {
+      enc_str(out, generic_constraints[i]);
+      i += 1;
+    }
     let upvalues = ir["upvalues"];
     enc_u32(out, (upvalues).length());
     i = 0;

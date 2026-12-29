@@ -64,6 +64,87 @@ package parser {
     return i;
   }
 
+  func parse_generic_params(toks, i) {
+    let names = std.list.builder();
+    let constraints = std.list.builder();
+    let defaults = std.list.builder();
+    let j = i;
+    if (tok(toks, j)["kind"] != "lt") {
+      return [{"has": false, "names": names.build(),
+               "constraints": constraints.build(),
+               "defaults": defaults.build()}, j];
+    }
+    j += 1;
+    while (tok(toks, j)["kind"] != "gt" &&
+           tok(toks, j)["kind"] != "eof") {
+      let name_tok = tok(toks, j);
+      names.push(name_tok["text"]);
+      j += 1;
+      let constraint = "any";
+      let def = "";
+      if (tok(toks, j)["kind"] == "eq") {
+        j += 1;
+        let dr = parse_type_name(toks, j);
+        def = dr[0];
+        j = dr[1];
+      } else if (tok(toks, j)["kind"] != "comma" &&
+                 tok(toks, j)["kind"] != "gt") {
+        let cr = parse_type_name(toks, j);
+        constraint = cr[0];
+        j = cr[1];
+        if (tok(toks, j)["kind"] == "eq") {
+          j += 1;
+          let dr = parse_type_name(toks, j);
+          def = dr[0];
+          j = dr[1];
+        }
+      }
+      constraints.push(constraint);
+      defaults.push(def);
+      if (tok(toks, j)["kind"] == "comma") {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (tok(toks, j)["kind"] == "gt") { j += 1; }
+    return [{"has": true, "names": names.build(),
+             "constraints": constraints.build(),
+             "defaults": defaults.build()}, j];
+  }
+
+  func parse_generic_call_args(toks, i) {
+    if (tok(toks, i)["kind"] != "lt") {
+      return {"ok": false, "types": [], "next": i};
+    }
+    let j = i + 1;
+    let types = std.list.builder();
+    let count = 0;
+    while (tok(toks, j)["kind"] != "gt" &&
+           tok(toks, j)["kind"] != "eof") {
+      let tr = parse_type_name(toks, j);
+      if (tr[0] == "") {
+        return {"ok": false, "types": [], "next": i};
+      }
+      types.push(tr[0]);
+      j = tr[1];
+      count += 1;
+      if (tok(toks, j)["kind"] == "comma") {
+        j += 1;
+      } else {
+        break;
+      }
+    }
+    if (count == 0 || tok(toks, j)["kind"] != "gt") {
+      return {"ok": false, "types": [], "next": i};
+    }
+    j += 1;
+    if (tok(toks, j)["kind"] != "lparen") {
+      return {"ok": false, "types": [], "next": i};
+    }
+    return {"ok": true, "types": types.build(), "next": j};
+  }
+
   func parse_type_name(toks, i) {
     let j = i;
     let prefix = "";
@@ -155,10 +236,19 @@ package parser {
   func parse_postfix(toks, i, expr) {
     let j = i;
     let out = expr;
+    let pending_types = [];
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "lparen") {
+      if (t["kind"] == "lt") {
+        let gr = parse_generic_call_args(toks, j);
+        if (gr["ok"]) {
+          pending_types = gr["types"];
+          j = gr["next"];
+        } else {
+          done = true;
+        }
+      } else if (t["kind"] == "lparen") {
         j += 1;
         let args = std.list.builder();
         if (tok(toks, j)["kind"] != "rparen") {
@@ -175,8 +265,13 @@ package parser {
           }
         }
         if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+        let call_fields = {"callee": out, "args": args.build()};
+        if ((pending_types).length() > 0) {
+          call_fields["type_args"] = pending_types;
+          pending_types = [];
+        }
         out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
-                   {"callee": out, "args": args.build()});
+                   call_fields);
       } else if (t["kind"] == "dot") {
         let base = out;
         let name = tok(toks, j + 1);
@@ -1079,7 +1174,9 @@ package parser {
     let t = tok(toks, i);
     let name = tok(toks, i + 1);
     let j = i + 2;
-    j = skip_optional_generics(toks, j);
+    let gr = parse_generic_params(toks, j);
+    let ginfo = gr[0];
+    j = gr[1];
     let params = std.list.builder();
     let param_types = std.list.builder();
     let any_typed = false;
@@ -1130,6 +1227,11 @@ package parser {
     let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
     if (any_typed) { fields["param_types"] = param_types.build(); }
     if (inout_receiver) { fields["inout_receiver"] = true; }
+    if (ginfo["has"]) {
+      fields["generic_params"] = ginfo["names"];
+      fields["generic_constraints"] = ginfo["constraints"];
+      fields["generic_defaults"] = ginfo["defaults"];
+    }
     if (ret != "") { fields["return_type"] = ret; }
     return [node("func", span_dict(t["span"], body[0]["span"]), fields), j];
   }

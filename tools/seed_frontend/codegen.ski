@@ -59,6 +59,7 @@ package codegen {
   let cg_hidden_counter = 0;
   let cg_char_literals = {};
   let cg_ctor_calls = {};
+  let cg_generic_names = [];
 
   export func set_char_literals(keys) {
     cg_char_literals = keys;
@@ -149,6 +150,14 @@ package codegen {
 
   func cg_type_from_text(text: string, source: string) {
     if (text == "" || text == "any") { return null; }
+    let gi = 0;
+    while (gi < (cg_generic_names).length()) {
+      if (text == cg_generic_names[gi]) {
+        return {"kind": 26, "name": text, "source": "",
+                "nullable": false, "args": [], "display": text};
+      }
+      gi += 1;
+    }
     let nullable = false;
     if (std.string.ends_with(text, "?") == 1) {
       nullable = true;
@@ -472,8 +481,12 @@ package codegen {
       if ((params).length() > 0 && params[0] == "self") { is_method = true; }
       let ptypes = std.dict.get(mfields, "param_types", null);
       let ret_type = std.dict.get(mfields, "return_type", "");
+      let gparams = std.dict.get(mfields, "generic_params", []);
+      let gcons = std.dict.get(mfields, "generic_constraints", []);
+      let gdefs = std.dict.get(mfields, "generic_defaults", []);
       let payload = cg_compile_function_body(
-        name, params, mfields["body"], is_method, inout, ptypes, ret_type);
+        name, params, mfields["body"], is_method, inout, ptypes, ret_type,
+        gparams, gcons, gdefs);
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
     }
@@ -542,7 +555,8 @@ package codegen {
       let body = std.dict.get(mf, "body", null);
       if (body != null) {
         payload = cg_compile_function_body(
-          mname, params, body, true, inout, ptypes_text, ret_text);
+          mname, params, body, true, inout, ptypes_text, ret_text,
+          [], [], []);
       }
       decl_methods.append_in_place({
         "name": mname,
@@ -2080,6 +2094,26 @@ package codegen {
     cg_emit(103, 0, (args).length(), name_idx);
   }
 
+  func cg_add_call_desc(type_args) {
+    let args = [];
+    let i = 0;
+    while (i < (type_args).length()) {
+      args.append_in_place(cg_type_from_text(type_args[i], cg_source));
+      i += 1;
+    }
+    cg_ir["call_descs"].append_in_place({
+      "spread": [],
+      "type_args": args,
+      "method_name": "",
+      "method_write_back": 0,
+      "static_args": 0,
+      "scalar_direct": 0,
+      "scalar_return_kind": 0,
+      "scalar_param_kinds": []
+    });
+    return (cg_ir["call_descs"]).length() - 1;
+  }
+
   func cg_compile_call(node) {
     let fields = node["fields"];
     let callee = fields["callee"];
@@ -2120,7 +2154,13 @@ package codegen {
       i += 1;
     }
     let argc = (args).length();
-    cg_emit(102, 0, argc, argc);
+    let type_args = std.dict.get(fields, "type_args", null);
+    if (type_args != null && (type_args).length() > 0) {
+      let desc = cg_add_call_desc(type_args);
+      cg_emit(102, 8, desc, argc);
+    } else {
+      cg_emit(102, 0, argc, argc);
+    }
   }
 
   func cg_compile_block(block) {
@@ -2505,20 +2545,26 @@ package codegen {
   }
 
   func cg_compile_function_body(name, params, body, is_method, inout_receiver,
-                                param_type_texts, return_type_text) {
+                                param_type_texts, return_type_text,
+                                gparams, gcons, gdefs) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
     let saved_runtime_scopes = cg_runtime_scopes;
     let saved_in_function = cg_in_function;
+    let saved_generic_names = cg_generic_names;
     let pushed_outer = false;
     if (cg_in_function || (cg_scopes).length() > 0) {
       cg_outer_frames.append_in_place({"scopes": cg_scopes});
       pushed_outer = true;
     }
+    cg_generic_names = gparams;
     cg_ir = bytecode.new_ir(name, cg_package);
     cg_ir["is_method"] = is_method;
     cg_ir["inout_receiver"] = inout_receiver;
+    cg_ir["generic_params"] = gparams;
+    cg_ir["generic_constraints"] = gcons;
+    cg_ir["generic_defaults"] = gdefs;
     let ptypes = [];
     let ti = 0;
     while (ti < (params).length()) {
@@ -2564,6 +2610,7 @@ package codegen {
     cg_loops = saved_loops;
     cg_runtime_scopes = saved_runtime_scopes;
     cg_in_function = saved_in_function;
+    cg_generic_names = saved_generic_names;
     if (pushed_outer) {
       cg_outer_frames.remove_at_in_place((cg_outer_frames).length() - 1);
     }
@@ -2577,8 +2624,12 @@ package codegen {
     let body = fields["body"];
     let ptypes = std.dict.get(fields, "param_types", null);
     let ret_type = std.dict.get(fields, "return_type", "");
+    let gparams = std.dict.get(fields, "generic_params", []);
+    let gcons = std.dict.get(fields, "generic_constraints", []);
+    let gdefs = std.dict.get(fields, "generic_defaults", []);
     let fn_payload = cg_compile_function_body(
-      name, params, body, false, false, ptypes, ret_type);
+      name, params, body, false, false, ptypes, ret_type,
+      gparams, gcons, gdefs);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -2596,7 +2647,8 @@ package codegen {
     let ptypes = std.dict.get(fields, "param_types", null);
     let ret_type = std.dict.get(fields, "return_type", "");
     let fn_payload = cg_compile_function_body(
-      "<lambda>", params, body, false, false, ptypes, ret_type);
+      "<lambda>", params, body, false, false, ptypes, ret_type,
+      [], [], []);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;
