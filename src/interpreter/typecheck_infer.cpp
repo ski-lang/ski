@@ -5,7 +5,65 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
-const TypeNode *Checker::infer(struct ast *expr, Env &env){
+namespace {
+
+const char *infer_node_kind_name(int nodetype) {
+    switch (nodetype) {
+        case 'V': return "literal";
+        case 'N': return "name";
+        case 'C': return "call";
+        case 'j': return "member";
+        case 'G': return "index";
+        case 'l': return "list";
+        case 'd': return "dict";
+        case NODE_TUPLE: return "tuple";
+        case NODE_CAST: return "cast";
+        case NODE_GENERIC_APPLY: return "generic-apply";
+        case NODE_OPTIONAL_CHAIN: return "optional-chain";
+        case NODE_REF_TARGET: return "ref-target";
+        case 'Z': return "function";
+        case 'M': return "neg";
+        case '~': return "bitnot";
+        case '!': return "not";
+        case 'A': return "and";
+        case 'Q': return "or";
+        case 'T': return "ternary";
+        case '1': return "eq";
+        case '2': return "ne";
+        case '3': return "lt-or-gt";
+        case '4': return "le-or-ge";
+        case '5': return "cmp5";
+        case '6': return "cmp6";
+        case '+': return "add";
+        case '-': return "sub";
+        case '*': return "mul";
+        case '/': return "div";
+        case '%': return "mod";
+        case '&': return "bitand";
+        case '|': return "bitor";
+        case '^': return "bitxor";
+        case 's': return "shl";
+        case 'r': return "shr";
+        case NODE_BINARY_USHR: return "ushr";
+        case 'k': return "is";
+        case '?': return "enum-literal";
+        case '7': return "match";
+        default: return "other";
+    }
+}
+
+} // namespace
+
+const TypeNode *Checker::infer(struct ast *expr, Env &env) {
+    if (!expr)
+        return type_any();
+    const TypeNode *type = infer_impl(expr, env);
+    ski::optstats::note_infer(infer_node_kind_name(expr->nodetype),
+                              metric_type_class(type));
+    return type;
+}
+
+const TypeNode *Checker::infer_impl(struct ast *expr, Env &env){
     if (!expr)
         return type_any();
     switch (expr->nodetype) {

@@ -2,6 +2,7 @@
 #define SKI_TYPECHECK_TYPES_H
 
 #include "static_type.h"
+#include "opt_stats.h"
 
 #include <memory>
 #include <string>
@@ -64,6 +65,9 @@ enum class MatchResult {
     Unknown,
     Mismatch,
 };
+
+/* Classification used by opt-in SKI_OPT_STATS=1 inference baselines. */
+ski::optstats::TypeClass metric_type_class(const TypeNode *type);
 
 const TypeNode *value_static_type(const struct value_t *value);
 enum class ByteLiteralKind { NotLiteral, InRange, OutOfRange };

@@ -26,6 +26,7 @@ bootstrap_frontend = load_tool("bench_bootstrap_frontend")
 stage0_frontend = load_tool("bench_stage0_frontend")
 stage1_frontend = load_tool("bench_stage1_frontend")
 stage1_selfhost = load_tool("bench_stage1_selfhost")
+opt_stats = load_tool("opt_stats_report")
 
 
 def test_bench_compare():
@@ -353,6 +354,45 @@ def run(command, expect=0):
     return proc
 
 
+def test_opt_stats_baseline():
+    baseline = json.loads(
+        (ROOT / "benchmarks" / "opt_stats_baseline.json").read_text(
+            encoding="utf-8"))
+    assert baseline["schema"] == opt_stats.SCHEMA
+    assert baseline["backend"] == "vm"
+    assert baseline["jit"] is False
+    assert baseline["benchmarks"], "empty optimization baseline"
+    for name in opt_stats.DEFAULT_BENCHMARKS:
+        assert name in baseline["benchmarks"], name
+        metrics = baseline["benchmarks"][name]
+        assert metrics["infer_total"] > 0, name
+        assert metrics["ir_units"]["functions"] > 0, name
+        assert 0.0 <= metrics["infer_concrete_ratio"] <= 1.0, name
+        assert 0.0 <= metrics["eligible_function_ratio"] <= 1.0, name
+        assert isinstance(metrics["scalar_fallback"], dict), name
+
+    sample = """\
+[type-stats] infer total=10 concrete=7 any=3 union=0 typevar=0 nullable=0 other=0
+[type-stats] bindings total=2 annotated=1 inferred=1 implicit-any=0
+[type-stats] returns total=1 concrete=1 any=0 union=0 typevar=0 nullable=0 other=0
+[type-stats] generic-calls total=0 concrete=0 any=0 union=0 typevar=0 nullable=0 other=0
+[type-stats] narrowing include=1 exclude=1 changed=0
+[type-stats] infer-by-kind call=2 add=1
+[type-stats] any-by-kind call=3
+[ir-stats] units total=2 top-level=1 functions=1
+[ir-stats] functions scalar-eligible=1 ineligible=0
+[ir-stats] instructions total=8 scalar-eligible=8
+[ir-stats] slots total=1 scalar-typed=1
+[ir-stats] scalar-ops total=8 typed=7
+[ir-stats] scalar-fallback none
+"""
+    summary = opt_stats.summarize(opt_stats.parse_stats(sample))
+    assert summary["infer_total"] == 10, summary
+    assert summary["infer_concrete_ratio"] == 0.7, summary
+    assert summary["eligible_function_ratio"] == 1.0, summary
+    assert summary["any_by_kind"] == {"call": 3}, summary
+
+
 def test_bench_cli(binary):
     with tempfile.TemporaryDirectory() as raw:
         baseline = Path(raw) / "bench.json"
@@ -403,6 +443,7 @@ def main():
     test_stage1_selfhost_baseline()
     test_native_ipc_compare()
     test_startup_compare()
+    test_opt_stats_baseline()
     if len(sys.argv) > 1:
         binary = str(Path(sys.argv[1]).resolve())
         test_bench_cli(binary)

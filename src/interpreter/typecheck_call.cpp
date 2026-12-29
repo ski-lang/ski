@@ -652,6 +652,13 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
                                 const struct function_code *callee_code,
                                 const TypeNode *expected,
                                 struct funcdef *callee_def){
+    struct GenericCallMetric {
+        const TypeNode *&result;
+        ~GenericCallMetric() {
+            ski::optstats::note_generic_call(
+                metric_type_class(result));
+        }
+    } generic_call_metric{result};
     if (!callee_def && callee_code && !callee_code->name.empty()) {
         auto it = g_function_defs.find(callee_code->name);
         if (it != g_function_defs.end())

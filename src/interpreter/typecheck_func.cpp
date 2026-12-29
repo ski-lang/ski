@@ -687,6 +687,8 @@ bool Checker::check_funcdef(struct funcdef *def, Env &env, const TypeNode *self_
         for (const TypeNode *type : branch_types)
             inferred = join_types(inferred, type);
         if (inferred && inferred->kind != TYPE_VOID) {
+            ski::optstats::note_return_inference(
+                metric_type_class(inferred));
             if (sig_entry)
                 sig_entry->result = inferred;
             /* Persist the inferred type on the function code for later

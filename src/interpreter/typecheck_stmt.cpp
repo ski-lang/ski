@@ -402,6 +402,14 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
             }
             if (def->type)
                 env.vars[name].implicit_any = false;
+            {
+                auto binding = env.vars.find(name);
+                const bool implicit_any =
+                    binding != env.vars.end() &&
+                    binding->second.implicit_any;
+                ski::optstats::note_binding(def->type != nullptr,
+                                            implicit_any);
+            }
             if (mode() == Mode::Strict) {
                 auto binding = env.vars.find(name);
                 if (binding != env.vars.end() &&

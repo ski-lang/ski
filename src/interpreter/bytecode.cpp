@@ -1,5 +1,7 @@
 #include "bytecode.h"
 
+#include "opt_stats.h"
+
 #include <deque>
 #include <iomanip>
 #include <sstream>
@@ -410,22 +412,39 @@ struct plan_state {
 
 bool compute_scalar_plan(const BytecodeIr &ir,
                          const std::vector<ScalarSlotInfo> &hints,
-                         ScalarPlan &out) {
+                         ScalarPlan &out, const char **reason_out) {
     out = ScalarPlan{};
-    if (ir.variadic || ir.is_generator || ir.is_method ||
-        ir.inout_receiver || ir.has_closures || ir.uses_defers ||
-        ir.uses_handlers || !ir.upvalues.empty() ||
-        !ir.param_patterns.empty() || ir.fast_frame_blocked ||
-        ir.required_params != ir.nparams)
+    auto fail = [&](const char *reason) -> bool {
+        if (reason_out)
+            *reason_out = reason;
         return false;
+    };
+    if (ir.variadic)
+        return fail("variadic");
+    if (ir.is_generator)
+        return fail("generator");
+    if (ir.is_method || ir.inout_receiver)
+        return fail("method-or-inout");
+    if (ir.has_closures || !ir.upvalues.empty())
+        return fail("closure-or-upvalue");
+    if (ir.uses_defers)
+        return fail("defer");
+    if (ir.uses_handlers)
+        return fail("handler");
+    if (!ir.param_patterns.empty())
+        return fail("parameter-pattern");
+    if (ir.fast_frame_blocked)
+        return fail("fast-frame-blocked");
+    if (ir.required_params != ir.nparams)
+        return fail("default-or-optional-parameter");
     if (!ir.checks_return_type)
-        return false;
+        return fail("return-type-unchecked");
     const ScalarKind return_kind =
         scalar_kind_from_constraint(&ir.return_type);
     if (return_kind == ScalarKind::None)
-        return false;
+        return fail("non-scalar-return");
     if (ir.param_types.size() < ir.nparams)
-        return false;
+        return fail("missing-parameter-types");
 
     std::vector<ScalarParamInfo> params;
     params.reserve(ir.nparams);
@@ -433,7 +452,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
         const ScalarKind kind =
             scalar_kind_from_constraint(&ir.param_types[i]);
         if (kind == ScalarKind::None)
-            return false;
+            return fail("non-scalar-parameter");
         ScalarParamInfo info;
         info.index = i;
         info.kind = kind;
@@ -459,7 +478,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
 
     const std::size_t count = ir.code.size();
     if (count == 0)
-        return false;
+        return fail("empty-ir");
     std::vector<ScalarOpInfo> ops(count);
     for (std::size_t i = 0; i < count; ++i) {
         ops[i].pc = static_cast<uint32_t>(i);
@@ -474,7 +493,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
 
     auto enqueue = [&](std::uint32_t target, const plan_state &state) -> bool {
         if (target >= count)
-            return false;
+            return fail("invalid-jump-target");
         if (!has_state[target]) {
             states[target] = state;
             has_state[target] = 1;
@@ -483,10 +502,10 @@ bool compute_scalar_plan(const BytecodeIr &ir,
         }
         plan_state &current = states[target];
         if (current.stack.size() != state.stack.size())
-            return false;
+            return fail("control-flow-merge-conflict");
         for (std::size_t i = 0; i < current.stack.size(); ++i) {
             if (current.stack[i] != state.stack[i])
-                return false;
+                return fail("control-flow-merge-conflict");
         }
         bool changed = false;
         for (std::size_t i = 0; i < slot_count; ++i) {
@@ -506,15 +525,18 @@ bool compute_scalar_plan(const BytecodeIr &ir,
         const std::uint32_t pc = work.front();
         work.pop_front();
         if (pc >= count || !has_state[pc])
-            return false;
+            return fail("invalid-plan-state");
         const Instr &ins = ir.code[pc];
         plan_state state = states[pc];
         ScalarOpInfo info;
         info.pc = pc;
 
         auto pop = [&](ScalarKind &kind) -> bool {
-            if (state.stack.empty())
+            if (state.stack.empty()) {
+                if (reason_out)
+                    *reason_out = "stack-underflow";
                 return false;
+            }
             kind = state.stack.back();
             state.stack.pop_back();
             return true;
@@ -543,7 +565,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 if (scalar_flags == 0 ||
                     scalar_flags == (ski::bc::kInstrFlagScalarSelfCall |
                                      ski::bc::kInstrFlagScalarDirectCall))
-                    return false;
+                    return fail("dynamic-global-or-call");
                 info.result_kind = ScalarKind::None;
                 push(kPlanCallable);
                 break;
@@ -551,49 +573,49 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             case Op::Call:
             case Op::TailCall: {
                 if ((ins.flags & (1u | 2u | 4u | 8u)) != 0)
-                    return false;
+                    return fail("dynamic-call");
                 const bool self_call =
                     (ins.flags & ski::bc::kInstrFlagScalarSelfCall) != 0;
                 const bool direct_call =
                     (ins.flags & ski::bc::kInstrFlagScalarDirectCall) != 0;
                 if (self_call == direct_call)
-                    return false;
+                    return fail("dynamic-call");
                 const uint32_t argc = ins.b;
                 std::vector<ScalarKind> arg_kinds(argc);
                 for (uint32_t i = argc; i > 0; --i)
                     if (!pop(arg_kinds[i - 1]))
-                        return false;
+                        return fail("stack-underflow");
                 ScalarKind result_kind = ScalarKind::None;
                 if (self_call) {
                     if (argc != params.size())
-                        return false;
+                        return fail("call-arity");
                     for (uint32_t i = 0; i < argc; ++i)
                         if (arg_kinds[i] != params[i].kind)
-                            return false;
+                            return fail("call-arg-type");
                     result_kind = return_kind;
                 } else {
                     if (ins.a >= ir.call_descs.size())
-                        return false;
+                        return fail("missing-call-descriptor");
                     const CallDesc &desc = ir.call_descs[ins.a];
                     if (!desc.scalar_direct ||
                         argc != desc.scalar_param_kinds.size())
-                        return false;
+                        return fail("non-scalar-direct-call");
                     for (uint32_t i = 0; i < argc; ++i) {
                         const ScalarKind expected =
                             static_cast<ScalarKind>(
                                 desc.scalar_param_kinds[i]);
                         if (!is_scalar(expected) ||
                             arg_kinds[i] != expected)
-                            return false;
+                            return fail("call-arg-type");
                     }
                     result_kind = static_cast<ScalarKind>(
                         desc.scalar_return_kind);
                     if (!is_scalar(result_kind))
-                        return false;
+                        return fail("non-scalar-call-return");
                 }
                 ScalarKind callee = ScalarKind::None;
                 if (!pop(callee) || callee != kPlanCallable)
-                    return false;
+                    return fail("stack-underflow");
                 info.result_kind = result_kind;
                 if (op == Op::TailCall) {
                     has_fallthrough = false;
@@ -604,7 +626,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::LoadConst: {
                 if (ins.b >= ir.consts.size())
-                    return false;
+                    return fail("missing-constant");
                 const ScalarKind kind =
                     constant_scalar_kind(ir.consts[ins.b]);
                 info.result_kind = kind;
@@ -613,7 +635,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::LoadParam: {
                 if (ins.b >= params.size())
-                    return false;
+                    return fail("missing-parameter");
                 const ScalarKind kind = params[ins.b].kind;
                 info.result_kind = kind;
                 push(kind);
@@ -621,11 +643,11 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::StoreParam: {
                 if (ins.b >= params.size())
-                    return false;
+                    return fail("missing-parameter");
                 ScalarKind value = ScalarKind::None;
                 if (!pop(value) || value == ScalarKind::None ||
                     value != params[ins.b].kind)
-                    return false;
+                    return fail("parameter-type-mismatch");
                 info.lhs_kind = value;
                 info.result_kind = value;
                 push(value);
@@ -633,16 +655,16 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::CompoundParam: {
                 if (ins.b >= params.size())
-                    return false;
+                    return fail("missing-parameter");
                 ScalarKind rhs = ScalarKind::None;
                 if (!pop(rhs))
-                    return false;
+                    return fail("stack-underflow");
                 const ScalarKind lhs = params[ins.b].kind;
                 ScalarKind result = ScalarKind::None;
                 if (!scalar_binary_result((char)(ins.flags & 0x7fu), lhs,
                                           rhs, result) ||
                     result != lhs)
-                    return false;
+                    return fail("parameter-type-mismatch");
                 info.lhs_kind = lhs;
                 info.rhs_kind = rhs;
                 info.result_kind = result;
@@ -651,36 +673,38 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::IncDecParam: {
                 if (ins.b >= params.size())
-                    return false;
+                    return fail("missing-parameter");
                 const ScalarKind kind = params[ins.b].kind;
                 if (kind != ScalarKind::Int && kind != ScalarKind::Float &&
                     kind != ScalarKind::Byte)
-                    return false;
+                    return fail("parameter-type-mismatch");
                 info.result_kind = kind;
                 push(kind);
                 break;
             }
             case Op::LoadSlot: {
                 if (ins.b >= slot_count)
-                    return false;
+                    return fail("missing-slot");
                 const ScalarKind kind = slot_kinds[ins.b];
                 if (kind == ScalarKind::None || !state.initialized[ins.b])
-                    return false;
+                    return fail("unknown-slot-type");
                 info.result_kind = kind;
                 push(kind);
                 break;
             }
             case Op::StoreSlot: {
                 if (ins.b >= slot_count)
-                    return false;
+                    return fail("missing-slot");
                 const ScalarKind slot_kind = slot_kinds[ins.b];
-                if (slot_kind == ScalarKind::None ||
-                    ir.slots[ins.b].is_const ||
-                    !state.initialized[ins.b])
-                    return false;
+                if (slot_kind == ScalarKind::None)
+                    return fail("unknown-slot-type");
+                if (ir.slots[ins.b].is_const)
+                    return fail("const-slot");
+                if (!state.initialized[ins.b])
+                    return fail("uninitialized-slot");
                 ScalarKind value = ScalarKind::None;
                 if (!pop(value) || value != slot_kind)
-                    return false;
+                    return fail("slot-type-mismatch");
                 info.lhs_kind = value;
                 info.result_kind = value;
                 push(value);
@@ -688,13 +712,13 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::DefineSlot: {
                 if (ins.b >= slot_count || (ins.flags & 1) == 0)
-                    return false;
+                    return fail("unsupported-slot-define");
                 const ScalarKind slot_kind = slot_kinds[ins.b];
                 if (slot_kind == ScalarKind::None)
-                    return false;
+                    return fail("unknown-slot-type");
                 ScalarKind value = ScalarKind::None;
                 if (!pop(value) || value != slot_kind)
-                    return false;
+                    return fail("slot-type-mismatch");
                 state.initialized[ins.b] = 1;
                 info.lhs_kind = value;
                 info.result_kind = ScalarKind::None;
@@ -703,28 +727,30 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::ClearSlot: {
                 if (ins.b >= slot_count)
-                    return false;
+                    return fail("missing-slot");
                 if (slot_kinds[ins.b] == ScalarKind::None)
-                    return false;
+                    return fail("unknown-slot-type");
                 state.initialized[ins.b] = 0;
                 break;
             }
             case Op::CompoundSlot: {
                 if (ins.b >= slot_count)
-                    return false;
+                    return fail("missing-slot");
                 const ScalarKind slot_kind = slot_kinds[ins.b];
-                if (slot_kind == ScalarKind::None ||
-                    ir.slots[ins.b].is_const ||
-                    !state.initialized[ins.b])
-                    return false;
+                if (slot_kind == ScalarKind::None)
+                    return fail("unknown-slot-type");
+                if (ir.slots[ins.b].is_const)
+                    return fail("const-slot");
+                if (!state.initialized[ins.b])
+                    return fail("uninitialized-slot");
                 ScalarKind rhs = ScalarKind::None;
                 if (!pop(rhs))
-                    return false;
+                    return fail("stack-underflow");
                 ScalarKind result = ScalarKind::None;
                 if (!scalar_binary_result((char)(ins.flags & 0x7fu),
                                           slot_kind, rhs, result) ||
                     result != slot_kind)
-                    return false;
+                    return fail("slot-type-mismatch");
                 info.lhs_kind = slot_kind;
                 info.rhs_kind = rhs;
                 info.result_kind = result;
@@ -733,13 +759,15 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::IncDecSlot: {
                 if (ins.b >= slot_count)
-                    return false;
+                    return fail("missing-slot");
                 const ScalarKind kind = slot_kinds[ins.b];
-                if ((kind != ScalarKind::Int && kind != ScalarKind::Float &&
-                     kind != ScalarKind::Byte) ||
-                    ir.slots[ins.b].is_const ||
-                    !state.initialized[ins.b])
-                    return false;
+                if (kind != ScalarKind::Int && kind != ScalarKind::Float &&
+                    kind != ScalarKind::Byte)
+                    return fail("slot-type-mismatch");
+                if (ir.slots[ins.b].is_const)
+                    return fail("const-slot");
+                if (!state.initialized[ins.b])
+                    return fail("uninitialized-slot");
                 info.result_kind = kind;
                 push(kind);
                 break;
@@ -752,23 +780,25 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                     static_cast<std::uint16_t>(ins.b >> 16);
                 if (left_index >= slot_count || right_index >= slot_count ||
                     dest_index >= slot_count)
-                    return false;
+                    return fail("missing-slot");
                 const ScalarKind left_kind = slot_kinds[left_index];
                 const ScalarKind right_kind = slot_kinds[right_index];
                 const ScalarKind dest_kind = slot_kinds[dest_index];
                 if (left_kind == ScalarKind::None ||
                     right_kind == ScalarKind::None ||
-                    dest_kind == ScalarKind::None ||
-                    ir.slots[dest_index].is_const ||
-                    !state.initialized[left_index] ||
+                    dest_kind == ScalarKind::None)
+                    return fail("unknown-slot-type");
+                if (ir.slots[dest_index].is_const)
+                    return fail("const-slot");
+                if (!state.initialized[left_index] ||
                     !state.initialized[right_index] ||
                     !state.initialized[dest_index])
-                    return false;
+                    return fail("uninitialized-slot");
                 ScalarKind result = ScalarKind::None;
                 if (!scalar_binary_flag_result(ins.flags, left_kind,
                                                right_kind, result) ||
                     result != dest_kind)
-                    return false;
+                    return fail("binary-type-mismatch");
                 info.lhs_kind = left_kind;
                 info.rhs_kind = right_kind;
                 info.result_kind = result;
@@ -776,20 +806,25 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 break;
             }
             case Op::BinarySlotConst: {
-                if (ins.a >= slot_count || ins.b >= ir.consts.size())
-                    return false;
+                if (ins.a >= slot_count)
+                    return fail("missing-slot");
+                if (ins.b >= ir.consts.size())
+                    return fail("missing-constant");
                 const ScalarKind slot_kind = slot_kinds[ins.a];
                 const ScalarKind rhs_kind =
                     constant_scalar_kind(ir.consts[ins.b]);
                 if (slot_kind == ScalarKind::None ||
-                    rhs_kind == ScalarKind::None ||
-                    ir.slots[ins.a].is_const || !state.initialized[ins.a])
-                    return false;
+                    rhs_kind == ScalarKind::None)
+                    return fail("unknown-slot-type");
+                if (ir.slots[ins.a].is_const)
+                    return fail("const-slot");
+                if (!state.initialized[ins.a])
+                    return fail("uninitialized-slot");
                 ScalarKind result = ScalarKind::None;
                 if (!scalar_binary_flag_result(ins.flags, slot_kind,
                                                rhs_kind, result) ||
                     result != slot_kind)
-                    return false;
+                    return fail("binary-type-mismatch");
                 info.lhs_kind = slot_kind;
                 info.rhs_kind = rhs_kind;
                 info.result_kind = result;
@@ -798,14 +833,17 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::Pop: {
                 ScalarKind ignored = ScalarKind::None;
-                if (!pop(ignored) || ignored == kPlanCallable)
-                    return false;
+                if (!pop(ignored))
+                    return fail("stack-underflow");
+                if (ignored == kPlanCallable)
+                    return fail("operand-type-mismatch");
                 break;
             }
             case Op::Dup: {
-                if (state.stack.empty() ||
-                    !is_scalar(state.stack.back()))
-                    return false;
+                if (state.stack.empty())
+                    return fail("stack-underflow");
+                if (!is_scalar(state.stack.back()))
+                    return fail("operand-type-mismatch");
                 const ScalarKind kind = state.stack.back();
                 info.lhs_kind = kind;
                 info.result_kind = kind;
@@ -813,10 +851,11 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 break;
             }
             case Op::Swap: {
-                if (state.stack.size() < 2 ||
-                    !is_scalar(state.stack.back()) ||
+                if (state.stack.size() < 2)
+                    return fail("stack-underflow");
+                if (!is_scalar(state.stack.back()) ||
                     !is_scalar(state.stack[state.stack.size() - 2]))
-                    return false;
+                    return fail("operand-type-mismatch");
                 info.lhs_kind = state.stack[state.stack.size() - 2];
                 info.rhs_kind = state.stack.back();
                 std::swap(state.stack.back(), state.stack[state.stack.size() - 2]);
@@ -824,11 +863,12 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::Neg: {
                 ScalarKind operand = ScalarKind::None;
-                if (!pop(operand) ||
-                    (operand != ScalarKind::Int &&
-                     operand != ScalarKind::Float &&
-                     operand != ScalarKind::Byte))
-                    return false;
+                if (!pop(operand))
+                    return fail("stack-underflow");
+                if (operand != ScalarKind::Int &&
+                    operand != ScalarKind::Float &&
+                    operand != ScalarKind::Byte)
+                    return fail("operand-type-mismatch");
                 info.lhs_kind = operand;
                 info.result_kind = operand;
                 push(operand);
@@ -836,10 +876,11 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::BitNot: {
                 ScalarKind operand = ScalarKind::None;
-                if (!pop(operand) ||
-                    (operand != ScalarKind::Int &&
-                     operand != ScalarKind::Byte))
-                    return false;
+                if (!pop(operand))
+                    return fail("stack-underflow");
+                if (operand != ScalarKind::Int &&
+                    operand != ScalarKind::Byte)
+                    return fail("operand-type-mismatch");
                 info.lhs_kind = operand;
                 info.result_kind = operand;
                 push(operand);
@@ -847,8 +888,10 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::Not: {
                 ScalarKind operand = ScalarKind::None;
-                if (!pop(operand) || !is_scalar(operand))
-                    return false;
+                if (!pop(operand))
+                    return fail("stack-underflow");
+                if (!is_scalar(operand))
+                    return fail("operand-type-mismatch");
                 info.lhs_kind = operand;
                 info.result_kind = ScalarKind::Bool;
                 push(ScalarKind::Bool);
@@ -868,7 +911,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 ScalarKind rhs = ScalarKind::None;
                 ScalarKind lhs = ScalarKind::None;
                 if (!pop(rhs) || !pop(lhs))
-                    return false;
+                    return fail("stack-underflow");
                 char source = 0;
                 switch (op) {
                     case Op::Add: source = '+'; break;
@@ -886,7 +929,7 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 }
                 ScalarKind result = ScalarKind::None;
                 if (!scalar_binary_result(source, lhs, rhs, result))
-                    return false;
+                    return fail("binary-type-mismatch");
                 info.lhs_kind = lhs;
                 info.rhs_kind = rhs;
                 info.result_kind = result;
@@ -902,9 +945,9 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 ScalarKind rhs = ScalarKind::None;
                 ScalarKind lhs = ScalarKind::None;
                 if (!pop(rhs) || !pop(lhs))
-                    return false;
+                    return fail("stack-underflow");
                 if (!scalar_compare_result(compare_code_for_op(op), lhs, rhs))
-                    return false;
+                    return fail("compare-type-mismatch");
                 info.lhs_kind = lhs;
                 info.rhs_kind = rhs;
                 info.result_kind = ScalarKind::Bool;
@@ -915,27 +958,29 @@ bool compute_scalar_plan(const BytecodeIr &ir,
                 ScalarKind rhs = ScalarKind::None;
                 ScalarKind lhs = ScalarKind::None;
                 if (!pop(rhs) || !pop(lhs))
-                    return false;
+                    return fail("stack-underflow");
                 const int code = ins.flags & 0x7f;
                 if (!scalar_compare_result(code, lhs, rhs))
-                    return false;
+                    return fail("compare-type-mismatch");
                 info.lhs_kind = lhs;
                 info.rhs_kind = rhs;
                 if (!enqueue(ins.b, state))
-                    return false;
+                    return fail("control-flow-merge-conflict");
                 if (!enqueue(pc + 1, state))
-                    return false;
+                    return fail("control-flow-merge-conflict");
                 has_fallthrough = false;
                 break;
             }
             case Op::JumpIfFalse:
             case Op::JumpIfTrue: {
                 ScalarKind cond = ScalarKind::None;
-                if (!pop(cond) || !is_scalar(cond))
-                    return false;
+                if (!pop(cond))
+                    return fail("stack-underflow");
+                if (!is_scalar(cond))
+                    return fail("operand-type-mismatch");
                 info.lhs_kind = cond;
                 if (!enqueue(ins.b, state))
-                    return false;
+                    return fail("control-flow-merge-conflict");
                 has_fallthrough = false;
                 // Conditional branches also fall through.
                 ok = ok && enqueue(pc + 1, state);
@@ -943,34 +988,36 @@ bool compute_scalar_plan(const BytecodeIr &ir,
             }
             case Op::Jump: {
                 if (!enqueue(ins.b, state))
-                    return false;
+                    return fail("control-flow-merge-conflict");
                 has_fallthrough = false;
                 break;
             }
             case Op::Return: {
                 ScalarKind value = ScalarKind::None;
-                if (!pop(value) || value != return_kind)
-                    return false;
+                if (!pop(value))
+                    return fail("stack-underflow");
+                if (value != return_kind)
+                    return fail("return-type-mismatch");
                 info.lhs_kind = value;
                 has_fallthrough = false;
                 break;
             }
             default:
-                return false;
+                return fail("unsupported-opcode");
         }
         if (!ok)
-            return false;
+            return fail("control-flow-merge-conflict");
         ops[pc] = info;
         if (has_fallthrough && op != Op::JumpIfFalse &&
             op != Op::JumpIfTrue && op != Op::CmpJump) {
             if (!fallthrough())
-                return false;
+                return fail("control-flow-merge-conflict");
         }
     }
 
     for (std::size_t i = 0; i < count; ++i) {
         if (!has_state[i])
-            return false;
+            return fail("unreachable-ir");
     }
 
     out.version = 1;
@@ -987,7 +1034,21 @@ bool compute_scalar_plan(const BytecodeIr &ir,
 void build_scalar_plan(BytecodeIr &ir) {
     const std::vector<ScalarSlotInfo> hints = ir.scalar_plan.slots;
     ScalarPlan plan;
-    if (!compute_scalar_plan(ir, hints, plan)) {
+    const char *reason = NULL;
+    const bool top_level = ir.name.rfind("<top>", 0) == 0;
+    const std::uint64_t instructions = ir.code.size();
+    std::uint64_t typed_slots = 0;
+    for (std::size_t i = 0; i < ir.slots.size(); ++i) {
+        ScalarKind kind = scalar_kind_from_constraint(&ir.slots[i].type);
+        if (kind == ScalarKind::None && i < hints.size())
+            kind = hints[i].kind;
+        if (kind != ScalarKind::None)
+            ++typed_slots;
+    }
+    if (!compute_scalar_plan(ir, hints, plan, &reason)) {
+        ski::optstats::note_scalar_plan(
+            top_level, false, reason, instructions, 0,
+            ir.slots.size(), typed_slots, 0, 0);
         ir.scalar_plan = ScalarPlan{};
         ir.scalar_plan.slots.resize(ir.slots.size());
         for (std::size_t i = 0; i < ir.slots.size(); ++i) {
@@ -996,6 +1057,16 @@ void build_scalar_plan(BytecodeIr &ir) {
         }
         return;
     }
+    std::uint64_t typed_ops = 0;
+    for (const ScalarOpInfo &op : plan.ops) {
+        if (op.lhs_kind != ScalarKind::None ||
+            op.rhs_kind != ScalarKind::None ||
+            op.result_kind != ScalarKind::None)
+            ++typed_ops;
+    }
+    ski::optstats::note_scalar_plan(
+        top_level, true, NULL, instructions, instructions,
+        plan.slots.size(), typed_slots, plan.ops.size(), typed_ops);
     ir.scalar_plan = std::move(plan);
 }
 

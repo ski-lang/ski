@@ -573,6 +573,7 @@ add_library(ski_runtime STATIC
   src/runtime/serialization.cpp
   src/runtime/typeinfo.cpp
   src/runtime/type_descriptor.cpp
+  src/runtime/opt_stats.cpp
   src/runtime/json.cpp
   src/runtime/format.cpp
   src/runtime/encoding.cpp
@@ -2950,6 +2951,17 @@ if(BUILD_TESTING)
                 $<TARGET_FILE:${PROJECT_NAME}>
       )
       set_tests_properties(value_stats_test PROPERTIES
+        LABELS "core"
+        RUN_SERIAL TRUE
+        TIMEOUT 60
+      )
+      add_test(
+        NAME opt_stats_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tests/opt_stats.py
+                $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(opt_stats_test PROPERTIES
         LABELS "core"
         RUN_SERIAL TRUE
         TIMEOUT 60

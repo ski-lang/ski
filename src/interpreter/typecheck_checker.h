@@ -126,6 +126,10 @@ struct Checker : public BuiltinContext {
     bool check_condition(struct ast *cond, Env &env,
                          NarrowFacts &positive, NarrowFacts &negative);
 
+    /* Implementation of expression inference; `infer` wraps it to record
+     * opt-in SKI_OPT_STATS=1 metrics without changing inference behaviour. */
+    const TypeNode *infer_impl(struct ast *expr, Env &env);
+
     /* Refine the send type of the generator being checked when a stable
      * variable bound from a yield result is used at a typed position. */
     void refine_generator_send(const struct ast *expr,

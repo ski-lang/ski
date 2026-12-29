@@ -1,5 +1,7 @@
 #include "typecheck_narrow.h"
 
+#include "opt_stats.h"
+
 #include <vector>
 
 namespace ski {
@@ -21,14 +23,14 @@ const TypeNode *non_null_type(const TypeNode *type) {
 
 } // namespace
 
-const TypeNode *narrow_include(const TypeNode *type,
-                               const TypeNode *pattern) {
+static const TypeNode *narrow_include_impl(const TypeNode *type,
+                                           const TypeNode *pattern) {
     if (!type || type->kind == TYPE_ANY)
         return pattern;
     if (type->nullable) {
         if (pattern && pattern->kind == TYPE_NULL)
             return type_builtin(TYPE_NULL);
-        return narrow_include(non_null_type(type), pattern);
+        return narrow_include_impl(non_null_type(type), pattern);
     }
     if (type->kind == TYPE_UNION) {
         std::vector<const TypeNode *> kept;
@@ -39,7 +41,7 @@ const TypeNode *narrow_include(const TypeNode *type,
             MatchResult reverse = match_type(pattern, member);
             if (forward != MatchResult::Mismatch ||
                 reverse != MatchResult::Mismatch)
-                kept.push_back(narrow_include(member, pattern));
+                kept.push_back(narrow_include_impl(member, pattern));
         }
         if (kept.empty())
             return type;
@@ -56,8 +58,8 @@ const TypeNode *narrow_include(const TypeNode *type,
     return type;
 }
 
-const TypeNode *narrow_exclude(const TypeNode *type,
-                               const TypeNode *pattern) {
+static const TypeNode *narrow_exclude_impl(const TypeNode *type,
+                                           const TypeNode *pattern) {
     if (!type || type->kind == TYPE_ANY)
         return type;
     if (type->nullable) {
@@ -84,6 +86,20 @@ const TypeNode *narrow_exclude(const TypeNode *type,
         return type_container(TYPE_UNION, kept);
     }
     return type;
+}
+
+const TypeNode *narrow_include(const TypeNode *type,
+                               const TypeNode *pattern) {
+    const TypeNode *result = narrow_include_impl(type, pattern);
+    ski::optstats::note_narrow(true, result != type);
+    return result;
+}
+
+const TypeNode *narrow_exclude(const TypeNode *type,
+                               const TypeNode *pattern) {
+    const TypeNode *result = narrow_exclude_impl(type, pattern);
+    ski::optstats::note_narrow(false, result != type);
+    return result;
 }
 
 } // namespace typecheck

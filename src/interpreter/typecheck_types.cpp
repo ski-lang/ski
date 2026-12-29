@@ -19,6 +19,20 @@ namespace ski {
 namespace typecheck {
 namespace detail {
 
+ski::optstats::TypeClass metric_type_class(const TypeNode *type) {
+    if (!type || type->kind == TYPE_ANY)
+        return ski::optstats::TypeClass::Any;
+    if (type->kind == TYPE_UNION)
+        return ski::optstats::TypeClass::Union;
+    if (type->kind == TYPE_INTERSECTION)
+        return ski::optstats::TypeClass::Other;
+    if (type->kind == TYPE_VAR)
+        return ski::optstats::TypeClass::TypeVar;
+    if (type->nullable)
+        return ski::optstats::TypeClass::Nullable;
+    return ski::optstats::TypeClass::Concrete;
+}
+
 const TypeNode *value_static_type(const struct value_t *value) {
     if (!value)
         return type_any();

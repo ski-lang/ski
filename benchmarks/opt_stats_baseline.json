@@ -1,0 +1,537 @@
+{
+  "backend": "vm",
+  "benchmarks": {
+    "compiler_state_bench": {
+      "any_by_kind": {
+        "call": 2,
+        "member": 12,
+        "name": 14,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 6,
+        "implicit-any": 2,
+        "inferred": 2,
+        "total": 8
+      },
+      "eligible_function_ratio": 0.5,
+      "eligible_instructions": 86,
+      "generic_calls": {
+        "any": 0,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 0,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 1,
+      "infer_any": 29,
+      "infer_any_ratio": 0.2636,
+      "infer_by_kind": {
+        "add": 4,
+        "bitand": 5,
+        "bitxor": 2,
+        "call": 9,
+        "le-or-ge": 1,
+        "literal": 28,
+        "member": 18,
+        "mul": 2,
+        "name": 34,
+        "ne": 4,
+        "shl": 1,
+        "shr": 1,
+        "sub": 1
+      },
+      "infer_concrete": 81,
+      "infer_concrete_ratio": 0.7364,
+      "infer_total": 110,
+      "infer_typevar": 0,
+      "infer_union": 0,
+      "instructions": 179,
+      "ir_units": {
+        "functions": 2,
+        "top-level": 17,
+        "total": 19
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "92305157",
+      "returns": {
+        "any": 0,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 0,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 1
+      },
+      "scalar_functions": 1,
+      "scalar_ops_total": 86,
+      "scalar_ops_typed": 62,
+      "slot_scalar_typed": 4,
+      "slot_total": 4
+    },
+    "field_bench": {
+      "any_by_kind": {
+        "call": 2,
+        "member": 14,
+        "name": 16,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 0,
+        "implicit-any": 2,
+        "inferred": 6,
+        "total": 6
+      },
+      "eligible_function_ratio": 0.0,
+      "eligible_instructions": 0,
+      "generic_calls": {
+        "any": 0,
+        "concrete": 3,
+        "nullable": 0,
+        "other": 0,
+        "total": 3,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 2,
+      "infer_any": 33,
+      "infer_any_ratio": 0.4024,
+      "infer_by_kind": {
+        "add": 4,
+        "call": 9,
+        "literal": 16,
+        "member": 23,
+        "name": 27,
+        "ne": 1,
+        "other": 1,
+        "sub": 1
+      },
+      "infer_concrete": 48,
+      "infer_concrete_ratio": 0.5854,
+      "infer_total": 82,
+      "infer_typevar": 1,
+      "infer_union": 0,
+      "instructions": 110,
+      "ir_units": {
+        "functions": 2,
+        "top-level": 17,
+        "total": 19
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "6000000",
+      "returns": {
+        "any": 0,
+        "concrete": 1,
+        "nullable": 0,
+        "other": 0,
+        "total": 1,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 1,
+        "return-type-unchecked": 1
+      },
+      "scalar_functions": 0,
+      "scalar_ops_total": 0,
+      "scalar_ops_typed": 0,
+      "slot_scalar_typed": 2,
+      "slot_total": 3
+    },
+    "index_bench": {
+      "any_by_kind": {
+        "call": 2,
+        "member": 14,
+        "name": 16,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 0,
+        "implicit-any": 2,
+        "inferred": 6,
+        "total": 6
+      },
+      "eligible_function_ratio": 0.0,
+      "eligible_instructions": 0,
+      "generic_calls": {
+        "any": 0,
+        "concrete": 3,
+        "nullable": 0,
+        "other": 0,
+        "total": 3,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 2,
+      "infer_any": 33,
+      "infer_any_ratio": 0.4125,
+      "infer_by_kind": {
+        "add": 3,
+        "call": 9,
+        "dict": 1,
+        "index": 1,
+        "literal": 17,
+        "member": 21,
+        "name": 26,
+        "ne": 1,
+        "sub": 1
+      },
+      "infer_concrete": 46,
+      "infer_concrete_ratio": 0.575,
+      "infer_total": 80,
+      "infer_typevar": 1,
+      "infer_union": 0,
+      "instructions": 106,
+      "ir_units": {
+        "functions": 2,
+        "top-level": 17,
+        "total": 19
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "6000000",
+      "returns": {
+        "any": 0,
+        "concrete": 1,
+        "nullable": 0,
+        "other": 0,
+        "total": 1,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 1,
+        "return-type-unchecked": 1
+      },
+      "scalar_functions": 0,
+      "scalar_ops_total": 0,
+      "scalar_ops_typed": 0,
+      "slot_scalar_typed": 2,
+      "slot_total": 2
+    },
+    "method_bench": {
+      "any_by_kind": {
+        "add": 2,
+        "call": 6,
+        "member": 14,
+        "name": 18,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 0,
+        "implicit-any": 3,
+        "inferred": 6,
+        "total": 6
+      },
+      "eligible_function_ratio": 0.0,
+      "eligible_instructions": 0,
+      "generic_calls": {
+        "any": 4,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 4,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 3,
+      "infer_any": 41,
+      "infer_any_ratio": 0.4824,
+      "infer_by_kind": {
+        "add": 4,
+        "call": 10,
+        "literal": 16,
+        "member": 23,
+        "name": 29,
+        "ne": 1,
+        "other": 1,
+        "sub": 1
+      },
+      "infer_concrete": 42,
+      "infer_concrete_ratio": 0.4941,
+      "infer_total": 85,
+      "infer_typevar": 2,
+      "infer_union": 0,
+      "instructions": 114,
+      "ir_units": {
+        "functions": 3,
+        "top-level": 19,
+        "total": 22
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "1200000",
+      "returns": {
+        "any": 2,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 2,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 1,
+        "method-or-inout": 1,
+        "return-type-unchecked": 1
+      },
+      "scalar_functions": 0,
+      "scalar_ops_total": 0,
+      "scalar_ops_typed": 0,
+      "slot_scalar_typed": 2,
+      "slot_total": 3
+    },
+    "runtime_mixed_bench": {
+      "any_by_kind": {
+        "add": 6,
+        "bitand": 3,
+        "call": 7,
+        "index": 3,
+        "member": 28,
+        "mod": 1,
+        "mul": 2,
+        "name": 41,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 6,
+        "implicit-any": 5,
+        "inferred": 13,
+        "total": 19
+      },
+      "eligible_function_ratio": 0.0,
+      "eligible_instructions": 0,
+      "generic_calls": {
+        "any": 0,
+        "concrete": 2,
+        "nullable": 0,
+        "other": 0,
+        "total": 2,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 5,
+      "infer_any": 92,
+      "infer_any_ratio": 0.3786,
+      "infer_by_kind": {
+        "add": 13,
+        "bitand": 5,
+        "call": 17,
+        "cast": 2,
+        "dict": 1,
+        "function": 1,
+        "index": 5,
+        "le-or-ge": 4,
+        "literal": 48,
+        "member": 41,
+        "mod": 1,
+        "mul": 5,
+        "name": 95,
+        "ne": 3,
+        "other": 1,
+        "sub": 1
+      },
+      "infer_concrete": 149,
+      "infer_concrete_ratio": 0.6132,
+      "infer_total": 243,
+      "infer_typevar": 2,
+      "infer_union": 0,
+      "instructions": 309,
+      "ir_units": {
+        "functions": 5,
+        "top-level": 25,
+        "total": 30
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "1894854112",
+      "returns": {
+        "any": 0,
+        "concrete": 1,
+        "nullable": 0,
+        "other": 0,
+        "total": 1,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 3,
+        "method-or-inout": 1,
+        "non-scalar-parameter": 1
+      },
+      "scalar_functions": 0,
+      "scalar_ops_total": 0,
+      "scalar_ops_typed": 0,
+      "slot_scalar_typed": 5,
+      "slot_total": 9
+    },
+    "scalar_call_bench": {
+      "any_by_kind": {
+        "call": 2,
+        "member": 12,
+        "name": 14,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 0,
+        "implicit-any": 2,
+        "inferred": 3,
+        "total": 3
+      },
+      "eligible_function_ratio": 0.5,
+      "eligible_instructions": 20,
+      "generic_calls": {
+        "any": 0,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 0,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 1,
+      "infer_any": 29,
+      "infer_any_ratio": 0.4265,
+      "infer_by_kind": {
+        "add": 2,
+        "call": 11,
+        "literal": 9,
+        "member": 18,
+        "name": 24,
+        "ne": 1,
+        "sub": 3
+      },
+      "infer_concrete": 39,
+      "infer_concrete_ratio": 0.5735,
+      "infer_total": 68,
+      "infer_typevar": 0,
+      "infer_union": 0,
+      "instructions": 97,
+      "ir_units": {
+        "functions": 2,
+        "top-level": 15,
+        "total": 17
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "832040",
+      "returns": {
+        "any": 0,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 0,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 1
+      },
+      "scalar_functions": 1,
+      "scalar_ops_total": 20,
+      "scalar_ops_typed": 15,
+      "slot_scalar_typed": 0,
+      "slot_total": 0
+    },
+    "scalar_loop_bench": {
+      "any_by_kind": {
+        "call": 2,
+        "member": 12,
+        "name": 14,
+        "sub": 1
+      },
+      "bindings": {
+        "annotated": 5,
+        "implicit-any": 2,
+        "inferred": 2,
+        "total": 7
+      },
+      "eligible_function_ratio": 0.5,
+      "eligible_instructions": 36,
+      "generic_calls": {
+        "any": 0,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 0,
+        "typevar": 0,
+        "union": 0
+      },
+      "ineligible_functions": 1,
+      "infer_any": 29,
+      "infer_any_ratio": 0.3766,
+      "infer_by_kind": {
+        "add": 3,
+        "call": 9,
+        "literal": 17,
+        "member": 18,
+        "mod": 1,
+        "mul": 1,
+        "name": 25,
+        "ne": 2,
+        "sub": 1
+      },
+      "infer_concrete": 48,
+      "infer_concrete_ratio": 0.6234,
+      "infer_total": 77,
+      "infer_typevar": 0,
+      "infer_union": 0,
+      "instructions": 128,
+      "ir_units": {
+        "functions": 2,
+        "top-level": 16,
+        "total": 18
+      },
+      "narrowing": {
+        "changed": 0,
+        "exclude": 0,
+        "include": 0
+      },
+      "result": "1999999111108",
+      "returns": {
+        "any": 0,
+        "concrete": 0,
+        "nullable": 0,
+        "other": 0,
+        "total": 0,
+        "typevar": 0,
+        "union": 0
+      },
+      "scalar_fallback": {
+        "closure-or-upvalue": 1
+      },
+      "scalar_functions": 1,
+      "scalar_ops_total": 36,
+      "scalar_ops_typed": 25,
+      "slot_scalar_typed": 3,
+      "slot_total": 3
+    }
+  },
+  "jit": false,
+  "schema": 1
+}

@@ -23,6 +23,7 @@
 #include "runtime_context.h"
 #include "runtime_state.h"
 #include "scalar_contract.h"
+#include "opt_stats.h"
 #include "scopestack.h"
 #include "startup_profile.h"
 #include "structtype.h"
@@ -511,5 +512,6 @@ int main(int argc, char **argv) {
         status = 1;
     drain_finish();
     ski::scalar::scalar_stats_report();
+    ski::optstats::report();
     return status;
 }
