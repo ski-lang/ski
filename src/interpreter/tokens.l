@@ -389,6 +389,7 @@ void ski_lexer_abort_pending_do() {
  * read_input_line().
  */
 void ski_lexer_abort_pending_construct() {
+    const bool already_recovering = lexer_recovering_from_error;
     lexer_recovering_from_error = true;
     indent_count = 0;
     do_stack.clear();
@@ -423,8 +424,15 @@ void ski_lexer_abort_pending_construct() {
     contextual_package_name = false;
     last_token_package_name = false;
     prev_token_package_name = false;
-    generic_angle_depth = 0;
-    token_was_generic_angle_close = false;
+    /* Reset angle state once when an error starts recovery.  Recovery also
+     * calls this for each discarded token to clear pending headers; resetting
+     * the angle depth on every such token would break valid `<...>` syntax on
+     * the next REPL line after a syntax error.  The depth is cleared again at
+     * the recovery EOL below. */
+    if (!already_recovering) {
+        generic_angle_depth = 0;
+        token_was_generic_angle_close = false;
+    }
 }
 
 /* How a `while` token relates to a preceding `do`. */
@@ -1122,7 +1130,7 @@ bool ski_capture_macro_arg(std::string &text, bool &template_syntax) {
 /* Flex generates the raw scanner; yylex() above wraps it. */
 #define yylex ski_yylex_raw
 
-#define YYRET(tok) do { int yyret_tok = (tok); if (yyret_tok == SKI_TOK_EOL) lexer_recovering_from_error = false; else if (lexer_recovering_from_error) ski_lexer_abort_pending_construct(); if (yyret_tok != ')') { just_closed_macro_call_args = false; just_closed_on_error_args = false; } if (yyret_tok != SKI_TOK_ON && yyret_tok != SKI_TOK_ERROR && yyret_tok != '(') pending_on_error_args = false; if (yyret_tok != SKI_TOK_EOL && yyret_tok != ')' && yyret_tok != '}' && yyret_tok != SKI_TOK_EMPTY_BLOCK_CLOSE && yyret_tok != SKI_TOK_ELSE) pending_body = pending_body_state::None; note_for_header_token(yyret_tok); note_header_context_token(yyret_tok); note_function_signature_token(yyret_tok); note_token(yyret_tok); if (yyret_tok != SKI_TOK_EOL) { prev_token_line = last_token_line; last_token_line = g_token_line; last_token_end_column = yylloc.last_column; } prev_token = last_token; last_token = yyret_tok; line_has_token = (yyret_tok != SKI_TOK_EOL); if (yyret_tok == SKI_TOK_RARROW) lambda_brace_pending = true; else if (yyret_tok != SKI_TOK_EOL && yyret_tok != '{' && yyret_tok != SKI_TOK_BODY_LBRACE) lambda_brace_pending = false; prev_token_package_name = last_token_package_name; last_token_package_name = contextual_package_name; contextual_package_name = false; contextual_in_separator = false; if (yyret_tok == SKI_TOK_NAME && yylval.str) last_name_text = yylval.str; return yyret_tok; } while (0)
+#define YYRET(tok) do { int yyret_tok = (tok); if (yyret_tok == SKI_TOK_EOL) { if (lexer_recovering_from_error) { generic_angle_depth = 0; token_was_generic_angle_close = false; } lexer_recovering_from_error = false; } else if (lexer_recovering_from_error) ski_lexer_abort_pending_construct(); if (yyret_tok != ')') { just_closed_macro_call_args = false; just_closed_on_error_args = false; } if (yyret_tok != SKI_TOK_ON && yyret_tok != SKI_TOK_ERROR && yyret_tok != '(') pending_on_error_args = false; if (yyret_tok != SKI_TOK_EOL && yyret_tok != ')' && yyret_tok != '}' && yyret_tok != SKI_TOK_EMPTY_BLOCK_CLOSE && yyret_tok != SKI_TOK_ELSE) pending_body = pending_body_state::None; note_for_header_token(yyret_tok); note_header_context_token(yyret_tok); note_function_signature_token(yyret_tok); note_token(yyret_tok); if (yyret_tok != SKI_TOK_EOL) { prev_token_line = last_token_line; last_token_line = g_token_line; last_token_end_column = yylloc.last_column; } prev_token = last_token; last_token = yyret_tok; line_has_token = (yyret_tok != SKI_TOK_EOL); if (yyret_tok == SKI_TOK_RARROW) lambda_brace_pending = true; else if (yyret_tok != SKI_TOK_EOL && yyret_tok != '{' && yyret_tok != SKI_TOK_BODY_LBRACE) lambda_brace_pending = false; prev_token_package_name = last_token_package_name; last_token_package_name = contextual_package_name; contextual_package_name = false; contextual_in_separator = false; if (yyret_tok == SKI_TOK_NAME && yylval.str) last_name_text = yylval.str; return yyret_tok; } while (0)
 
 
 static bool generic_angle_open_here() {

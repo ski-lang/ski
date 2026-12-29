@@ -392,6 +392,19 @@ def run_cases():
           "twice!(21)\n",
           stdout="= 42",
           stderr="syntax error: unexpected ','")
+    check("angle generic annotation without colon space works in REPL",
+          "let a:list<int> = [1,2,3];\na\n",
+          stdout="= [1, 2, 3]")
+    proc = subprocess.run(
+        [BIN, "-i"],
+        input="func broken():\nlet a:list<int> = [1,2,3];\na\n",
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "= [1, 2, 3]" in proc.stdout, proc.stdout
+    assert "syntax error" in proc.stderr, proc.stderr
     check("bare block expression does not poison following statements",
           "1;\ndo { 7; }\nprintln(\"after\");\n",
           stdout_all=["= 1", "after"])
