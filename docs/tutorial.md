@@ -2411,10 +2411,12 @@ let b: byte = 255;
 b += 10;                // 9，溢出截断到低 8 位
 ```
 
-- 可直接写 ASCII 字节字面量 `b'A'`（类型为 `byte`，值 65），支持 `b'\n'`、`b'\t'`、`b'\r'`、`b'\0'`、`b'\\'`、`b'\''`、`b'"'`；仅允许单个 ASCII 字符（`0x00..0x7F`）或上述转义，空、多字符、非 ASCII 与 `\x` / `\u` 转义报错；`b` 后不紧跟 `'` 时仍按普通标识符处理；
+`byte` 类型的合法值域始终是完整的 `0..255`（`byte(0)`..`byte(255)` 以及 `bytes[i]` 都合法）。`b'...'` 是单独的 **ASCII 字节字符字面量** 形式：它只要求字符部分是单个合法 ASCII 字符（`0x00..0x7F`）或指定转义，不代表 `byte` 类型本身限制为 ASCII；`0x80..0xFF` 请用 `byte(128)`..`byte(255)` 构造。
+
+- 可直接写 ASCII 字节字符字面量 `b'A'`（求值类型为 `byte`，值 65），支持 `b'\n'`、`b'\t'`、`b'\r'`、`b'\0'`、`b'\\'`、`b'\''`、`b'"'`；`b'...'` 仅允许单个合法 ASCII 字符（`0x00..0x7F`）或上述转义，空、多字符、非 ASCII 与 `\x` / `\u` 转义报错，且可作为 `char` 右值；`0x80..0xFF` 不能写成 `b'...'`，必须通过 `byte(x)` / byte 运算结果表示；`b` 后不紧跟 `'` 时仍按普通标识符处理；
 - 在期望 `byte` 的位置可以直接写 `0..255` 的整数字面量；超出范围报错，非字面量 `int` 仍用 `byte(int)` 显式转换；
 - `byte` 赋值给 `int` 允许隐式转换（结果为 `int`）；`int` 赋值给 `byte` 必须通过 `byte(x)`，负数或超出 `0..255` 报错；
-- `byte` 转为 `char` 必须显式使用 `char(b)`，且仅 ASCII 字节 `0..127` 合法（非 ASCII 单字节不是完整 UTF-8 字符，报 `char() byte is not an ASCII character`；完整多字节序列用 `char(bytes)` / `std.bytes.to_char`）；ASCII 字节字面量 `b'...'` 作为右值可直接用于 `char` 上下文（变量、参数、返回值、struct 字段等）；`char` 转为 `byte` 必须通过 `byte(c)`，码点超过 `0..255` 报错；`char(byte)` 也可显式构造；
+- `byte` 转为 `char` 必须显式使用 `char(b)`，且仅 ASCII 字节 `0..127` 合法（非 ASCII 单字节不是完整 UTF-8 字符，报 `char() byte is not an ASCII character`；这是“单个 UTF-8 字节只有 ASCII 合法”的转换规则，不是 `byte` 类型本身非法，`byte(128..255)` 仍合法，按码点转 char 可用 `char(int(b))`，完整多字节序列用 `char(bytes)` / `std.bytes.to_char`）；ASCII 字节字符字面量 `b'...'` 作为右值可直接用于 `char` 上下文（变量、参数、返回值、struct 字段等）；`char` 转为 `byte` 必须通过 `byte(c)`，码点超过 `0..255` 报错；`char(byte)` 也可显式构造；
 - `int(byte)` 取回 `0..255`；`byte(int)` 超出范围报错；
 - 支持 `int` 的全部运算符；`byte` 与 `byte` 按 8 位无符号数运算并在溢出时截断，`byte` 与 `int` 混合提升为 `int`，`byte` 与 `float` 混合提升为 `float`；
 - 复合赋值与 `++ --` 把结果写回 `byte` 左值并截断，例如 `b += 1`；普通 `b + 1` 是 `int`；

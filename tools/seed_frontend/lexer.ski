@@ -1,12 +1,16 @@
 package lexer {
   import std;
 
-  func is_alpha(b) { return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95; }
-  func is_digit(b) { return b >= 48 && b <= 57; }
+  func is_alpha(b) {
+    return (b >= b'A' && b <= b'Z') ||
+           (b >= b'a' && b <= b'z') || b == b'_';
+  }
+  func is_digit(b) { return b >= b'0' && b <= b'9'; }
   func is_alnum(b) { return is_alpha(b) || is_digit(b); }
-  func is_space(b) { return b == 32 || b == 9 || b == 13; }
+  func is_space(b) { return b == b' ' || b == b'\t' || b == b'\r'; }
   func is_hex(b) {
-    return is_digit(b) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+    return is_digit(b) || (b >= b'A' && b <= b'F') ||
+           (b >= b'a' && b <= b'f');
   }
 
   func text_slice(data, start, end) {
@@ -30,65 +34,65 @@ package lexer {
   }
 
   func two_char_kind(c1, c2) {
-    if (c1 == 61 && c2 == 61) { return "eqeq"; }
-    if (c1 == 33 && c2 == 61) { return "neq"; }
-    if (c1 == 60 && c2 == 61) { return "lte"; }
-    if (c1 == 62 && c2 == 61) { return "gte"; }
-    if (c1 == 60 && c2 == 60) { return "shl"; }
-    if (c1 == 62 && c2 == 62) { return "shr"; }
-    if (c1 == 46 && c2 == 46) { return "dotdot"; }
-    if (c1 == 38 && c2 == 38) { return "andand"; }
-    if (c1 == 124 && c2 == 124) { return "oror"; }
-    if (c1 == 45 && c2 == 62) { return "arrow"; }
-    if (c1 == 61 && c2 == 62) { return "fat_arrow"; }
-    if (c1 == 58 && c2 == 58) { return "coloncolon"; }
-    if (c1 == 43 && c2 == 61) { return "pluseq"; }
-    if (c1 == 45 && c2 == 61) { return "minuseq"; }
-    if (c1 == 42 && c2 == 61) { return "stareq"; }
-    if (c1 == 47 && c2 == 61) { return "slasheq"; }
-    if (c1 == 37 && c2 == 61) { return "percenteq"; }
-    if (c1 == 38 && c2 == 61) { return "ampeq"; }
-    if (c1 == 124 && c2 == 61) { return "pipeeq"; }
-    if (c1 == 94 && c2 == 61) { return "careteq"; }
-    if (c1 == 43 && c2 == 43) { return "plusplus"; }
-    if (c1 == 45 && c2 == 45) { return "minusminus"; }
+    if (c1 == b'=' && c2 == b'=') { return "eqeq"; }
+    if (c1 == b'!' && c2 == b'=') { return "neq"; }
+    if (c1 == b'<' && c2 == b'=') { return "lte"; }
+    if (c1 == b'>' && c2 == b'=') { return "gte"; }
+    if (c1 == b'<' && c2 == b'<') { return "shl"; }
+    if (c1 == b'>' && c2 == b'>') { return "shr"; }
+    if (c1 == b'.' && c2 == b'.') { return "dotdot"; }
+    if (c1 == b'&' && c2 == b'&') { return "andand"; }
+    if (c1 == b'|' && c2 == b'|') { return "oror"; }
+    if (c1 == b'-' && c2 == b'>') { return "arrow"; }
+    if (c1 == b'=' && c2 == b'>') { return "fat_arrow"; }
+    if (c1 == b':' && c2 == b':') { return "coloncolon"; }
+    if (c1 == b'+' && c2 == b'=') { return "pluseq"; }
+    if (c1 == b'-' && c2 == b'=') { return "minuseq"; }
+    if (c1 == b'*' && c2 == b'=') { return "stareq"; }
+    if (c1 == b'/' && c2 == b'=') { return "slasheq"; }
+    if (c1 == b'%' && c2 == b'=') { return "percenteq"; }
+    if (c1 == b'&' && c2 == b'=') { return "ampeq"; }
+    if (c1 == b'|' && c2 == b'=') { return "pipeeq"; }
+    if (c1 == b'^' && c2 == b'=') { return "careteq"; }
+    if (c1 == b'+' && c2 == b'+') { return "plusplus"; }
+    if (c1 == b'-' && c2 == b'-') { return "minusminus"; }
     return "";
   }
 
   func three_char_kind(c1, c2, c3) {
-    if (c1 == 60 && c2 == 60 && c3 == 61) { return "shl_eq"; }
-    if (c1 == 62 && c2 == 62 && c3 == 61) { return "shr_eq"; }
-    if (c1 == 46 && c2 == 46 && c3 == 46) { return "ellipsis"; }
+    if (c1 == b'<' && c2 == b'<' && c3 == b'=') { return "shl_eq"; }
+    if (c1 == b'>' && c2 == b'>' && c3 == b'=') { return "shr_eq"; }
+    if (c1 == b'.' && c2 == b'.' && c3 == b'.') { return "ellipsis"; }
     return "";
   }
 
   func one_char_kind(c) {
-    if (c == 61) { return "eq"; }
-    if (c == 59) { return "semi"; }
-    if (c == 40) { return "lparen"; }
-    if (c == 41) { return "rparen"; }
-    if (c == 123) { return "lbrace"; }
-    if (c == 125) { return "rbrace"; }
-    if (c == 44) { return "comma"; }
-    if (c == 58) { return "colon"; }
-    if (c == 46) { return "dot"; }
-    if (c == 43) { return "plus"; }
-    if (c == 45) { return "minus"; }
-    if (c == 42) { return "star"; }
-    if (c == 47) { return "slash"; }
-    if (c == 60) { return "lt"; }
-    if (c == 62) { return "gt"; }
-    if (c == 33) { return "bang"; }
-    if (c == 91) { return "lbracket"; }
-    if (c == 93) { return "rbracket"; }
-    if (c == 37) { return "percent"; }
-    if (c == 124) { return "pipe"; }
-    if (c == 38) { return "amp"; }
-    if (c == 63) { return "question"; }
-    if (c == 94) { return "caret"; }
-    if (c == 126) { return "tilde"; }
-    if (c == 35) { return "hash"; }
-    if (c == 64) { return "at"; }
+    if (c == b'=') { return "eq"; }
+    if (c == b';') { return "semi"; }
+    if (c == b'(') { return "lparen"; }
+    if (c == b')') { return "rparen"; }
+    if (c == b'{') { return "lbrace"; }
+    if (c == b'}') { return "rbrace"; }
+    if (c == b',') { return "comma"; }
+    if (c == b':') { return "colon"; }
+    if (c == b'.') { return "dot"; }
+    if (c == b'+') { return "plus"; }
+    if (c == b'-') { return "minus"; }
+    if (c == b'*') { return "star"; }
+    if (c == b'/') { return "slash"; }
+    if (c == b'<') { return "lt"; }
+    if (c == b'>') { return "gt"; }
+    if (c == b'!') { return "bang"; }
+    if (c == b'[') { return "lbracket"; }
+    if (c == b']') { return "rbracket"; }
+    if (c == b'%') { return "percent"; }
+    if (c == b'|') { return "pipe"; }
+    if (c == b'&') { return "amp"; }
+    if (c == b'?') { return "question"; }
+    if (c == b'^') { return "caret"; }
+    if (c == b'~') { return "tilde"; }
+    if (c == b'#') { return "hash"; }
+    if (c == b'@') { return "at"; }
     return "symbol";
   }
 
@@ -103,34 +107,33 @@ package lexer {
     while (!done) {
       let c = -1;
       while (pos < n) {
-        c = data[pos] as int;
-        if (c == 32 || c == 9 || c == 13) {
+        c = data[pos];
+        if (is_space(c)) {
           pos += 1;
           col += 1;
         } else {
           break;
         }
       }
-      if (pos >= n) { c = -1; }
       let so = pos;
       let sl = line;
       let sc = col;
-      if (c == -1) {
+      if (pos >= n) {
         out.push(emit_token(source_name, "eof", "", so, so, sl, sc, sl, sc));
         done = true;
-      } else if (c == 10) {
+      } else if (c == b'\n') {
         pos += 1;
         line += 1;
         col = 1;
         out.push(emit_token(source_name, "newline", "\n", so, pos, sl, sc, line, col));
-      } else if (c == 47 && pos + 1 < n && (data[pos + 1] as int) == 47) {
-        while (pos < n && (data[pos] as int) != 10) {
+      } else if (c == b'/' && pos + 1 < n && data[pos + 1] == b'/') {
+        while (pos < n && data[pos] != b'\n') {
           pos += 1;
           col += 1;
         }
         out.push(emit_token(source_name, "comment", text_slice(data, so, pos),
                             so, pos, sl, sc, line, col));
-      } else if (c == 47 && pos + 1 < n && (data[pos + 1] as int) == 42) {
+      } else if (c == b'/' && pos + 1 < n && data[pos + 1] == b'*') {
         pos += 2;
         col += 2;
         let ok = true;
@@ -140,14 +143,14 @@ package lexer {
             ok = false;
             bdone = true;
           } else {
-            let b = data[pos] as int;
-            if (b == 42 && pos + 1 < n && (data[pos + 1] as int) == 47) {
+            let b = data[pos];
+            if (b == b'*' && pos + 1 < n && data[pos + 1] == b'/') {
               pos += 2;
               col += 2;
               bdone = true;
             } else {
               pos += 1;
-              if (b == 10) {
+              if (b == b'\n') {
                 line += 1;
                 col = 1;
               } else {
@@ -160,8 +163,8 @@ package lexer {
         if (!ok) { kind = "error"; }
         out.push(emit_token(source_name, kind, text_slice(data, so, pos),
                             so, pos, sl, sc, line, col));
-      } else if (c == 98 && pos + 1 < n &&
-                 (int(data[pos + 1])) == 39) {
+      } else if (c == b'b' && pos + 1 < n &&
+                 data[pos + 1] == b'\'') {
         pos += 2;
         col += 2;
         let ok = true;
@@ -171,24 +174,24 @@ package lexer {
             ok = false;
             cdone = true;
           } else {
-            let d = int(data[pos]);
-            if (d == 10) {
+            let d = data[pos];
+            if (d == b'\n') {
               ok = false;
               cdone = true;
-            } else if (d == 92) {
+            } else if (d == b'\\') {
               pos += 1;
               col += 1;
               if (pos < n) {
-                let nb = int(data[pos]);
+                let nb = data[pos];
                 pos += 1;
-                if (nb == 10) {
+                if (nb == b'\n') {
                   line += 1;
                   col = 1;
                 } else {
                   col += 1;
                 }
               }
-            } else if (d == 39) {
+            } else if (d == b'\'') {
               pos += 1;
               col += 1;
               cdone = true;
@@ -204,7 +207,7 @@ package lexer {
                             so, pos, sl, sc, line, col));
       } else if (is_alpha(c)) {
         while (pos < n) {
-          let b = data[pos] as int;
+          let b = data[pos];
           if (is_alnum(b)) {
             pos += 1;
           } else {
@@ -230,49 +233,49 @@ package lexer {
         out.push(emit_token(source_name, kind, word, so, pos, sl, sc, line, col));
       } else if (is_digit(c)) {
         let kind = "int";
-        if (c == 48 && pos + 1 < n &&
-            ((data[pos + 1] as int) == 120 || (data[pos + 1] as int) == 88)) {
+        if (c == b'0' && pos + 1 < n &&
+            (data[pos + 1] == b'x' || data[pos + 1] == b'X')) {
           pos += 2;
           col += 2;
-          while (pos < n && is_hex(data[pos] as int)) {
+          while (pos < n && is_hex(data[pos])) {
             pos += 1;
             col += 1;
           }
           out.push(emit_token(source_name, kind, text_slice(data, so, pos),
                               so, pos, sl, sc, line, col));
         } else {
-          while (pos < n && is_digit(data[pos] as int)) {
+          while (pos < n && is_digit(data[pos])) {
             pos += 1;
             col += 1;
           }
-          if (pos < n && (data[pos] as int) == 46 &&
-              pos + 1 < n && is_digit(data[pos + 1] as int)) {
+          if (pos < n && data[pos] == b'.' &&
+              pos + 1 < n && is_digit(data[pos + 1])) {
             kind = "float";
             pos += 1;
             col += 1;
-            while (pos < n && is_digit(data[pos] as int)) {
+            while (pos < n && is_digit(data[pos])) {
               pos += 1;
               col += 1;
             }
           }
           let e = -1;
-          if (pos < n) { e = data[pos] as int; }
-          if (e == 101 || e == 69) {
+          if (pos < n) { e = data[pos]; }
+          if (e == b'e' || e == b'E') {
             let n1 = -1;
             let n2 = -1;
-            if (pos + 1 < n) { n1 = data[pos + 1] as int; }
-            if (pos + 2 < n) { n2 = data[pos + 2] as int; }
+            if (pos + 1 < n) { n1 = data[pos + 1]; }
+            if (pos + 2 < n) { n2 = data[pos + 2]; }
             let has_exp = is_digit(n1) ||
-                          ((n1 == 43 || n1 == 45) && is_digit(n2));
+                          ((n1 == b'+' || n1 == b'-') && is_digit(n2));
             if (has_exp) {
               kind = "float";
               pos += 1;
               col += 1;
-              if (n1 == 43 || n1 == 45) {
+              if (n1 == b'+' || n1 == b'-') {
                 pos += 1;
                 col += 1;
               }
-              while (pos < n && is_digit(data[pos] as int)) {
+              while (pos < n && is_digit(data[pos])) {
                 pos += 1;
                 col += 1;
               }
@@ -281,7 +284,7 @@ package lexer {
           out.push(emit_token(source_name, kind, text_slice(data, so, pos),
                               so, pos, sl, sc, line, col));
         }
-      } else if (c == 34) {
+      } else if (c == b'"') {
         pos += 1;
         col += 1;
         let ok = true;
@@ -291,24 +294,24 @@ package lexer {
             ok = false;
             sdone = true;
           } else {
-            let d = data[pos] as int;
-            if (d == 10) {
+            let d = data[pos];
+            if (d == b'\n') {
               ok = false;
               sdone = true;
-            } else if (d == 92) {
+            } else if (d == b'\\') {
               pos += 1;
               col += 1;
               if (pos < n) {
-                let nb = data[pos] as int;
+                let nb = data[pos];
                 pos += 1;
-                if (nb == 10) {
+                if (nb == b'\n') {
                   line += 1;
                   col = 1;
                 } else {
                   col += 1;
                 }
               }
-            } else if (d == 34) {
+            } else if (d == b'"') {
               pos += 1;
               col += 1;
               sdone = true;
@@ -322,7 +325,7 @@ package lexer {
         if (!ok) { kind = "error"; }
         out.push(emit_token(source_name, kind, text_slice(data, so, pos),
                             so, pos, sl, sc, line, col));
-      } else if (c == 39) {
+      } else if (c == b'\'') {
         pos += 1;
         col += 1;
         let ok = true;
@@ -332,24 +335,24 @@ package lexer {
             ok = false;
             cdone = true;
           } else {
-            let d = data[pos] as int;
-            if (d == 10) {
+            let d = data[pos];
+            if (d == b'\n') {
               ok = false;
               cdone = true;
-            } else if (d == 92) {
+            } else if (d == b'\\') {
               pos += 1;
               col += 1;
               if (pos < n) {
-                let nb = data[pos] as int;
+                let nb = data[pos];
                 pos += 1;
-                if (nb == 10) {
+                if (nb == b'\n') {
                   line += 1;
                   col = 1;
                 } else {
                   col += 1;
                 }
               }
-            } else if (d == 39) {
+            } else if (d == b'\'') {
               pos += 1;
               col += 1;
               cdone = true;
@@ -365,9 +368,9 @@ package lexer {
                             so, pos, sl, sc, line, col));
       } else {
         let c2 = -1;
-        if (pos + 1 < n) { c2 = data[pos + 1] as int; }
+        if (pos + 1 < n) { c2 = data[pos + 1]; }
         let c3 = -1;
-        if (pos + 2 < n) { c3 = data[pos + 2] as int; }
+        if (pos + 2 < n) { c3 = data[pos + 2]; }
         let k3 = three_char_kind(c, c2, c3);
         if (k3 != "") {
           pos += 3;
