@@ -931,6 +931,37 @@ println(str(it.key()) + ":" + it.map("c"));
         "7\na!\nb\n7:c!\n",
     ),
     (
+        "generic_constraints_and_inference",
+        '''
+proto Drawable { func draw(self): string; }
+proto Tagged { func tag(self): string; }
+struct P { func draw(self): string { return "p"; } }
+struct DoubleP {
+  func draw(self): string { return "d"; }
+  func tag(self): string { return "t"; }
+}
+struct Limited<T int | string> { value: T; }
+func identity<T any>(x: T): T { return x; }
+func choose<T any, U any>(a: T, b: U): T { return a; }
+func limited<T int | string>(x: T): T { return x; }
+func both<T Drawable & Tagged>(x: T): T { return x; }
+func render<T Drawable>(x: T): T { return x; }
+let a: int = identity(7);
+let b: string = identity("ok");
+let c: int = limited(3);
+let d: string = limited("x");
+let c2: int = limited<int>(4);
+let e: P = render(P {});
+let dp: DoubleP = both(DoubleP {});
+let g = choose(1, "z");
+let h: string = choose<string, int>("q", 1);
+let x = Limited<int> { value: 2 };
+let xs: list<int> = identity([1, 2]);
+println(str(a) + ":" + b + ":" + str(c) + ":" + d + ":" + str(c2) + ":" + e.draw() + ":" + dp.tag() + ":" + str(g) + ":" + h + ":" + str(x.value) + ":" + str(xs[1]));
+''',
+        "7:ok:3:x:4:p:t:1:q:2:2\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1430,6 +1461,38 @@ ERROR_CASES = [
         "generic_struct_type_arg_count",
         'struct Box<T any> { value: T; }\n'
         'let a = Box<int, string> { value: 1 };\n',
+        "TYP0001",
+    ),
+    (
+        "generic_constraint_violation",
+        'func limited<T int | string>(x: T): T { return x; }\n'
+        'let b = limited(true);\n',
+        "TYP0001",
+    ),
+    (
+        "generic_explicit_arg_type_mismatch",
+        'func identity<T any>(x: T): T { return x; }\n'
+        'let x = identity<string>(1);\n',
+        "TYP0001",
+    ),
+    (
+        "generic_inferred_return_mismatch",
+        'func identity<T any>(x: T): T { return x; }\n'
+        'let s: string = identity(7);\n',
+        "TYP0001",
+    ),
+    (
+        "generic_proto_constraint_violation",
+        'proto Drawable { func draw(self): string; }\n'
+        'struct Bad {}\n'
+        'func render<T Drawable>(x: T): T { return x; }\n'
+        'let b = render(Bad {});\n',
+        "TYP0001",
+    ),
+    (
+        "generic_struct_constraint_violation",
+        'struct Limited<T int | string> { value: T; }\n'
+        'let b = Limited<bool> { value: true };\n',
         "TYP0001",
     ),
 ]

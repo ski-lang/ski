@@ -165,6 +165,17 @@ package typecheck {
                    "type " + name + " expects " + str((gparams).length()) +
                    " type argument(s), got " + str((targs).length()), node);
     }
+    let gcons = std.dict.get(info, "generic_constraints", []);
+    let i = 0;
+    while (i < (targs).length() && i < (gcons).length()) {
+      if (!tc_satisfies_constraint(targs[i], gcons[i])) {
+        tc_add_error("TYP0001",
+                     "type argument " + targs[i] +
+                     " does not satisfy generic constraint for " + name,
+                     node);
+      }
+      i += 1;
+    }
   }
 
   func tc_is_bool(ty) { return ty == "bool"; }
@@ -219,6 +230,10 @@ package typecheck {
 
   func tc_compatible(expected, actual) {
     if (expected == "any" || actual == "any") { return true; }
+    if (expected == "number" &&
+        (actual == "int" || actual == "float" || actual == "byte")) {
+      return true;
+    }
     if (expected == actual) { return true; }
     if (std.dict.has(tc_generic_vars, expected) == 1 ||
         std.dict.has(tc_generic_vars, actual) == 1) {
@@ -390,6 +405,96 @@ package typecheck {
     return out;
   }
 
+  func tc_replace_type_vars(ty, names, values) {
+    if (ty == "" || (names).length() == 0) { return ty; }
+    let data = std.string.as_bytes(ty);
+    let n = (data).length();
+    let out = "";
+    let i = 0;
+    while (i < n) {
+      let c = int(data[i]);
+      let ident = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                  c == 95;
+      if (ident) {
+        let start = i;
+        i += 1;
+        while (i < n) {
+          let d = int(data[i]);
+          if ((d >= 65 && d <= 90) || (d >= 97 && d <= 122) ||
+              (d >= 48 && d <= 57) || d == 95) {
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        let word = std.string.substr(ty, start, i - start);
+        let replaced = false;
+        let ri = 0;
+        while (ri < (names).length()) {
+          if (word == names[ri]) {
+            out = out + values[ri];
+            replaced = true;
+          }
+          ri += 1;
+        }
+        if (!replaced) { out = out + word; }
+      } else {
+        out = out + std.string.substr(ty, i, 1);
+        i += 1;
+      }
+    }
+    return out;
+  }
+
+  func tc_satisfies_constraint(ty, constraint) {
+    if (constraint == "" || constraint == "any" || ty == "any") {
+      return true;
+    }
+    if (std.string.contains(constraint, "|") == 1) {
+      let parts = std.string.split(constraint, "|");
+      let i = 0;
+      while (i < (parts).length()) {
+        if (tc_satisfies_constraint(ty, parts[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (std.string.contains(constraint, "&") == 1) {
+      let parts = std.string.split(constraint, "&");
+      let i = 0;
+      while (i < (parts).length()) {
+        if (!tc_satisfies_constraint(ty, parts[i])) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    return tc_compatible(constraint, ty);
+  }
+
+  func tc_unify_generic(raw_ty, actual_ty, gparams, bindings) {
+    let out = bindings;
+    let i = 0;
+    while (i < (gparams).length()) {
+      if (raw_ty == gparams[i]) {
+        if (std.dict.has(out, raw_ty) != 1) {
+          out[raw_ty] = actual_ty;
+        }
+        return out;
+      }
+      i += 1;
+    }
+    if (std.string.starts_with(raw_ty, "list<") &&
+        std.string.starts_with(actual_ty, "list<") &&
+        std.string.ends_with(raw_ty, ">") == 1 &&
+        std.string.ends_with(actual_ty, ">") == 1) {
+      let ri = std.string.substr(raw_ty, 5, (raw_ty).length() - 6);
+      let ai = std.string.substr(actual_ty, 5, (actual_ty).length() - 6);
+      let inner = tc_unify_generic(ri, ai, gparams, out);
+      out = inner;
+    }
+    return out;
+  }
+
   func tc_param_types(node, extra_gparams) {
     let fields = node["fields"];
     let params = fields["params"];
@@ -414,20 +519,36 @@ package typecheck {
   func tc_make_sig(node, owner, extra_gparams) {
     let fields = node["fields"];
     let params = fields["params"];
-    let ptypes = tc_param_types(node, extra_gparams);
-    if (owner != null && (params).length() > 0 && params[0] == "self") {
-      ptypes[0] = owner;
-    }
+    let annotated = std.dict.get(fields, "param_types", null);
     let gparams = std.dict.get(fields, "generic_params", []);
     let all_gparams = tc_merge_gparams(gparams, extra_gparams);
-    let ret = std.dict.get(fields, "return_type", "any");
-    if (ret == "") { ret = "any"; }
-    ret = tc_erase_generic_type(ret, all_gparams);
+    let raw_ptypes = [];
+    let ptypes = [];
+    let pi = 0;
+    while (pi < (params).length()) {
+      let ty = "any";
+      if (annotated != null) {
+        ty = annotated[pi];
+        if (ty == "") { ty = "any"; }
+      }
+      if (owner != null && params[pi] == "self") { ty = owner; }
+      raw_ptypes.append_in_place(ty);
+      ptypes.append_in_place(tc_erase_generic_type(ty, all_gparams));
+      pi += 1;
+    }
+    let raw_ret = std.dict.get(fields, "return_type", "any");
+    if (raw_ret == "") { raw_ret = "any"; }
+    let ret = tc_erase_generic_type(raw_ret, all_gparams);
     return {
       "params": params,
       "param_types": ptypes,
+      "raw_param_types": raw_ptypes,
       "return": ret,
-      "generic_params": gparams
+      "raw_return": raw_ret,
+      "generic_params": gparams,
+      "generic_constraints": std.dict.get(
+        fields, "generic_constraints", []),
+      "generic_defaults": std.dict.get(fields, "generic_defaults", [])
     };
   }
 
@@ -523,7 +644,10 @@ package typecheck {
       "field_order": order,
       "defaults": defaults,
       "methods": methods,
-      "generic_params": gparams
+      "generic_params": gparams,
+      "generic_constraints": std.dict.get(
+        fields, "generic_constraints", []),
+      "generic_defaults": std.dict.get(fields, "generic_defaults", [])
     });
   }
 
@@ -557,7 +681,10 @@ package typecheck {
       "fields": all_fields,
       "variant_fields": variant_fields,
       "methods": {},
-      "generic_params": gparams
+      "generic_params": gparams,
+      "generic_constraints": std.dict.get(
+        fields, "generic_constraints", []),
+      "generic_defaults": std.dict.get(fields, "generic_defaults", [])
     });
   }
 
@@ -1030,6 +1157,60 @@ package typecheck {
     }
     let params = sig["params"];
     let ptypes = sig["param_types"];
+    let return_ty = sig["return"];
+    let gp = std.dict.get(sig, "generic_params", []);
+    if ((gp).length() > 0) {
+      let raw_ptypes = std.dict.get(sig, "raw_param_types", ptypes);
+      let raw_ret = std.dict.get(sig, "raw_return", return_ty);
+      let gcons = std.dict.get(sig, "generic_constraints", []);
+      let gdefs = std.dict.get(sig, "generic_defaults", []);
+      let bindings = {};
+      if (type_args != null) {
+        let ti = 0;
+        while (ti < (type_args).length() && ti < (gp).length()) {
+          bindings[gp[ti]] = type_args[ti];
+          ti += 1;
+        }
+      } else {
+        let ui = 0;
+        while (ui < (arg_types).length() && ui < (raw_ptypes).length()) {
+          bindings = tc_unify_generic(raw_ptypes[ui], arg_types[ui], gp,
+                                      bindings);
+          ui += 1;
+        }
+      }
+      let values = [];
+      let gi = 0;
+      while (gi < (gp).length()) {
+        let bound = std.dict.get(bindings, gp[gi], null);
+        if (bound == null) {
+          if (gi < (gdefs).length() && gdefs[gi] != "") {
+            bound = gdefs[gi];
+            bindings[gp[gi]] = bound;
+          } else {
+            bound = "any";
+          }
+        }
+        if (gi < (gcons).length() &&
+            !tc_satisfies_constraint(bound, gcons[gi])) {
+          tc_add_error("TYP0001",
+                       "type argument " + bound +
+                       " does not satisfy generic constraint for " + name,
+                       node);
+        }
+        values.append_in_place(bound);
+        gi += 1;
+      }
+      let sub_ptypes = [];
+      let spi = 0;
+      while (spi < (raw_ptypes).length()) {
+        sub_ptypes.append_in_place(
+          tc_replace_type_vars(raw_ptypes[spi], gp, values));
+        spi += 1;
+      }
+      ptypes = sub_ptypes;
+      return_ty = tc_replace_type_vars(raw_ret, gp, values);
+    }
     if ((arg_types).length() > (params).length()) {
       let extra = args[(params).length()];
       tc_add_error("TYP0001",
@@ -1048,7 +1229,7 @@ package typecheck {
       }
       i += 1;
     }
-    return sig["return"];
+    return return_ty;
   }
 
   func tc_check_member(node) {
