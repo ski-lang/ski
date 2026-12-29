@@ -515,3 +515,7 @@ CI 策略：
     | `runtime_mixed_bench` | 268 | 51 | 308 | 21.80 / 22.19 / 25.15 |
 
   - 基线揭示当前缺口：JIT 在混合负载上领先；AOT 在非标量 / 混合路径（string / dict / list / 结构体 / 闭包 / 方法）上仍慢于 VM / JIT，原因是这些路径主要走 generic helper lowering，尚未获得标量快路径或容器 / 调用专用优化；后续以该表作为优化与自举前端迁移的相对基线（固定机器用 `--write-baseline` / `--baseline`，共享 runner 只做结果一致与 smoke）。
+- **共享标量比较快路径收敛（2026-12-29）**
+  - 在 `src/runtime/value_ops.h` 新增唯一的 `ski::value_compare` 比较契约（`relation_from_cmp` / `int_relation` / `float_relation` / `bool_relation` / `try_scalar`）：统一 `int` / `byte` / `float` / `char` / `bool` 的关系比较编码、NaN 无序语义、byte/int 混合数值比较和 char 仅与 char 比较的边界；字符串与非标量等仍回退 `do_compare`。
+  - `do_compare`、VM `compare_values`、JIT `ski_jit_compare*`、AOT `compare_value_pointers` / `compare_frame_values`、VM 未装箱标量帧 `scalar_compare_fast` 与 `scalar_contract` 的 `compare_int/float/bool` 全部改为复用该契约，删除 `Executor::compare_result`、JIT 重复的 scalar compare 分支和 native provider 的独立 int 比较分支；`byte == 整数字面量` 现与 `int` / `char` 比较走同一分派，不再因字面量为 `T_int` 而专门掉入 `do_compare` 慢路径。
+  - 测试：`scalar_contract_test` 新增全标量 dtype 交叉比较与 `do_compare` 差分（含 int/byte/float/char/bool、NaN、混合宽度与不支持排序错误的拒绝边界）；`backend_switches_test` 的 `scalar-boundaries` 增加 byte/int、int/byte、byte/float、char/char 比较用例，覆盖 VM/JIT/AOT 与开关矩阵。Linux 下 `scalar_contract_test`、`aot_probe_test`、`backend_switches_test`（55 配置）、`jit_differential_test`、`vm_differential_test` 及 MSYS2 下同名门禁与 frontend 三项门禁全部通过。

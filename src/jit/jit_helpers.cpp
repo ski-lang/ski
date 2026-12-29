@@ -405,43 +405,11 @@ value_t *jit_try_scalar_binary(value_t *left, value_t *right, char op,
 
 bool jit_try_scalar_compare(int op, value_t *left, value_t *right,
                             int &result) {
-    if (!left || !right)
-        return false;
-    const int lhs_kind = jit_scalar_kind(left);
-    const int rhs_kind = jit_scalar_kind(right);
     bool compared = false;
-    if (lhs_kind == 4 && rhs_kind == 4) {
-        if (!ski::scalar::compare_int(
-                op, jit_scalar_int(left), jit_scalar_int(right), compared))
-            return false;
-        result = compared ? 1 : 0;
-        return true;
-    }
-    if (lhs_kind == 3 && rhs_kind == 3) {
-        const bool l = ((const bool_value_t *)left)->value;
-        const bool r = ((const bool_value_t *)right)->value;
-        if (!ski::scalar::compare_bool(op, l, r, compared))
-            return false;
-        result = compared ? 1 : 0;
-        return true;
-    }
-    if ((lhs_kind == 1 || lhs_kind == 5) &&
-        (rhs_kind == 1 || rhs_kind == 5)) {
-        if (!ski::scalar::compare_int(
-                op, jit_scalar_int(left), jit_scalar_int(right), compared))
-            return false;
-        result = compared ? 1 : 0;
-        return true;
-    }
-    if (lhs_kind == 2 && rhs_kind == 2) {
-        if (!ski::scalar::compare_float(
-                op, ((const float_value_t *)left)->value,
-                ((const float_value_t *)right)->value, compared))
-            return false;
-        result = compared ? 1 : 0;
-        return true;
-    }
-    return false;
+    if (!ski::value_compare::try_scalar(left, right, op, compared))
+        return false;
+    result = compared ? 1 : 0;
+    return true;
 }
 
 } // namespace

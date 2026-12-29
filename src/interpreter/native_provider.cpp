@@ -1105,20 +1105,9 @@ static long long compare_value_pointers(long long op,
                                         const struct value_t *r) {
     if (!l || !r)
         return -1;
-    if (l->type == T_int && r->type == T_int) {
-        const long long a = ((struct int_value_t *)l)->value;
-        const long long b = ((struct int_value_t *)r)->value;
-        const int cmp = a < b ? -1 : (a > b ? 1 : 0);
-        switch ((int)op) {
-            case 1: return cmp > 0;
-            case 2: return cmp < 0;
-            case 3: return cmp != 0;
-            case 4: return cmp == 0;
-            case 5: return cmp >= 0;
-            case 6: return cmp <= 0;
-            default: return -1;
-        }
-    }
+    bool scalar_result = false;
+    if (ski::value_compare::try_scalar(l, r, (int)op, scalar_result))
+        return scalar_result ? 1 : 0;
     if (l->type == T_string && r->type == T_string) {
         const struct string_value_t *ls =
             (const struct string_value_t *)l;
@@ -1144,15 +1133,10 @@ static long long compare_value_pointers(long long op,
         } else {
             cmp = a == b ? 0 : std::strcmp(a, b);
         }
-        switch ((int)op) {
-            case 1: return cmp > 0;
-            case 2: return cmp < 0;
-            case 3: return cmp != 0;
-            case 4: return cmp == 0;
-            case 5: return cmp >= 0;
-            case 6: return cmp <= 0;
-            default: return -1;
-        }
+        bool out = false;
+        if (!ski::value_compare::relation_from_cmp((int)op, cmp, out))
+            return -1;
+        return out ? 1 : 0;
     }
     struct value_t *result = do_compare(
         (int)op, const_cast<struct value_t *>(l),

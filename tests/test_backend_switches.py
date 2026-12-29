@@ -41,8 +41,15 @@ PROGRAMS = [
         'std.console.write_line(str(c + byte(10)));\n'
         'std.console.write_line(str(ch < \'B\'));\n'
         'std.console.write_line(str(!t));\n'
-        'std.console.write_line(str(total));\n',
-        ["23", "2", "1", "3.25", "4", "true", "false", "342"],
+        'std.console.write_line(str(total));\n'
+        'std.console.write_line(str(c == 250));\n'
+        'std.console.write_line(str(c < 100));\n'
+        'std.console.write_line(str(c <= 250.5));\n'
+        'std.console.write_line(str(250 == c));\n'
+        'std.console.write_line(str(\'A\' == ch));\n'
+        'std.console.write_line(str(255 > c));\n',
+        ["23", "2", "1", "3.25", "4", "true", "false", "342",
+         "true", "false", "true", "true", "true", "true"],
     ),
     (
         "calls-recursion-tail",

@@ -2592,42 +2592,14 @@ private:
 
     value_t *finish();
 
-    bool compare_result(int op, int cmp);
-
     value_t *binary_slot_fused(const Instr &ins, bool constant_rhs);
 
     bool binary_op(uint8_t opcode);
 
     bool compare_values(int op, value_t *left, value_t *right,
                         bool &value) {
-        if (left->type == T_int && right->type == T_int) {
-            const long long x = ((struct int_value_t *)left)->value;
-            const long long y = ((struct int_value_t *)right)->value;
-            const int cmp = x < y ? -1 : (x > y ? 1 : 0);
-            value = compare_result(op, cmp);
+        if (value_compare::try_scalar(left, right, op, value))
             return true;
-        }
-
-        if (left->type == T_float && right->type == T_float) {
-            const double x = ((struct float_value_t *)left)->value;
-            const double y = ((struct float_value_t *)right)->value;
-            if (std::isnan(x) || std::isnan(y))
-                value = (op == 3);
-            else {
-                const int cmp = x < y ? -1 : (x > y ? 1 : 0);
-                value = compare_result(op, cmp);
-            }
-            return true;
-        }
-
-        if ((left->type == T_int || left->type == T_float) &&
-            (right->type == T_int || right->type == T_float)) {
-            bool unordered = false;
-            const int cmp = compare_numeric(left, right, unordered);
-            value = unordered ? (op == 3) : compare_result(op, cmp);
-            return true;
-        }
-
         value_t *result = ski_vm_do_compare(op, left, right);
         if (!result)
             return false;

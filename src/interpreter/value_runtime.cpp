@@ -140,61 +140,30 @@ bool power_rejects_negative_target(const struct type_constraint *type,
 struct value_t *do_compare(int op, struct value_t *l, struct value_t *r) {
     if (!l || !r) return NULL;
 
-    if (!(is_numeric(l) && is_numeric(r)) &&
-        !(l->type == T_string && r->type == T_string) &&
-        !(l->type == T_char && r->type == T_char) &&
-        !(l->type == T_byte && r->type == T_byte)) {
-        if (op == 3 || op == 4) {
-            bool eq = value_equals(l, r);
-            return newboolval((op == 4) ? eq : !eq);
-        }
-        yyerror("cannot compare %s and %s", typename_of(l), typename_of(r));
+    bool scalar = false;
+    if (ski::value_compare::try_scalar(l, r, op, scalar))
+        return newboolval(scalar);
+
+    /* Equality for non-scalar values and mixed scalar types that are not
+     * numerically comparable (char vs int, bool vs int, etc.). */
+    if (op == 3 || op == 4) {
+        const bool eq = value_equals(l, r);
+        return newboolval((op == 4) ? eq : !eq);
+    }
+
+    /* Only strings order outside the scalar relation contract. */
+    if (l->type == T_string && r->type == T_string) {
+        int cmp = std::strcmp(((struct string_value_t *)l)->value,
+                              ((struct string_value_t *)r)->value);
+        cmp = (cmp < 0) ? -1 : (cmp > 0 ? 1 : 0);
+        bool out = false;
+        if (ski::value_compare::relation_from_cmp(op, cmp, out))
+            return newboolval(out);
         return NULL;
     }
 
-    if (is_numeric(l) && is_numeric(r)) {
-        bool unordered = false;
-        int cmp = compare_numeric(l, r, unordered);
-        if (unordered) {
-            /* IEEE 754: NaN is unequal to everything and unordered. */
-            if (op == 3) return newboolval(true);
-            return newboolval(false);
-        }
-        switch (op) {
-            case 1: return newboolval(cmp > 0);
-            case 2: return newboolval(cmp < 0);
-            case 3: return newboolval(cmp != 0);
-            case 4: return newboolval(cmp == 0);
-            case 5: return newboolval(cmp >= 0);
-            case 6: return newboolval(cmp <= 0);
-            default: return NULL;
-        }
-    }
-
-    int cmp = 0;
-    if (l->type == T_char) {
-        unsigned int lc = ((struct char_value_t *)l)->value;
-        unsigned int rc = ((struct char_value_t *)r)->value;
-        cmp = (lc < rc) ? -1 : (lc > rc ? 1 : 0);
-    } else if (l->type == T_byte) {
-        unsigned int lc = ((struct byte_value_t *)l)->value;
-        unsigned int rc = ((struct byte_value_t *)r)->value;
-        cmp = (lc < rc) ? -1 : (lc > rc ? 1 : 0);
-    } else {
-        cmp = std::strcmp(((struct string_value_t *)l)->value,
-                          ((struct string_value_t *)r)->value);
-        cmp = (cmp < 0) ? -1 : (cmp > 0 ? 1 : 0);
-    }
-
-    switch (op) {
-        case 1: return newboolval(cmp > 0);
-        case 2: return newboolval(cmp < 0);
-        case 3: return newboolval(cmp != 0);
-        case 4: return newboolval(cmp == 0);
-        case 5: return newboolval(cmp >= 0);
-        case 6: return newboolval(cmp <= 0);
-        default: return NULL;
-    }
+    yyerror("cannot compare %s and %s", typename_of(l), typename_of(r));
+    return NULL;
 }
 
 namespace {

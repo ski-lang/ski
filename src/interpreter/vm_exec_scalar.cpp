@@ -459,21 +459,9 @@ VM_SCALAR_ALWAYS_INLINE bool scalar_compare_fast(
     int code, SK lhs_kind, uint64_t lhs_bits, SK rhs_kind,
     uint64_t rhs_bits, bool &out) {
     if (lhs_kind == SK::Float || rhs_kind == SK::Float) {
-        const double lhs = scalar_bits_to_double(lhs_bits);
-        const double rhs = scalar_bits_to_double(rhs_bits);
-        if (std::isnan(lhs) || std::isnan(rhs)) {
-            out = code == 3;
-            return true;
-        }
-        switch (code) {
-            case 1: out = lhs > rhs; return true;
-            case 2: out = lhs < rhs; return true;
-            case 3: out = lhs != rhs; return true;
-            case 4: out = lhs == rhs; return true;
-            case 5: out = lhs >= rhs; return true;
-            case 6: out = lhs <= rhs; return true;
-            default: return false;
-        }
+        return ski::value_compare::float_relation(
+            code, scalar_bits_to_double(lhs_bits),
+            scalar_bits_to_double(rhs_bits), out);
     }
     const long long lhs =
         lhs_kind == SK::Byte
@@ -483,15 +471,7 @@ VM_SCALAR_ALWAYS_INLINE bool scalar_compare_fast(
         rhs_kind == SK::Byte
             ? static_cast<long long>(rhs_bits & 0xFFu)
             : static_cast<long long>(rhs_bits);
-    switch (code) {
-        case 1: out = lhs > rhs; return true;
-        case 2: out = lhs < rhs; return true;
-        case 3: out = lhs != rhs; return true;
-        case 4: out = lhs == rhs; return true;
-        case 5: out = lhs >= rhs; return true;
-        case 6: out = lhs <= rhs; return true;
-        default: return false;
-    }
+    return ski::value_compare::int_relation(code, lhs, rhs, out);
 }
 
 inline bool scalar_truthy(SK kind, uint64_t bits) {

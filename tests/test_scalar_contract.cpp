@@ -1,6 +1,7 @@
 #include "scalar_contract.h"
 
 #include "runtime_context.h"
+#include "value_ops.h"
 #include "value_runtime.h"
 #include "valuetype.h"
 
@@ -447,6 +448,136 @@ bool test_compare_and_truthy() {
     return ok;
 }
 
+bool test_value_compare_dispatch() {
+    bool ok = true;
+    auto check_pair = [&](const char *label, struct value_t *left,
+                          struct value_t *right, bool expect_all) {
+        for (int code = 1; code <= 6; ++code) {
+            bool actual = false;
+            const bool handled =
+                ski::value_compare::try_scalar(left, right, code, actual);
+            g_error.clear();
+            value_guard ref(do_compare(code, left, right));
+            const bool ref_ok = ref.value && ref.value->type == T_bool;
+            const bool expected =
+                ref_ok && ((const struct bool_value_t *)ref.value)->value;
+            if (handled) {
+                if (!ref_ok || !g_error.empty() || actual != expected) {
+                    std::fprintf(stderr,
+                                 "scalar dispatch mismatch %s code=%d "
+                                 "handled=%d actual=%d expected=%d\n",
+                                 label, code, handled ? 1 : 0,
+                                 actual ? 1 : 0, expected ? 1 : 0);
+                    ok = false;
+                }
+            } else if (expect_all) {
+                std::fprintf(stderr,
+                             "scalar dispatch unexpectedly declined %s "
+                             "code=%d\n",
+                             label, code);
+                ok = false;
+            }
+        }
+    };
+    const long long ints[] = {0, 1, -1, 47, 128, 255, 256, LLONG_MAX,
+                              LLONG_MIN};
+    const unsigned int bytes[] = {0, 1, 47, 127, 128, 255};
+    const unsigned int chars[] = {0, 65, 127, 128, 0x10FFFF};
+    const double floats[] = {0.0, -0.0, 47.0, 128.5, NAN, INFINITY,
+                             -INFINITY};
+    for (long long a : ints) {
+        for (long long b : ints) {
+            value_guard left(newintval(a));
+            value_guard right(newintval(b));
+            check_pair("int/int", left.value, right.value, true);
+        }
+        for (unsigned int b : bytes) {
+            value_guard left(newintval(a));
+            value_guard right(newbyteval(b));
+            check_pair("int/byte", left.value, right.value, true);
+            value_guard left_b(newbyteval(b));
+            value_guard right_i(newintval(a));
+            check_pair("byte/int", left_b.value, right_i.value, true);
+        }
+        for (double b : floats) {
+            value_guard left(newintval(a));
+            value_guard right(newfloatval(b));
+            check_pair("int/float", left.value, right.value, true);
+            value_guard left_f(newfloatval(b));
+            value_guard right_i(newintval(a));
+            check_pair("float/int", left_f.value, right_i.value, true);
+        }
+    }
+    for (unsigned int a : bytes) {
+        for (unsigned int b : bytes) {
+            value_guard left(newbyteval(a));
+            value_guard right(newbyteval(b));
+            check_pair("byte/byte", left.value, right.value, true);
+        }
+        for (double b : floats) {
+            value_guard left(newbyteval(a));
+            value_guard right(newfloatval(b));
+            check_pair("byte/float", left.value, right.value, true);
+            value_guard left_f(newfloatval(b));
+            value_guard right_b(newbyteval(a));
+            check_pair("float/byte", left_f.value, right_b.value, true);
+        }
+        for (unsigned int b : chars) {
+            value_guard left(newbyteval(a));
+            value_guard right(newcharval(b));
+            check_pair("byte/char", left.value, right.value, false);
+        }
+    }
+    for (unsigned int a : chars) {
+        for (unsigned int b : chars) {
+            value_guard left(newcharval(a));
+            value_guard right(newcharval(b));
+            check_pair("char/char", left.value, right.value, true);
+        }
+        for (long long b : ints) {
+            value_guard left(newcharval(a));
+            value_guard right(newintval(b));
+            check_pair("char/int", left.value, right.value, false);
+        }
+    }
+    for (double a : floats) {
+        for (double b : floats) {
+            value_guard left(newfloatval(a));
+            value_guard right(newfloatval(b));
+            check_pair("float/float", left.value, right.value, true);
+        }
+    }
+    for (int a : {0, 1}) {
+        for (int b : {0, 1}) {
+            value_guard left(newboolval(a != 0));
+            value_guard right(newboolval(b != 0));
+            check_pair("bool/bool", left.value, right.value, false);
+            for (int code : {3, 4}) {
+                bool actual = false;
+                if (!ski::value_compare::try_scalar(
+                        left.value, right.value, code, actual)) {
+                    std::fprintf(stderr,
+                                 "scalar dispatch declined bool code=%d\n",
+                                 code);
+                    ok = false;
+                }
+            }
+            for (int code : {1, 2, 5, 6}) {
+                bool actual = false;
+                if (ski::value_compare::try_scalar(
+                        left.value, right.value, code, actual)) {
+                    std::fprintf(stderr,
+                                 "scalar dispatch accepted bool order "
+                                 "code=%d\n",
+                                 code);
+                    ok = false;
+                }
+            }
+        }
+    }
+    return ok;
+}
+
 } // namespace
 
 int main() {
@@ -456,7 +587,8 @@ int main() {
     const bool ok = test_int_binary() && test_byte_binary() &&
                     test_byte_mixed_shift() && test_float_binary() &&
                     test_unary_and_increment() &&
-                    test_compare_and_truthy();
+                    test_compare_and_truthy() &&
+                    test_value_compare_dispatch();
     ski_context_set(nullptr);
     if (!ok) {
         std::fprintf(stderr, "scalar contract test failed\n");

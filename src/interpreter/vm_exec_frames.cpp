@@ -570,19 +570,6 @@ value_t *Executor::finish(){
     return result ? result : newnull();
 }
 
-bool Executor::compare_result(int op, int cmp){
-    switch (op) {
-        case 1: return cmp > 0;
-        case 2: return cmp < 0;
-        case 3: return cmp != 0;
-        case 4: return cmp == 0;
-        case 5: return cmp >= 0;
-        case 6: return cmp <= 0;
-        default: return false;
-    }
-}
-
-
 Executor::~Executor() {
     if (gc_roots_registered_)
         gc_roots_pop(context_.scopes, gc_root_mark_);

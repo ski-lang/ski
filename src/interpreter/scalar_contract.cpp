@@ -1,6 +1,7 @@
 #include "scalar_contract.h"
 
 #include "symbol.h"
+#include "value_ops.h"
 #include "valuetype.h"
 
 #include <atomic>
@@ -277,45 +278,15 @@ bool increment_float(double value, int delta, double &out) {
 }
 
 bool compare_int(int code, long long lhs, long long rhs, bool &out) {
-    switch (code) {
-        case 1: out = lhs > rhs; return true;
-        case 2: out = lhs < rhs; return true;
-        case 3: out = lhs != rhs; return true;
-        case 4: out = lhs == rhs; return true;
-        case 5: out = lhs >= rhs; return true;
-        case 6: out = lhs <= rhs; return true;
-        default: return false;
-    }
+    return ski::value_compare::int_relation(code, lhs, rhs, out);
 }
 
 bool compare_float(int code, double lhs, double rhs, bool &out) {
-    if (code < 1 || code > 6)
-        return false;
-    if (std::isnan(lhs) || std::isnan(rhs)) {
-        out = code == 3;
-        return true;
-    }
-    switch (code) {
-        case 1: out = lhs > rhs; return true;
-        case 2: out = lhs < rhs; return true;
-        case 3: out = lhs != rhs; return true;
-        case 4: out = lhs == rhs; return true;
-        case 5: out = lhs >= rhs; return true;
-        case 6: out = lhs <= rhs; return true;
-        default: return false;
-    }
+    return ski::value_compare::float_relation(code, lhs, rhs, out);
 }
 
 bool compare_bool(int code, bool lhs, bool rhs, bool &out) {
-    if (code == 3) {
-        out = lhs != rhs;
-        return true;
-    }
-    if (code == 4) {
-        out = lhs == rhs;
-        return true;
-    }
-    return false;
+    return ski::value_compare::bool_relation(code, lhs, rhs, out);
 }
 
 bool truthy_int(long long value) { return value != 0; }
