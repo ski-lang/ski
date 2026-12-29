@@ -2,8 +2,8 @@ import std;
 
 /* Type-checker / symbol-table approximation: string-keyed dictionary lookups,
  * nested metadata dictionaries, list indexing, string comparisons and hashing. */
-func resolve_types(names: list[string], symbols: dict[string, int],
-                   fields: dict[string, dict], rounds: int): int {
+func resolve_types(names: list<string>, symbols: dict<string, int>,
+                   fields: dict<string, dict>, rounds: int): int {
   let total: int = 0;
   let round: int = 0;
   let n: int = names.length();
@@ -37,8 +37,8 @@ let type_names = [
   "int", "string", "bool", "byte", "char", "float", "list", "dict",
   "set", "struct", "enum", "protocol", "option", "result", "tuple", "function"
 ];
-let symbols: dict[string, int] = {};
-let fields: dict[string, dict] = {};
+let symbols: dict<string, int> = {};
+let fields: dict<string, dict> = {};
 let i: int = 0;
 while i < type_names.length() {
   let name = type_names[i];
@@ -46,7 +46,7 @@ while i < type_names.length() {
   fields[name] = {"kind": i & 3, "arity": i % 5};
   i += 1;
 }
-let names: list[string] = [];
+let names: list<string> = [];
 let repeat: int = 0;
 while repeat < 32 {
   let j: int = 0;

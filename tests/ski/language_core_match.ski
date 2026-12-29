@@ -269,7 +269,7 @@ check.test("composite type patterns", func() {
     default => "other";
   }, "other");
   check.equal(match ([1]) {
-    case is list[int] => "list";
+    case is list<int> => "list";
     default => "other";
   }, "list");
 });

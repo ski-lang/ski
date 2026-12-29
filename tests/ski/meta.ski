@@ -47,15 +47,15 @@ struct MetaMethodDetail {
   }
 }
 
-struct MetaBox[T any] {
+struct MetaBox<T any> {
   value: T;
 }
 
-struct MetaConstrained[T int, U any] {
+struct MetaConstrained<T int, U any> {
   value: T;
 }
 
-proto MetaConstrainedProto[T int] {
+proto MetaConstrainedProto<T int> {
   func take(self, value: T);
 }
 

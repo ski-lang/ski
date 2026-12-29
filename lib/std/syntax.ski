@@ -21,7 +21,7 @@ package syntax {
     code: string;
     message: string;
     span: Span;
-    notes: list[string];
+    notes: list<string>;
   }
 
   export struct Source {
@@ -332,7 +332,7 @@ package syntax {
   export struct Node {
     kind: string;
     span: Span;
-    fields: dict[string, any];
+    fields: dict<string, any>;
   }
 
   export func make_node(kind, sp, fields) {

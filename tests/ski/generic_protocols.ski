@@ -7,16 +7,16 @@ import {Complex} from std.complex;
 import {Indexable, MutableIndexable, Sliceable, MutableSliceable, Add, Incrementable} from std.ops;
 import std.test as check;
 
-proto Keyed[K any] {
+proto Keyed<K any> {
   func key(self): K;
 }
 
-proto PairKeyed[K any] {
+proto PairKeyed<K any> {
   func first(self): K;
   func second(self): K;
 }
 
-proto Badged[K any] {
+proto Badged<K any> {
   func key(self): K;
   func badge(self): K {
     return self.key();
@@ -41,27 +41,27 @@ struct GoodPair {
   func second(self): int { return 3; }
 }
 
-func need_keyed[T Keyed](x: T): T {
+func need_keyed<T Keyed>(x: T): T {
   return x;
 }
 
-func need_pair[T PairKeyed](x: T): T {
+func need_pair<T PairKeyed>(x: T): T {
   return x;
 }
 
-func need_badged[T Badged](x: T): T {
+func need_badged<T Badged>(x: T): T {
   return x;
 }
 
-func need_int_key[T Keyed[int]](x: T): T {
+func need_int_key<T Keyed<int>>(x: T): T {
   return x;
 }
 
-func need_self_key[T Keyed[T]](x: T): T {
+func need_self_key<T Keyed<T>>(x: T): T {
   return x;
 }
 
-proto SelfAdd[R any, O any] {
+proto SelfAdd<R any, O any> {
   func op_add(self, rhs: R): O;
 }
 
@@ -72,15 +72,15 @@ struct AddNum {
   }
 }
 
-struct AddBox[T SelfAdd[T, T]] {
+struct AddBox<T SelfAdd<T, T>> {
   value: T;
 }
 
-func add_self[T SelfAdd[T, T]](x: T, y: T): T {
+func add_self<T SelfAdd<T, T>>(x: T, y: T): T {
   return x.op_add(y);
 }
 
-func add_self_default[T SelfAdd[T, T] = AddNum](x: T): T {
+func add_self_default<T SelfAdd<T, T> = AddNum>(x: T): T {
   return x.op_add(x);
 }
 
@@ -128,71 +128,71 @@ check.test("generic protocol explicit type argument", func() {
 check.test("generic protocol self-referential constraint", func() {
   check.equal(need_self_key(SelfKey { value: 1 }).key().value, 1);
   check.equal(add_self(AddNum { value: 2 }, AddNum { value: 3 }).value, 5);
-  check.equal(AddBox[AddNum] { value: AddNum { value: 4 } }.value.value, 4);
+  check.equal(AddBox<AddNum> { value: AddNum { value: 4 } }.value.value, 4);
   check.equal(add_self_default(AddNum { value: 5 }).value, 10);
 });
 
-func indexed_first[T Indexable[int, number]](x: T): number {
+func indexed_first<T Indexable<int, number>>(x: T): number {
   return x[0];
 }
 
-func indexed_first_int[T Indexable[int, int]](x: T): int {
+func indexed_first_int<T Indexable<int, int>>(x: T): int {
   return x[0];
 }
 
-func indexed_row[T Indexable[int, Matrix]](x: T): Matrix {
+func indexed_row<T Indexable<int, Matrix>>(x: T): Matrix {
   return x[0];
 }
 
-func write_first[T MutableIndexable[T, int, number]](x: T,
+func write_first<T MutableIndexable<T, int, number>>(x: T,
                                                            v: number): T {
   x[0] = v;
   return x;
 }
 
-func indexed_complex[T Indexable[int, Complex]](x: T): Complex {
+func indexed_complex<T Indexable<int, Complex>>(x: T): Complex {
   return x[0];
 }
 
-func indexed_complex_row[T Indexable[int, ComplexMatrix]](
+func indexed_complex_row<T Indexable<int, ComplexMatrix>>(
     x: T): ComplexMatrix {
   return x[0];
 }
 
-func write_complex_first[T MutableIndexable[T, int, Complex]](
+func write_complex_first<T MutableIndexable<T, int, Complex>>(
     x: T, value: Complex): T {
   x[0] = value;
   return x;
 }
 
-func write_complex_row[T MutableIndexable[T, int, any]](
+func write_complex_row<T MutableIndexable<T, int, any>>(
     x: T, row: ComplexMatrix): T {
   x[0] = row;
   return x;
 }
 
-func sliced_tail[T Sliceable[Vector]](x: T): Vector {
+func sliced_tail<T Sliceable<Vector>>(x: T): Vector {
   return x[1:3];
 }
 
-func write_tail[T MutableSliceable[T, Vector]](x: T, v: Vector): T {
+func write_tail<T MutableSliceable<T, Vector>>(x: T, v: Vector): T {
   x[1:3] = v;
   return x;
 }
 
 struct Slicer {
-  items: list[int];
+  items: list<int>;
   func length(self): int {
     return (self.items).length();
   }
-  func slice_range(self, start: int?, stop: int?, step: int?): list[int] {
+  func slice_range(self, start: int?, stop: int?, step: int?): list<int> {
     let first = start == null ? 0 : start;
     let last = stop == null ? (self.items).length() : stop;
     return self.items[first:last];
   }
 }
 
-func middle[T Sliceable[list[int]]](x: T): list[int] {
+func middle<T Sliceable<list<int>>>(x: T): list<int> {
   return x[1:3];
 }
 
@@ -206,16 +206,16 @@ struct StepCounter {
   }
 }
 
-func add_one[T Add[int, T]](x: T): T {
+func add_one<T Add<int, T>>(x: T): T {
   return x + 1;
 }
 
-func bump[T Incrementable[T]](x: T): T {
+func bump<T Incrementable<T>>(x: T): T {
   return ++x;
 }
 
 struct IndexBox {
-  items: list[int];
+  items: list<int>;
   func at(self, i: int): int {
     return self.items[i];
   }
@@ -225,7 +225,7 @@ struct IndexBox {
   func set_at(self, i: int, value: int): IndexBox {
     let items = self.items;
     items[i] = value;
-    return IndexBox { items: items as list[int] };
+    return IndexBox { items: items as list<int> };
   }
 }
 

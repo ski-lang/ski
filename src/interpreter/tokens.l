@@ -29,6 +29,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "ast.h"
@@ -74,6 +75,11 @@ extern bool ski_parser_is_generic_function_name(const char *name);
 static int generic_angle_depth = 0;
 static bool token_was_generic_angle_close = false;
 static std::string last_name_text;
+/* Declaration names observed while scanning the current source.  The parser
+ * reports completed declarations only after their whole body is parsed, which
+ * is too late for self-recursive generic bodies such as `struct Node<T>` with
+ * `next: Node<T>?`; register the name as soon as the header `<` is seen. */
+static std::unordered_set<std::string> lexer_generic_decl_names;
 
 struct brace_frame {
     bool is_dict;
@@ -1137,6 +1143,7 @@ static bool generic_angle_open_here() {
     return last_token == SKI_TOK_NAME && !last_name_text.empty() &&
            (prev_token == SKI_TOK_FUNC || prev_token == SKI_TOK_STRUCT ||
             prev_token == SKI_TOK_ENUM || prev_token == SKI_TOK_PROTOCOL ||
+            lexer_generic_decl_names.count(last_name_text) != 0 ||
             ski_parser_is_generic_decl_name(last_name_text.c_str()) ||
             ski_parser_is_generic_function_name(last_name_text.c_str()));
 }
@@ -2494,6 +2501,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         YYRET('[');
     }
     if (generic_angle_open_here()) {
+        lexer_generic_decl_names.insert(last_name_text);
         generic_angle_depth = 1;
         YYRET('[');
     }
@@ -3267,6 +3275,7 @@ static void reset_scanner_common() {
     generic_angle_depth = 0;
     token_was_generic_angle_close = false;
     last_name_text.clear();
+    lexer_generic_decl_names.clear();
     declaration_header = false;
     extern_header = false;
     line_has_token = false;
@@ -3323,6 +3332,7 @@ void reset_scanner_state_memory(const char *data, size_t size) {
 
 struct scanner_checkpoint {
     std::FILE *in;
+    std::unordered_set<std::string> generic_decl_names;
     const char *memory;
     size_t memory_size;
     size_t memory_pos;
@@ -3338,6 +3348,7 @@ struct scanner_checkpoint {
 scanner_checkpoint *scanner_checkpoint_save() {
     scanner_checkpoint *checkpoint = new scanner_checkpoint;
     checkpoint->in = yyin;
+    checkpoint->generic_decl_names = lexer_generic_decl_names;
     checkpoint->memory = input_memory;
     checkpoint->memory_size = input_memory_size;
     checkpoint->memory_pos = input_memory_pos;
@@ -3359,6 +3370,7 @@ void scanner_checkpoint_restore(scanner_checkpoint *checkpoint) {
                                    checkpoint->memory_size);
     else
         reset_scanner_state(checkpoint->in);
+    lexer_generic_decl_names = checkpoint->generic_decl_names;
     input_line = checkpoint->input;
     input_pos = checkpoint->position;
     input_line_is_view = checkpoint->input_is_view;

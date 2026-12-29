@@ -384,7 +384,7 @@ T? / 包含 null 的 union → null
 
 ```text
 let a: int? = null;
-let b: union[int, null] = a;   // 允许
+let b: union<int, null> = a;   // 允许
 let c: int? = b;               // 允许
 let d: (int | string)? = null;
 let e: int | string? = null;
@@ -467,9 +467,9 @@ func identity<T any>(x: T): T {
 默认类型参数：
 
 ```text
-struct Box[T = any] { value: T; }
-struct Num[T int | string = int] { value: T; }
-func make_list[T = int](): list[T] { return []; }
+struct Box<T = any> { value: T; }
+struct Num<T int | string = int> { value: T; }
+func make_list<T = int>(): list<T> { return []; }
 ```
 
 - `[T = Default]` 无额外约束，只提供默认类型；
@@ -516,14 +516,14 @@ identity[int](1);
 泛型 proto 按结构式签名匹配：
 
 ```text
-func need[T Keyed](x: T): T { return x; }
-func need_int[T Keyed[int]](x: T): T { return x; }
+func need<T Keyed>(x: T): T { return x; }
+func need_int<T Keyed<int>>(x: T): T { return x; }
 
 // 约束也可以引用当前类型参数：key() 必须返回 T 本身
-func need_self[T Keyed[T]](x: T): T { return x; }
+func need_self<T Keyed<T>>(x: T): T { return x; }
 
 x is Keyed        // 允许
-x is Keyed[int]   // 错误
+x is Keyed<int>   // 错误
 ```
 
 `std.ops` 提供 `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Pow` / `BitAnd` / `BitOr` / `BitXor` / `Shl` / `Shr` / `Ushr` / `Neg` / `Equatable` / `Comparable`
@@ -580,20 +580,20 @@ std.struct.encode(box, "Box<int>")   // envelope，包含 $type
 内置容器支持值方法调用，方法名和对应命名空间函数一致：
 
 ```text
-let xs: list[int] = [1, 2, 3];
+let xs: list<int> = [1, 2, 3];
 xs.length();
 xs.contains(2);
 xs.map(func(x) { return x * 2; });
 for x in xs.iter() { ... }
 
-let d: dict[string, int] = {"a": 1};
+let d: dict<string, int> = {"a": 1};
 d.length();
 d.has("a");
 d.keys();
 for k in d.iter_keys() { ... }
 for (k, v) in d.iter() { ... }
 
-let q: deque[int] = std.deque.from_list([1, 2]);
+let q: deque<int> = std.deque.from_list([1, 2]);
 q.size();
 q = q.push_back(3);
 
@@ -644,11 +644,11 @@ let col = m[0:][0];      // sliced view 上按下一轴取列，shape [2, 1]
 let v: Vector = col.to_vector(); // 显式转换（不再自动转换）
 m[0:1][0:2] = v;         // 退化 1 维 Matrix slice 可接受 Vector 右值
 
-func first[T Indexable[int, number]](v: T): number {
+func first<T Indexable<int, number>>(v: T): number {
   return v[0];
 }
 
-func write_first[T MutableIndexable[T, int, number]](
+func write_first<T MutableIndexable<T, int, number>>(
     v: T, x: number): T {
   v[0] = x;
   return v;
@@ -674,7 +674,7 @@ func write_first[T MutableIndexable[T, int, number]](
 let f: (int) -> int;
 let g: () -> bool;
 let nested: ((int) -> int) -> int;
-let callbacks: list[(int) -> int];
+let callbacks: list<(int) -> int>;
 
 struct Handler {
   callback: (Event) -> result;
@@ -972,7 +972,7 @@ for (a, b, c) in [(1, "x", true), (2, "y", false)] {
   print(str(a) + ":" + b + ":" + str(c));
 }
 
-func triples(): list[tuple[int, string, bool]] {
+func triples(): list<tuple<int, string, bool>> {
   return [(1, "x", true)];
 }
 
@@ -1330,13 +1330,13 @@ apply(std.math.sqrt, 16)
 函数可以带返回类型标注：
 
 ```text
-func numbers(): list[int] {
+func numbers(): list<int> {
   return [1, 2];
 }
 
-func numbers_fast(): list[int] -> [1, 2];
+func numbers_fast(): list<int> -> [1, 2];
 
-let xs: list[int] = numbers();
+let xs: list<int> = numbers();
 xs[0] = "a";   // 错误：expected int, got string
 ```
 
@@ -2762,7 +2762,7 @@ std.crypto.hmac_sha256(key, data)  → 小写 hex
 
 ```text
 std.fs.exists(path)                 → bool
-std.fs.listdir(path[, options])     → list[string]
+std.fs.listdir(path[, options])     → list<string>
 std.fs.mkdir(path[, options])       → bool
 std.fs.remove(path[, options])      → bool
 std.fs.rename(old, new[, options])
@@ -2772,7 +2772,7 @@ std.fs.chdir(path)
 std.fs.mkdtemp([options])           → string
 std.fs.copy(src, dst[, options])    → int
 std.fs.which(name)                  → string | null
-std.fs.glob(pattern[, options])     → list[string]
+std.fs.glob(pattern[, options])     → list<string>
 ```
 
 路径字符串处理使用内嵌包 `std.path`（不是 C++ builtin 模块，不列入内建函数注册表）：

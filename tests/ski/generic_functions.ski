@@ -1,44 +1,44 @@
 import std;
 import std.test as check;
 
-func identity[T any](x: T): T {
+func identity<T any>(x: T): T {
   return x;
 }
 
-func choose[T any, U any](a: T, b: U): T {
+func choose<T any, U any>(a: T, b: U): T {
   return a;
 }
 
-func apply[T any, U any](x: T, f: (T) -> U): U {
+func apply<T any, U any>(x: T, f: (T) -> U): U {
   return f(x);
 }
 
-func limited[T int | string](x: T): T {
+func limited<T int | string>(x: T): T {
   return x;
 }
 
-func union_constrained[T int | string](x: T): T {
+func union_constrained<T int | string>(x: T): T {
   return x;
 }
 
-func hash_constrained[T Hashable](x: T): T {
+func hash_constrained<T Hashable>(x: T): T {
   return x;
 }
 
-func make_list[T = int](): list[T] {
+func make_list<T = int>(): list<T> {
   return [];
 }
 
-struct TypedCell[T any] {
+struct TypedCell<T any> {
   value: T;
 }
 
-func fill_cell[T any](cell: TypedCell[T], raw: any): TypedCell[T] {
+func fill_cell<T any>(cell: TypedCell<T>, raw: any): TypedCell<T> {
   cell.value = raw;
   return cell;
 }
 
-func launched_check[T any](raw: any): bool {
+func launched_check<T any>(raw: any): bool {
   let typed: T = raw;
   return true;
 }
@@ -60,54 +60,54 @@ check.test("generic callback", func() {
 });
 
 check.test("generic explicit type arguments", func() {
-  check.equal(identity[int](1), 1);
-  check.equal(identity[string]("a"), "a");
-  check.equal(choose[int, string](1, "x"), 1);
+  check.equal(identity<int>(1), 1);
+  check.equal(identity<string>("a"), "a");
+  check.equal(choose<int, string>(1, "x"), 1);
 });
 
 check.test("generic function constraints", func() {
   check.equal(limited(1), 1);
   check.equal(limited("a"), "a");
-  check.equal(limited[string]("b"), "b");
+  check.equal(limited<string>("b"), "b");
 });
 
 check.test("generic function explicit markers", func() {
   check.equal(union_constrained(1), 1);
   check.equal(union_constrained("a"), "a");
   check.equal(hash_constrained(1), 1);
-  check.equal(hash_constrained[string]("a"), "a");
+  check.equal(hash_constrained<string>("a"), "a");
 });
 
 check.test("generic function value", func() {
-  let g = identity[string];
+  let g = identity<string>;
   check.equal(g("a"), "a");
-  let h = choose[int, string];
+  let h = choose<int, string>;
   check.equal(h(1, "b"), 1);
-  check.equal(apply(2, identity[int]), 2);
+  check.equal(apply(2, identity<int>), 2);
 });
 
 check.test("generic function default type parameter", func() {
-  let xs: list[int] = make_list();
+  let xs: list<int> = make_list();
   check.equal((xs).length(), 0);
 });
 
 check.test("explicit type arguments bind the callee frame", func() {
-  let cell = TypedCell[int] { value: 0 };
-  check.error(func() { fill_cell[int](cell, "x"); }, "type mismatch");
-  check.equal(fill_cell[int](cell, 7).value, 7);
+  let cell = TypedCell<int> { value: 0 };
+  check.error(func() { fill_cell<int>(cell, "x"); }, "type mismatch");
+  check.equal(fill_cell<int>(cell, 7).value, 7);
   let spread = [cell, "x"];
-  check.error(func() { fill_cell[int](...spread); }, "type mismatch");
+  check.error(func() { fill_cell<int>(...spread); }, "type mismatch");
 });
 
 check.test("launch carries explicit type arguments", func() {
-  let task = launch launched_check[int]("x");
+  let task = launch launched_check<int>("x");
   let failed = std.result.capture(func() { task.wait(); });
   check.is_true(std.result.is_err(failed));
-  let good = launch launched_check[int](1);
+  let good = launch launched_check<int>(1);
   check.is_true(good.wait());
 });
 
-func make_typed_store[T any](): (any) -> T {
+func make_typed_store<T any>(): (any) -> T {
   return func(v: any): T {
     let x: T = v;
     return x;
@@ -115,7 +115,7 @@ func make_typed_store[T any](): (any) -> T {
 }
 
 check.test("closure keeps the generic bindings", func() {
-  let store: any = make_typed_store[int]();
+  let store: any = make_typed_store<int>();
   check.equal(store(7), 7);
   check.error(func() { store("x"); }, "type mismatch");
 });
@@ -123,8 +123,8 @@ check.test("closure keeps the generic bindings", func() {
 check.test("angle generic declarations and calls", func() {
   check.equal(identity<int>(1), 1);
   check.equal(choose<int, string>(1, "x"), 1);
-  check.equal(limited[string]("b"), "b");
-  let g = identity[string];
+  check.equal(limited<string>("b"), "b");
+  let g = identity<string>;
   check.equal(g("angle"), "angle");
   let cell = TypedCell<int> { value: 0 };
   check.error(func() { fill_cell<int>(cell, "x"); }, "type mismatch");
@@ -132,7 +132,7 @@ check.test("angle generic declarations and calls", func() {
   let nested: list<dict<string, list<int>>> = [{"k": [1, 2]}];
   check.equal(nested[0]["k"][1], 2);
   check.equal(identity<list<int>>([3, 4])[1], 4);
-  let old: TypedCell[int] = TypedCell[int] { value: 8 };
+  let old: TypedCell<int> = TypedCell<int> { value: 8 };
   check.equal(old.value, 8);
 });
 

@@ -33,16 +33,16 @@ struct OpNum {
   }
 }
 
-func do_add[T Add[T, T]](a: T, b: T): T { return a.op_add(b); }
-func do_sub[T Sub[T, T]](a: T, b: T): T { return a.op_sub(b); }
-func do_mul[T Mul[T, T]](a: T, b: T): T { return a.op_mul(b); }
-func do_div[T Div[T, T]](a: T, b: T): T { return a.op_div(b); }
-func do_mod[T Mod[T, T]](a: T, b: T): T { return a.op_mod(b); }
-func do_neg[T Neg[T]](a: T): T { return a.op_neg(); }
-func do_eq[T Equatable[T]](a: T, b: T): bool { return a.op_eq(b); }
-func do_cmp[T Comparable[T]](a: T, b: T): int { return a.op_cmp(b); }
-func do_arith[T Arithmetic[T, T]](a: T, b: T): T { return a.op_add(b); }
-func do_ordered[T Ordered[T]](a: T, b: T): bool {
+func do_add<T Add<T, T>>(a: T, b: T): T { return a.op_add(b); }
+func do_sub<T Sub<T, T>>(a: T, b: T): T { return a.op_sub(b); }
+func do_mul<T Mul<T, T>>(a: T, b: T): T { return a.op_mul(b); }
+func do_div<T Div<T, T>>(a: T, b: T): T { return a.op_div(b); }
+func do_mod<T Mod<T, T>>(a: T, b: T): T { return a.op_mod(b); }
+func do_neg<T Neg<T>>(a: T): T { return a.op_neg(); }
+func do_eq<T Equatable<T>>(a: T, b: T): bool { return a.op_eq(b); }
+func do_cmp<T Comparable<T>>(a: T, b: T): int { return a.op_cmp(b); }
+func do_arith<T Arithmetic<T, T>>(a: T, b: T): T { return a.op_add(b); }
+func do_ordered<T Ordered<T>>(a: T, b: T): bool {
   return a.op_eq(b) && a.op_cmp(b) == 0;
 }
 
@@ -152,7 +152,7 @@ check.test("std.ops operators do not change key equality", func() {
     default => "other";
   }, "other");
 
-  let d: dict[EqAlways, int] = {};
+  let d: dict<EqAlways, int> = {};
   d[value] = 10;
   d[other] = 20;
   check.equal((d).length(), 2);
@@ -220,8 +220,8 @@ struct OpBits {
   func op_ushr(self, rhs: int): OpBits { return OpBits { v: self.v >>> rhs }; }
 }
 
-func do_pow[T Pow[int, T]](a: T): T { return a.op_pow(2); }
-func do_bitand[T BitAnd[int, T]](a: T): T { return a.op_bitand(3); }
+func do_pow<T Pow<int, T>>(a: T): T { return a.op_pow(2); }
+func do_bitand<T BitAnd<int, T>>(a: T): T { return a.op_bitand(3); }
 
 struct OpStep {
   pos: int;
@@ -231,8 +231,8 @@ struct OpStep {
   func op_dec(self): OpStep { return OpStep { pos: self.pos - 1 }; }
 }
 
-func do_bump[T Incrementable[T]](x: T): T { return x.op_inc(); }
-func do_drop[T Decrementable[T]](x: T): T { return x.op_dec(); }
+func do_bump<T Incrementable<T>>(x: T): T { return x.op_inc(); }
+func do_drop<T Decrementable<T>>(x: T): T { return x.op_dec(); }
 
 check.test("std.ops increment and decrement", func() {
   let it = OpStep { pos: 0 };

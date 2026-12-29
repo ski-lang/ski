@@ -2254,7 +2254,7 @@ package web {
         }
       };
     }
-    let stream = func(): generator[bytes] {
+    let stream = func(): generator<bytes> {
       let handle = std.fs.open(path, std.fs.OpenMode.Read);
       defer std.io.close(handle);
       while (true) {

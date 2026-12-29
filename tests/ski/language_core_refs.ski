@@ -218,7 +218,7 @@ check.test("ref wraps containers and writes through", func() {
   d["a"] = 2;
   check.equal(d["a"], 2);
 
-  let w: weak list[int]? = r;
+  let w: weak list<int>? = r;
   check.equal(std.ref.upgrade(w)[0], 7);
 
   let cell = ref(1);
@@ -263,7 +263,7 @@ check.test("ref mutating methods update the shared target", func() {
 
 check.test("weak refs observe but cannot write container targets", func() {
   let r = ref([1, 2]);
-  let w: weak list[int]? = r;
+  let w: weak list<int>? = r;
   check.equal(std.ref.upgrade(w).length(), 2);
   check.equal(std.ref.upgrade(w)[0], 1);
   check.error(func() { w[0] = 9; }, "upgrade");
@@ -784,7 +784,7 @@ check.test("decorated inout receivers stay consistent", func() {
   check.is_true(std.time.monotonic_ms() >= 0);
 });
 
-func ref_collect[T Iterable | ref Iterable](x: T) {
+func ref_collect<T Iterable | ref Iterable>(x: T) {
   let out = [];
   for (let item in x) {
     out = std.list.append(out, item);
@@ -792,7 +792,7 @@ func ref_collect[T Iterable | ref Iterable](x: T) {
   return out;
 }
 
-func ref_need_hash[T Hashable | ref Hashable](x: T): T {
+func ref_need_hash<T Hashable | ref Hashable>(x: T): T {
   return x;
 }
 
@@ -803,7 +803,7 @@ struct RefEqNode {
 
 struct RefIterTarget {
   n: int;
-  func iter(self): generator[int] {
+  func iter(self): generator<int> {
     for (let i in std.utils.range(self.n)) {
       yield i;
     }
@@ -883,11 +883,11 @@ check.test("ref type patterns and unions", func() {
   let both: ref RefIsTarget & RefIsProto = r;
   check.is_true(both is RefIsTarget);
   check.is_true(both is RefIsProto);
-  let joined: union[ref RefIsTarget, int] = r;
+  let joined: union<ref RefIsTarget, int> = r;
   check.is_true(joined is ref RefIsTarget);
 });
 
-func ref_call[T Callable | ref Callable](x: T): T {
+func ref_call<T Callable | ref Callable>(x: T): T {
   return x;
 }
 
@@ -943,7 +943,7 @@ check.test("ref Hashable follows the target and indexes as a key", func() {
   check.is_true(r is Hashable);
   check.is_false(ref([1, 2]) is Hashable);
   check.equal(ref_need_hash(r).v, 1);
-  let d: dict[ref RefIsTarget, int] = {};
+  let d: dict<ref RefIsTarget, int> = {};
   d[r] = 1;
   check.equal(d[RefIsTarget { v: 1 }], 1);
   let w: weak RefIsTarget = r;
@@ -959,9 +959,9 @@ check.test("composite is checks", func() {
   check.is_true(ref([1, 2]) is list | int);
   check.is_true(null is int?);
   check.is_true(1 is int?);
-  check.is_true([1] is list[int]);
-  check.is_true((1, 2) is tuple[int, string]);
-  check.is_false((1,) is tuple[int, string]);
+  check.is_true([1] is list<int>);
+  check.is_true((1, 2) is tuple<int, string>);
+  check.is_false((1,) is tuple<int, string>);
 });
 
 check.test("ref and weak stay ordinary identifiers", func() {
@@ -1006,47 +1006,47 @@ check.test("weak equality follows the observed object", func() {
 
 check.test("ref union storage", func() {
   let r = ref(RefIsTarget { v: 1 });
-  let unwrapped: union[RefIsTarget, int] = r;
+  let unwrapped: union<RefIsTarget, int> = r;
   let seen = 0;
   if (unwrapped is RefIsTarget) { seen = unwrapped.v; }
   check.equal(seen, 1);
-  let kept: union[ref RefIsTarget, RefIsTarget] = r;
+  let kept: union<ref RefIsTarget, RefIsTarget> = r;
   check.is_true(kept is ref RefIsTarget);
-  let mixed: union[RefIsTarget, RefIsProto] = r;
+  let mixed: union<RefIsTarget, RefIsProto> = r;
   check.is_true(mixed is RefIsTarget);
   let numeric = ref(1);
-  let narrow: union[int, number] = numeric;
+  let narrow: union<int, number> = numeric;
   check.is_true(narrow is int);
 });
 
-func ref_type_arg_accept[T any | ref any](x: T) {
+func ref_type_arg_accept<T any | ref any>(x: T) {
   return std.type.kind_of(x);
 }
 
-func type_arg_kind[T any](x: T) {
+func type_arg_kind<T any>(x: T) {
   return std.type.kind_of(x);
 }
 
-func weak_arg_kind[T any | weak any](x: T) {
+func weak_arg_kind<T any | weak any>(x: T) {
   return std.type.kind_of(x);
 }
 
-func second_type[A any, B any](a: A, b: B) {
+func second_type<A any, B any>(a: A, b: B) {
   return b;
 }
 
 check.test("explicit ref type arguments parse", func() {
   let r = ref(1);
-  check.equal(ref_type_arg_accept[ref int](r), "userdata");
+  check.equal(ref_type_arg_accept<ref int>(r), "userdata");
   let p = ref(RefIsTarget { v: 1 });
-  check.equal(ref_type_arg_accept[ref RefIsTarget](p), "userdata");
-  check.equal(ref_type_arg_accept[list[ref int]]([r]), "list");
-  check.equal(weak_arg_kind[weak int](r), "userdata");
+  check.equal(ref_type_arg_accept<ref RefIsTarget>(p), "userdata");
+  check.equal(ref_type_arg_accept<list<ref int>>([r]), "list");
+  check.equal(weak_arg_kind<weak int>(r), "userdata");
   let n: int? = null;
-  check.equal(type_arg_kind[int?](n), "null");
-  check.equal(type_arg_kind[list[int?]]([1, null]), "list");
-  check.equal(second_type[int?, string](null, "x"), "x");
-  check.equal(type_arg_kind[(int) -> int](
+  check.equal(type_arg_kind<int?>(n), "null");
+  check.equal(type_arg_kind<list<int?>>([1, null]), "list");
+  check.equal(second_type<int?, string>(null, "x"), "x");
+  check.equal(type_arg_kind<(int) -> int>(
       func(x: int): int { return x; }), "function");
 });
 

@@ -1,19 +1,19 @@
 import std;
 import std.test as check;
 
-struct SerdeBox[T any] {
+struct SerdeBox<T any> {
   value: T;
 }
 
-struct SerdeInner[T any] {
+struct SerdeInner<T any> {
   value: T;
 }
 
-struct SerdeNested[T = any] {
+struct SerdeNested<T = any> {
   value: T;
 }
 
-enum SerdeOption[T any] {
+enum SerdeOption<T any> {
   None;
   Some { value: T; }
 }
@@ -58,7 +58,7 @@ check.test("generic enum decode descriptor", func() {
 });
 
 check.test("generic struct envelope", func() {
-  let a: SerdeBox[int] = SerdeBox { value: 6 };
+  let a: SerdeBox<int> = SerdeBox { value: 6 };
   let env = std.struct.encode(a, "SerdeBox[int]");
   check.equal(env["$type"], "SerdeBox[int]");
   let decoded = std.struct.decode(env);
@@ -70,7 +70,7 @@ check.test("generic struct envelope", func() {
 });
 
 check.test("generic enum envelope", func() {
-  let a: SerdeOption[int] = SerdeOption.Some { value: 7 };
+  let a: SerdeOption<int> = SerdeOption.Some { value: 7 };
   let env = std.enum.encode(a, "SerdeOption[int]");
   check.equal(env["$type"], "SerdeOption[int]");
   let decoded = std.enum.decode(env);

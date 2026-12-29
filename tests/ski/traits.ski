@@ -4,9 +4,9 @@ import std.test as check;
 struct TraitRange {
   start: int;
   end: int;
-  extra: list[int];
+  extra: list<int>;
 
-  func iter(self): generator[int] {
+  func iter(self): generator<int> {
     for let i = self.start; i < self.end; i = i + 1 {
       yield i;
     }
@@ -14,24 +14,24 @@ struct TraitRange {
 }
 
 struct TraitPairs {
-  items: list[pair[string, int]];
+  items: list<pair<string, int>>;
 
-  func iter(self): generator[pair[string, int]] {
+  func iter(self): generator<pair<string, int>> {
     return std.list.iter(self.items);
   }
 }
 
 struct TraitListIter {
-  xs: list[int];
+  xs: list<int>;
 
-  func iter(self): list[int] {
+  func iter(self): list<int> {
     return self.xs;
   }
 }
 
 struct TraitUser {
   id: int;
-  cache: list[int];
+  cache: list<int>;
 
   func dict_hash(self): int {
     return self.id;
@@ -42,11 +42,11 @@ struct TraitPlainKey {
   id: int;
 }
 
-func trait_need_hash[T Hashable](x: T): T {
+func trait_need_hash<T Hashable>(x: T): T {
   return x;
 }
 
-func trait_need_iter[T Iterable](x: T): T {
+func trait_need_iter<T Iterable>(x: T): T {
   return x;
 }
 

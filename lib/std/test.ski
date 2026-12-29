@@ -16,7 +16,7 @@ package test {
     return out;
   }
 
-  let failures: list[string] = [];
+  let failures: list<string> = [];
   let total = 0;
   let skipped = 0;
   let current = "";
@@ -31,23 +31,23 @@ package test {
     name: string;
     body: any;
     only: bool;
-    chain: list[int];
-    before_all: list[list[any]];
-    after_all: list[list[any]];
-    before_each: list[list[any]];
-    after_each: list[list[any]];
+    chain: list<int>;
+    before_all: list<list<any>>;
+    after_all: list<list<any>>;
+    before_each: list<list<any>>;
+    after_each: list<list<any>>;
   }
 
-  let pending: list[PendingCase] = [];
-  let group_path: list[int] = [];
+  let pending: list<PendingCase> = [];
+  let group_path: list<int> = [];
   let next_group = 0;
-  let entered_groups: dict[int, bool] = {};
+  let entered_groups: dict<int, bool> = {};
   let running = false;
 
-  let before_stack: list[list[any]] = [[]];
-  let after_stack: list[list[any]] = [[]];
-  let before_all_stack: list[list[any]] = [[]];
-  let after_all_stack: list[list[any]] = [[]];
+  let before_stack: list<list<any>> = [[]];
+  let after_stack: list<list<any>> = [[]];
+  let before_all_stack: list<list<any>> = [[]];
+  let after_all_stack: list<list<any>> = [[]];
 
   func _show(value) {
     if (std.type.kind_of(value) == "string") {
@@ -143,25 +143,25 @@ package test {
   export func before_each(hook) {
     let i = _last_index(before_stack);
     before_stack[i] =
-      std.list.append(before_stack[i], hook) as list[any];
+      std.list.append(before_stack[i], hook) as list<any>;
   }
 
   export func after_each(hook) {
     let i = _last_index(after_stack);
     after_stack[i] =
-      std.list.append(after_stack[i], hook) as list[any];
+      std.list.append(after_stack[i], hook) as list<any>;
   }
 
   export func before_all(hook) {
     let i = _last_index(before_all_stack);
     before_all_stack[i] =
-      std.list.append(before_all_stack[i], hook) as list[any];
+      std.list.append(before_all_stack[i], hook) as list<any>;
   }
 
   export func after_all(hook) {
     let i = _last_index(after_all_stack);
     after_all_stack[i] =
-      std.list.append(after_all_stack[i], hook) as list[any];
+      std.list.append(after_all_stack[i], hook) as list<any>;
   }
 
   func _should_skip(name) {
@@ -252,17 +252,17 @@ package test {
       name: full,
       body: body,
       only: is_only,
-      chain: std.list.slice(group_path, 0, (group_path).length()) as list[int],
-      before_all: _copy_stack(before_all_stack) as list[list[any]],
-      after_all: _copy_stack(after_all_stack) as list[list[any]],
-      before_each: _copy_stack(before_stack) as list[list[any]],
-      after_each: _copy_stack(after_stack) as list[list[any]]
+      chain: std.list.slice(group_path, 0, (group_path).length()) as list<int>,
+      before_all: _copy_stack(before_all_stack) as list<list<any>>,
+      after_all: _copy_stack(after_all_stack) as list<list<any>>,
+      before_each: _copy_stack(before_stack) as list<list<any>>,
+      after_each: _copy_stack(after_stack) as list<list<any>>
     };
     if (running) {
       _run_record(item);
       return;
     }
-    pending = std.list.append(pending, item) as list[PendingCase];
+    pending = std.list.append(pending, item) as list<PendingCase>;
   }
 
   export func test(name, body) {
@@ -433,7 +433,7 @@ package test {
   }
 
   export func finish(): int {
-    let selected: list[PendingCase] = [];
+    let selected: list<PendingCase> = [];
     let has_only = false;
     for (let item in pending) {
       if (item.only) {
@@ -442,7 +442,7 @@ package test {
     }
     for (let item in pending) {
       if (!has_only || item.only) {
-        selected = std.list.append(selected, item) as list[PendingCase];
+        selected = std.list.append(selected, item) as list<PendingCase>;
       }
     }
     pending = [];
@@ -453,7 +453,7 @@ package test {
       _run_record(item);
       let next_chain =
         (i + 1 < (selected).length() ? selected[i + 1].chain
-                                    : []) as list[int];
+                                    : []) as list<int>;
       for (let level = _last_index(item.chain); level >= 0;
            level = level - 1) {
         let id = item.chain[level] as int;

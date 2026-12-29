@@ -1,23 +1,23 @@
 import std;
 import std.test as check;
 
-struct Box[T any] {
+struct Box<T any> {
   value: T;
   func get(self): T {
     return self.value;
   }
 }
 
-struct Pair[A any, B any] {
+struct Pair<A any, B any> {
   first: A;
   second: B;
 }
 
-struct Limited[T int | string] {
+struct Limited<T int | string> {
   value: T;
 }
 
-struct UnionLimited[T int | string] {
+struct UnionLimited<T int | string> {
   value: T;
 }
 
@@ -29,39 +29,39 @@ struct DrawableImpl {
   func draw(self) { }
 }
 
-struct UnionStruct[T int | string] {
+struct UnionStruct<T int | string> {
   value: T;
 }
 
-struct HashStruct[T Hashable] {
+struct HashStruct<T Hashable> {
   value: T;
 }
 
-struct ProtoStruct[T Drawable] {
+struct ProtoStruct<T Drawable> {
   value: T;
 }
 
-struct ComboStruct[T Hashable & Drawable] {
+struct ComboStruct<T Hashable & Drawable> {
   value: T;
 }
 
-struct Node[T any] {
+struct Node<T any> {
   value: T;
-  next: Node[T]?;
+  next: Node<T>?;
 }
 
-struct Holder[T any] {
-  inner: Box[T]?;
+struct Holder<T any> {
+  inner: Box<T>?;
 }
 
-struct DefaultGeneric[T = int] {
+struct DefaultGeneric<T = int> {
 }
 
-struct RefHolder[T any] {
+struct RefHolder<T any> {
   value: ref T;
 }
 
-struct DefaultBox[T = any] {
+struct DefaultBox<T = any> {
   value: T;
 }
 
@@ -69,11 +69,11 @@ struct Point {
   x: int;
 }
 
-func unwrap_int(x: Box[int]): int {
+func unwrap_int(x: Box<int>): int {
   return x.value;
 }
 
-func use_default_generic(x: DefaultGeneric[int]): int {
+func use_default_generic(x: DefaultGeneric<int>): int {
   return 1;
 }
 
@@ -85,63 +85,63 @@ check.test("generic struct inference", func() {
 });
 
 check.test("generic struct annotation", func() {
-  let a: Box[int] = Box { value: 2 };
+  let a: Box<int> = Box { value: 2 };
   check.equal(unwrap_int(a), 2);
   let n: int = a.get();
   check.equal(n, 2);
 });
 
 check.test("generic struct method return type", func() {
-  let s: Box[string] = Box { value: "a" };
+  let s: Box<string> = Box { value: "a" };
   let text: string = s.get();
   check.equal(text + "b", "ab");
 });
 
 check.test("generic struct explicit literal", func() {
-  let a = Box[int] { value: 3 };
+  let a = Box<int> { value: 3 };
   check.equal(a.value, 3);
-  let b = Box[string] { value: "b" };
+  let b = Box<string> { value: "b" };
   check.equal(b.value, "b");
 });
 
 check.test("generic struct constraint", func() {
-  let a = Limited[int] { value: 4 };
+  let a = Limited<int> { value: 4 };
   check.equal(a.value, 4);
-  let b = Limited[string] { value: "c" };
+  let b = Limited<string> { value: "c" };
   check.equal(b.value, "c");
 });
 
 check.test("generic union type argument", func() {
-  let a = UnionLimited[union[int, string]] { value: 6 };
+  let a = UnionLimited<union<int, string>> { value: 6 };
   check.equal(a.value, 6);
-  let b: UnionLimited[union[int, string]] =
-      UnionLimited[union[int, string]] { value: "d" };
+  let b: UnionLimited<union<int, string>> =
+      UnionLimited<union<int, string>> { value: "d" };
   check.equal(b.value, "d");
 });
 
 check.test("generic struct explicit markers", func() {
-  let a = UnionStruct[int] { value: 5 };
+  let a = UnionStruct<int> { value: 5 };
   check.equal(a.value, 5);
-  let b = HashStruct[string] { value: "h" };
+  let b = HashStruct<string> { value: "h" };
   check.equal(b.value, "h");
-  let c = ProtoStruct[DrawableImpl] { value: DrawableImpl {} };
+  let c = ProtoStruct<DrawableImpl> { value: DrawableImpl {} };
   c.value.draw();
-  let d = ComboStruct[DrawableImpl] { value: DrawableImpl {} };
+  let d = ComboStruct<DrawableImpl> { value: DrawableImpl {} };
   d.value.draw();
 });
 
 check.test("generic struct multiple parameters", func() {
-  let p: Pair[int, string] = Pair { first: 1, second: "a" };
+  let p: Pair<int, string> = Pair { first: 1, second: "a" };
   check.equal(p.first, 1);
   check.equal(p.second, "a");
 });
 
 check.test("generic struct recursive and nested", func() {
-  let n = Node[int] { value: 1, next: null };
-  let m: Node[int] = Node { value: 2, next: n };
+  let n = Node<int> { value: 1, next: null };
+  let m: Node<int> = Node { value: 2, next: n };
   check.equal(m.value, 2);
   check.equal(m.next.value, 1);
-  let h = Holder[string] { inner: Box[string] { value: "b" } };
+  let h = Holder<string> { inner: Box<string> { value: "b" } };
   check.equal(h.inner.value, "b");
 });
 
@@ -150,39 +150,39 @@ check.test("generic default type parameter", func() {
 });
 
 check.test("generic ref field", func() {
-  let r: RefHolder[Point] = RefHolder[Point] { value: ref Point { x: 7 } };
+  let r: RefHolder<Point> = RefHolder<Point> { value: ref Point { x: 7 } };
   check.equal(r.value.x, 7);
 });
 
 check.test("bare generic type annotation", func() {
-  let a: DefaultBox = DefaultBox[any] { value: 1 };
+  let a: DefaultBox = DefaultBox<any> { value: 1 };
   check.equal(a.value, 1);
   func use(x: DefaultBox): any { return x.value; }
-  check.equal(use(DefaultBox[any] { value: 2 }), 2);
+  check.equal(use(DefaultBox<any> { value: 2 }), 2);
 });
 
 check.test("bare generic name matches any instantiation", func() {
   func takes_box(b: Box): any { return b.value; }
   func takes_ref_box(b: ref Box): any { return b.value; }
-  let boxed: Box[int] = Box[int] { value: 4 };
+  let boxed: Box<int> = Box<int> { value: 4 };
   check.equal(takes_box(boxed), 4);
   let handle = ref(boxed);
   check.equal(takes_ref_box(handle), 4);
 });
 
 check.test("ref generic annotations", func() {
-  let r: ref Box[int] = ref(Box[int] { value: 3 });
+  let r: ref Box<int> = ref(Box<int> { value: 3 });
   check.equal(r.get(), 3);
-  let nullable: ref Box[int]? = r;
+  let nullable: ref Box<int>? = r;
   check.equal(nullable?.get(), 3);
-  let w: weak Box[int] = r;
+  let w: weak Box<int> = r;
   let upgraded = std.ref.upgrade(w);
   check.is_true(upgraded != null);
   if (upgraded != null) {
     check.equal(upgraded.get(), 3);
   }
   let any_value: any = r;
-  check.is_true(any_value is ref Box[int]);
+  check.is_true(any_value is ref Box<int>);
 });
 
 std.sys.exit(check.finish());

@@ -10,7 +10,7 @@ func linalg_error_kind(thunk) {
   return thunk() on error(e) { return std.error.kind(e); };
 }
 
-func indexed_line[T Indexable[int, number]](x: T): number {
+func indexed_line<T Indexable<int, number>>(x: T): number {
   return x[0];
 }
 

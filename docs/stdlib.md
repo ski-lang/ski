@@ -261,7 +261,7 @@ std.task.retry(factory[, options]) → result
 std.task.timeout(task, timeout_ms) → result
 std.task.rate_limit(rate, burst) → rate_limiter
 std.task.acquire(limiter[, tokens]) → bool
-std.task.bounded_parallel_map(items, limit, fn) → list[result]
+std.task.bounded_parallel_map(items, limit, fn) → list<result>
 ```
 
 `std.task.scope(fn)` 把 `fn` 放进一个子 task/fiber 中执行。`fn` 返回后，scope 会等待其内部所有未 detach 的子任务，再返回 `fn` 的结果：
@@ -357,7 +357,7 @@ Task 方法：
 
 ```text
 t.wait([timeout_ms]) -> T
-t.try_wait([timeout_ms]) -> result[T]
+t.try_wait([timeout_ms]) -> result<T>
 t.cancel() -> bool
 t.done() -> bool
 t.detach() -> task
@@ -691,7 +691,7 @@ std.error.new(message)        → error(kind="error")
 std.error.kind(error)         → string
 std.error.message(error)      → string
 std.error.location(error)     → dict{source, line, column} / null
-std.error.trace(error)        → list[dict{source, function, line, column}]
+std.error.trace(error)        → list<dict{source, function, line, column}>
 std.error.format_trace(error) → string
 ```
 
@@ -759,7 +759,7 @@ std.log.log_to!(logger, level, message[, fields])      // 宏
 std.log.new(options?)                 → logger
 std.log.emit(level, message[, fields])
 std.log.enabled(level)                → bool
-std.log.levels()                      → list[string]
+std.log.levels()                      → list<string>
 std.log.flush()
 std.log.set_level(level)
 std.log.format(text)                  → std.log.Format
@@ -878,7 +878,7 @@ while (!std.sys.drain_requested()) {
 调用信息：
 
 ```text
-std.sys.args()        -> list[string]  // 脚本参数，不含脚本路径与解释器选项
+std.sys.args()        -> list<string>  // 脚本参数，不含脚本路径与解释器选项
 std.sys.script()      -> string        // 入口脚本路径；stdin 输入时为空串
 std.sys.executable()  -> string        // 当前运行的可执行文件路径
 ```
@@ -920,7 +920,7 @@ API：
 ```text
 complex.I                           -> Complex  // 虚数单位 0+1i
 complex.new(re = 0, im = 0)         -> Complex
-complex.to_pair(z)                  -> pair[float, float]
+complex.to_pair(z)                  -> pair<float, float>
 complex.from_pair(p)                -> Complex
 complex.re(z)                       -> float
 complex.im(z)                       -> float
@@ -991,18 +991,18 @@ tensor.zeros(shape, dtype = std.tensor.DType.F64, device = "cpu")        -> tens
 tensor.full(shape, value, dtype = std.tensor.DType.F64, device = "cpu")  -> tensor
 tensor.from_list(values, dtype = std.tensor.DType.F64, device = "cpu")   -> tensor
 tensor.device(t)                          -> string
-tensor.devices()                          -> list[string]
+tensor.devices()                          -> list<string>
 tensor.to_device(t, device)               -> tensor
 tensor.cpu(t)                             -> tensor
 tensor.synchronize(t)                     -> null
 tensor.copy(t)                            -> tensor
 
-tensor.shape(t)                           -> list[int]
+tensor.shape(t)                           -> list<int>
 tensor.rank(t)                            -> int
 tensor.dtype(t)                           -> std.tensor.DType
 tensor.dtype_name(t)                      -> string
 tensor.dtype_from_string(text)            -> std.tensor.DType
-tensor.strides(t)                         -> list[int]
+tensor.strides(t)                         -> list<int>
 tensor.numel(t)                           -> int
 tensor.is_contiguous(t)                   -> bool
 
@@ -1013,7 +1013,7 @@ tensor.set_slice(t, dim, start, stop, values) -> tensor
 tensor.set_slice_assign(t, dim, start, stop, values) -> tensor
 tensor.set_at(t, coordinates, value)      -> tensor
 tensor.set_many_at(t, coordinates, values) -> tensor
-tensor.get_pair(t, i)                     -> pair[float, float]
+tensor.get_pair(t, i)                     -> pair<float, float>
 tensor.set_pair(t, i, real, imag)         -> tensor
 tensor.real(t) / imag(t) / conj(t)        -> tensor
 tensor.from_parts(real, imag)             -> tensor
@@ -1059,14 +1059,14 @@ tensor.layer_norm(t[, eps[, weight[, bias[, residual]]]]) -> tensor
 tensor.rms_norm(t[, eps[, weight]])         -> tensor
 tensor.sum_squares(t) / max_abs(t)        -> number
 tensor.attention(query, key, value[, mask[, scale[, causal[, causal_offset]]]]) -> tensor
-tensor.attention_backward(query, key, value, output, grad_output[, mask[, bias[, scale[, causal[, causal_offset]]]]]) -> list[tensor]
+tensor.attention_backward(query, key, value, output, grad_output[, mask[, bias[, scale[, causal[, causal_offset]]]]]) -> list<tensor>
 tensor.pow(a, b)                           -> tensor
 tensor.atan2(y, x)                         -> tensor
 tensor.where(cond, a, b)                   -> tensor
 tensor.clamp(t, min, max)                  -> tensor
 tensor.sort(t[, dim[, descending]])        -> tensor
 tensor.argsort(t[, dim[, descending]])     -> tensor
-tensor.top_k(t, k[, dim])                  -> list[tensor]
+tensor.top_k(t, k[, dim])                  -> list<tensor>
 tensor.to_bytes(t)                         -> bytes
 tensor.from_bytes(bytes[, dtype])          -> tensor
 tensor.to_raw_bytes(t)                     -> bytes
@@ -1083,7 +1083,7 @@ tensor.flip(t, dims)                       -> tensor
 tensor.roll(t, shift, dim)                 -> tensor
 tensor.tile(t, reps)                       -> tensor
 tensor.stack(tensors[, dim])               -> tensor
-tensor.unbind(t[, dim])                    -> list[tensor]
+tensor.unbind(t[, dim])                    -> list<tensor>
 tensor.nonzero(t)                          -> tensor
 tensor.masked_select(t, mask)              -> tensor
 tensor.scatter(t, indices, values[, mode]) -> tensor
@@ -1103,10 +1103,10 @@ tensor.matmul(a, b)                       -> tensor
 tensor.bmm(a, b)                          -> tensor
 tensor.broadcast_to(t, shape)             -> tensor
 tensor.concat(tensors, dim)               -> tensor
-tensor.split(t, dim, parts)               -> list[tensor]
+tensor.split(t, dim, parts)               -> list<tensor>
 tensor.gather(t, indices, dim)            -> tensor
-tensor.quantize_symmetric(t[, bits])      -> list[tensor]
-tensor.quantize_symmetric_axis(t, dim[, bits]) -> list[tensor]
+tensor.quantize_symmetric(t[, bits])      -> list<tensor>
+tensor.quantize_symmetric_axis(t, dim[, bits]) -> list<tensor>
 tensor.dequantize_symmetric(values, scale, dim[, dtype]) -> tensor
 tensor.unfold2d(t, kernel_h, kernel_w[, stride_h[, stride_w[, padding[, dilation]]]]) -> tensor
 tensor.matmul_i8_scaled(a, b, scale, dim[, bias[, dtype]]) -> tensor
@@ -1116,23 +1116,23 @@ tensor.threads()                          -> int
 tensor.equal(a, b)                        -> bool
 tensor.all_close(a, b)                    -> bool
 
-tensor.call(name, inputs[, options])      -> tensor | list[tensor]
+tensor.call(name, inputs[, options])      -> tensor | list<tensor>
 tensor.has_op(name)                       -> bool
-tensor.ops()                              -> list[string]
+tensor.ops()                              -> list<string>
 
 tensor.plugin_load(path_or_name)          -> string
 tensor.plugin_unload(name)                -> bool
-tensor.plugin_list()                      -> list[dict]
+tensor.plugin_list()                      -> list<dict>
 
 tensor.bind(name)                         -> tensor_op
-tensor.call_bound(op, inputs[, options])  -> tensor | list[tensor]
+tensor.call_bound(op, inputs[, options])  -> tensor | list<tensor>
 tensor.op_close(op)                       -> bool
 
 tensor.set_backend(op, backend[, options]) -> string
 tensor.clear_backend(op[, options])       -> bool
 tensor.backend(op[, options])             -> string | null
-tensor.backends()                         -> list[dict]
-tensor.backend_providers()                -> list[dict]
+tensor.backends()                         -> list<dict>
+tensor.backend_providers()                -> list<dict>
 tensor.resolve_backend(op[, options])     -> string | null
 ```
 
@@ -2004,9 +2004,9 @@ nn.attention_batch(q, k, v[, causal[, mask[, causal_offset]]]) -> tensor
 nn.fused_attention(q, k, v[, causal[, mask]]) -> tensor
 nn.multi_head_attention_batch(q, k, v, heads[, causal[, mask[, kv_heads[, causal_offset]]]]) -> tensor
 nn.state_dict_tensors(state[, prefix]) -> dict
-nn.state_dict_names(state) -> list[string]
+nn.state_dict_names(state) -> list<string>
 nn.named_parameters(state) -> dict
-nn.parameters(state) -> list[tensor]
+nn.parameters(state) -> list<tensor>
 nn.count_parameters(state) -> int
 nn.quantize_per_tensor(x[, bits]) -> dict
 nn.dequantize(values, scale, zero_point[, dtype]) -> Matrix
@@ -2084,7 +2084,7 @@ nn.kaiming_uniform(fan_in, fan_out[, dtype]) -> Matrix
 nn.masked_fill(x, mask, value) -> Matrix
 nn.attention(query, key, value[, causal[, mask[, bias]]]) -> Matrix
 nn.multi_head_attention(query, key, value, heads[, causal[, mask[, bias]]]) -> Matrix
-nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list[Matrix]
+nn.alibi_bias(heads, q_len, k_len[, offset[, dtype]]) -> list<Matrix>
 ```
 
 规则：
@@ -2367,14 +2367,14 @@ for (let batch in std.train.batch(dataset, 2)) {
 API：
 
 ```text
-proto Dataset[T]            // length() / get(i)
+proto Dataset<T>            // length() / get(i)
 TensorDataset { values: list }
 DataLoader { dataset, batch_size = 32, shuffle = true, seed = 0,
              drop_last = false, collate = null, epoch = 0 }
-train.batch(values, batch_size, drop_last = false) -> generator[list]
+train.batch(values, batch_size, drop_last = false) -> generator<list>
 train.shuffle(values, seed = 0) -> generator
 train.map(values, fn) -> generator
-train.stack(values: list[tensor]) -> tensor
+train.stack(values: list<tensor>) -> tensor
 train.collate(samples: list) -> any
 train.epoch(loader, optimizer, loss_fn, max_norm = 0.0)
   -> [mean_loss, optimizer]
@@ -2418,7 +2418,7 @@ let p = std.struct.decode({"x": 1, "y": 2}, "Point");
 
 ```text
 import std;
-struct Box[T any] { value: T; }
+struct Box<T any> { value: T; }
 let a = std.struct.decode({"value": 1}, "Box<int>");
 let b = std.struct.decode({"value": [1, 2]}, "Box<list<int>>");
 let old = std.struct.decode({"value": 3}, "Box[int]");
@@ -2596,7 +2596,7 @@ import std.dict_key;
 
 struct User {
   id: int;
-  cache: list[int];
+  cache: list<int>;
 
   func dict_hash(self) {
     return self.id;
@@ -2722,16 +2722,16 @@ a < b             // true
 
 import {Add, Arithmetic, Ordered} from std.ops;
 
-func add[T Add[T, T]](a: T, b: T): T {
+func add<T Add<T, T>>(a: T, b: T): T {
   return a.op_add(b);
 }
 
 // 需要整套算术能力时可用组合协议：
-func arithmetic[T Arithmetic[T, T]](a: T, b: T): T {
+func arithmetic<T Arithmetic<T, T>>(a: T, b: T): T {
   return a.op_add(b);
 }
 
-func ordered_eq[T Ordered[T]](a: T, b: T): bool {
+func ordered_eq<T Ordered<T>>(a: T, b: T): bool {
   return a.op_eq(b) && a.op_cmp(b) == 0;
 }
 ```
@@ -2850,13 +2850,13 @@ grad.adam_state_dict(optimizer: Adam) -> dict
 grad.adam_from_state_dict(state: dict) -> Adam
 
 grad.check_gradient(traced, plain, x, eps = 0.0001) -> number
-grad.checkpoint(fn, inputs: list[Var]) -> Var
+grad.checkpoint(fn, inputs: list<Var>) -> Var
 grad.fake_quantize(x, bits = 8) -> Var
 
 grad.sum_axis(x, dim, keepdim = false) -> Var
 grad.mean_axis(x, dim, keepdim = false) -> Var
 grad.bmm(a, b) -> Var
-grad.concat(values: list[Var], dim) -> Var
+grad.concat(values: list<Var>, dim) -> Var
 grad.matrix(v) -> Matrix
 grad.vector(v) -> Vector
 grad.abs(x) / abs2(x) / angle(x) -> Var
@@ -3442,7 +3442,7 @@ std.iter.collect(std.iter.map(gen(), func(x) -> x * 10))
 struct Range {
   start: int;
   end: int;
-  func iter(self): generator[int] {
+  func iter(self): generator<int> {
     for let i = self.start; i < self.end; i = i + 1 { yield i; }
   }
 }
@@ -3506,8 +3506,8 @@ q.push_back(3)
 ### std.utils
 
 ```text
-std.utils.range(length) -> list[int]
-std.utils.range(start, length[, step]) -> list[int]
+std.utils.range(length) -> list<int>
+std.utils.range(start, length[, step]) -> list<int>
 std.utils.die(message[, code]) -> null
 ```
 
@@ -3749,7 +3749,7 @@ std.fs.append_text(path, text, options = {})   → int
 std.fs.exists(path)                            → bool
 std.fs.open(path, mode, options = {})          → file
 std.fs.open_mode(text)                          → std.fs.OpenMode
-std.fs.listdir(path, options = {})             → list[string]
+std.fs.listdir(path, options = {})             → list<string>
 std.fs.stat(path, options = {})                → dict
 std.fs.mkdir(path, options = {})               → bool
 std.fs.remove(path, options = {})              → bool
@@ -3757,12 +3757,12 @@ std.fs.rename(src, dst, options = {})          → null
 std.fs.copy(src, dst, options = {})            → int
 std.fs.cwd()                                   → string
 std.fs.chdir(path)                             → null
-std.fs.glob(pattern, options = {})             → list[string]
+std.fs.glob(pattern, options = {})             → list<string>
 std.fs.which(name)                             → string / null
 std.fs.mkdtemp(options = {})                   → string
 std.fs.watch(path, options = {})               → watcher
-watcher.events([timeout_ms])                   → list[dict]
-watcher.events_async([timeout_ms])             → list[dict]
+watcher.events([timeout_ms])                   → list<dict>
+watcher.events_async([timeout_ms])             → list<dict>
 watcher.close()                                → bool
 ```
 
@@ -3834,7 +3834,7 @@ tcp_listen(host, port[, timeout_ms[, family[, options]]]) → tcp_listener
 tcp_accept(listener[, timeout_ms])                      → tcp_socket
 tcp_send(tcp, data[, timeout_ms])                       → int
 tcp_recv(tcp, size[, timeout_ms])                       → bytes
-resolve(host[, timeout_ms[, family]])                   → list[dict]
+resolve(host[, timeout_ms[, family]])                   → list<dict>
 tcp_shutdown(tcp[, timeout_ms])                         → null
 ```
 
@@ -3898,7 +3898,7 @@ tcp_listen_async(host, port[, timeout_ms[, family[, options]]]) → tcp_listener
 tcp_accept_async(listener[, timeout_ms])                    → tcp_socket
 tcp_send_async(tcp, data[, timeout_ms])                     → int
 tcp_recv_async(tcp, size[, timeout_ms])                     → bytes
-resolve_async(host[, timeout_ms[, family]])                 → list[dict]
+resolve_async(host[, timeout_ms[, family]])                 → list<dict>
 tcp_shutdown_async(tcp[, timeout_ms])                       → null
 ```
 
@@ -5073,7 +5073,7 @@ std.http.request_async(method, url[, options])     → dict
 std.http.get_async(url[, options])                 → dict
 std.http.post_async(url[, body[, options]])        → dict
 std.http.request_many(requests[, options])        → list
-std.http.request_many_async(requests[, options])   → list[dict]
+std.http.request_many_async(requests[, options])   → list<dict>
 std.http.close(handle)
 ```
 
@@ -5703,8 +5703,8 @@ config.merge(base, override[, options])       -> dict
 config.create(defaults = {}, options = {})    -> dict
 config.watch(path[, options])                 -> config_watcher
 config_watcher.config()                       -> dict
-config_watcher.events([timeout_ms])           -> list[dict]
-config_watcher.events_async([timeout_ms])     -> list[dict]
+config_watcher.events([timeout_ms])           -> list<dict>
+config_watcher.events_async([timeout_ms])     -> list<dict>
 config_watcher.close()                        -> bool
 config.get(config, key_path[, fallback])      -> value / fallback
 config.has(config, key_path)                  -> bool
@@ -5769,22 +5769,22 @@ TOML 当前是**只读的务实子集**：
 `Iterable[T]` 是结构化迭代器 proto：
 
 ```text
-proto Iterable[T any] {
-  func iter(self): generator[T];
+proto Iterable<T any> {
+  func iter(self): generator<T>;
 }
 ```
 
 内置类型自动满足：
 
 ```text
-list[T]        -> Iterable[T]
-dict[K, V]     -> Iterable[pair[K, V]]
-set / deque / heap[T] -> Iterable[T]
-string         -> Iterable[char]
-bytes          -> Iterable[byte]
-generator[T]   -> Iterable[T]
-pair / tuple   -> Iterable[any]
-ref T          -> Iterable[E]   // 当 T 满足 Iterable[E]；迭代时解包强 ref
+list<T>        -> Iterable<T>
+dict<K, V>     -> Iterable<pair<K, V>>
+set / deque / heap<T> -> Iterable<T>
+string         -> Iterable<char>
+bytes          -> Iterable<byte>
+generator<T>   -> Iterable<T>
+pair / tuple   -> Iterable<any>
+ref T          -> Iterable<E>   // 当 T 满足 Iterable[E]；迭代时解包强 ref
 ```
 
 `weak T` 不会自动满足 `Iterable`；需要先 `std.ref.upgrade`。
@@ -5796,7 +5796,7 @@ struct Range {
   start: int;
   end: int;
 
-  func iter(self): generator[int] {
+  func iter(self): generator<int> {
     for let i = self.start; i < self.end; i = i + 1 {
       yield i;
     }
@@ -5809,14 +5809,14 @@ struct Range {
 ```text
 import std;
 struct Box {
-  xs: list[int];
+  xs: list<int>;
 
-  func iter(self): generator[int] {
+  func iter(self): generator<int> {
     return std.list.iter(self.xs);
   }
 }
 
-func collect[T Iterable](x: T) { ... }
+func collect<T Iterable>(x: T) { ... }
 ```
 
 用户类型满足 `Iterable` 后，可以直接用于 `for in`：
@@ -6060,12 +6060,12 @@ API：
 import std;
 std.db.open(path_or_uri, options = {}) -> db
 std.db.exec(db, sql[, params]) -> {changes, last_insert_rowid}
-std.db.query(db, sql[, params]) -> list[dict]
+std.db.query(db, sql[, params]) -> list<dict>
 std.db.begin(db) / std.db.commit(db) / std.db.rollback(db)
 std.db.close(db)
 std.db.migrate(db, migrations[, options]) -> {applied, current}
 std.db.pool(path_or_uri, options = {}) -> pool
-std.db.drivers() -> list[string]
+std.db.drivers() -> list<string>
 std.db.available(driver) -> bool
 pool.acquire() / pool.release(db) / pool.stats() / pool.close()
 ```
@@ -6163,7 +6163,7 @@ c.close();
 API：
 
 ```text
-cache.drivers() -> list[string]
+cache.drivers() -> list<string>
 cache.open(uri[, options]) -> Client
 client.get(key) -> bytes / null
 client.set(key, value[, options]) -> bool
@@ -6242,14 +6242,14 @@ store.close();
 API：
 
 ```text
-kv.drivers() -> list[string]
+kv.drivers() -> list<string>
 kv.open_options(options = {}) -> dict
 kv.open(path, options = {}) -> Store
 store.put(key, value) -> int
 store.get(key) -> bytes / null
 store.delete(key) -> int
 store.has(key) -> bool
-store.scan([prefix[, limit]]) -> list[{key, value}]
+store.scan([prefix[, limit]]) -> list<{key, value}>
 store.count() -> int
 store.clear() -> int
 store.close() -> bool
@@ -6774,7 +6774,7 @@ shared.load(slot) -> int
 shared.store(slot, value)
 shared.fetch_add(slot, delta) -> int
 shared.compare_exchange(slot, expected, desired) -> bool
-shared.slots() -> list[string]
+shared.slots() -> list<string>
 shared.close()
 ```
 
@@ -6782,7 +6782,7 @@ shared.close()
 
 ```text
 create: bool           默认 false；true 时文件不存在则创建
-slots: list[string]    必填，开启和创建时需一致
+slots: list<string>    必填，开启和创建时需一致
 remove_on_close: bool  默认 false；close 时删除文件
 ```
 

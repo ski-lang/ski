@@ -3,91 +3,91 @@ package ops {
   // the result type.  A type conforms structurally by defining a matching
   // op_* method.  Operator expressions use these methods for statically
   // known struct/enum receivers.
-  proto Add[R any, O any] {
+  proto Add<R any, O any> {
     func op_add(self, rhs: R): O;
   }
 
-  proto Sub[R any, O any] {
+  proto Sub<R any, O any> {
     func op_sub(self, rhs: R): O;
   }
 
-  proto Mul[R any, O any] {
+  proto Mul<R any, O any> {
     func op_mul(self, rhs: R): O;
   }
 
-  proto Div[R any, O any] {
+  proto Div<R any, O any> {
     func op_div(self, rhs: R): O;
   }
 
-  proto Mod[R any, O any] {
+  proto Mod<R any, O any> {
     func op_mod(self, rhs: R): O;
   }
 
   // Reverse-order arithmetic for a scalar on the left: `2 - x` lowers to
   // `x.op_rsub(2)` and `2 / x` to `x.op_rdiv(2)`.
-  proto ReverseSub[R any, O any] {
+  proto ReverseSub<R any, O any> {
     func op_rsub(self, rhs: R): O;
   }
 
-  proto ReverseDiv[R any, O any] {
+  proto ReverseDiv<R any, O any> {
     func op_rdiv(self, rhs: R): O;
   }
 
   // Reverse power for a scalar on the left: `2 ** x` lowers to
   // `x.op_rpow(2)`.  Power is not commutative, so this is a distinct hook.
-  proto ReversePow[R any, O any] {
+  proto ReversePow<R any, O any> {
     func op_rpow(self, rhs: R): O;
   }
 
   // Bitwise, shift and power protocols.  Compound assignments (& =, |=, ^=,
   // <<=, >>=, >>>=, **=) use the matching method when the target defines it.
-  proto Pow[R any, O any] {
+  proto Pow<R any, O any> {
     func op_pow(self, rhs: R): O;
   }
 
-  proto BitAnd[R any, O any] {
+  proto BitAnd<R any, O any> {
     func op_bitand(self, rhs: R): O;
   }
 
-  proto BitOr[R any, O any] {
+  proto BitOr<R any, O any> {
     func op_bitor(self, rhs: R): O;
   }
 
-  proto BitXor[R any, O any] {
+  proto BitXor<R any, O any> {
     func op_bitxor(self, rhs: R): O;
   }
 
-  proto Shl[R any, O any] {
+  proto Shl<R any, O any> {
     func op_shl(self, rhs: R): O;
   }
 
-  proto Shr[R any, O any] {
+  proto Shr<R any, O any> {
     func op_shr(self, rhs: R): O;
   }
 
-  proto Ushr[R any, O any] {
+  proto Ushr<R any, O any> {
     func op_ushr(self, rhs: R): O;
   }
 
   // Step protocols for ++ / --.  A type conforms by defining op_inc / op_dec
   // with no extra arguments; the returned value is stored back into the
   // target, so iterators can implement next / prev as state transitions.
-  proto Incrementable[O any] {
+  proto Incrementable<O any> {
     func op_inc(self): O;
   }
 
-  proto Decrementable[O any] {
+  proto Decrementable<O any> {
     func op_dec(self): O;
   }
 
-  proto Neg[O any] {
+  proto Neg<O any> {
     func op_neg(self): O;
   }
 
   // Convenience bundle for algorithms that need the whole arithmetic family.
   // Conformance is structural: a type must define all five op_* methods.
   // The individual Add / Sub / Mul / Div / Mod protocols are unchanged.
-  proto Arithmetic[R any, O any] {
+  proto Arithmetic<R any, O any> {
     func op_add(self, rhs: R): O;
     func op_sub(self, rhs: R): O;
     func op_mul(self, rhs: R): O;
@@ -97,47 +97,47 @@ package ops {
 
   // Custom value equality for explicit generic constraints.  This is not
   // std.dict_key.KeyEquatable and does not affect dict/set key semantics.
-  proto Equatable[R any] {
+  proto Equatable<R any> {
     func op_eq(self, rhs: R): bool;
   }
 
   // Three-way comparison: negative when self < rhs, zero when equal, and
   // positive when self > rhs.  A single method keeps ordering consistent.
   // std.list.sort / sort_desc and std.math.min / max also use op_cmp.
-  proto Comparable[R any] {
+  proto Comparable<R any> {
     func op_cmp(self, rhs: R): int;
   }
 
   // Convenience bundle for algorithms that need both value equality and
   // ordering.  It does not change dict/set key semantics.
-  proto Ordered[R any] {
+  proto Ordered<R any> {
     func op_eq(self, rhs: R): bool;
     func op_cmp(self, rhs: R): int;
   }
 
   // Indexing protocols for `x[i]` / `x[i] = v` on user-defined and wrapper
   // types.  `at` lowers one index layer; `length` is the first dimension.
-  proto Indexable[K any, V any] {
+  proto Indexable<K any, V any> {
     func at(self, index: K): V;
     func length(self): int;
   }
 
   // Value-returning update: `x[i] = v` lowers to `x = x.set_at(i, v)`.
-  proto MutableIndexable[C any, K any, V any] {
+  proto MutableIndexable<C any, K any, V any> {
     func set_at(self, index: K, value: V): C;
   }
 
   // Slicing protocols for `x[a:b:c]` / `x[a:b:c] = v`.  Bounds are the raw
   // source values (null when omitted); the language normalizes them with
   // Python slice rules against `length()` before calling the method.
-  proto Sliceable[S any] {
+  proto Sliceable<S any> {
     func slice_range(self, start: int?, stop: int?, step: int?): S;
     func length(self): int;
   }
 
   // Value-returning slice update: `x[a:b:c] = v` lowers to
   // `x = x.set_slice_range(a, b, c, v)`.
-  proto MutableSliceable[C any, R any] {
+  proto MutableSliceable<C any, R any> {
     func set_slice_range(
       self, start: int?, stop: int?, step: int?, value: R): C;
   }

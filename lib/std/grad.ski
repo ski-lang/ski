@@ -10,7 +10,7 @@ package grad {
   export struct Node {
     value: any;
     grad: any;
-    parents: list[int];
+    parents: list<int>;
     backward: func;
     /*
      * Extra tensor view sharing `value`'s storage.  It keeps the buffer
@@ -23,7 +23,7 @@ package grad {
   }
 
   export struct Tape {
-    nodes: dict[int, Node];
+    nodes: dict<int, Node>;
     count: int;
     /* SKI_GRAD_CHECK mode: value() hands out copies and backward verifies
      * that no saved value was modified in place. */
@@ -137,7 +137,7 @@ package grad {
 
   // Expand a scalar gradient to `shape`.  Real gradients are numbers or
   // rank-0 tensors; complex gradients are rank-0 complex tensors.
-  func _broadcast_gradient(shape: list[int], g, dtype) {
+  func _broadcast_gradient(shape: list<int>, g, dtype) {
     if (dtype == std.tensor.DType.C64 || dtype == std.tensor.DType.C128) {
       let real_dtype = _real_dtype(dtype);
       let re = 0.0;
@@ -214,7 +214,7 @@ package grad {
     return std.tensor.reshape(value, std.tensor.shape(value));
   }
 
-  func _record(tape: ref Tape, value, parents: list[int],
+  func _record(tape: ref Tape, value, parents: list<int>,
                backward): int {
     let node = tape.count;
     tape.nodes[node] = Node {
@@ -229,7 +229,7 @@ package grad {
     return node;
   }
 
-  func _make(tape: ref Tape, value, parents: list[int],
+  func _make(tape: ref Tape, value, parents: list<int>,
              backward): Var {
     return Var {
       tape: tape,
@@ -257,7 +257,7 @@ package grad {
 
   /* Record a native op on the tape.  `forward` maps the input values to the
    * output; the registered rule supplies the backward pass. */
-  export func native_op(name: string, inputs: list[Var],
+  export func native_op(name: string, inputs: list<Var>,
                         forward: Callable, options: dict = {}): Var {
     if (inputs.length() == 0) {
       _fail("grad.invalid_value", "native_op requires at least one input");
@@ -417,7 +417,7 @@ package grad {
    * values.  `fn` receives the input list and must depend only on those inputs
    * (no outer Vars, no in-place effects, deterministic).
    */
-  export func checkpoint(fn: func, inputs: list[Var]): Var {
+  export func checkpoint(fn: func, inputs: list<Var>): Var {
     if (inputs.length() == 0) {
       return _fail("grad.type", "checkpoint requires at least one input");
     }
@@ -607,7 +607,7 @@ package grad {
     return std.tensor.scale(value, factor);
   }
 
-  export func reshape(a: Var, shape: list[int]): Var {
+  export func reshape(a: Var, shape: list<int>): Var {
     let av = value(a);
     let input_shape = std.tensor.shape(av);
     return _make(a.tape, std.tensor.reshape(av, shape), [a.node],
@@ -671,7 +671,7 @@ package grad {
     });
   }
 
-  export func concat(values: list[Var], dim: int): Var {
+  export func concat(values: list<Var>, dim: int): Var {
     if (values.length() == 0) {
       _fail("tensor.shape", "concat requires at least one value");
     }
@@ -744,7 +744,7 @@ package grad {
     return std.tensor.shape(value)[0];
   }
 
-  func _ones(shape: list[int], dtype): tensor {
+  func _ones(shape: list<int>, dtype): tensor {
     return std.tensor.full(shape, 1.0, dtype);
   }
 
@@ -1025,7 +1025,7 @@ package grad {
     });
   }
 
-  func _unbroadcast(gradient, target_shape: list[int]) {
+  func _unbroadcast(gradient, target_shape: list<int>) {
     let current = gradient;
     while (std.tensor.rank(current) > target_shape.length()) {
       current = std.tensor.sum_axis(current, 0);
@@ -1041,7 +1041,7 @@ package grad {
     return current;
   }
 
-  export func broadcast_to(x: Var, shape: list[int]): Var {
+  export func broadcast_to(x: Var, shape: list<int>): Var {
     let xv = value(x);
     let target_shape = std.tensor.shape(xv);
     return _make(x.tape, std.tensor.broadcast_to(xv, shape), [x.node],
@@ -1087,7 +1087,7 @@ package grad {
   }
 
   func _rope_constants(rows: int, half: int, position_offset: int,
-                       base: number, dtype): list[tensor] {
+                       base: number, dtype): list<tensor> {
     let cos_builder = std.list.builder();
     let sin_builder = std.list.builder();
     let position = 0;
@@ -1368,7 +1368,7 @@ package grad {
   // Valid overlap of input positions [0, extent) mapped by `index + offset`
   // into output positions [0, limit).  Returns [input_start, input_stop,
   // output_start]; empty when input_stop <= input_start.
-  func _overlap(extent: int, offset: int, limit: int): list[int] {
+  func _overlap(extent: int, offset: int, limit: int): list<int> {
     let input_start = offset < 0 ? -offset : 0;
     let input_stop = std.math.min(extent, limit - offset);
     return [input_start, input_stop, input_start + offset];

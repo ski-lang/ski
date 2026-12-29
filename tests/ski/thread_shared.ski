@@ -3,7 +3,7 @@ import std.test as check;
 
 check.test("Shared snapshot copy-out isolation", func() {
   let source = {"items": [1, 2], "n": 7};
-  let s: Shared[dict] = std.thread.Shared(source);
+  let s: Shared<dict> = std.thread.Shared(source);
   check.is_true(s is Shared);
   source["items"][0] = 99;
   source["n"] = 8;
@@ -30,7 +30,7 @@ check.test("Shared rejects non-data values", func() {
 });
 
 check.test("Locked strong handle and data-only writes", func() {
-  let l: Locked[int] = std.thread.Locked(0);
+  let l: Locked<int> = std.thread.Locked(0);
   check.is_true(l is Locked);
   check.is_true(l is Lockable);
   l.set(3);
@@ -78,8 +78,8 @@ func shared_worker(ctx) {
 }
 
 check.test("LockedGuard static type", func() {
-  let l: Locked[int] = std.thread.Locked(5);
-  let g: LockedGuard[int] = l.acquire();
+  let l: Locked<int> = std.thread.Locked(5);
+  let g: LockedGuard<int> = l.acquire();
   check.is_true(g is LockedGuard);
   check.equal(g.value, 5);
   g.set(9);

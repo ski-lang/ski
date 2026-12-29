@@ -345,7 +345,7 @@ check.test("attention backward matches finite differences", func() {
   }
 
   let eps = 0.000001;
-  func numeric_grad(source: tensor, index: list[int],
+  func numeric_grad(source: tensor, index: list<int>,
                     loss_of: func): number {
     let original = std.tensor.at(source, index);
     let plus = std.tensor.set_at(source, index, original + eps);

@@ -1111,7 +1111,7 @@ list dict deque heap set function builtin null userdata result error task genera
 
 ```text
 let a: int? = null;
-let b: union[int, null] = a;   // 等价，允许
+let b: union<int, null> = a;   // 等价，允许
 let c: int? = b;               // 反向赋值也允许
 let d: char?;                  // 默认 null
 ```
@@ -1194,20 +1194,20 @@ let old_d: dict[string, list[int]] = {"a": [1]};
 
 ```text
 import std;
-let xs: list[int] = [1, "a"];          // 错误：元素类型不匹配
+let xs: list<int> = [1, "a"];          // 错误：元素类型不匹配
 xs[0] = "a";                           // 错误
 xs = std.list.append(xs, "a");         // 错误
 xs += ["a"];                           // 错误
 
-let d: dict[int, int] = {1: "a"};      // 错误
+let d: dict<int, int> = {1: "a"};      // 错误
 d["a"] = 1;                            // 错误：key 类型不匹配
 d[1] = "a";                            // 错误：value 类型不匹配
 
-let s: set[int] = std.set.from_list([1, "a"]);  // 错误
+let s: set<int> = std.set.from_list([1, "a"]);  // 错误
 s = std.set.add(s, "a");                         // 错误
-let q: deque[int] = std.deque.from_list([1, "a"]); // 错误
+let q: deque<int> = std.deque.from_list([1, "a"]); // 错误
 q = std.deque.push_back(q, "a");                   // 错误
-let h: heap[int] = std.heap.from_list([1, "a"], less); // 错误
+let h: heap<int> = std.heap.from_list([1, "a"], less); // 错误
 h = std.heap.push(h, "a");                            // 错误
 ```
 
@@ -1258,9 +1258,9 @@ func identity<T any>(x: T): T {
 默认类型参数：
 
 ```text
-struct Box[T = any] { value: T; }
-struct Num[T int | string = int] { value: T; }
-func make_list[T = int](): list[T] { return []; }
+struct Box<T = any> { value: T; }
+struct Num<T int | string = int> { value: T; }
+func make_list<T = int>(): list<T> { return []; }
 ```
 
 - `[T = Default]` 表示无额外约束的默认类型实参；
@@ -1356,8 +1356,8 @@ SKI_TYPECHECK=off|loose|warn|strict
 ```text
 import std;
 let raw = std.json.parse(text);
-let xs = raw as list[int];            // 显式信任边界
-let ys: list[int] = raw as list[int];
+let xs = raw as list<int>;            // 显式信任边界
+let ys: list<int> = raw as list<int>;
 ```
 
 - `as` 只影响静态类型，运行时不做类型转换；但 `as` 到带具体实参的容器类型（`list[int]`、`dict[K, V]`、`set[T]`）时会做一次性元素校验，元素不匹配立即报 `cast target expects ...`；strong ref 元素按目标值检查，不做改写；
@@ -1375,16 +1375,16 @@ let ys: list[int] = raw as list[int];
 - 未注解的 `let` 会从初始化表达式推断类型；它不是固定标注，重新赋值为其他类型时会更新推断。
 
 ```text
-struct Box { xs: list[int]; }
+struct Box { xs: list<int>; }
 impl Box {
-  func add(self, x: int): list[int] {
+  func add(self, x: int): list<int> {
     return self.xs + [x];
   }
 }
 
 let b: Box = Box { xs: [1] };
 b.add("a");                         // 错误：expected int, got string
-let ys: list[int] = b.add(2);       // 返回类型传播
+let ys: list<int> = b.add(2);       // 返回类型传播
 ys[0] = "a";                        // 错误
 ```
 
@@ -1394,13 +1394,13 @@ ys[0] = "a";                        // 错误
 
 ```text
 import std;
-let xs: list[int] = [1, 2, 3];
+let xs: list<int> = [1, 2, 3];
 xs.length();
 xs.contains(2);
 xs.map(func(x) { return x * 2; });
 for x in xs.iter() { ... }
 
-let d: dict[string, int] = {"a": 1};
+let d: dict<string, int> = {"a": 1};
 d.length();
 d.has("a");
 d.keys();
@@ -1409,7 +1409,7 @@ d.items();
 for k in d.iter_keys() { ... }
 for (k, v) in d.iter() { ... }
 
-let q: deque[int] = std.deque.from_list([1, 2]);
+let q: deque<int> = std.deque.from_list([1, 2]);
 q.length();          // 与 q.size() 等价
 q = q.push_back(3);
 q.to_list();
@@ -1451,7 +1451,7 @@ let f: (int) -> int;
 let g: () -> bool;
 let h: (int, string) -> result;
 let nested: ((int) -> int) -> int;
-let callbacks: list[(int) -> int];
+let callbacks: list<(int) -> int>;
 
 struct Handler {
   callback: (Event) -> result;
@@ -1708,7 +1708,7 @@ import std;
 
 ```text
 x is list              // 允许
-x is list[int]         // 允许：运行时只检查 list 外层
+x is list<int>         // 允许：运行时只检查 list 外层
 x is int | string      // 允许：逐成员检查
 x is A & B             // 允许：逐成员检查
 x is ref Point         // 允许：检查 ref 句柄
@@ -1880,11 +1880,11 @@ func fetch_value(x) -> fetch(x);
 返回类型标注：
 
 ```text
-func numbers(): list[int] {
+func numbers(): list<int> {
   return [1, 2];
 }
 
-func numbers_fast(): list[int] -> [1, 2];
+func numbers_fast(): list<int> -> [1, 2];
 
 func maybe(): int? {
   return;
@@ -1902,7 +1902,7 @@ func maybe(): int? {
 - 递归函数在自身函数体内调用时，结果类型在推导完成前仍是 `any`。
 
 ```text
-func numbers(): list[int] {
+func numbers(): list<int> {
   return [1, "a"];   // 错误：expected int, got string
 }
 
@@ -2993,7 +2993,7 @@ for (a, b, c) in [(1, "x", true), (2, "y", false)] {
   std.console.write(str(a) + ":" + b + ":" + str(c));
 }
 
-func triples(): list[tuple[int, string, bool]] {
+func triples(): list<tuple<int, string, bool>> {
   return [(1, "x", true)];
 }
 

@@ -86,7 +86,7 @@ check.test("launch task methods", func() {
 });
 
 check.test("launch task type annotation", func() {
-  let t: task[int] = launch task_work(41);
+  let t: task<int> = launch task_work(41);
   check.equal(t.wait(), 42);
 });
 

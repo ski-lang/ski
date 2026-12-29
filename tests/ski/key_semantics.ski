@@ -10,7 +10,7 @@ struct KeyCaseSnapshot {
 }
 
 struct KeyCaseMutable {
-  xs: list[int];
+  xs: list<int>;
 }
 
 enum KeyCaseEnumValues {
@@ -19,12 +19,12 @@ enum KeyCaseEnumValues {
 }
 
 enum KeyCaseEnumMutable {
-  A { xs: list[int]; }
+  A { xs: list<int>; }
 }
 
 struct KeyCaseHashUser {
   id: int;
-  cache: list[int];
+  cache: list<int>;
 }
 
 struct KeyCaseBadHash {
@@ -33,7 +33,7 @@ struct KeyCaseBadHash {
 
 struct KeyCaseEqUser {
   id: int;
-  cache: list[int];
+  cache: list<int>;
 }
 
 struct KeyCaseEqWrapper {

@@ -2,7 +2,7 @@ import std;
 import std.test as check;
 
 check.test("list methods", func() {
-  let xs: list[int] = [1, 2, 3];
+  let xs: list<int> = [1, 2, 3];
   check.equal(xs.length(), 3);
   check.equal(xs.contains(2), 1);
   check.equal(xs.map(func(x) { return x * 2; }), [2, 4, 6]);
@@ -28,7 +28,7 @@ check.test("list insert and remove_at", func() {
 });
 
 check.test("dict methods", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   check.equal(d.length(), 2);
   check.equal(d.has("a"), 1);
   check.equal(d.keys(), ["a", "b"]);
@@ -44,14 +44,14 @@ check.test("dict methods", func() {
 });
 
 check.test("set methods", func() {
-  let s: set[int] = std.set.from_list([1, 2]);
+  let s: set<int> = std.set.from_list([1, 2]);
   check.equal(s.size(), 2);
   check.is_true(s.has(1));
   check.equal(std.iter.collect(s.iter()), [1, 2]);
 });
 
 check.test("deque methods", func() {
-  let q: deque[int] = std.deque.from_list([1, 2]);
+  let q: deque<int> = std.deque.from_list([1, 2]);
   check.equal(q.size(), 2);
   q = q.push_back(3);
   check.equal(q.to_list(), [1, 2, 3]);
@@ -59,7 +59,7 @@ check.test("deque methods", func() {
 });
 
 check.test("heap methods", func() {
-  let h: heap[int] = std.heap.from_list([2, 1],
+  let h: heap<int> = std.heap.from_list([2, 1],
                                         func(a, b) { return a < b; });
   check.equal(h.size(), 2);
   check.equal(h.peek(), 1);

@@ -11,7 +11,7 @@ struct CollectionsMoreLruKey {
 
 struct CollectionsMoreLruHashUser {
   id: int;
-  cache: list[int];
+  cache: list<int>;
 }
 
 struct CollectionsMoreSetKey {

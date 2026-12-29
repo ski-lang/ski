@@ -15,9 +15,9 @@ package traits {
 
   // Structural iterator protocol for .iter() use.
   // Built-in containers satisfy it through built-in conformance; user
-  // types satisfy it with a matching iter(self): generator[T] method.
-  proto Iterable[T any] {
-    func iter(self): generator[T];
+  // types satisfy it with a matching iter(self): generator<T> method.
+  proto Iterable<T any> {
+    func iter(self): generator<T>;
   }
 
   // Anything with lock(fn) can be used with the lock! macros: thread

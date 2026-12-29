@@ -382,7 +382,7 @@ is normalized to the same type internally; `(A | B)?`, `A | B?`, and `union[A, B
 
 ```text
 let a: int? = null;
-let b: union[int, null] = a;   // Allowed
+let b: union<int, null> = a;   // Allowed
 let c: int? = b;               // Allowed
 let d: (int | string)? = null;
 let e: int | string? = null;
@@ -465,9 +465,9 @@ are all prelude irs imported by default; built-in containers automatically satis
 Default type parameters:
 
 ```text
-struct Box[T = any] { value: T; }
-struct Num[T int | string = int] { value: T; }
-func make_list[T = int](): list[T] { return []; }
+struct Box<T = any> { value: T; }
+struct Num<T int | string = int> { value: T; }
+func make_list<T = int>(): list<T> { return []; }
 ```
 
 - `[T = Default]` has no additional constraint; it only provides a default type;
@@ -514,14 +514,14 @@ Rules:
 Generic proto matches by structural signature:
 
 ```text
-func need[T Keyed](x: T): T { return x; }
-func need_int[T Keyed[int]](x: T): T { return x; }
+func need<T Keyed>(x: T): T { return x; }
+func need_int<T Keyed<int>>(x: T): T { return x; }
 
 // Constraints can also refer to the current type parameter: key() must return T itself
-func need_self[T Keyed[T]](x: T): T { return x; }
+func need_self<T Keyed<T>>(x: T): T { return x; }
 
 x is Keyed        // Allowed
-x is Keyed[int]   // Error
+x is Keyed<int>   // Error
 ```
 
 `std.ops` provides `Add` / `Sub` / `Mul` / `Div` / `Mod` / `Pow` / `BitAnd` / `BitOr` / `BitXor` / `Shl` / `Shr` / `Ushr` / `Neg` / `Equatable` / `Comparable`
@@ -577,20 +577,20 @@ Ordinary payloads do not store type arguments; dynamic messages use the envelope
 Built-in containers support value-method calls; method names match the corresponding namespace functions:
 
 ```text
-let xs: list[int] = [1, 2, 3];
+let xs: list<int> = [1, 2, 3];
 xs.length();
 xs.contains(2);
 xs.map(func(x) { return x * 2; });
 for x in xs.iter() { ... }
 
-let d: dict[string, int] = {"a": 1};
+let d: dict<string, int> = {"a": 1};
 d.length();
 d.has("a");
 d.keys();
 for k in d.iter_keys() { ... }
 for (k, v) in d.iter() { ... }
 
-let q: deque[int] = std.deque.from_list([1, 2]);
+let q: deque<int> = std.deque.from_list([1, 2]);
 q.size();
 q = q.push_back(3);
 
@@ -641,11 +641,11 @@ let col = m[0:][0];      // Take a column along the next axis on a sliced view, 
 let v: Vector = col.to_vector(); // Explicit conversion (no more automatic conversion)
 m[0:1][0:2] = v;         // Degenerate 1-D Matrix slice accepts a Vector RHS
 
-func first[T Indexable[int, number]](v: T): number {
+func first<T Indexable<int, number>>(v: T): number {
   return v[0];
 }
 
-func write_first[T MutableIndexable[T, int, number]](
+func write_first<T MutableIndexable<T, int, number>>(
     v: T, x: number): T {
   v[0] = x;
   return v;
@@ -671,7 +671,7 @@ Function values can have function types:
 let f: (int) -> int;
 let g: () -> bool;
 let nested: ((int) -> int) -> int;
-let callbacks: list[(int) -> int];
+let callbacks: list<(int) -> int>;
 
 struct Handler {
   callback: (Event) -> result;
@@ -969,7 +969,7 @@ for (a, b, c) in [(1, "x", true), (2, "y", false)] {
   print(str(a) + ":" + b + ":" + str(c));
 }
 
-func triples(): list[tuple[int, string, bool]] {
+func triples(): list<tuple<int, string, bool>> {
   return [(1, "x", true)];
 }
 
@@ -1326,13 +1326,13 @@ apply(std.math.sqrt, 16)
 Functions can carry return type annotations:
 
 ```text
-func numbers(): list[int] {
+func numbers(): list<int> {
   return [1, 2];
 }
 
-func numbers_fast(): list[int] -> [1, 2];
+func numbers_fast(): list<int> -> [1, 2];
 
-let xs: list[int] = numbers();
+let xs: list<int> = numbers();
 xs[0] = "a";   // Error: expected int, got string
 ```
 
@@ -2739,7 +2739,7 @@ as a space and validates that the decoded result is valid UTF-8.
 
 ```text
 std.fs.exists(path)                 → bool
-std.fs.listdir(path[, options])     → list[string]
+std.fs.listdir(path[, options])     → list<string>
 std.fs.mkdir(path[, options])       → bool
 std.fs.remove(path[, options])      → bool
 std.fs.rename(old, new[, options])
@@ -2749,7 +2749,7 @@ std.fs.chdir(path)
 std.fs.mkdtemp([options])           → string
 std.fs.copy(src, dst[, options])    → int
 std.fs.which(name)                  → string | null
-std.fs.glob(pattern[, options])     → list[string]
+std.fs.glob(pattern[, options])     → list<string>
 ```
 
 Path string handling uses the embedded package `std.path` (not a C++ builtin module and not listed in the builtin function registry):

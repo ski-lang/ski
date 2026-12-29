@@ -149,7 +149,7 @@ struct LockBox {
 check.test("lockable protocol", func() {
   let box = LockBox { value: 3 };
   check.is_true(box is Lockable);
-  func use[T Lockable](item: T) {
+  func use<T Lockable>(item: T) {
     return item;
   }
   check.equal(use(box).value, 3);

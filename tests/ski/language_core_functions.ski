@@ -217,7 +217,7 @@ struct ConstructorProbe {
   }
 }
 
-struct GenericConstructorProbe[T any] {
+struct GenericConstructorProbe<T any> {
   value: T;
   func new(value: T) {
     return GenericConstructorProbe { value: value };
@@ -248,12 +248,12 @@ func inferred_branch(flag: bool) {
   return 2.5;
 }
 
-func inferred_identity[T any](x: T) {
+func inferred_identity<T any>(x: T) {
   return x;
 }
 
 check.test("unannotated returns infer their value types", func() {
-  let xs: list[int] = inferred_list();
+  let xs: list<int> = inferred_list();
   check.equal(xs, [1, 2]);
   let branch: number = inferred_branch(true);
   check.equal(branch, 1);
@@ -283,15 +283,15 @@ check.test("inferred values can be narrowed", func() {
   check.equal(via_match, "string");
 });
 
-struct EqBox[T any] {
+struct EqBox<T any> {
   value: T;
 }
 
 check.test("type instances participate in equality", func() {
-  let a: EqBox[int] = EqBox[int] { value: 1 };
-  let b: EqBox[any] = EqBox[any] { value: 1 };
+  let a: EqBox<int> = EqBox<int> { value: 1 };
+  let b: EqBox<any> = EqBox<any> { value: 1 };
   check.is_false(a == b);
-  let c: EqBox[int] = EqBox[int] { value: 1 };
+  let c: EqBox<int> = EqBox<int> { value: 1 };
   check.is_true(a == c);
   let erased: EqBox = EqBox { value: 1 };
   check.is_true(a == erased);
@@ -302,44 +302,44 @@ check.test("type instances participate in equality", func() {
 });
 
 check.test("type instances guard stores", func() {
-  let boxed: EqBox[int] = EqBox[int] { value: 1 };
-  let widened: EqBox[any] = boxed;
+  let boxed: EqBox<int> = EqBox<int> { value: 1 };
+  let widened: EqBox<any> = boxed;
   check.is_true(widened.value == 1);
-  let dynamic: any = EqBox[string] { value: "x" };
+  let dynamic: any = EqBox<string> { value: "x" };
   check.error(func() {
-    let target: EqBox[int] = dynamic;
+    let target: EqBox<int> = dynamic;
     return target;
   }, "type argument mismatch");
-  let wildcard: any = EqBox[any] { value: 1 };
+  let wildcard: any = EqBox<any> { value: 1 };
   check.error(func() {
-    let target: EqBox[int] = wildcard;
+    let target: EqBox<int> = wildcard;
     return target;
   }, "type argument mismatch");
   let erased: any = EqBox { value: 1 };
-  let filled: EqBox[int] = erased;
+  let filled: EqBox<int> = erased;
   check.is_true(filled.value == 1);
 });
 
 check.test("inferred literals carry instances", func() {
   let inferred = EqBox { value: 1 };
-  let explicit: EqBox[int] = EqBox[int] { value: 1 };
+  let explicit: EqBox<int> = EqBox<int> { value: 1 };
   check.is_true(inferred == explicit);
   let dynamic: any = inferred;
   let narrow = std.result.capture(func() {
-    let target: EqBox[string] = dynamic;
+    let target: EqBox<string> = dynamic;
     return target;
   });
   check.is_true(std.result.is_err(narrow));
 });
 
 check.test("type instances drive is and meta", func() {
-  let value: any = EqBox[int] { value: 1 };
+  let value: any = EqBox<int> { value: 1 };
   check.is_true(value is EqBox);
-  check.is_true(value is EqBox[int]);
-  check.is_false(value is EqBox[string]);
-  let wildcard: any = EqBox[any] { value: 1 };
-  check.is_false(wildcard is EqBox[int]);
-  check.is_true(wildcard is EqBox[any]);
+  check.is_true(value is EqBox<int>);
+  check.is_false(value is EqBox<string>);
+  let wildcard: any = EqBox<any> { value: 1 };
+  check.is_false(wildcard is EqBox<int>);
+  check.is_true(wildcard is EqBox<any>);
   check.equal(std.meta.type_args(value), ["int"]);
 });
 
@@ -349,7 +349,7 @@ struct RefTarget {
 
 check.test("element writes unpack refs by target type", func() {
   let r = ref RefTarget { v: 1 };
-  let xs: list[RefTarget] = [RefTarget { v: 0 }];
+  let xs: list<RefTarget> = [RefTarget { v: 0 }];
   xs[0] = r;
   check.equal(xs[0].v, 1);
   check.equal(std.type.kind_of(xs[0]), "struct");
@@ -358,26 +358,26 @@ check.test("element writes unpack refs by target type", func() {
   check.equal(ys[1].v, 1);
 });
 
-func make_dead_weak(): weak EqBox[int] {
-  let box = ref(EqBox[int] { value: 1 });
+func make_dead_weak(): weak EqBox<int> {
+  let box = ref(EqBox<int> { value: 1 });
   return box;
 }
 
 check.test("ref handles keep their instantiation", func() {
-  let box = ref(EqBox[int] { value: 1 });
+  let box = ref(EqBox<int> { value: 1 });
   check.equal(std.meta.type_args(box), ["int"]);
-  check.is_true(box is EqBox[int]);
-  check.is_false(box is EqBox[string]);
+  check.is_true(box is EqBox<int>);
+  check.is_false(box is EqBox<string>);
   let weak_box = make_dead_weak();
   check.equal(std.meta.type_args(weak_box), ["int"]);
 });
 
 check.test("instances separate dict keys", func() {
   let d = {};
-  d[EqBox[int] { value: 1 }] = "int";
-  d[EqBox[any] { value: 1 }] = "any";
-  check.equal(d[EqBox[int] { value: 1 }], "int");
-  check.equal(d[EqBox[any] { value: 1 }], "any");
+  d[EqBox<int> { value: 1 }] = "int";
+  d[EqBox<any> { value: 1 }] = "any";
+  check.equal(d[EqBox<int> { value: 1 }], "int");
+  check.equal(d[EqBox<any> { value: 1 }], "any");
   check.equal((d).length(), 2);
 });
 

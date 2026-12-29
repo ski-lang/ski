@@ -1344,7 +1344,7 @@ Any type can have `?` appended to make it nullable, for example `int?`, `char?`,
 
 ```text
 let a: int? = null;
-let b: union[int, null] = a;   // equivalent, allowed
+let b: union<int, null> = a;   // equivalent, allowed
 let c: int? = b;               // reverse assignment is also allowed
 let d: char?;                  // defaults to null
 ```
@@ -1427,20 +1427,20 @@ Static checking covers initialization and insertion operations:
 
 ```text
 import std;
-let xs: list[int] = [1, "a"];          // error: element type mismatch
+let xs: list<int> = [1, "a"];          // error: element type mismatch
 xs[0] = "a";                           // error
 xs = std.list.append(xs, "a");         // error
 xs += ["a"];                           // error
 
-let d: dict[int, int] = {1: "a"};      // error
+let d: dict<int, int> = {1: "a"};      // error
 d["a"] = 1;                            // error: key type mismatch
 d[1] = "a";                            // error: value type mismatch
 
-let s: set[int] = std.set.from_list([1, "a"]);  // error
+let s: set<int> = std.set.from_list([1, "a"]);  // error
 s = std.set.add(s, "a");                         // error
-let q: deque[int] = std.deque.from_list([1, "a"]); // error
+let q: deque<int> = std.deque.from_list([1, "a"]); // error
 q = std.deque.push_back(q, "a");                   // error
-let h: heap[int] = std.heap.from_list([1, "a"], less); // error
+let h: heap<int> = std.heap.from_list([1, "a"], less); // error
 h = std.heap.push(h, "a");                            // error
 ```
 
@@ -1491,9 +1491,9 @@ Type parameter syntax (angle and square brackets are equivalent):
 Default type parameters:
 
 ```text
-struct Box[T = any] { value: T; }
-struct Num[T int | string = int] { value: T; }
-func make_list[T = int](): list[T] { return []; }
+struct Box<T = any> { value: T; }
+struct Num<T int | string = int> { value: T; }
+func make_list<T = int>(): list<T> { return []; }
 ```
 
 - `[T = Default]` means a default type argument with no additional constraint;
@@ -1588,8 +1588,8 @@ Use `as` to explicitly assert dynamic boundaries:
 ```text
 import std;
 let raw = std.json.parse(text);
-let xs = raw as list[int];            // explicit trust boundary
-let ys: list[int] = raw as list[int];
+let xs = raw as list<int>;            // explicit trust boundary
+let ys: list<int> = raw as list<int>;
 ```
 
 - `as` affects only the static type and performs no runtime type conversion; however, `as` to a container type with concrete arguments (`list[int]`, `dict[K, V]`, `set[T]`) performs a one-time element check, and a mismatched element immediately reports `cast target expects ...`; strong ref elements are checked against the target value without rewriting;
@@ -1607,16 +1607,16 @@ Static checking also covers:
 - An unannotated `let` infers its type from the initializer expression; it is not a fixed annotation, and reassignment to another type updates the inference.
 
 ```text
-struct Box { xs: list[int]; }
+struct Box { xs: list<int>; }
 impl Box {
-  func add(self, x: int): list[int] {
+  func add(self, x: int): list<int> {
     return self.xs + [x];
   }
 }
 
 let b: Box = Box { xs: [1] };
 b.add("a");                         // error: expected int, got string
-let ys: list[int] = b.add(2);       // return type propagates
+let ys: list<int> = b.add(2);       // return type propagates
 ys[0] = "a";                        // error
 ```
 
@@ -1626,13 +1626,13 @@ Built-in containers support value method calls corresponding to `std.list` / `st
 
 ```text
 import std;
-let xs: list[int] = [1, 2, 3];
+let xs: list<int> = [1, 2, 3];
 xs.length();
 xs.contains(2);
 xs.map(func(x) { return x * 2; });
 for x in xs.iter() { ... }
 
-let d: dict[string, int] = {"a": 1};
+let d: dict<string, int> = {"a": 1};
 d.length();
 d.has("a");
 d.keys();
@@ -1641,7 +1641,7 @@ d.items();
 for k in d.iter_keys() { ... }
 for (k, v) in d.iter() { ... }
 
-let q: deque[int] = std.deque.from_list([1, 2]);
+let q: deque<int> = std.deque.from_list([1, 2]);
 q.length();          // equivalent to q.size()
 q = q.push_back(3);
 q.to_list();
@@ -1683,7 +1683,7 @@ let f: (int) -> int;
 let g: () -> bool;
 let h: (int, string) -> result;
 let nested: ((int) -> int) -> int;
-let callbacks: list[(int) -> int];
+let callbacks: list<(int) -> int>;
 
 struct Handler {
   callback: (Event) -> result;
@@ -1940,7 +1940,7 @@ struct Handler {
 
 ```text
 x is list              // allowed
-x is list[int]         // allowed: at runtime only the outer list is checked
+x is list<int>         // allowed: at runtime only the outer list is checked
 x is int | string      // allowed: check each member
 x is A & B             // allowed: check each member
 x is ref Point         // allowed: checks the ref handle
@@ -2112,11 +2112,11 @@ func fetch_value(x) -> fetch(x);
 Return type annotations:
 
 ```text
-func numbers(): list[int] {
+func numbers(): list<int> {
   return [1, 2];
 }
 
-func numbers_fast(): list[int] -> [1, 2];
+func numbers_fast(): list<int> -> [1, 2];
 
 func maybe(): int? {
   return;
@@ -2134,7 +2134,7 @@ func maybe(): int? {
 - When a recursive function calls itself inside its own body, its result type is still `any` until inference is complete.
 
 ```text
-func numbers(): list[int] {
+func numbers(): list<int> {
   return [1, "a"];   // error: expected int, got string
 }
 
@@ -3219,7 +3219,7 @@ for (a, b, c) in [(1, "x", true), (2, "y", false)] {
   std.console.write(str(a) + ":" + b + ":" + str(c));
 }
 
-func triples(): list[tuple[int, string, bool]] {
+func triples(): list<tuple<int, string, bool>> {
   return [(1, "x", true)];
 }
 

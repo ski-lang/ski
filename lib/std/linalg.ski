@@ -82,7 +82,7 @@ package linalg {
     return Matrix.new(std.tensor.matmul(a.to_tensor(), b.to_tensor()));
   }
 
-  export func qr(a: Matrix): list[Matrix] {
+  export func qr(a: Matrix): list<Matrix> {
     let value = a.to_tensor();
     let op: string = _backend_name("qr", value);
     if (std.tensor.has_op(op)) {
@@ -351,7 +351,7 @@ package linalg {
     return a.dot(b);
   }
 
-  func _complex_parts(a: ComplexMatrix): list[tensor] {
+  func _complex_parts(a: ComplexMatrix): list<tensor> {
     return [a.real().contiguous().to_tensor(),
             a.imag().contiguous().to_tensor()];
   }

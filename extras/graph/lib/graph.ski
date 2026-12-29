@@ -18,7 +18,7 @@ package graph {
   // Typed payload for the built-in generic result envelope.  The original
   // dict-shaped graph results remain unchanged.
   export struct PathResult {
-    path: list[int];
+    path: list<int>;
     cost: number;
   }
 
@@ -235,13 +235,13 @@ package graph {
   // Typed neighbor listing; `neighbors` keeps returning bare ids.
   export func neighbor_entries(g: Graph, id: int,
                                options: TraversalOptions? = null
-                               ): list[Neighbor] {
+                               ): list<Neighbor> {
     if (!has_node(g, id)) {
       return [];
     }
     let opts: TraversalOptions =
       options == null ? TraversalOptions {} : options;
-    let out: list[Neighbor] = [];
+    let out: list<Neighbor> = [];
     for (let eid, edge in g.edges) {
       if (edge.from != id) {
         continue;
@@ -252,7 +252,7 @@ package graph {
       out = std.list.append(
         out, Neighbor { id: edge.to, tag: edge.tag, weight: edge.weight });
     }
-    return out as list[Neighbor];
+    return out as list<Neighbor>;
   }
 
   // Visit every reachable node once; `visitor` is a callable (id, value) or
@@ -587,36 +587,36 @@ package graph {
     };
   }
 
-  export func topo_sort_result(g: Graph): result[list[int], error]{
+  export func topo_sort_result(g: Graph): result<list<int>, error>{
     let raw = topo_sort(g);
     if (!raw["ok"]) {
       return std.result.err(raw["error"] as error)
-        as result[list[int], error];
+        as result<list<int>, error>;
     }
-    return std.result.ok(raw["order"] as list[int])
-      as result[list[int], error];
+    return std.result.ok(raw["order"] as list<int>)
+      as result<list<int>, error>;
   }
 
-  export func path_result(g: Graph, from: any, to: any): result[list[int], error]{
+  export func path_result(g: Graph, from: any, to: any): result<list<int>, error>{
     let raw = path(g, from, to);
     if (!raw["ok"]) {
       return std.result.err(raw["error"] as error)
-        as result[list[int], error];
+        as result<list<int>, error>;
     }
-    return std.result.ok(raw["path"] as list[int])
-      as result[list[int], error];
+    return std.result.ok(raw["path"] as list<int>)
+      as result<list<int>, error>;
   }
 
-  export func shortest_path_result(g: Graph, from: any, to: any, weight_fn: any = null): result[PathResult, error]{
+  export func shortest_path_result(g: Graph, from: any, to: any, weight_fn: any = null): result<PathResult, error>{
     let raw = shortest_path(g, from, to, weight_fn);
     if (!raw["ok"]) {
       return std.result.err(raw["error"] as error)
-        as result[PathResult, error];
+        as result<PathResult, error>;
     }
     return std.result.ok(PathResult {
-      path: raw["path"] as list[int],
+      path: raw["path"] as list<int>,
       cost: raw["cost"] as number
-    }) as result[PathResult, error];
+    }) as result<PathResult, error>;
   }
 
   export func components(g: Graph): any {

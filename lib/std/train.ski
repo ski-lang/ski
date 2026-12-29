@@ -2,7 +2,7 @@ package train {
   import std;
 
   // A dataset is a finite, indexable sequence of samples.
-  proto Dataset[T any] {
+  proto Dataset<T any> {
     func length(self): int;
     func get(self, index: int): T;
   }
@@ -22,7 +22,7 @@ package train {
       return self.values[index];
     }
 
-    func iter(self): generator[any] {
+    func iter(self): generator<any> {
       let i = 0;
       while (i < self.length()) {
         yield self.get(i);
@@ -43,7 +43,7 @@ package train {
     collate: any = null;
     epoch: int = 0;
 
-    func iter(self): generator[any] {
+    func iter(self): generator<any> {
       if (self.batch_size <= 0) {
         std.error.fail!(std.error.new(
           "tensor.invalid_value", "batch_size must be positive"));
@@ -68,7 +68,7 @@ package train {
 
   // Groups an iterable into lists; the last batch is kept unless drop_last.
   export func batch(values: any, batch_size: int,
-                    drop_last: bool = false): generator[list] {
+                    drop_last: bool = false): generator<list> {
     if (batch_size <= 0) {
       std.error.fail!(std.error.new(
         "tensor.invalid_value", "batch_size must be positive"));
@@ -92,7 +92,7 @@ package train {
     return (state * 1103515245 + 12345) & 0x7FFFFFFF;
   }
 
-  export func shuffle(values, seed: int = 0): generator[any] {
+  export func shuffle(values, seed: int = 0): generator<any> {
     let items = std.iter.collect(values);
     let state = (seed * 2654435761 + 1) & 0x7FFFFFFF;
     let i = (items).length() - 1;
@@ -110,14 +110,14 @@ package train {
     }
   }
 
-  export func map(values, fn: func): generator[any] {
+  export func map(values, fn: func): generator<any> {
     for (let value in values) {
       yield fn(value);
     }
   }
 
   // Stacks same-shape tensors along a new leading axis.
-  export func stack(values: list[tensor]): tensor {
+  export func stack(values: list<tensor>): tensor {
     if ((values).length() == 0) {
       std.error.fail!(std.error.new(
         "tensor.shape", "stack requires at least one tensor"));

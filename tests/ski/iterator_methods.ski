@@ -2,7 +2,7 @@ import std;
 import std.test as check;
 
 check.test("list iterator", func() {
-  let xs: list[int] = [1, 2, 3];
+  let xs: list<int> = [1, 2, 3];
   let out = [];
   for x in std.list.iter(xs) {
     out = std.list.append(out, x);
@@ -12,17 +12,17 @@ check.test("list iterator", func() {
 });
 
 check.test("dict iterator keys", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   check.equal(std.iter.collect(std.dict.iter_keys(d)), ["a", "b"]);
 });
 
 check.test("dict iterator values", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   check.equal(std.iter.collect(std.dict.iter_values(d)), [1, 2]);
 });
 
 check.test("dict iterator entries", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   let out = [];
   for (k, v) in std.dict.iter(d) {
     out = std.list.append(out, k + "=" + str(v));
@@ -35,7 +35,7 @@ check.test("dict iterator entries", func() {
 });
 
 check.test("std.iter container functions", func() {
-  let d: dict[string, int] = {"a": 1};
+  let d: dict<string, int> = {"a": 1};
   check.equal(std.iter.collect(std.iter.elements([1, 2])), [1, 2]);
   check.equal(std.iter.collect(std.iter.keys(d)), ["a"]);
   check.equal(std.iter.collect(std.iter.values(d)), [1]);

@@ -5,7 +5,7 @@ func tuple_add((x, y)) {
   return x + y;
 }
 
-func tuple_add_defaults(p: pair[int, int]) {
+func tuple_add_defaults(p: pair<int, int>) {
   let (x, y) = p;
   return x + y;
 }
@@ -29,7 +29,7 @@ check.test("tuple parameter", func() {
 
 check.test("typed pair parameter and destructuring", func() {
   check.equal(tuple_add_defaults((5, 6)), 11);
-  let p: pair[int, int] = (7, 8);
+  let p: pair<int, int> = (7, 8);
   let (a, b) = p;
   check.equal(a + b, 15);
 });
@@ -90,13 +90,13 @@ check.test("tuple literals support empty and single element", func() {
 });
 
 check.test("tuple type annotations accept zero, one and many elements", func() {
-  let empty: tuple[] = ();
+  let empty: tuple<> = ();
   check.equal(empty.length(), 0);
-  let single: tuple[int] = (1,);
+  let single: tuple<int> = (1,);
   check.equal(single[0], 1);
-  let two: tuple[int, string] = (1, "a");
+  let two: tuple<int, string> = (1, "a");
   check.equal(two[1], "a");
-  let three: tuple[int, string, bool] = (2, "b", true);
+  let three: tuple<int, string, bool> = (2, "b", true);
   check.equal(three[2], true);
 });
 
@@ -163,7 +163,7 @@ check.test("bare tuple declaration packs for one target", func() {
   check.equal(x, (1, 2));
   const y = (3, 4);
   check.equal(y, (3, 4));
-  let z: tuple[int, string] = (5, "s");
+  let z: tuple<int, string> = (5, "s");
   check.equal(z[0], 5);
   check.equal(z[1], "s");
 });

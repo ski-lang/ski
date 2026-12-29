@@ -3,7 +3,7 @@ import std.test as check;
 
 struct MutexRefValue { n: int; }
 struct MutexStruct { x: int; y: string = "a"; }
-struct GenBox[T any] { value: T; }
+struct GenBox<T any> { value: T; }
 struct DefaultsPayload { x; y: int; xs: list; label: string = "hi"; }
 
 check.test("native locked basic", func() {
@@ -179,13 +179,13 @@ check.test("thread transfer keeps generic instances", func() {
   let worker = func(ctx) {
     let box: any = ctx.payload["box"];
     let narrowed = std.result.capture(func() {
-      let typed: GenBox[string] = box;
+      let typed: GenBox<string> = box;
       return typed;
     });
     return std.result.is_err(narrowed);
   };
   let t = std.thread.spawn_function(
-    worker, std.thread.Message.from({"box": GenBox[int] { value: 1 }}, {}));
+    worker, std.thread.Message.from({"box": GenBox<int> { value: 1 }}, {}));
   check.is_true(t.join()["ok"]);
 });
 

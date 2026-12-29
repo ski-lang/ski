@@ -2,7 +2,7 @@ import std;
 import std.test as check;
 
 check.test("iter method list", func() {
-  let xs: list[int] = [1, 2, 3];
+  let xs: list<int> = [1, 2, 3];
   let out = [];
   for x in (xs).iter() {
     out = std.list.append(out, x);
@@ -11,7 +11,7 @@ check.test("iter method list", func() {
 });
 
 check.test("iter method dict entries", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   let out = [];
   for (k, v) in (d).iter() {
     out = std.list.append(out, k + "=" + str(v));
@@ -20,12 +20,12 @@ check.test("iter method dict entries", func() {
 });
 
 check.test("iter method canonical container", func() {
-  let xs: list[int] = [4, 5];
+  let xs: list<int> = [4, 5];
   check.equal(std.iter.collect((xs).iter()), [4, 5]);
 });
 
 check.test("iter method let form equivalence", func() {
-  let xs: list[int] = [1, 2, 3];
+  let xs: list<int> = [1, 2, 3];
   let without_let = [];
   for x in (xs).iter() {
     without_let = std.list.append(without_let, x);
@@ -39,7 +39,7 @@ check.test("iter method let form equivalence", func() {
 });
 
 check.test("iter method let form equivalence dict", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   let without_let = [];
   for k, v in (d).iter() {
     without_let = std.list.append(without_let, k + "=" + str(v));
@@ -68,7 +68,7 @@ check.test("iter method other builtin iterables", func() {
   check.equal(std.iter.collect((std.bytes.from_hex("00ff")).iter()),
         [byte(0), byte(255)]);
 
-  func gen(): generator[int] {
+  func gen(): generator<int> {
     yield 1;
     yield 2;
   }
@@ -77,7 +77,7 @@ check.test("iter method other builtin iterables", func() {
 });
 
 struct MacroIterBox {
-  xs: list[int];
+  xs: list<int>;
 
   func iter(self) {
     return std.list.iter(self.xs);

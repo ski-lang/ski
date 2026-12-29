@@ -156,7 +156,7 @@ package matrix {
       std.tensor.astype(imag_t, std.tensor.DType.F64));
   }
 
-  func _complex_scalar_tensor(z: cx.Complex, shape: list[int],
+  func _complex_scalar_tensor(z: cx.Complex, shape: list<int>,
                              dtype: std.tensor.DType): tensor {
     let real_dtype = dtype == std.tensor.DType.C64
       ? std.tensor.DType.F32 : std.tensor.DType.F64;
@@ -653,7 +653,7 @@ package matrix {
     }
 
 
-    func set_many_at(self, coordinates: list[list[int]], values): Matrix {
+    func set_many_at(self, coordinates: list<list<int>>, values): Matrix {
       return Matrix.new(
         std.tensor.set_many_at(self._t, coordinates, values));
     }
@@ -682,11 +682,11 @@ package matrix {
       return Matrix.new(std.tensor.transpose(self._t));
     }
 
-    func shape(self): list[int] {
+    func shape(self): list<int> {
       return std.tensor.shape(self._t);
     }
 
-    func strides(self): list[int] {
+    func strides(self): list<int> {
       return std.tensor.strides(self._t);
     }
 
@@ -745,7 +745,7 @@ package matrix {
       };
     }
 
-    func slice_multi(self, starts: list[int], stops: list[int]): Matrix {
+    func slice_multi(self, starts: list<int>, stops: list<int>): Matrix {
       return Matrix.new(std.tensor.slice_multi(self._t, starts, stops));
     }
 
@@ -757,7 +757,7 @@ package matrix {
       return std.tensor.unsqueeze(self._t, dim);
     }
 
-    func reshape(self, shape: list[int]): tensor {
+    func reshape(self, shape: list<int>): tensor {
       return std.tensor.reshape(self._t, shape);
     }
 
@@ -1010,11 +1010,11 @@ package matrix {
       };
     }
 
-    func shape(self): list[int] {
+    func shape(self): list<int> {
       return std.tensor.shape(self._t);
     }
 
-    func strides(self): list[int] {
+    func strides(self): list<int> {
       return std.tensor.strides(self._t);
     }
 
@@ -1195,7 +1195,7 @@ package matrix {
       return std.tensor.equal(self._t, rhs._t);
     }
 
-    func iter(self): generator[cx.Complex] {
+    func iter(self): generator<cx.Complex> {
       let i = 0;
       while (i < self.len()) {
         yield self.get(i);
@@ -1215,7 +1215,7 @@ package matrix {
       return self._t;
     }
 
-    func to_tensors(self): list[tensor] {
+    func to_tensors(self): list<tensor> {
       return [std.tensor.real(self._t), std.tensor.imag(self._t)];
     }
 
@@ -1307,11 +1307,11 @@ package matrix {
       return self.rows();
     }
 
-    func shape(self): list[int] {
+    func shape(self): list<int> {
       return std.tensor.shape(self._t);
     }
 
-    func strides(self): list[int] {
+    func strides(self): list<int> {
       return std.tensor.strides(self._t);
     }
 
@@ -1491,7 +1491,7 @@ package matrix {
       };
     }
 
-    func set_many_at(self, coordinates: list[list[int]], values): ComplexMatrix {
+    func set_many_at(self, coordinates: list<list<int>>, values): ComplexMatrix {
       return ComplexMatrix {
         _t: std.tensor.set_many_at(
           self._t, coordinates, _complex_values_tensor(values, self._t)),
@@ -1802,8 +1802,8 @@ package matrix {
       };
     }
 
-    func slice_multi(self, starts: list[int],
-                     stops: list[int]): ComplexMatrix {
+    func slice_multi(self, starts: list<int>,
+                     stops: list<int>): ComplexMatrix {
       return ComplexMatrix {
         _t: std.tensor.slice_multi(self._t, starts, stops),
         _slice_axis: 0
@@ -1818,7 +1818,7 @@ package matrix {
       return std.tensor.unsqueeze(self._t, dim);
     }
 
-    func reshape(self, shape: list[int]): tensor {
+    func reshape(self, shape: list<int>): tensor {
       return std.tensor.reshape(self._t, shape);
     }
 
@@ -1834,7 +1834,7 @@ package matrix {
       return self._t;
     }
 
-    func to_tensors(self): list[tensor] {
+    func to_tensors(self): list<tensor> {
       return [std.tensor.real(self._t), std.tensor.imag(self._t)];
     }
 

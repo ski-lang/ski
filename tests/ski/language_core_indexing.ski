@@ -2,7 +2,7 @@ import std;
 import std.test as check;
 
 struct StringBox {
-  items: dict[string, int];
+  items: dict<string, int>;
   func at(self, key: string): int {
     return self.items[key];
   }
@@ -17,7 +17,7 @@ struct StringBox {
 }
 
 struct IntBox {
-  items: list[int];
+  items: list<int>;
   func at(self, i: int): int {
     return self.items[i];
   }

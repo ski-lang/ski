@@ -1,7 +1,7 @@
 import std;
 import std.test as check;
 
-enum Option[T any] {
+enum Option<T any> {
   None;
   Some { value: T; }
 }
@@ -22,13 +22,13 @@ check.test("generic enum inference", func() {
 });
 
 check.test("generic enum annotation", func() {
-  let a: Option[int] = Option.Some { value: 2 };
+  let a: Option<int> = Option.Some { value: 2 };
   let av = match (a) {
     case Option.Some { value } => value;
     case Option.None => 0;
   };
   check.equal(av, 2);
-  let b: Option[string] = Option.Some { value: "y" };
+  let b: Option<string> = Option.Some { value: "y" };
   let bv = match (b) {
     case Option.Some { value } => value;
     case Option.None => "";
@@ -37,7 +37,7 @@ check.test("generic enum annotation", func() {
 });
 
 check.test("generic enum pattern", func() {
-  let b: Option[string] = Option.Some { value: "z" };
+  let b: Option<string> = Option.Some { value: "z" };
   let out = match (b) {
     case Option.Some { value } => value;
     case Option.None => "none";
@@ -46,11 +46,11 @@ check.test("generic enum pattern", func() {
 });
 
 check.test("generic enum explicit literal", func() {
-  let a = Option[int].Some { value: 4 };
+  let a = Option<int>.Some { value: 4 };
   check.equal(a.value, 4);
-  let b = Option[string].Some { value: "w" };
+  let b = Option<string>.Some { value: "w" };
   check.equal(b.value, "w");
-  let n = Option[int].None;
+  let n = Option<int>.None;
   let out = match (n) {
     case Option.Some { value } => value;
     case Option.None => 0;

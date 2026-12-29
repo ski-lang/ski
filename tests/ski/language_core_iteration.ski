@@ -6,16 +6,16 @@ func lang_iter_gen() {
   yield 2;
 }
 
-func lang_iter_pairs(): list[tuple[int, string]] {
+func lang_iter_pairs(): list<tuple<int, string>> {
   return [(1, "a"), (2, "b")];
 }
 
-func lang_iter_gen_pairs(): generator[tuple[int, string]] {
+func lang_iter_gen_pairs(): generator<tuple<int, string>> {
   yield (3, "c");
   yield (4, "d");
 }
 
-func lang_iter_triples(): list[tuple[int, string, bool]] {
+func lang_iter_triples(): list<tuple<int, string, bool>> {
   return [(1, "a", true), (2, "b", false)];
 }
 
@@ -36,7 +36,7 @@ check.test("for in without let over dict entries", func() {
 });
 
 check.test("for in dict keys via keys", func() {
-  let d: dict[string, int] = {"a": 1, "b": 2};
+  let d: dict<string, int> = {"a": 1, "b": 2};
   let out = [];
   for k in d.keys() {
     out = std.list.append(out, k);

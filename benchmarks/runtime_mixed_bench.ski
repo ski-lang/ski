@@ -14,7 +14,7 @@ func make_bias(base: int) {
   return func(x: int): int { return x + base; };
 }
 
-func run_mixed(items: list[Item], labels: list[string], bias, rounds: int): int {
+func run_mixed(items: list<Item>, labels: list<string>, bias, rounds: int): int {
   let counts = {"low": 0, "mid": 0, "high": 0};
   let total: int = 0;
   let round: int = 0;
@@ -55,8 +55,8 @@ while i < 64 {
   label_builder.push("item_" + str(i));
   i += 1;
 }
-let items = item_builder.build() as list[Item];
-let labels = label_builder.build() as list[string];
+let items = item_builder.build() as list<Item>;
+let labels = label_builder.build() as list<string>;
 let bias = make_bias(9);
 let warm = run_mixed(items, labels, bias, 1);
 let started = std.time.monotonic_ms();

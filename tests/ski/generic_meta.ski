@@ -2,11 +2,11 @@ import std;
 import std.meta;
 import std.test as check;
 
-struct Box[T = any] {
+struct Box<T = any> {
   value: T;
 }
 
-enum Option[T = any] {
+enum Option<T = any> {
   None;
   Some { value: T; }
 }
@@ -44,7 +44,7 @@ check.test("generic meta non-generic", func() {
 });
 
 check.test("generic meta value reports runtime args", func() {
-  let b: Box[int] = Box { value: 1 };
+  let b: Box<int> = Box { value: 1 };
   check.equal(std.meta.type_args(b), ["int"]);
   check.equal(std.meta.type_params(b), ["T"]);
 });
@@ -87,118 +87,118 @@ check.test("meta type_info accepts descriptors", func() {
   check.equal(std.meta.type_params({"a": 1}), ["K", "V"]);
 });
 
-func meta_bound_identity[T any](x: T): T { return x; }
+func meta_bound_identity<T any>(x: T): T { return x; }
 
 check.test("function value keeps type args", func() {
-  let bound = meta_bound_identity[int];
+  let bound = meta_bound_identity<int>;
   check.equal(std.meta.type_args(bound), ["int"]);
   check.equal(bound(41) + 1, 42);
 });
 
 check.test("function value type args equality", func() {
-  check.equal(meta_bound_identity[int] == meta_bound_identity[int], true);
-  check.equal(meta_bound_identity[int] == meta_bound_identity[string], false);
+  check.equal(meta_bound_identity<int> == meta_bound_identity<int>, true);
+  check.equal(meta_bound_identity<int> == meta_bound_identity<string>, false);
 });
 
-func meta_make_typed[T any]() {
+func meta_make_typed<T any>() {
   return func(x) { let y: T = x; return y; };
 }
 
 check.test("closure keeps type env", func() {
-  let typed_int = meta_make_typed[int]();
+  let typed_int = meta_make_typed<int>();
   check.equal(typed_int(5), 5);
   let bad: any = "s";
   let result = std.result.capture(func() { typed_int(bad); });
   check.equal(std.result.is_err(result), true);
 });
 
-func meta_need_hash[T Hashable](x: T) { return x; }
-func meta_forward[U any](x: U) { return meta_need_hash[U](x); }
+func meta_need_hash<T Hashable>(x: T) { return x; }
+func meta_forward<U any>(x: U) { return meta_need_hash<U>(x); }
 
 struct MetaHashable { id: int; }
 impl MetaHashable {
   func dict_hash(self): int { return self.id; }
   func key_eq(self, other): bool { return self.id == other.id; }
 }
-struct MetaPlain { items: list[int]; }
+struct MetaPlain { items: list<int>; }
 
-struct MetaOuter[T any, U any] { first: T; second: U; }
-func meta_outer_collision[T any](second: T) {
+struct MetaOuter<T any, U any> { first: T; second: U; }
+func meta_outer_collision<T any>(second: T) {
   return MetaOuter { first: 1, second: second };
 }
 
 check.test("nested generic names do not collide", func() {
-  let outer = meta_outer_collision[string]("s");
+  let outer = meta_outer_collision<string>("s");
   check.equal(outer.first, 1);
   check.equal(outer.second, "s");
 });
 
 check.test("runtime constraint check", func() {
-  check.equal(meta_forward[string]("s"), "s");
-  check.equal(meta_forward[int](5), 5);
+  check.equal(meta_forward<string>("s"), "s");
+  check.equal(meta_forward<int>(5), 5);
   let bad: any = [1, 2];
-  let result = std.result.capture(func() { meta_forward[list](bad); });
+  let result = std.result.capture(func() { meta_forward<list>(bad); });
   check.equal(std.result.is_err(result), true);
   let good = MetaHashable { id: 1 };
-  check.equal(meta_forward[MetaHashable](good).id, 1);
+  check.equal(meta_forward<MetaHashable>(good).id, 1);
   let plain = MetaPlain { items: [1, 2] };
   let rejected = std.result.capture(func() {
-    meta_forward[MetaPlain](plain);
+    meta_forward<MetaPlain>(plain);
   });
   check.equal(std.result.is_err(rejected), true);
 });
 
-struct MetaPair[T any, U any] { first: T; second: U; }
-func meta_make_pair[V any](y: V) {
+struct MetaPair<T any, U any> { first: T; second: U; }
+func meta_make_pair<V any>(y: V) {
   return MetaPair { first: 1, second: y };
 }
 
 check.test("partial instance keeps known args", func() {
-  let pair = meta_make_pair[string]("s");
+  let pair = meta_make_pair<string>("s");
   check.equal(std.meta.type_args(pair), ["int", "any"]);
   let full = MetaPair { first: 1, second: "s" };
   check.equal(std.meta.type_args(full), ["int", "string"]);
 });
 
-struct MetaEnvBox[T = any] { value: T; }
-enum MetaEnvOption[T = any] { None; Some { value: T; } }
+struct MetaEnvBox<T = any> { value: T; }
+enum MetaEnvOption<T = any> { None; Some { value: T; } }
 
-func meta_is_type[T any](x: any) { return x is T; }
-func meta_is_nullable[T any](x: any) { return x is T?; }
-func meta_make_is[T any]() { return func(x: any) { return x is T; }; }
-func meta_env_box[U any](o: U) { return MetaEnvBox[U] { value: o }; }
-func meta_env_box_list[U any](o: U) {
-  return MetaEnvBox[list[U]] { value: [o] };
+func meta_is_type<T any>(x: any) { return x is T; }
+func meta_is_nullable<T any>(x: any) { return x is T?; }
+func meta_make_is<T any>() { return func(x: any) { return x is T; }; }
+func meta_env_box<U any>(o: U) { return MetaEnvBox<U> { value: o }; }
+func meta_env_box_list<U any>(o: U) {
+  return MetaEnvBox<list<U>> { value: [o] };
 }
-func meta_env_option[U any](o: U) {
-  return MetaEnvOption[U].Some { value: o };
+func meta_env_option<U any>(o: U) {
+  return MetaEnvOption<U>.Some { value: o };
 }
 
 check.test("runtime is resolves type variables", func() {
-  check.equal(meta_is_type[string]("s"), true);
-  check.equal(meta_is_type[string](1), false);
-  check.equal(meta_is_type[int](1), true);
-  check.equal(meta_is_type[list[int]]([1, 2]), true);
-  check.equal(meta_is_nullable[string](null), true);
-  check.equal(meta_is_nullable[string]("s"), true);
-  check.equal(meta_is_nullable[string](1), false);
-  let is_str = meta_make_is[string]();
+  check.equal(meta_is_type<string>("s"), true);
+  check.equal(meta_is_type<string>(1), false);
+  check.equal(meta_is_type<int>(1), true);
+  check.equal(meta_is_type<list<int>>([1, 2]), true);
+  check.equal(meta_is_nullable<string>(null), true);
+  check.equal(meta_is_nullable<string>("s"), true);
+  check.equal(meta_is_nullable<string>(1), false);
+  let is_str = meta_make_is<string>();
   check.equal(is_str("s"), true);
   check.equal(is_str(1), false);
 });
 
 check.test("literal construction resolves caller type env", func() {
-  let box = meta_env_box[string]("s");
+  let box = meta_env_box<string>("s");
   check.equal(std.meta.type_args(box), ["string"]);
-  check.equal(box is MetaEnvBox[string], true);
-  check.equal(box is MetaEnvBox[int], false);
-  let nested = meta_env_box_list[int](1);
+  check.equal(box is MetaEnvBox<string>, true);
+  check.equal(box is MetaEnvBox<int>, false);
+  let nested = meta_env_box_list<int>(1);
   check.equal(std.meta.type_args(nested), ["list[int]"]);
-  check.equal(nested is MetaEnvBox[list[int]], true);
-  let option = meta_env_option[string]("s");
+  check.equal(nested is MetaEnvBox<list<int>>, true);
+  let option = meta_env_option<string>("s");
   check.equal(std.meta.type_args(option), ["string"]);
-  check.equal(option is MetaEnvOption[string], true);
-  check.equal(option is MetaEnvOption[int], false);
+  check.equal(option is MetaEnvOption<string>, true);
+  check.equal(option is MetaEnvOption<int>, false);
 });
 
 std.sys.exit(check.finish());

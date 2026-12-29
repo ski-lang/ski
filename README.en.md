@@ -103,7 +103,7 @@ struct Point {
 let p: Point = Point { x: 3, y: 4 };
 println(str(p.area()));
 
-let xs: list[int] = [1, 2, 3];
+let xs: list<int> = [1, 2, 3];
 let copy = xs;              // value semantics / COW: reads share, writes separate
 
 func twice(f, x) {

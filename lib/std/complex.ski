@@ -25,11 +25,11 @@ package complex {
   // Imaginary unit.
   export const I: Complex = Complex { re: 0.0, im: 1.0 };
 
-  export func to_pair(z: Complex): pair[float, float] {
+  export func to_pair(z: Complex): pair<float, float> {
     return (z.re, z.im);
   }
 
-  export func from_pair(p: pair[float, float]): Complex {
+  export func from_pair(p: pair<float, float>): Complex {
     return Complex { re: p[0], im: p[1] };
   }
 

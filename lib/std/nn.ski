@@ -623,7 +623,7 @@ import {Matrix, Vector} from std.matrix;
     let flat = std.tensor.reshape(
       std.tensor.contiguous(indices), [count]);
     let looked = embedding_lookup(table, Vector.new(flat)).to_tensor();
-    let out_shape: list[int] = std.list.append(shape, table.cols());
+    let out_shape: list<int> = std.list.append(shape, table.cols());
     return std.tensor.reshape(looked, out_shape);
   }
 

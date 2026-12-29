@@ -139,7 +139,7 @@ package array {
     return a.set(i, value);
   }
 
-  export func set_many(a: Array, indices: list[int] | tensor,
+  export func set_many(a: Array, indices: list<int> | tensor,
                        values: list | tensor | Array): Array {
     return a.set_many(indices, values);
   }
@@ -213,7 +213,7 @@ package array {
       return self.set(i, value);
     }
 
-    func set_many(self, indices: list[int] | tensor,
+    func set_many(self, indices: list<int> | tensor,
                   values: list | tensor | Array): Array {
       return Array {
         _t: std.tensor.set_many(self._t, indices, _update_values(values, self._t))
@@ -334,7 +334,7 @@ package array {
       return self;
     }
 
-    func iter(self): generator[number] {
+    func iter(self): generator<number> {
       let t = self._t;
       let n = std.tensor.numel(t);
       let i = 0;
