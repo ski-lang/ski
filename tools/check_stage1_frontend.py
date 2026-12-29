@@ -614,6 +614,89 @@ println(str(r1) + ":" + str(r2) + ":" + str(f1) + ":" + str(m["b"]) + ":" + str(
 ''',
         "8:14:1014:10:30\n",
     ),
+    (
+        "struct_inline_methods",
+        '''
+struct Point {
+  x: int = 1;
+  y: int = 2;
+  func sum(self): int {
+    return self.x + self.y;
+  }
+  func scaled(self, k: int): int {
+    return self.sum() * k;
+  }
+}
+impl Point {
+  func hypot2(self): int {
+    return self.x * self.x + self.y * self.y;
+  }
+  func label(self): string {
+    return "(" + str(self.x) + "," + str(self.y) + ")";
+  }
+}
+func make(x: int, y: int): Point {
+  return Point { x: x, y: y };
+}
+let p = Point { x: 3 };
+let q = make(2, 5);
+println(str(p.sum()) + ":" + str(p.scaled(4)) + ":" + str(p.hypot2()) + ":" + p.label());
+println(str(q.sum()) + ":" + str(q.hypot2()) + ":" + str(make(4, 5).scaled(3)));
+''',
+        "5:20:13:(3,2)\n7:29:27\n",
+    ),
+    (
+        "enum_impl_methods",
+        '''
+enum Shape {
+  Circle { r: int; };
+  Square { r: int; };
+}
+impl Shape {
+  func area2(self): int {
+    return self.r * self.r;
+  }
+  func ring(self, k: int): int {
+    return self.area2() * k;
+  }
+  func describe(self): string {
+    return "r=" + str(self.r) + ":a2=" + str(self.area2());
+  }
+}
+let c = Shape.Circle { r: 5 };
+let sq = Shape.Square { r: 3 };
+func score(s: Shape): int {
+  return s.ring(2) + s.area2();
+}
+println(str(c.area2()) + ":" + str(c.ring(3)) + ":" + str(sq.area2()));
+println(c.describe() + ":" + sq.describe() + ":" + str(score(sq)));
+let c2 = Shape.Circle { r: 4 };
+println(c2.describe());
+''',
+        "25:75:9\nr=5:a2=25:r=3:a2=9:27\nr=4:a2=16\n",
+    ),
+    (
+        "struct_method_chaining",
+        '''
+struct Counter {
+  n: int = 0;
+  tag: string = "c";
+  func inc(self): Counter {
+    return Counter { n: self.n + 1, tag: self.tag };
+  }
+  func add(self, k: int): Counter {
+    return Counter { n: self.n + k, tag: self.tag + "!" };
+  }
+}
+impl Counter {
+  func value(self): int { return self.n; }
+}
+let c = Counter { };
+let c2 = c.inc().add(4).inc();
+println(str(c.value()) + ":" + str(c2.value()) + ":" + c2.tag + ":" + str(c2.inc().value()));
+''',
+        "0:6:c!:7\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -637,6 +720,11 @@ ERROR_CASES = [
         "return_outside_function",
         "return 1;\n",
         "CG0001",
+    ),
+    (
+        "enum_impl_return_mismatch",
+        'enum Flag { On; Off; }\nimpl Flag { func bad(self): int { return "oops"; } }\n',
+        "TYP0001",
     ),
 ]
 

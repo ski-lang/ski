@@ -11,6 +11,7 @@ package codegen {
   //   - unary/binary arithmetic, comparisons, logical && / ||
   //   - if/else, while, break, continue, return
   //   - function declarations/calls, member calls, member reads, indexing
+  //   - struct inline methods and struct/enum impl methods
   //   - list/dict literals (read from generated code)
   //   - int/float/bool/str/char/byte/list/dict conversion calls
   //   - package modules (`DeclarePackage` payloads) via compile_package
@@ -295,10 +296,7 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
-  func cg_compile_impl_decl(node) {
-    let fields = node["fields"];
-    let type_name = fields["type_name"];
-    let methods = fields["methods"];
+  func cg_emit_impl_methods(type_name, methods) {
     let decl_methods = [];
     let i = 0;
     while (i < (methods).length()) {
@@ -322,15 +320,16 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
+  func cg_compile_impl_decl(node) {
+    let fields = node["fields"];
+    cg_emit_impl_methods(fields["type_name"], fields["methods"]);
+  }
+
   func cg_compile_struct_decl(node, exported) {
     let node_fields = node["fields"];
     let name = node_fields["name"];
     let fields = node_fields["fields"];
     let methods = node_fields["methods"];
-    if ((methods).length() > 0) {
-      cg_error("struct methods are not supported yet", node);
-      return;
-    }
     let decl_fields = [];
     let i = 0;
     while (i < (fields).length()) {
@@ -356,6 +355,9 @@ package codegen {
     let idx = (cg_proto["struct_decls"]).length() - 1;
     cg_emit(92, 0, 0, idx);
     cg_emit(29, 0, 0, 0);
+    if ((methods).length() > 0) {
+      cg_emit_impl_methods(name, methods);
+    }
   }
 
   func cg_add_iter(key_name, value_name, two_vars, key_slot, value_slot) {

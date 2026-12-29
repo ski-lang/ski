@@ -269,7 +269,8 @@ package typecheck {
     tc_set_enum(name, {
       "variants": variants,
       "fields": all_fields,
-      "variant_fields": variant_fields
+      "variant_fields": variant_fields,
+      "methods": {}
     });
   }
 
@@ -281,9 +282,11 @@ package typecheck {
   func tc_predeclare_impl(node) {
     let fields = node["fields"];
     let name = fields["type_name"];
+    let is_struct = tc_get_struct(name) != null;
     let info = tc_get_struct(name);
+    if (info == null) { info = tc_get_enum(name); }
     if (info == null) { return; }
-    let methods = info["methods"];
+    let methods = std.dict.get(info, "methods", {});
     let list = fields["methods"];
     let i = 0;
     while (i < (list).length()) {
@@ -293,7 +296,11 @@ package typecheck {
       i += 1;
     }
     info["methods"] = methods;
-    tc_set_struct(name, info);
+    if (is_struct) {
+      tc_set_struct(name, info);
+    } else {
+      tc_set_enum(name, info);
+    }
   }
 
   func tc_unwrap_export(node) {
@@ -330,7 +337,12 @@ package typecheck {
       if (kind == "struct") { tc_predeclare_struct(n); }
       if (kind == "enum") { tc_predeclare_enum(n); }
       if (kind == "proto") { tc_predeclare_proto(n); }
-      if (kind == "impl") { tc_predeclare_impl(n); }
+      i += 1;
+    }
+    i = 0;
+    while (i < (items).length()) {
+      let n = tc_unwrap_export(items[i]);
+      if (n["kind"] == "impl") { tc_predeclare_impl(n); }
       i += 1;
     }
   }
@@ -486,12 +498,13 @@ package typecheck {
       return "any";
     }
     let info = tc_get_struct(target_ty);
+    if (info == null) { info = tc_get_enum(target_ty); }
     if (info == null) {
       tc_add_error("TYP0001",
                    "type " + target_ty + " has no method '" + mname + "'", node);
       return "any";
     }
-    let methods = info["methods"];
+    let methods = std.dict.get(info, "methods", {});
     let sig = std.dict.get(methods, mname, null);
     if (sig == null) {
       tc_add_error("TYP0001",
