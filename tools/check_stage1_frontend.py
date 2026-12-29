@@ -882,6 +882,27 @@ println(str(a) + ":" + identity("hi") + ":" + b + ":" + c + ":" + str(d) + ":" +
         "1:hi:x:y:1:0:5\n",
     ),
     (
+        "generic_structs_and_enums",
+        '''
+struct Box<T any> {
+  value: T;
+  func get(self): T { return self.value; }
+}
+struct Pair<A any, B any> { first: A; second: B; }
+enum Option<T any> { None; Some { value: T; } }
+func unwrap_int(x: Box<int>): int { return x.value; }
+let a = Box<int> { value: 3 };
+let b: Box<string> = Box { value: "x" };
+let n: int = a.get();
+let p: Pair<int, string> = Pair { first: 1, second: "s" };
+let o = Option<int>.Some { value: 7 };
+let n2 = Option<int>.None;
+let v = match (o) { case Option.Some { value } => value; case Option.None => 0; };
+println(str(a.value) + ":" + str(b.value) + ":" + str(n) + ":" + str(p.first) + p.second + ":" + str(v) + ":" + str(unwrap_int(a)));
+''',
+        "3:x:3:1s:7:3\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1371,6 +1392,12 @@ ERROR_CASES = [
         "generic_type_arg_count",
         'func identity<T any>(x: T): T { return x; }\n'
         'let a = identity<int, string>(1);\n',
+        "TYP0001",
+    ),
+    (
+        "generic_struct_type_arg_count",
+        'struct Box<T any> { value: T; }\n'
+        'let a = Box<int, string> { value: 1 };\n',
         "TYP0001",
     ),
 ]

@@ -49,6 +49,7 @@ package codegen {
   let cg_scopes = [];
   let cg_outer_frames = [];
   let cg_enum_types = {};
+  let cg_type_generic_params = {};
   let cg_loops = [];
   let cg_runtime_scopes = 0;
   let cg_diags = [];
@@ -59,7 +60,7 @@ package codegen {
   let cg_hidden_counter = 0;
   let cg_char_literals = {};
   let cg_ctor_calls = {};
-  let cg_generic_names = [];
+  let cg_generic_names: list<any> = [];
 
   export func set_char_literals(keys) {
     cg_char_literals = keys;
@@ -350,11 +351,18 @@ package codegen {
     return cg_lookup_outer(name);
   }
 
-  func cg_add_construct(source, name, variant, fields) {
+  func cg_add_construct(source, name, variant, fields, type_arg_texts) {
     let spread = [];
     let i = 0;
     while (i < (fields).length()) {
       spread.append_in_place(0);
+      i += 1;
+    }
+    let type_args = [];
+    i = 0;
+    while (i < (type_arg_texts).length()) {
+      type_args.append_in_place(
+        cg_type_from_text(type_arg_texts[i], cg_source));
       i += 1;
     }
     cg_ir["constructs"].append_in_place({
@@ -364,7 +372,7 @@ package codegen {
       "is_ref": 0,
       "fields": fields,
       "spread": spread,
-      "type_args": []
+      "type_args": type_args
     });
     return (cg_ir["constructs"]).length() - 1;
   }
@@ -373,6 +381,9 @@ package codegen {
     let i = 0;
     while (i < (items).length()) {
       let it = items[i];
+      if (it != null && it["kind"] == "export") {
+        it = it["fields"]["item"];
+      }
       if (it != null && it["kind"] == "enum") {
         let nf = it["fields"];
         let variants = {};
@@ -383,9 +394,33 @@ package codegen {
           k += 1;
         }
         cg_enum_types[nf["name"]] = variants;
+        cg_type_generic_params[nf["name"]] =
+          std.dict.get(nf, "generic_params", []);
+      }
+      if (it != null && it["kind"] == "struct") {
+        let sf = it["fields"];
+        cg_type_generic_params[sf["name"]] =
+          std.dict.get(sf, "generic_params", []);
       }
       i += 1;
     }
+  }
+
+  func cg_merge_names(a, b) {
+    if ((b).length() == 0) { return a; }
+    if ((a).length() == 0) { return b; }
+    let out = [];
+    let i = 0;
+    while (i < (a).length()) {
+      out.append_in_place(a[i]);
+      i += 1;
+    }
+    i = 0;
+    while (i < (b).length()) {
+      out.append_in_place(b[i]);
+      i += 1;
+    }
+    return out;
   }
 
   func cg_compile_expr_ir(expr, suffix, emit_return) {
@@ -461,6 +496,9 @@ package codegen {
       "module": cg_package,
       "name": name,
       "exported": exported,
+      "generic_params": std.dict.get(nf, "generic_params", []),
+      "generic_constraints": std.dict.get(nf, "generic_constraints", []),
+      "generic_defaults": std.dict.get(nf, "generic_defaults", []),
       "variants": decl_variants
     });
     let idx = (cg_ir["enum_decls"]).length() - 1;
@@ -484,9 +522,12 @@ package codegen {
       let gparams = std.dict.get(mfields, "generic_params", []);
       let gcons = std.dict.get(mfields, "generic_constraints", []);
       let gdefs = std.dict.get(mfields, "generic_defaults", []);
+      let owner_gparams =
+        std.dict.get(cg_type_generic_params, type_name, []);
+      let type_vars = cg_merge_names(gparams, owner_gparams);
       let payload = cg_compile_function_body(
         name, params, mfields["body"], is_method, inout, ptypes, ret_type,
-        gparams, gcons, gdefs);
+        gparams, gcons, gdefs, type_vars);
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
     }
@@ -556,7 +597,7 @@ package codegen {
       if (body != null) {
         payload = cg_compile_function_body(
           mname, params, body, true, inout, ptypes_text, ret_text,
-          [], [], []);
+          [], [], [], []);
       }
       decl_methods.append_in_place({
         "name": mname,
@@ -603,6 +644,10 @@ package codegen {
       "module": cg_package,
       "name": name,
       "exported": exported,
+      "generic_params": std.dict.get(node_fields, "generic_params", []),
+      "generic_constraints":
+        std.dict.get(node_fields, "generic_constraints", []),
+      "generic_defaults": std.dict.get(node_fields, "generic_defaults", []),
       "fields": decl_fields
     });
     let idx = (cg_ir["struct_decls"]).length() - 1;
@@ -1912,8 +1957,9 @@ package codegen {
         cg_compile_expr(entries[i]["value"]);
         i += 1;
       }
+      let type_args = std.dict.get(fields, "type_args", []);
       let cons = cg_add_construct(
-        cg_source, fields["name"], "", names);
+        cg_source, fields["name"], "", names, type_args);
       cg_emit(90, 0, 0, cons);
       return;
     }
@@ -1926,8 +1972,9 @@ package codegen {
         cg_compile_expr(entries[i]["value"]);
         i += 1;
       }
+      let type_args = std.dict.get(fields, "type_args", []);
       let cons = cg_add_construct(
-        cg_source, fields["type"], fields["variant"], names);
+        cg_source, fields["type"], fields["variant"], names, type_args);
       cg_emit(91, 0, 0, cons);
       return;
     }
@@ -1947,7 +1994,7 @@ package codegen {
         let variants = std.dict.get(cg_enum_types, tname, null);
         if (variants != null && std.dict.has(variants, member_name) == 1) {
           let cons = cg_add_construct(
-            cg_source, tname, member_name, []);
+            cg_source, tname, member_name, [], []);
           cg_emit(91, 0, 0, cons);
           return;
         }
@@ -2546,7 +2593,8 @@ package codegen {
 
   func cg_compile_function_body(name, params, body, is_method, inout_receiver,
                                 param_type_texts, return_type_text,
-                                gparams, gcons, gdefs) {
+                                gparams, gcons, gdefs,
+                                type_var_names: list<any>) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -2558,7 +2606,7 @@ package codegen {
       cg_outer_frames.append_in_place({"scopes": cg_scopes});
       pushed_outer = true;
     }
-    cg_generic_names = gparams;
+    cg_generic_names = type_var_names;
     cg_ir = bytecode.new_ir(name, cg_package);
     cg_ir["is_method"] = is_method;
     cg_ir["inout_receiver"] = inout_receiver;
@@ -2629,7 +2677,7 @@ package codegen {
     let gdefs = std.dict.get(fields, "generic_defaults", []);
     let fn_payload = cg_compile_function_body(
       name, params, body, false, false, ptypes, ret_type,
-      gparams, gcons, gdefs);
+      gparams, gcons, gdefs, gparams);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -2648,7 +2696,7 @@ package codegen {
     let ret_type = std.dict.get(fields, "return_type", "");
     let fn_payload = cg_compile_function_body(
       "<lambda>", params, body, false, false, ptypes, ret_type,
-      [], [], []);
+      [], [], [], cg_generic_names);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;
@@ -2813,6 +2861,7 @@ package codegen {
     cg_in_function = false;
     cg_hidden_counter = 0;
     cg_enum_types = {};
+    cg_type_generic_params = {};
     let items = program["fields"]["items"];
     cg_collect_enum_decls(items);
     let i = 0;
@@ -2883,6 +2932,7 @@ package codegen {
     cg_runtime_scopes = 0;
     cg_in_function = false;
     cg_enum_types = {};
+    cg_type_generic_params = {};
     cg_collect_enum_decls(pkg_fields["items"]);
     cg_compile_module_items(pkg_fields["items"]);
     let body = cg_ir;

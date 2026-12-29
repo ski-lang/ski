@@ -113,7 +113,7 @@ package parser {
              "defaults": defaults.build()}, j];
   }
 
-  func parse_generic_call_args(toks, i) {
+  func parse_generic_type_args(toks, i) {
     if (tok(toks, i)["kind"] != "lt") {
       return {"ok": false, "types": [], "next": i};
     }
@@ -139,10 +139,15 @@ package parser {
       return {"ok": false, "types": [], "next": i};
     }
     j += 1;
-    if (tok(toks, j)["kind"] != "lparen") {
+    return {"ok": true, "types": types.build(), "next": j};
+  }
+
+  func parse_generic_call_args(toks, i) {
+    let gr = parse_generic_type_args(toks, i);
+    if (!gr["ok"] || tok(toks, gr["next"])["kind"] != "lparen") {
       return {"ok": false, "types": [], "next": i};
     }
-    return {"ok": true, "types": types.build(), "next": j};
+    return gr;
   }
 
   func parse_type_name(toks, i) {
@@ -203,8 +208,9 @@ package parser {
     return [out, j];
   }
 
-  func parse_struct_literal(toks, i, name_token) {
-    let j = i + 1;
+  func parse_struct_literal_fields(toks, i, name_token, name_text,
+                                   type_args) {
+    let j = i;
     let fields = std.list.builder();
     if (tok(toks, j)["kind"] == "lbrace") {
       j += 1;
@@ -227,10 +233,17 @@ package parser {
       if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
     }
     let sp = span_dict(name_token["span"], tok(toks, j - 1)["span"]);
-    return [node("struct_literal", sp, {
-      "name": name_token["text"],
+    let sf = {
+      "name": name_text,
       "fields": fields.build()
-    }), j];
+    };
+    if ((type_args).length() > 0) { sf["type_args"] = type_args; }
+    return [node("struct_literal", sp, sf), j];
+  }
+
+  func parse_struct_literal(toks, i, name_token) {
+    return parse_struct_literal_fields(toks, i + 1, name_token,
+                                       name_token["text"], []);
   }
 
   func parse_postfix(toks, i, expr) {
@@ -276,7 +289,39 @@ package parser {
         let base = out;
         let name = tok(toks, j + 1);
         j += 2;
-        if (base["kind"] == "ident" && tok(toks, j)["kind"] == "lbrace") {
+        if (base["kind"] == "generic_type" &&
+            tok(toks, j)["kind"] == "lbrace") {
+          j += 1;
+          let efields = std.list.builder();
+          while (tok(toks, j)["kind"] != "rbrace" &&
+                 tok(toks, j)["kind"] != "eof") {
+            let field_name = tok(toks, j);
+            j += 1;
+            if (tok(toks, j)["kind"] == "colon") { j += 1; }
+            let value = parse_expr(toks, j);
+            efields.push({"name": field_name["text"], "value": value[0]});
+            j = value[1];
+            if (tok(toks, j)["kind"] == "comma" ||
+                tok(toks, j)["kind"] == "semi") {
+              j += 1;
+            }
+          }
+          if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+          out = node("enum_literal",
+                     span_dict(base["span"], tok(toks, j - 1)["span"]),
+                     {"type": base["fields"]["name"],
+                      "variant": name["text"],
+                      "fields": efields.build(),
+                      "type_args": base["fields"]["types"]});
+        } else if (base["kind"] == "generic_type") {
+          out = node("enum_literal",
+                     span_dict(base["span"], name["span"]),
+                     {"type": base["fields"]["name"],
+                      "variant": name["text"],
+                      "fields": [],
+                      "type_args": base["fields"]["types"]});
+        } else if (base["kind"] == "ident" &&
+                   tok(toks, j)["kind"] == "lbrace") {
           j += 1;
           let efields = std.list.builder();
           while (tok(toks, j)["kind"] != "rbrace" &&
@@ -832,6 +877,22 @@ package parser {
       if (tok(toks, i + 1)["kind"] == "lbrace" && !parse_no_struct) {
         return parse_struct_literal(toks, i, t);
       }
+      if (tok(toks, i + 1)["kind"] == "lt") {
+        let gr = parse_generic_type_args(toks, i + 1);
+        if (gr["ok"]) {
+          let after = tok(toks, gr["next"]);
+          if (after["kind"] == "lbrace" && !parse_no_struct) {
+            return parse_struct_literal_fields(toks, gr["next"], t,
+                                               t["text"], gr["types"]);
+          }
+          if (after["kind"] == "dot") {
+            let sp = span_dict(t["span"], tok(toks, gr["next"] - 1)["span"]);
+            let gt = node("generic_type", sp,
+                          {"name": t["text"], "types": gr["types"]});
+            return parse_postfix(toks, gr["next"], gt);
+          }
+        }
+      }
       let n = node("ident", t["span"], {"value": t["text"]});
       return parse_postfix(toks, i + 1, n);
     }
@@ -1239,7 +1300,9 @@ package parser {
   func parse_struct_decl(toks, i) {
     let t = tok(toks, i);
     let name = tok(toks, i + 1);
-    let j = skip_optional_generics(toks, i + 2);
+    let gr = parse_generic_params(toks, i + 2);
+    let ginfo = gr[0];
+    let j = gr[1];
     let fields = std.list.builder();
     let methods = std.list.builder();
     if (tok(toks, j)["kind"] == "lbrace") {
@@ -1276,17 +1339,26 @@ package parser {
       }
       if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
     }
-    return [node("struct", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    let sfields = {
       "name": name["text"],
       "fields": fields.build(),
       "methods": methods.build()
-    }), j];
+    };
+    if (ginfo["has"]) {
+      sfields["generic_params"] = ginfo["names"];
+      sfields["generic_constraints"] = ginfo["constraints"];
+      sfields["generic_defaults"] = ginfo["defaults"];
+    }
+    return [node("struct", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                 sfields), j];
   }
 
   func parse_enum_decl(toks, i) {
     let t = tok(toks, i);
     let name = tok(toks, i + 1);
-    let j = skip_optional_generics(toks, i + 2);
+    let gr = parse_generic_params(toks, i + 2);
+    let ginfo = gr[0];
+    let j = gr[1];
     let variants = std.list.builder();
     if (tok(toks, j)["kind"] == "lbrace") {
       j += 1;
@@ -1332,10 +1404,17 @@ package parser {
       }
       if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
     }
-    return [node("enum", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    let efields = {
       "name": name["text"],
       "variants": variants.build()
-    }), j];
+    };
+    if (ginfo["has"]) {
+      efields["generic_params"] = ginfo["names"];
+      efields["generic_constraints"] = ginfo["constraints"];
+      efields["generic_defaults"] = ginfo["defaults"];
+    }
+    return [node("enum", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                 efields), j];
   }
 
   func parse_proto_decl(toks, i) {

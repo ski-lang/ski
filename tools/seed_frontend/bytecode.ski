@@ -421,7 +421,13 @@ package bytecode {
         enc_u8(out, spread[k]);
         k += 1;
       }
-      enc_u32(out, 0);  // type args
+      let type_args = cons["type_args"];
+      enc_u32(out, (type_args).length());
+      k = 0;
+      while (k < (type_args).length()) {
+        enc_type_constraint(out, type_args[k]);
+        k += 1;
+      }
       i += 1;
     }
     let field_or_enum = ir["field_or_enum"];
@@ -617,14 +623,32 @@ package bytecode {
       enc_str(out, decl["module"]);
       enc_str(out, decl["name"]);
       enc_flag(out, decl["exported"]);
-      enc_u32(out, 0);  // generic params
-      enc_u32(out, 0);  // generic defaults
-      enc_u32(out, 0);  // generic constraints
+      let gparams = decl["generic_params"];
+      enc_u32(out, (gparams).length());
+      let sk = 0;
+      while (sk < (gparams).length()) {
+        enc_str(out, gparams[sk]);
+        sk += 1;
+      }
+      let gdefaults = decl["generic_defaults"];
+      enc_u32(out, (gdefaults).length());
+      sk = 0;
+      while (sk < (gdefaults).length()) {
+        enc_str(out, gdefaults[sk]);
+        sk += 1;
+      }
+      let gcons = decl["generic_constraints"];
+      enc_u32(out, (gcons).length());
+      sk = 0;
+      while (sk < (gcons).length()) {
+        enc_str(out, gcons[sk]);
+        sk += 1;
+      }
       let dfields = decl["fields"];
       enc_u32(out, (dfields).length());
-      let k = 0;
-      while (k < (dfields).length()) {
-        let field = dfields[k];
+      sk = 0;
+      while (sk < (dfields).length()) {
+        let field = dfields[sk];
         enc_str(out, field["name"]);
         enc_u8(out, 0);  // field type: any
         enc_u8(out, 0);  // field flags
@@ -634,7 +658,7 @@ package bytecode {
         } else {
           out.push(default_payload);
         }
-        k += 1;
+        sk += 1;
       }
       i += 1;
     }
@@ -647,9 +671,27 @@ package bytecode {
       enc_str(out, decl["module"]);
       enc_str(out, decl["name"]);
       enc_flag(out, decl["exported"]);
-      enc_u32(out, 0);  // generic params
-      enc_u32(out, 0);  // generic defaults
-      enc_u32(out, 0);  // generic constraints
+      let egparams = decl["generic_params"];
+      enc_u32(out, (egparams).length());
+      let ek = 0;
+      while (ek < (egparams).length()) {
+        enc_str(out, egparams[ek]);
+        ek += 1;
+      }
+      let egdefaults = decl["generic_defaults"];
+      enc_u32(out, (egdefaults).length());
+      ek = 0;
+      while (ek < (egdefaults).length()) {
+        enc_str(out, egdefaults[ek]);
+        ek += 1;
+      }
+      let egcons = decl["generic_constraints"];
+      enc_u32(out, (egcons).length());
+      ek = 0;
+      while (ek < (egcons).length()) {
+        enc_str(out, egcons[ek]);
+        ek += 1;
+      }
       let variants = decl["variants"];
       enc_u32(out, (variants).length());
       let v = 0;
