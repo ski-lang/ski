@@ -1310,7 +1310,7 @@ static bool ensure_embedded_started(ski_engine *engine) {
     eval_capture_begin(snapshot);
     for (std::string_view payload : state->image.entry.irs) {
         std::shared_ptr<ski::bc::BytecodeIr> ir;
-        if (!ski_vm_decode_proto_payload(payload, ir, decode_error)) {
+        if (!ski_vm_decode_ir_payload(payload, ir, decode_error)) {
             set_error(engine, "embed.payload",
                       "invalid embedded entry BytecodeIr: " + decode_error);
             ok = false;
@@ -1318,7 +1318,7 @@ static bool ensure_embedded_started(ski_engine *engine) {
         }
         const int errors_before =
             active_eval_context().runtime_error_count;
-        value_t *value = ski_vm_execute_proto(*ir);
+        value_t *value = ski_vm_execute_ir(*ir);
         freeval(value);
         if (eval_control_pending())
             eval_finish_statement_control();

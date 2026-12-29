@@ -145,12 +145,12 @@ void test_legacy_fixtures(const std::filesystem::path &dir) {
     CHECK(decoded_image.fingerprint.std_hash == 0x12345678u);
     CHECK(decoded_image.min_reader_version == 0);
     CHECK(image_effective_min_reader_version(decoded_image) ==
-          kProtoAbiVersion);
+          kIrAbiVersion);
 
     std::string new_skim;
     application_image rebuilt_image;
     rebuilt_image.fingerprint = expected;
-    rebuilt_image.min_reader_version = kProtoAbiVersion;
+    rebuilt_image.min_reader_version = kIrAbiVersion;
     CHECK(encode_image(rebuilt_image, new_skim, error));
     CHECK(new_skim.size() > skim.size());
 
@@ -161,16 +161,16 @@ void test_legacy_fixtures(const std::filesystem::path &dir) {
     CHECK(decode_embed_image(skie, expected_embed, decoded_embed,
                              embed_error_value, false));
     CHECK(decoded_embed.format_version == kEmbedImageFormatVersion);
-    CHECK(decoded_embed.bytecode_ir_codec_version == kProtoAbiVersion);
+    CHECK(decoded_embed.bytecode_ir_codec_version == kIrAbiVersion);
     CHECK(decoded_embed.std_fingerprint == 0x12345678u);
     CHECK(decoded_embed.min_reader_version == 0);
     CHECK(embed_image_effective_min_reader_version(decoded_embed) ==
-          kProtoAbiVersion);
+          kIrAbiVersion);
 
     embed_image rebuilt_embed;
     apply_embed_runtime_profile(rebuilt_embed);
     rebuilt_embed.profile = 1;
-    rebuilt_embed.min_reader_version = kProtoAbiVersion;
+    rebuilt_embed.min_reader_version = kIrAbiVersion;
     std::string new_skie;
     CHECK(encode_embed_image(rebuilt_embed, false, new_skie,
                              embed_error_value));
@@ -224,17 +224,17 @@ void test_requirements_roundtrip() {
 
     application_image image;
     image.fingerprint = expected;
-    image.min_reader_version = kProtoAbiVersion;
+    image.min_reader_version = kIrAbiVersion;
     std::string bytes;
     CHECK(encode_image(image, bytes, error));
     application_image decoded;
     CHECK(decode_image(bytes, expected, decoded, error));
-    CHECK(decoded.min_reader_version == kProtoAbiVersion);
+    CHECK(decoded.min_reader_version == kIrAbiVersion);
     CHECK(decoded.feature_flags == 0);
 
     application_image future;
     future.fingerprint = image.fingerprint;
-    future.min_reader_version = kProtoAbiVersion + 1;
+    future.min_reader_version = kIrAbiVersion + 1;
     std::string future_bytes;
     CHECK(encode_image(future, future_bytes, error));
     CHECK(!decode_image(future_bytes, expected, decoded, error));
@@ -250,11 +250,11 @@ void test_requirements_roundtrip() {
     embed_image decoded_embed;
     CHECK(decode_embed_image(embed_bytes, embed_expected, decoded_embed,
                              embed_error_value, false));
-    CHECK(decoded_embed.min_reader_version == kProtoAbiVersion);
+    CHECK(decoded_embed.min_reader_version == kIrAbiVersion);
 
     embed_image future_embed;
     apply_embed_runtime_profile(future_embed);
-    future_embed.min_reader_version = kProtoAbiVersion + 1;
+    future_embed.min_reader_version = kIrAbiVersion + 1;
     std::string future_embed_bytes;
     CHECK(encode_embed_image(future_embed, false, future_embed_bytes,
                              embed_error_value));
@@ -286,18 +286,18 @@ void test_opcode_and_payload_compat() {
 
     std::string payload;
     std::string error;
-    CHECK(ski_vm_encode_proto_payload(*ir, payload, error));
+    CHECK(ski_vm_encode_ir_payload(*ir, payload, error));
     std::shared_ptr<BytecodeIr> decoded;
-    CHECK(ski_vm_decode_proto_payload(payload, decoded, error));
+    CHECK(ski_vm_decode_ir_payload(payload, decoded, error));
 
     /* Optional payload-tail extension is accepted and skipped. */
     const std::string optional_bytes =
         payload + make_block({{0x03, "xy"}});
-    CHECK(ski_vm_decode_proto_payload(optional_bytes, decoded, error));
+    CHECK(ski_vm_decode_ir_payload(optional_bytes, decoded, error));
     const std::string required_bytes = payload + make_block({{0x83, ""}});
-    CHECK(!ski_vm_decode_proto_payload(required_bytes, decoded, error));
+    CHECK(!ski_vm_decode_ir_payload(required_bytes, decoded, error));
     CHECK(error.find("newer runtime") != std::string::npos);
-    CHECK(!ski_vm_decode_proto_payload(payload + "garbage", decoded, error));
+    CHECK(!ski_vm_decode_ir_payload(payload + "garbage", decoded, error));
     CHECK(starts_with(error, "trailing bytes"));
 
     /* Unknown opcode is rejected with an explicit newer-runtime error. */
@@ -319,7 +319,7 @@ void test_opcode_and_payload_compat() {
     CHECK(offset < payload.size());
     std::string future_opcode = payload;
     future_opcode[offset] = static_cast<char>(Op::Count);
-    CHECK(!ski_vm_decode_proto_payload(future_opcode, decoded, error));
+    CHECK(!ski_vm_decode_ir_payload(future_opcode, decoded, error));
     CHECK(error.find("newer runtime") != std::string::npos);
 }
 

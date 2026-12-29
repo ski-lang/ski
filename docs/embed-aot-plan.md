@@ -433,12 +433,12 @@ app_embed-windows-x86_64/
 已完成：
 
 - 新增 `src/interpreter/aot_compile.{h,cpp}`，从 `image_tool.cpp` 抽取
-  `visit_native_proto` / `collect_native_provider`：
+  `visit_native_ir` / `collect_native_provider`：
   - `compile_application_image_to_native` 供现有 `ski image build --level=native`
     使用；
   - `compile_embed_image_to_native` 供 `.skie` / `ski embed pack` 使用；
   - native-AOT runtime 构建中该模块编译为明确报错 stub，不引入
-    `ski_vm_decode_proto_payload` 依赖；
+    `ski_vm_decode_ir_payload` 依赖；
 - `native_provider` 新增静态注册接口：
   - `attach_static(entry_table, manifest, error)` 直接从链接期对象取得
     helper table / entry table / manifest，不调用 `dlopen` / `LoadLibrary`，

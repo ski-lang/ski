@@ -798,8 +798,8 @@ struct BytecodeIr {
     std::vector<PatternDesc> patterns;
     std::vector<std::vector<MatchArmDesc>> match_arms;
     std::vector<CallDesc> call_descs;
-    std::vector<std::shared_ptr<const BytecodeIr>> defer_protos;
-    /* Parallel to defer_protos: locals captured by each deferred expression. */
+    std::vector<std::shared_ptr<const BytecodeIr>> defer_irs;
+    /* Parallel to defer_irs: locals captured by each deferred expression. */
     std::vector<std::vector<DeferCapture>> defer_captures;
 
     std::vector<std::string> param_names;

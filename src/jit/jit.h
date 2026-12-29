@@ -305,7 +305,7 @@ direct_fn direct();
  * scalar bindings.  `target_def_out` may be null for pure guard checks.
  */
 using scalar_direct_resolve_fn = void *(*)(
-    function_def *caller_def, const ski::bc::BytecodeIr *caller_proto,
+    function_def *caller_def, const ski::bc::BytecodeIr *caller_ir,
     uint32_t slot, uint32_t name_index, uint64_t signature,
     function_def **target_def_out);
 void set_scalar_direct_resolve(scalar_direct_resolve_fn fn);
@@ -339,7 +339,7 @@ bool can_compile(const ski::bc::BytecodeIr &ir, bool top_level = false,
                  bool pattern_frame = false);
 
 /* True when ir is eligible for the unboxed scalar JIT entry. */
-bool can_compile_scalar_proto(const ski::bc::BytecodeIr &ir);
+bool can_compile_scalar_ir(const ski::bc::BytecodeIr &ir);
 
 /*
  * Compile one BytecodeIr.  `top_level` selects statement semantics for the

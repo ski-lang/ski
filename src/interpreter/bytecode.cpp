@@ -244,7 +244,7 @@ std::string disassemble(const BytecodeIr &ir) {
             if (!ir.imports[ins.a].selections.empty())
                 out << " select=" << ir.imports[ins.a].selections.size();
         }
-        if (op == Op::DeferPush && ins.b < ir.defer_protos.size())
+        if (op == Op::DeferPush && ins.b < ir.defer_irs.size())
             out << " defer=" << ins.b;
         if ((op == Op::NewStruct || op == Op::NewEnum) &&
             ins.b < ir.constructs.size())

@@ -67,7 +67,7 @@ struct compiled_provider {
     std::string artifact_bytes;
 };
 
-void collect_test_protos(
+void collect_test_irs(
     const ski::bc::BytecodeIr &ir,
     std::vector<ski::bc::BytecodeIrPtr> &owners,
     std::vector<const ski::bc::BytecodeIr *> &out,
@@ -83,7 +83,7 @@ void collect_test_protos(
     auto visit_code = [&](const std::shared_ptr<function_code> &code) {
         if (!code)
             return;
-        ski::bc::BytecodeIrPtr nested = ski_vm_cached_code_proto(code);
+        ski::bc::BytecodeIrPtr nested = ski_vm_cached_code_ir(code);
         if (!nested) {
             auto def = ski::make_intrusive<function_def>();
             def->code = code;
@@ -91,15 +91,15 @@ void collect_test_protos(
         }
         if (nested) {
             owners.push_back(nested);
-            collect_test_protos(*nested, owners, out, seen, code_owners,
+            collect_test_irs(*nested, owners, out, seen, code_owners,
                                 code.get());
         }
         for (const ski::bc::BytecodeIrPtr &fallback :
-             ski_vm_default_protos(code.get())) {
+             ski_vm_default_irs(code.get())) {
             if (!fallback)
                 continue;
             owners.push_back(fallback);
-            collect_test_protos(*fallback, owners, out, seen, code_owners);
+            collect_test_irs(*fallback, owners, out, seen, code_owners);
         }
     };
     for (const ski::bc::Constant &constant : ir.consts) {
@@ -107,23 +107,23 @@ void collect_test_protos(
             constant.function)
             visit_code(constant.function);
     }
-    for (const ski::bc::BytecodeIrPtr &defer : ir.defer_protos) {
+    for (const ski::bc::BytecodeIrPtr &defer : ir.defer_irs) {
         if (defer) {
             owners.push_back(defer);
-            collect_test_protos(*defer, owners, out, seen, code_owners);
+            collect_test_irs(*defer, owners, out, seen, code_owners);
         }
     }
     for (const ski::bc::PackageDesc &package : ir.packages) {
         if (package.body) {
             owners.push_back(package.body);
-            collect_test_protos(*package.body, owners, out, seen,
+            collect_test_irs(*package.body, owners, out, seen,
                                 code_owners);
         }
     }
     for (const ski::bc::PatternDesc &pattern : ir.patterns) {
         if (pattern.literal_expr) {
             owners.push_back(pattern.literal_expr);
-            collect_test_protos(*pattern.literal_expr, owners, out, seen,
+            collect_test_irs(*pattern.literal_expr, owners, out, seen,
                                 code_owners);
         }
     }
@@ -163,7 +163,7 @@ bool compile_provider(const std::vector<const ski::bc::BytecodeIr *> &irs,
         code_owners;
     for (const ski::bc::BytecodeIr *ir : irs) {
         if (ir)
-            collect_test_protos(*ir, owners, expanded, seen,
+            collect_test_irs(*ir, owners, expanded, seen,
                                 code_owners);
     }
     for (const ski::bc::BytecodeIr *ir : expanded) {
@@ -265,7 +265,7 @@ bool run_native(const ski::bc::BytecodeIr &ir,
     }
     {
         const ski::ipc::CodeId expected =
-            ski::ipc::code_id_from_proto(ir);
+            ski::ipc::code_id_from_ir(ir);
         std::uint64_t low = 0;
         std::uint64_t high = 0;
         for (int byte = 0; byte < 8; ++byte) {
@@ -2128,11 +2128,11 @@ bool run_from_source() {
         if (good) {
             ski::intrusive_ptr<function_def> read_def =
                 ((struct func_value_t *)reader)->def;
-            ski::bc::BytecodeIrPtr read_proto =
+            ski::bc::BytecodeIrPtr read_ir =
                 ski_vm_prepare_function_body(read_def);
             compiled_provider compiled;
-            good = read_proto &&
-                   compile_provider({read_proto.get()}, compiled,
+            good = read_ir &&
+                   compile_provider({read_ir.get()}, compiled,
                                     read_error);
             if (good) {
                 ski::aot::set_active_native_provider(compiled.provider.get());
@@ -2352,7 +2352,7 @@ bool run_from_source() {
                                    const function_code *>
                     code_owners;
                 for (const ski::bc::BytecodeIr *ir : roots)
-                    collect_test_protos(*ir, nested_owners, expanded,
+                    collect_test_irs(*ir, nested_owners, expanded,
                                         seen, code_owners);
             }
             bool has_boxed_marker = false;

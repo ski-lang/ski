@@ -208,7 +208,7 @@ F1 实验结果（已回退）：
      std::uint64_t static_args = 0;
      ```
    - 编译器 `add_call_desc(...)` 从 `call->static_args` 取值；
-   - `write_proto_meta` / `read_proto_meta` 序列化该字段，
+   - `write_ir_meta` / `read_ir_meta` 序列化该字段，
      `kPayloadVersion` 递增；
    - verifier 不检查该字段（只是优化位）。
 4. **运行时链路**
@@ -445,7 +445,7 @@ F5  1 天
 
 ## 12. 已实现：只读 `&self` 方法跳过接收者写回 token
 
-- **字节码静态分析**：`finalize_proto` 计算 `BytecodeIr::inout_self_unchanged`。
+- **字节码静态分析**：`finalize_ir` 计算 `BytecodeIr::inout_self_unchanged`。
   仅当方法是普通 `&self` 主体、参数直达帧、且不含闭包/defer/handler 时，扫描
   最终字节码确认没有写入参数 0 或 `self`：包括 `Store/Compound/IncDecParam 0`、
   以参数 0 或 `self` 为根的 `Assign/Compound/IncDecIndex`、
@@ -1874,8 +1874,8 @@ F5  1 天
 
 - **A1 返回值快路**：类型检查器为 `fnret` 记录显式精确类型的返回变量
   （`static_exact`）及编译器强制精确槽位来源（`static_enforced_exact`），
-  编译器发出 `Return` 的 `kInstrFlagReturnExact` 标志；`finalize_proto`
-  与线程传输 `read_proto` 通过 `proto_returns_exact` 推导派生字段
+  编译器发出 `Return` 的 `kInstrFlagReturnExact` 标志；`finalize_ir`
+  与线程传输 `read_ir` 通过 `proto_returns_exact` 推导派生字段
   `BytecodeIr::returns_exact`（不改变 payload 版本），要求所有 `Return` 均带标志
   且无 `TailCall`。AST、VM 帧返回与 x86-64/AArch64 JIT epilogue 命中时跳过
   `coerce_return_value`，保留 `checks_return_type` 慢路径以及标量转换、

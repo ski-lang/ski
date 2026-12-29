@@ -95,7 +95,7 @@ bool parse_embed_profile(const std::string &name, std::uint8_t &profile) {
 embed_runtime_profile current_embed_runtime_profile() {
     const runtime_profile runtime = current_runtime_profile();
     embed_runtime_profile profile;
-    profile.bytecode_ir_codec_version = kProtoAbiVersion;
+    profile.bytecode_ir_codec_version = kIrAbiVersion;
     profile.std_fingerprint = runtime.std_hash;
 #ifdef SKI_PROFILE_ID
     profile.profile = static_cast<std::uint8_t>(SKI_PROFILE_ID);
@@ -108,7 +108,7 @@ embed_runtime_profile current_embed_runtime_profile() {
 void apply_embed_runtime_profile(embed_image &image) {
     const runtime_profile runtime = current_runtime_profile();
     image.runtime_abi_hash = runtime.runtime_abi_hash;
-    image.bytecode_ir_codec_version = kProtoAbiVersion;
+    image.bytecode_ir_codec_version = kIrAbiVersion;
     image.std_fingerprint = runtime.std_hash;
 #ifdef SKI_PROFILE_ID
     image.profile = static_cast<std::uint8_t>(SKI_PROFILE_ID);
@@ -124,7 +124,7 @@ bool embed_image_fingerprint_matches(const embed_image &image,
                                 kEmbedImageFormatVersion) !=
         compat_result::Ok)
         return false;
-    if (proto_abi_version_compat(image.bytecode_ir_codec_version) !=
+    if (ir_abi_version_compat(image.bytecode_ir_codec_version) !=
         compat_result::Ok)
         return false;
     bytecode_requirements req;
@@ -133,8 +133,8 @@ bool embed_image_fingerprint_matches(const embed_image &image,
     req.has_feature_flags = image.feature_flags != 0;
     req.feature_flags = image.feature_flags;
     if (check_compat_requirements(req, image.bytecode_ir_codec_version,
-                                  kMinSupportedProtoAbiVersion,
-                                  kProtoAbiVersion) != compat_result::Ok)
+                                  kMinSupportedIrAbiVersion,
+                                  kIrAbiVersion) != compat_result::Ok)
         return false;
     return normalize_embed_profile(image.profile) ==
            normalize_embed_profile(expected.profile);
@@ -249,7 +249,7 @@ bool encode_embed_image(const embed_image &image, bool compress,
 bool decode_embed_image(std::string_view data,
                         const embed_runtime_profile &expected,
                         embed_image &image, embed_error &error,
-                        bool verify_protos) {
+                        bool verify_irs) {
     image = embed_image{};
     error = embed_error{};
     constexpr std::size_t kTrailer = 32;
@@ -400,7 +400,7 @@ bool decode_embed_image(std::string_view data,
         image.feature_flags = requirements.feature_flags;
 
     const compat_result abi_compat =
-        proto_abi_version_compat(image.bytecode_ir_codec_version);
+        ir_abi_version_compat(image.bytecode_ir_codec_version);
     if (abi_compat == compat_result::TooNew)
         return fail(error, embed_error_kind::Fingerprint,
                     "embedded image requires a newer runtime (BytecodeIr ABI " +
@@ -411,7 +411,7 @@ bool decode_embed_image(std::string_view data,
                     "embedded image BytecodeIr ABI is no longer supported");
     const compat_result requirements_compat = check_compat_requirements(
         requirements, image.bytecode_ir_codec_version,
-        kMinSupportedProtoAbiVersion, kProtoAbiVersion);
+        kMinSupportedIrAbiVersion, kIrAbiVersion);
     if (requirements_compat == compat_result::TooNew)
         return fail(error, embed_error_kind::Fingerprint,
                     "embedded image requires a newer runtime (BytecodeIr ABI " +
@@ -456,12 +456,12 @@ bool decode_embed_image(std::string_view data,
         offset += module_sizes[i];
     }
 
-    if (verify_protos) {
+    if (verify_irs) {
 #ifndef SKI_NATIVE_AOT_RUNTIME
-        for (const std::string &proto_payload : image.entry_irs) {
+        for (const std::string &ir_payload : image.entry_irs) {
             std::shared_ptr<ski::bc::BytecodeIr> ir;
             std::string decode_error;
-            if (!ski_vm_decode_proto_payload(proto_payload, ir,
+            if (!ski_vm_decode_ir_payload(ir_payload, ir,
                                              decode_error))
                 return fail(error, embed_error_kind::Payload,
                             "invalid embedded entry BytecodeIr: " + decode_error);
@@ -469,14 +469,14 @@ bool decode_embed_image(std::string_view data,
         for (const embed_image_module &module : image.modules) {
             std::shared_ptr<ski::bc::BytecodeIr> ir;
             std::string decode_error;
-            if (!ski_vm_decode_proto_payload(module.payload, ir,
+            if (!ski_vm_decode_ir_payload(module.payload, ir,
                                              decode_error))
                 return fail(error, embed_error_kind::Payload,
                             "invalid embedded module BytecodeIr " + module.path +
                                 ": " + decode_error);
         }
 #else
-        (void)verify_protos;
+        (void)verify_irs;
 #endif
     }
     return true;
@@ -485,12 +485,12 @@ bool decode_embed_image(std::string_view data,
 bool read_embed_image_file(const std::string &path,
                            const embed_runtime_profile &expected,
                            embed_image &image, embed_error &error,
-                           bool verify_protos) {
+                           bool verify_irs) {
     std::string data;
     std::string read_error;
     if (!platform_read_file(path, data, read_error))
         return fail(error, embed_error_kind::Output, read_error);
-    return decode_embed_image(data, expected, image, error, verify_protos);
+    return decode_embed_image(data, expected, image, error, verify_irs);
 }
 
 bool write_embed_image_file(const std::string &path, const std::string &bytes,

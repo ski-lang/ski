@@ -1329,27 +1329,27 @@ int verify_image(const std::vector<std::string> &args,
     std::size_t entry_irs = 0;
     for (std::string_view payload : image.entry.irs) {
         std::shared_ptr<ski::bc::BytecodeIr> ir;
-        if (!ski_vm_decode_proto_payload(payload, ir, error)) {
+        if (!ski_vm_decode_ir_payload(payload, ir, error)) {
             std::fprintf(stderr, "%s: entry: %s\n", program.c_str(),
                          error.c_str());
             return 1;
         }
         ++entry_irs;
     }
-    std::size_t module_protos = 0;
+    std::size_t module_irs = 0;
     for (const ski::bc::store::image_module &module : image.modules) {
         if (module.payload.empty())
             continue;
         std::shared_ptr<ski::bc::BytecodeIr> ir;
-        if (!ski_vm_decode_proto_payload(module.payload, ir, error)) {
+        if (!ski_vm_decode_ir_payload(module.payload, ir, error)) {
             std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
                          module.path.c_str(), error.c_str());
             return 1;
         }
-        ++module_protos;
+        ++module_irs;
     }
     std::printf("verified %zu entry BytecodeIr(s), %zu module BytecodeIr(s)\n",
-                entry_irs, module_protos);
+                entry_irs, module_irs);
     return 0;
 }
 

@@ -140,7 +140,7 @@ struct frame_services {
 
 ### F6：strict 零回退
 
-- native-AOT 默认启用 strict 零回退：native 镜像构建要求镜像内全部 BytecodeIr 可 lowering（当前编译器生成的字节码路径已全部覆盖），损坏或非法字节码在构建期报错；运行期在 VM `execute_proto` 边界检查，有原生 provider 时任何 BytecodeIr 落入 VM 即报错，缺 native provider / entry 同样直接报错；`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志；
+- native-AOT 默认启用 strict 零回退：native 镜像构建要求镜像内全部 BytecodeIr 可 lowering（当前编译器生成的字节码路径已全部覆盖），损坏或非法字节码在构建期报错；运行期在 VM `execute_ir` 边界检查，有原生 provider 时任何 BytecodeIr 落入 VM 即报错，缺 native provider / entry 同样直接报错；`SKI_AOT_STRICT=report` 仅供严格语料扫描工具显式开启诊断日志；
 - 完整 `tests/ski/*.ski` 语料（73 个脚本）已通过 native-AOT strict 扫描：73/73 ok、静态 lowering skip 0、运行期回退 0；5 个外部环境依赖脚本在配置 Redis、MySQL、PostgreSQL、tensor plugin 与 OpenBLAS plugin 后同样通过；
 - `tools/native_strict_scan.py` 对静态 skip、运行期回退、构建/运行失败和环境 skip（除非显式 `--allow-env-skip`）返回非零状态；CTest `native_strict_scan_test` 与 CI 持续执行该门禁（CI 中 `SKI_NATIVE_STRICT_SCAN_REQUIRE_ENV=ON`）；
 - 记录性能与体积基线。

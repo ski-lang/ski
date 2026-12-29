@@ -107,7 +107,7 @@ inline const char *name_at(const BytecodeIr &ir, uint32_t index) {
     throw vm_unwind{kind, value};
 }
 
-value_t *execute_proto(
+value_t *execute_ir(
     const BytecodeIr &ir,
     const ski::intrusive_ptr<function_def> &def = nullptr);
 
@@ -2062,7 +2062,7 @@ public:
      */
     bool bind_entry_param_patterns();
 
-    static bool match_pattern_proto(const BytecodeIr &ir, uint32_t index,
+    static bool match_pattern_ir(const BytecodeIr &ir, uint32_t index,
                                     value_t *value,
                                     std::vector<pattern_binding> &bindings) {
         if (index >= ir.patterns.size() || !value)
@@ -2092,7 +2092,7 @@ public:
                 if (pattern.literal_value) {
                     literal = dupval(pattern.literal_value.get());
                 } else if (pattern.literal_expr) {
-                    literal = execute_proto(*pattern.literal_expr);
+                    literal = execute_ir(*pattern.literal_expr);
                 }
                 if (!literal)
                     return false;
@@ -2108,7 +2108,7 @@ public:
             case ski::bc::PatternDesc::Kind::Or: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
-                    if (match_pattern_proto(ir, item_index, value, bindings))
+                    if (match_pattern_ir(ir, item_index, value, bindings))
                         return true;
                     for (size_t i = mark; i < bindings.size(); ++i)
                         freeval(bindings[i].value);
@@ -2119,7 +2119,7 @@ public:
             case ski::bc::PatternDesc::Kind::And: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
-                    if (match_pattern_proto(ir, item_index, value, bindings))
+                    if (match_pattern_ir(ir, item_index, value, bindings))
                         continue;
                     for (size_t i = mark; i < bindings.size(); ++i)
                         freeval(bindings[i].value);
@@ -2135,7 +2135,7 @@ public:
                        ((struct int_value_t *)value)->value <=
                            pattern.range_end;
             case ski::bc::PatternDesc::Kind::As:
-                if (!match_pattern_proto(ir, pattern.child, value, bindings))
+                if (!match_pattern_ir(ir, pattern.child, value, bindings))
                     return false;
                 return bind_pattern_value(bindings, pattern.name.c_str(),
                                           value);
@@ -2176,7 +2176,7 @@ public:
                     }
                     if (item_index >= list->payload->items.size())
                         return false;
-                    if (!match_pattern_proto(
+                    if (!match_pattern_ir(
                             ir, pattern_index,
                             list->payload->items[item_index], bindings))
                         return false;
@@ -2193,7 +2193,7 @@ public:
                 if (pattern.items.size() != list->payload->items.size())
                     return false;
                 for (size_t i = 0; i < pattern.items.size(); ++i) {
-                    if (!match_pattern_proto(
+                    if (!match_pattern_ir(
                             ir, pattern.items[i],
                             list->payload->items[i], bindings))
                         return false;
@@ -2300,7 +2300,7 @@ public:
                             return false;
                         }
                         seen.set((size_t)field_index);
-                        if (!match_pattern_proto(ir,
+                        if (!match_pattern_ir(ir,
                                 field.pattern,
                                 instance->payload
                                     ->fields[(size_t)field_index],
@@ -2377,7 +2377,7 @@ public:
                             return false;
                         }
                         seen.set((size_t)field_index);
-                        if (!match_pattern_proto(ir,
+                        if (!match_pattern_ir(ir,
                                 field.pattern,
                                 instance->payload
                                     ->fields[(size_t)field_index],
@@ -2429,7 +2429,7 @@ public:
                         dict, field.key.c_str());
                     if (field_index < 0)
                         return false;
-                    if (!match_pattern_proto(ir,
+                    if (!match_pattern_ir(ir,
                             field.pattern,
                             dict->payload->items[(size_t)field_index].second,
                             bindings))

@@ -845,7 +845,7 @@ set(SKI_EXEC_HOST_SOURCES
   src/interpreter/aot_scalar_lower.cpp
   src/interpreter/aot_compile.cpp
   src/interpreter/native_provider.cpp
-  src/interpreter/pattern_proto.cpp
+  src/interpreter/pattern_ir.cpp
   src/interpreter/image_store.cpp
   src/interpreter/embed_image.cpp
   src/interpreter/error_report.cpp

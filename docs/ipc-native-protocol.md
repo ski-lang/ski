@@ -26,10 +26,10 @@
 父进程 function value
   → thread_transfer_function
   → std.entry.encode / thread_entry_encode
-  → write_proto（BytecodeIr 字节码 + 默认参数 BytecodeIr + pattern BytecodeIr + 类型方法/默认函数 BytecodeIr）
+  → write_ir（BytecodeIr 字节码 + 默认参数 BytecodeIr + pattern BytecodeIr + 类型方法/默认函数 BytecodeIr）
   → SKPR request（entry_bytes + type_bytes + Message payload）
   → 子进程 thread_run_entry_request
-  → read_proto / bc 校验 / make_transfer_code
+  → read_ir / bc 校验 / make_transfer_code
   → VM / JIT / AOT 查找并执行
 ```
 
@@ -307,7 +307,7 @@ INVOKE {
 
 ### 5.2 运行期
 
-- `native_provider` 增加 v4 manifest 加载、`find_code(provider_id, code_id)`、`find_type(type_id)` / `find_type_at(provider_index, type_id)` 与 type/method manifest 注册；加载时校验 type_id、重复类型以及方法/字段默认 `code_id` 的 metadata 与 entry。`try_native_call` / `execute_native_proto` 对 manifest-backed 函数直接按 `code_id` 绑定，不再先 `ski_vm_cached_function_body` 取 BytecodeIr。
+- `native_provider` 增加 v4 manifest 加载、`find_code(provider_id, code_id)`、`find_type(type_id)` / `find_type_at(provider_index, type_id)` 与 type/method manifest 注册；加载时校验 type_id、重复类型以及方法/字段默认 `code_id` 的 metadata 与 entry。`try_native_call` / `execute_native_ir` 对 manifest-backed 函数直接按 `code_id` 绑定，不再先 `ski_vm_cached_function_body` 取 BytecodeIr。
 - `function_def` / `function_code` 增加 native 身份（provider_id + code_id + manifest entry）：
   - 从 manifest 创建的函数拥有参数/默认/pattern/闭包布局元数据，但不拥有字节码；
   - 调用、默认参数、pattern matcher、类型方法、`inout`、错误位置全部走 native 入口与共享 helper；
@@ -321,7 +321,7 @@ INVOKE {
 - `ski_native_runtime` 不应再链接跨进程 BytecodeIr 序列化/反序列化实现。建议拆分 `thread_transfer_serialize.cpp`：
   - 数据值 codec 抽为共享 `ipc_value_codec`；
   - 跨进程协议由新 `ipc_native_protocol` 实现；
-  - `write_proto/read_proto` 仅保留给内部线程/工具/迁移兼容，不参与新协议，并从 native runtime 的链接闭包移除（以 `nm`/符号审计验证）。
+  - `write_ir/read_ir` 仅保留给内部线程/工具/迁移兼容，不参与新协议，并从 native runtime 的链接闭包移除（以 `nm`/符号审计验证）。
 - `std.ipc`：为长驻流增加 `Protocol.Native`（或 `native` body 封装）；`Jsonl`/`Hybrid` 继续服务纯数据/HTTP 风格 RPC。native provider 路径下 `std.process.run_entry/spawn_entry/run_function/spawn_function` 使用 SKNP Native Entry Protocol；`std.entry.encode` 生成 native entry descriptor（无字节码）。无 native provider 时使用 SKPR Bytecode Entry Transport；其 v1/v2 请求不会混入 SKNP 帧流。
 - 迁移策略与兼容性：
   - `SKNP` major=1 是唯一跨进程入口格式；不做自动降到字节码协议；如果两端版本/能力不匹配，报错并要求同时升级运行时/镜像。
@@ -382,15 +382,15 @@ INVOKE {
   - `src/interpreter/ipc_native_protocol.{h,cpp}`：`SKNP` 帧头/CRC、限制预算、`HELLO/HELLO_ACK/INVOKE/RESULT/ERROR/ENTRY/Data`、`WireValue`（含 FunctionRef/Namespace/Handle/Struct/Enum/容器）、`TypeDesc`（含方法/字段默认代码引用）和条目描述符编解码。
   - **`std.ipc Protocol.Native`**：新增 `std.ipc.Protocol.Native`、`max_frame_bytes` 与 `_ipc_shared` 原生帧辅助入口；`write_frame/read_frame/Channel` 使用 SKNP `Data` 帧（32 字节头、CRC32、二进制 meta + 原始 body、无换行），同时保留 `Jsonl`/`Hybrid` 作为既有数据帧模式。
   - `src/interpreter/aot_provider.h` / `aot_lower.cpp` / `native_provider.{h,cpp}`：`ski_aot_entry_table` 升至 v3，每个 native entry 带 128-bit `code_id`；provider 导出 `ski_aot_manifest`（`SKAM` v4：额外包含 metadata-only BytecodeIr 元数据、function defaults/pattern/upvalue 布局、cached upvalue/global 使用表与 `types[]` 类型/方法/字段默认 code_id 表），`provider_id` 由规范化 manifest 计算并校验与 entry table 一致；`native_provider` 提供 `manifest()` / `provider_id()` / `find_code()` / `find_metadata()` / `find_type()` / `find_type_at()`。
-  - **`code_id` 规范化语义描述增强与缓存**：新增 `proto_semantic_descriptor()` 版本化二进制描述与 `ProtoLayout`（upvalue slots、参数字段默认 thunk `code_id`、pattern ir/roots）；`code_id_from_proto(ir, layout)` 基于该描述生成 SHA-256 128-bit 身份，`proto_fingerprint()` 使用同一描述的 64-bit 稳定指纹。Function-code 拥有的 BytecodeIr 在 AOT builder、manifest metadata、类型默认/方法和运行时 `thread_transfer_function` 路径统一携带布局身份；嵌套闭包 body/layout、pattern literal 表达式、defer/package 图内容均递归纳入，源码位置/缓存/派生标志与未使用软 upvalue 不参与身份。已定稿 `BytecodeIr` 缓存 fingerprint/code_id（拷贝/移动自动清空），`function_code` 缓存 `ProtoLayout`/`code_id` 并在 default/pattern/VM cache 变化时失效；AOT builder 另维护 `function_code* -> ProtoLayout/CodeId` 表避免重复递归。SKNP `WireValue` 增加共享节点/反向引用编码，捕获和消息 DAG 在线路上保持线性规模。`aot_probe_test`、`native_ipc_test`（含同名同体仅默认参数不同的闭包回归）与 `ipc_native_protocol` 单测覆盖稳定性、布局敏感性、缓存与跨进程执行。
+  - **`code_id` 规范化语义描述增强与缓存**：新增 `proto_semantic_descriptor()` 版本化二进制描述与 `IrLayout`（upvalue slots、参数字段默认 thunk `code_id`、pattern ir/roots）；`code_id_from_ir(ir, layout)` 基于该描述生成 SHA-256 128-bit 身份，`proto_fingerprint()` 使用同一描述的 64-bit 稳定指纹。Function-code 拥有的 BytecodeIr 在 AOT builder、manifest metadata、类型默认/方法和运行时 `thread_transfer_function` 路径统一携带布局身份；嵌套闭包 body/layout、pattern literal 表达式、defer/package 图内容均递归纳入，源码位置/缓存/派生标志与未使用软 upvalue 不参与身份。已定稿 `BytecodeIr` 缓存 fingerprint/code_id（拷贝/移动自动清空），`function_code` 缓存 `IrLayout`/`code_id` 并在 default/pattern/VM cache 变化时失效；AOT builder 另维护 `function_code* -> IrLayout/CodeId` 表避免重复递归。SKNP `WireValue` 增加共享节点/反向引用编码，捕获和消息 DAG 在线路上保持线性规模。`aot_probe_test`、`native_ipc_test`（含同名同体仅默认参数不同的闭包回归）与 `ipc_native_protocol` 单测覆盖稳定性、布局敏感性、缓存与跨进程执行。
   - **ProviderTypeRef manifest 收尾**：新增 `type_id_from_desc()` 规范化类型身份（覆盖类型形状、方法/字段默认 code_id，不覆盖 provider index/captures）；native 编码在 manifest 命中且无捕获函数时输出 `ProviderTypeRef`，动态类型回退 `InlineTypeDesc`；接收端从 provider manifest 解析类型形状、方法/字段默认可执行函数并注册类型，缺失类型、type_id 冲突、provider 不匹配和 `ProviderTypeRef` 字段不一致返回明确错误。`tests/native_ipc.py` 断言 native entry 类型均以 `ProviderTypeRef` 传输，覆盖字段默认函数、类型方法、返回 struct 结果、多 provider 类型解析、缺失类型与 type 冲突拒绝；`tests/test_ipc_native_protocol.cpp` 覆盖 type_id 稳定性与敏感性。同时修复 worker 请求线程退出时释放 VM cache 以及 provider 元数据 BytecodeIr 跨线程保留，保证复用 worker 连续返回/构造带默认值类型的稳定性。
-  - **镜像原生执行路径**：image 格式 v9 为 entry/internal module 保存 `native_code_id`；`SKI_NATIVE_AOT_RUNTIME` 的 `standalone_main` 与 `package_eval` 直接按 code_id 从 provider manifest 取 metadata BytecodeIr 并进入 native entry，不再解码镜像 BytecodeIr；`thread_transfer_serialize.cpp` 在 `SKI_NATIVE_AOT_RUNTIME` 下编译掉 legacy `write_proto/read_proto` 与 `ski_vm_decode_proto_payload`。
+  - **镜像原生执行路径**：image 格式 v9 为 entry/internal module 保存 `native_code_id`；`SKI_NATIVE_AOT_RUNTIME` 的 `standalone_main` 与 `package_eval` 直接按 code_id 从 provider manifest 取 metadata BytecodeIr 并进入 native entry，不再解码镜像 BytecodeIr；`thread_transfer_serialize.cpp` 在 `SKI_NATIVE_AOT_RUNTIME` 下编译掉 legacy `write_ir/read_ir` 与 `ski_vm_decode_ir_payload`。
   - **Native IPC 性能 / 体积基线工具**：新增 `tools/bench_native_ipc.py`，构建小闭包 native 镜像并直连 `--ipc-native-worker` 采集 `entry_bytes`、`image_bytes`、`aot_build_ms`、`worker_start_ms`、`first_call_ms`、`repeat_p50_ms`、`repeat_p95_ms`、`worker_rss_mb`；校验 entry 为 SKNP EntryDescriptor 且不含 `STTH`/`SKPR` 字节码负载；支持 `--write-baseline` / `--baseline` / `--max-regression` 机器本地相对门禁，并注册 `native_ipc_bench_test`（label `bench`）。当前本机 Linux x86-64 Release 基线：`entry_bytes=298`、`image_bytes=71085`、`aot_build_ms≈135`、`worker_start_ms≈6.8`、`first_call_ms≈8.2`、`repeat_p50_ms≈0.82`、`repeat_p95_ms≈0.99`、`worker_rss_mb≈23.7`（`--samples 3 --iterations 30`；固定机器重新采集）。
   - `tests/test_ipc_native_protocol.cpp`、`tests/test_aot_probe.cpp`：协议 round-trip/预算/拒绝测试与 provider code id 校验；`aot_probe_test`、`bytecode_ir_codec_test`、`ipc_native_protocol_test`、`native_strict_scan_test` 通过。
 - **下一步（尚未实现）**
   - N2 收尾：`ProviderTypeRef`、完整类型/方法 metadata 与 `code_id` 规范化语义描述（调用/闭包/default/pattern 布局）已完成；后续仅保留跨平台验证与性能门禁等非功能性收尾。
   - N3 收尾：保持 SKPR Bytecode Entry Transport 对 `--level=bytecode` 镜像与 `ski_bytecode_runtime` 长期可用；native provider 模式默认走 SKNP；严格开关只用于显式拒绝，不作为删除 bytecode 功能的前置步骤。
-  - N4：native runtime 镜像 entry/module BytecodeIr 解码已切换为 manifest code_id metadata（跨进程 SKPR/STTH serializer 与 `ski_vm_decode_proto_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义、父端多路复用 API、POSIX/Windows capability 句柄带外传递与 ProviderTypeRef 类型 manifest 已落地；bytecode runtime 已恢复 SKPR Bytecode Entry Transport 并长期支持 bytecode 模式；已通过 `tools/bench_native_ipc.py` 建立 SKNP entry 大小 / worker 首调与重复调用延迟 / RSS 基线并接入 `native_ipc_bench_test`；固定机器 / Windows 实机复测与长期门禁继续跟踪，只清理重复兼容代码，不移除 bytecode 传输功能。
+  - N4：native runtime 镜像 entry/module BytecodeIr 解码已切换为 manifest code_id metadata（跨进程 SKPR/STTH serializer 与 `ski_vm_decode_ir_payload` 已从 native runtime 符号中移除）；worker 私有协议通道已与脚本 stdio 分离；多 provider bundle、并发在途请求、`CANCEL` 执行语义、父端多路复用 API、POSIX/Windows capability 句柄带外传递与 ProviderTypeRef 类型 manifest 已落地；bytecode runtime 已恢复 SKPR Bytecode Entry Transport 并长期支持 bytecode 模式；已通过 `tools/bench_native_ipc.py` 建立 SKNP entry 大小 / worker 首调与重复调用延迟 / RSS 基线并接入 `native_ipc_bench_test`；固定机器 / Windows 实机复测与长期门禁继续跟踪，只清理重复兼容代码，不移除 bytecode 传输功能。
 
 ## 10. 关键决策摘要
 

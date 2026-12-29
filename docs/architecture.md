@@ -383,7 +383,7 @@ typedef struct {
   `eval_internal.h`；`diagnostics.cpp` 位于 value runtime；
 - Executor 类声明与内联 helper 在 `vm_executor.h`（`ski::vm_exec`），
   指令域实现拆到 `vm_exec_{run,ops,jump,values,symbols,calls,stack}.cpp`，
-  `vm.cpp` 只保留入口与 `execute_proto`；
+  `vm.cpp` 只保留入口与 `execute_ir`；
 - typecheck 的 `Checker` 声明在 `typecheck_checker.h`（`ski::typecheck::detail`），
   实现按域拆到 `typecheck_{stmt,infer,decl,literal,expr_helpers,range,call,
   expr,env,generic_methods,pattern,func,ops,ns,types_methods,assign}.cpp`；

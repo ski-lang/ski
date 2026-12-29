@@ -120,11 +120,11 @@ bool encode_embed_image(const embed_image &image, bool compress,
 bool decode_embed_image(std::string_view data,
                         const embed_runtime_profile &expected,
                         embed_image &image, embed_error &error,
-                        bool verify_protos = true);
+                        bool verify_irs = true);
 bool read_embed_image_file(const std::string &path,
                            const embed_runtime_profile &expected,
                            embed_image &image, embed_error &error,
-                           bool verify_protos = true);
+                           bool verify_irs = true);
 bool write_embed_image_file(const std::string &path, const std::string &bytes,
                             embed_error &error);
 

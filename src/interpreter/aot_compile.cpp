@@ -59,7 +59,7 @@ std::string shell_quote_arg(const std::string &value) {
     return quoted;
 }
 
-bool visit_native_proto(const ski::bc::BytecodeIr &ir,
+bool visit_native_ir(const ski::bc::BytecodeIr &ir,
                         ski::aot::native_module_builder &builder,
                         std::unordered_set<const ski::bc::BytecodeIr *> &seen,
                         std::size_t &added, std::string &error,
@@ -95,56 +95,56 @@ bool visit_native_proto(const ski::bc::BytecodeIr &ir,
         if (constant.kind == ski::bc::ConstantKind::Function &&
             constant.function) {
             const ski::bc::BytecodeIrPtr nested =
-                ski_vm_cached_code_proto(constant.function);
+                ski_vm_cached_code_ir(constant.function);
             if (nested &&
-                !visit_native_proto(*nested, builder, seen, added, error,
+                !visit_native_ir(*nested, builder, seen, added, error,
                                     constant.function.get()))
                 return false;
             for (const ski::bc::BytecodeIrPtr &fallback :
-                 ski_vm_default_protos(constant.function.get())) {
+                 ski_vm_default_irs(constant.function.get())) {
                 if (fallback &&
-                    !visit_native_proto(*fallback, builder, seen, added, error))
+                    !visit_native_ir(*fallback, builder, seen, added, error))
                     return false;
             }
         }
     }
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         ir.defer_protos) {
-        if (defer && !visit_native_proto(*defer, builder, seen, added, error))
+         ir.defer_irs) {
+        if (defer && !visit_native_ir(*defer, builder, seen, added, error))
             return false;
     }
     for (const ski::bc::PackageDesc &package : ir.packages) {
         if (package.body &&
-            !visit_native_proto(*package.body, builder, seen, added, error))
+            !visit_native_ir(*package.body, builder, seen, added, error))
             return false;
     }
     for (const ski::bc::PatternDesc &pattern : ir.patterns) {
         if (pattern.literal_expr &&
-            !visit_native_proto(*pattern.literal_expr, builder, seen, added,
+            !visit_native_ir(*pattern.literal_expr, builder, seen, added,
                                 error))
             return false;
     }
     auto visit_code = [&](const std::shared_ptr<function_code> &code) {
         if (!code)
             return true;
-        const ski::bc::BytecodeIrPtr nested = ski_vm_cached_code_proto(code);
+        const ski::bc::BytecodeIrPtr nested = ski_vm_cached_code_ir(code);
         if (nested &&
-            !visit_native_proto(*nested, builder, seen, added, error,
+            !visit_native_ir(*nested, builder, seen, added, error,
                                 code.get()))
             return false;
         for (const ski::bc::BytecodeIrPtr &fallback :
-             ski_vm_default_protos(code.get())) {
+             ski_vm_default_irs(code.get())) {
             if (fallback &&
-                !visit_native_proto(*fallback, builder, seen, added, error))
+                !visit_native_ir(*fallback, builder, seen, added, error))
                 return false;
         }
         ski::bc::BytecodeIrPtr pattern;
         std::vector<std::uint32_t> roots;
-        if (ski_vm_cached_param_pattern_proto(code.get(), pattern, roots) &&
+        if (ski_vm_cached_param_pattern_ir(code.get(), pattern, roots) &&
             pattern) {
             for (const ski::bc::PatternDesc &item : pattern->patterns) {
                 if (item.literal_expr &&
-                    !visit_native_proto(*item.literal_expr, builder, seen,
+                    !visit_native_ir(*item.literal_expr, builder, seen,
                                         added, error))
                     return false;
             }
@@ -193,7 +193,7 @@ bool compile_payloads_to_native(
                              std::array<std::uint8_t, 16> *out_id) -> bool {
         std::shared_ptr<ski::bc::BytecodeIr> ir;
         std::string decode_error;
-        if (!ski_vm_decode_proto_payload(std::string(payload), ir,
+        if (!ski_vm_decode_ir_payload(std::string(payload), ir,
                                          decode_error)) {
             error = "cannot decode a BytecodeIr for native compilation: " +
                     decode_error;
@@ -201,8 +201,8 @@ bool compile_payloads_to_native(
         }
         roots.push_back(ir);
         if (out_id)
-            *out_id = ski::ipc::code_id_from_proto(*ir).bytes;
-        return visit_native_proto(*ir, builder, seen, added, error);
+            *out_id = ski::ipc::code_id_from_ir(*ir).bytes;
+        return visit_native_ir(*ir, builder, seen, added, error);
     };
     out.entry_ids.reserve(entry_payloads.size());
     for (std::string_view payload : entry_payloads) {

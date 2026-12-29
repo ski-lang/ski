@@ -816,11 +816,11 @@ struct thread_payload_builder {
         const function_code *code) {
         if (!payload || !code)
             return;
-        ski::bc::BytecodeIrPtr pattern_proto;
+        ski::bc::BytecodeIrPtr pattern_ir;
         std::vector<std::uint32_t> pattern_roots;
-        if (ski_vm_cached_param_pattern_proto(code, pattern_proto,
+        if (ski_vm_cached_param_pattern_ir(code, pattern_ir,
                                               pattern_roots)) {
-            payload->pattern_proto = std::move(pattern_proto);
+            payload->pattern_ir = std::move(pattern_ir);
             payload->pattern_roots = std::move(pattern_roots);
         }
     }
@@ -831,7 +831,7 @@ struct thread_payload_builder {
         std::vector<std::pair<std::string, thread_transfer_value>> &out,
         std::vector<thread_transfer_module> &out_modules) {
         ski::bc::BytecodeIrPtr ir;
-        if (!ski_vm_prepare_thread_proto(entry, ir, error))
+        if (!ski_vm_prepare_thread_ir(entry, ir, error))
             return false;
         const func_value_t *function = (const func_value_t *)entry;
         const ski::intrusive_ptr<function_def> &def = function->def;
@@ -855,7 +855,7 @@ struct thread_payload_builder {
     }
 };
 
-void thread_proto_entry_main(
+void thread_ir_entry_main(
     std::shared_ptr<thread_state> state,
     std::shared_ptr<thread_transfer_function> entry,
     std::vector<std::pair<std::string, thread_transfer_value>> globals,
@@ -1282,7 +1282,7 @@ static struct value_t *thread_spawn_payload(
     struct value_t *argument = dupval(message);
     native_ipc_thread_env native_env = ski_vm_capture_native_ipc_env();
     try {
-        state->thread = std::thread(thread_proto_entry_main, state,
+        state->thread = std::thread(thread_ir_entry_main, state,
                                     std::move(entry), std::move(globals),
                                     std::move(modules), std::move(types),
                                     argument, thread_env_capture(),

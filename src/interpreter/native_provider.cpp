@@ -143,25 +143,25 @@ std::vector<std::uint8_t> semantic_upvalue_use(const ski::bc::BytecodeIr &ir) {
     return used;
 }
 
-class ProtoSemanticEncoder {
+class IrSemanticEncoder {
   public:
     std::string describe(const ski::bc::BytecodeIr &ir,
-                         const ski::ipc::ProtoLayout *layout) {
+                         const ski::ipc::IrLayout *layout) {
         ski::transfer_codec::writer out;
         out.str("SKIPROTO");
         out.u32(2u);
-        active_protos_.insert(&ir);
-        write_proto(out, ir, layout, 0);
-        active_protos_.erase(&ir);
+        active_irs_.insert(&ir);
+        write_ir(out, ir, layout, 0);
+        active_irs_.erase(&ir);
         return out.data;
     }
 
   private:
     std::unordered_set<const function_code *> active_functions_;
-    std::unordered_set<const ski::bc::BytecodeIr *> active_protos_;
+    std::unordered_set<const ski::bc::BytecodeIr *> active_irs_;
 
     void write_layout(ski::transfer_codec::writer &out,
-                      const ski::ipc::ProtoLayout *layout) {
+                      const ski::ipc::IrLayout *layout) {
         out.u8(layout ? 1 : 0);
         if (!layout)
             return;
@@ -193,22 +193,22 @@ class ProtoSemanticEncoder {
 
     void write_bytecode_ir_node(ski::transfer_codec::writer &out,
                           const ski::bc::BytecodeIr &ir,
-                          const ski::ipc::ProtoLayout *layout, int depth) {
+                          const ski::ipc::IrLayout *layout, int depth) {
         if (!depth || depth > 64) {
             out.u8(0);
             return;
         }
-        if (active_protos_.count(&ir)) {
+        if (active_irs_.count(&ir)) {
             out.u8(2);
             return;
         }
         out.u8(1);
-        active_protos_.insert(&ir);
-        write_proto(out, ir, layout, depth);
-        active_protos_.erase(&ir);
+        active_irs_.insert(&ir);
+        write_ir(out, ir, layout, depth);
+        active_irs_.erase(&ir);
     }
 
-    void write_nested_proto(ski::transfer_codec::writer &out,
+    void write_nested_ir(ski::transfer_codec::writer &out,
                             const std::shared_ptr<const ski::bc::BytecodeIr> &ir,
                             int depth) {
         out.u8(ir ? 1 : 0);
@@ -227,10 +227,10 @@ class ProtoSemanticEncoder {
             return;
         }
         active_functions_.insert(code.get());
-        const ski::bc::BytecodeIrPtr body = ski_vm_cached_code_proto(code);
+        const ski::bc::BytecodeIrPtr body = ski_vm_cached_code_ir(code);
         if (body) {
             out.u8(1);
-            ski::ipc::ProtoLayout layout;
+            ski::ipc::IrLayout layout;
             capture_function_layout(*code, layout);
             write_bytecode_ir_node(out, *body, &layout, depth + 1);
         } else {
@@ -244,7 +244,7 @@ class ProtoSemanticEncoder {
             out.u32(static_cast<std::uint32_t>(code->upvalue_slots.size()));
             for (std::uint32_t slot : code->upvalue_slots)
                 out.u32(slot);
-            ski::ipc::ProtoLayout layout;
+            ski::ipc::IrLayout layout;
             capture_function_layout(*code, layout);
             write_layout(out, &layout);
         }
@@ -264,9 +264,9 @@ class ProtoSemanticEncoder {
         }
     }
 
-    void write_proto(ski::transfer_codec::writer &out,
+    void write_ir(ski::transfer_codec::writer &out,
                      const ski::bc::BytecodeIr &ir,
-                     const ski::ipc::ProtoLayout *layout, int depth) {
+                     const ski::ipc::IrLayout *layout, int depth) {
         out.str(ir.name);
         out.str(ir.package);
         out.u32(ir.version);
@@ -474,7 +474,7 @@ class ProtoSemanticEncoder {
             out.i64(pattern.range_start);
             out.i64(pattern.range_end);
             semantic_value(out, pattern.literal_value.get());
-            write_nested_proto(out, pattern.literal_expr, depth);
+            write_nested_ir(out, pattern.literal_expr, depth);
             out.u32(static_cast<std::uint32_t>(pattern.items.size()));
             for (std::uint32_t item : pattern.items)
                 out.u32(item);
@@ -588,10 +588,10 @@ class ProtoSemanticEncoder {
         out.u32(static_cast<std::uint32_t>(ir.packages.size()));
         for (const ski::bc::PackageDesc &package : ir.packages) {
             out.str(package.name);
-            write_nested_proto(out, package.body, depth);
+            write_nested_ir(out, package.body, depth);
         }
-        out.u32(static_cast<std::uint32_t>(ir.defer_protos.size()));
-        for (const auto &defer : ir.defer_protos) {
+        out.u32(static_cast<std::uint32_t>(ir.defer_irs.size()));
+        for (const auto &defer : ir.defer_irs) {
             out.u8(defer ? 1 : 0);
             if (defer)
                 write_bytecode_ir_node(out, *defer, nullptr, depth + 1);
@@ -615,7 +615,7 @@ class ProtoSemanticEncoder {
 namespace {
 
 struct function_identity_cache_data {
-    ski::ipc::ProtoLayout layout;
+    ski::ipc::IrLayout layout;
     bool has_layout = false;
     ski::ipc::CodeId code_id{};
     bool has_code_id = false;
@@ -631,11 +631,11 @@ function_identity_cache_data *function_cache_data_locked(
 }
 
 void compute_function_layout(const function_code &code,
-                             ski::ipc::ProtoLayout &out) {
-    out = ski::ipc::ProtoLayout{};
+                             ski::ipc::IrLayout &out) {
+    out = ski::ipc::IrLayout{};
     out.upvalue_slots = code.upvalue_slots;
     const std::vector<ski::bc::BytecodeIrPtr> defaults =
-        ski_vm_default_protos(&code);
+        ski_vm_default_irs(&code);
     const std::size_t param_count =
         code.nparams > 0 ? static_cast<std::size_t>(code.nparams) : 0u;
     out.default_present.assign(param_count, 0);
@@ -644,13 +644,13 @@ void compute_function_layout(const function_code &code,
         if (!defaults[i])
             continue;
         out.default_present[i] = 1;
-        out.default_ids[i] = ski::ipc::code_id_from_proto(*defaults[i]);
+        out.default_ids[i] = ski::ipc::code_id_from_ir(*defaults[i]);
     }
     ski::bc::BytecodeIrPtr pattern;
     std::vector<std::uint32_t> roots;
-    if (ski_vm_cached_param_pattern_proto(&code, pattern, roots) && pattern) {
+    if (ski_vm_cached_param_pattern_ir(&code, pattern, roots) && pattern) {
         out.has_pattern = true;
-        out.pattern_id = ski::ipc::code_id_from_proto(*pattern);
+        out.pattern_id = ski::ipc::code_id_from_ir(*pattern);
         out.pattern_roots = std::move(roots);
     }
 }
@@ -695,8 +695,8 @@ void cached_bytecode_ir_identity(const ski::bc::BytecodeIr &ir,
 } // namespace
 
 bool capture_function_layout(const function_code &code,
-                             ski::ipc::ProtoLayout &out) {
-    ski::ipc::ProtoLayout computed;
+                             ski::ipc::IrLayout &out) {
+    ski::ipc::IrLayout computed;
     for (int attempt = 0; attempt < 2; ++attempt) {
         std::uint64_t generation = 0;
         {
@@ -732,7 +732,7 @@ bool function_code_identity(const function_code &code,
                             const ski::bc::BytecodeIr &body,
                             ski::ipc::CodeId &out) {
     for (int attempt = 0; attempt < 2; ++attempt) {
-        ski::ipc::ProtoLayout layout;
+        ski::ipc::IrLayout layout;
         capture_function_layout(code, layout);
         std::uint64_t generation = 0;
         {
@@ -747,7 +747,7 @@ bool function_code_identity(const function_code &code,
             }
         }
         const ski::ipc::CodeId computed =
-            ski::ipc::code_id_from_proto(body, layout);
+            ski::ipc::code_id_from_ir(body, layout);
         std::lock_guard<std::mutex> lock(code.identity_cache.mutex);
         if (code.identity_cache.generation.load(
                 std::memory_order_acquire) != generation)
@@ -761,15 +761,15 @@ bool function_code_identity(const function_code &code,
         out = data->code_id;
         return true;
     }
-    ski::ipc::ProtoLayout layout;
+    ski::ipc::IrLayout layout;
     capture_function_layout(code, layout);
-    out = ski::ipc::code_id_from_proto(body, layout);
+    out = ski::ipc::code_id_from_ir(body, layout);
     return true;
 }
 
 std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &ir,
-                                      const ski::ipc::ProtoLayout *layout) {
-    ProtoSemanticEncoder encoder;
+                                      const ski::ipc::IrLayout *layout) {
+    IrSemanticEncoder encoder;
     return encoder.describe(ir, layout);
 }
 
@@ -833,7 +833,7 @@ static SKI_AOT_ALWAYS_INLINE std::size_t pointer_cache_slot(
 
 SKI_THREAD_LOCAL native_provider *g_active_provider = nullptr;
 SKI_THREAD_LOCAL function_def *g_current_def = nullptr;
-SKI_THREAD_LOCAL const ski::bc::BytecodeIr *g_current_proto = nullptr;
+SKI_THREAD_LOCAL const ski::bc::BytecodeIr *g_current_ir = nullptr;
 SKI_THREAD_LOCAL bool g_top_level_call = false;
 constinit SKI_THREAD_LOCAL diag_runtime_state *g_hot_diag_state = nullptr;
 
@@ -847,7 +847,7 @@ static SKI_AOT_ALWAYS_INLINE diag_runtime_state *hot_diag_state() {
 }
 
 struct aot_native_call_scope {
-    const ski::bc::BytecodeIr *saved_proto = nullptr;
+    const ski::bc::BytecodeIr *saved_ir = nullptr;
     function_def *saved_def = nullptr;
     bool saved_top_level = false;
     const std::string *saved_private_package = nullptr;
@@ -860,11 +860,11 @@ struct aot_native_call_scope {
         const ski::bc::BytecodeIr *ir, function_def *def,
         const function_code *code, const std::string *canonical_package,
         const std::string *canonical_source) {
-        saved_proto = g_current_proto;
+        saved_ir = g_current_ir;
         saved_def = g_current_def;
         saved_top_level = g_top_level_call;
         saved_private_package = current_private_package;
-        g_current_proto = ir;
+        g_current_ir = ir;
         g_current_def = def;
         g_top_level_call = false;
         diag_runtime_state &hot = *hot_diag_state();
@@ -906,7 +906,7 @@ struct aot_native_call_scope {
     }
 
     SKI_AOT_ALWAYS_INLINE ~aot_native_call_scope() {
-        g_current_proto = saved_proto;
+        g_current_ir = saved_ir;
         g_current_def = saved_def;
         g_top_level_call = saved_top_level;
         current_private_package = saved_private_package;
@@ -1165,15 +1165,15 @@ struct symbol *current_global_symbol(long long slot, const char *name);
 struct upvalue_cell *current_upvalue(long long index);
 
 bool index_base_is_const(const ski::bc::IndexDesc &desc) {
-    if (!g_current_proto)
+    if (!g_current_ir)
         return false;
     switch (desc.base_kind) {
         case ski::bc::IndexBaseKind::Slot:
-            return desc.base_index < g_current_proto->slots.size() &&
-                   g_current_proto->slots[desc.base_index].is_const;
+            return desc.base_index < g_current_ir->slots.size() &&
+                   g_current_ir->slots[desc.base_index].is_const;
         case ski::bc::IndexBaseKind::Param:
-            return desc.base_index == 0 && g_current_proto->is_method &&
-                   !g_current_proto->inout_receiver;
+            return desc.base_index == 0 && g_current_ir->is_method &&
+                   !g_current_ir->inout_receiver;
         case ski::bc::IndexBaseKind::Upvalue: {
             struct upvalue_cell *cell = current_upvalue(desc.base_index);
             return cell && cell->is_const;
@@ -1224,19 +1224,19 @@ struct temporary_index_symbol {
 
 void *assign_index_const(long long desc_index, void *slot_address,
                          void *value) {
-    if (!g_current_proto) {
+    if (!g_current_ir) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::IndexDesc &desc =
-        g_current_proto->index_ops[(std::size_t)desc_index];
+        g_current_ir->index_ops[(std::size_t)desc_index];
     temporary_index_symbol temp(slot_address);
-    if (!temp.ready(desc, desc_index, g_current_proto)) {
+    if (!temp.ready(desc, desc_index, g_current_ir)) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const struct value_t *key =
-        g_current_proto->consts[desc.const_key].value.get();
+        g_current_ir->consts[desc.const_key].value.get();
     return assign_index_const_symbol(
         &temp.sym, desc.base_name.c_str(), key, desc.fields[0],
         !desc.slices.empty() && desc.slices[0], (struct value_t *)value,
@@ -1245,19 +1245,19 @@ void *assign_index_const(long long desc_index, void *slot_address,
 
 void *compound_index_const(long long desc_index, void *slot_address,
                            long long op, void *value) {
-    if (!g_current_proto) {
+    if (!g_current_ir) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::IndexDesc &desc =
-        g_current_proto->index_ops[(std::size_t)desc_index];
+        g_current_ir->index_ops[(std::size_t)desc_index];
     temporary_index_symbol temp(slot_address);
-    if (!temp.ready(desc, desc_index, g_current_proto)) {
+    if (!temp.ready(desc, desc_index, g_current_ir)) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const struct value_t *key =
-        g_current_proto->consts[desc.const_key].value.get();
+        g_current_ir->consts[desc.const_key].value.get();
     return compound_index_const_symbol(
         &temp.sym, desc.base_name.c_str(), (int)op, key, desc.fields[0],
         (struct value_t *)value, true, nullptr, nullptr);
@@ -1265,15 +1265,15 @@ void *compound_index_const(long long desc_index, void *slot_address,
 
 void *incdec_index_const(long long desc_index, void *slot_address,
                          long long delta, long long prefix) {
-    if (!g_current_proto)
+    if (!g_current_ir)
         return nullptr;
     const ski::bc::IndexDesc &desc =
-        g_current_proto->index_ops[(std::size_t)desc_index];
+        g_current_ir->index_ops[(std::size_t)desc_index];
     temporary_index_symbol temp(slot_address);
-    if (!temp.ready(desc, desc_index, g_current_proto))
+    if (!temp.ready(desc, desc_index, g_current_ir))
         return nullptr;
     const struct value_t *key =
-        g_current_proto->consts[desc.const_key].value.get();
+        g_current_ir->consts[desc.const_key].value.get();
     return increment_index_const_symbol(
         &temp.sym, desc.base_name.c_str(), (int)delta, prefix != 0, key,
         desc.fields[0], true, nullptr);
@@ -1593,8 +1593,8 @@ long long compare_frame_values(void *frame_ptr, long long left_kind,
                        const struct value_t *&out) -> bool {
         switch (kind) {
             case 0:
-                if (!frame || !g_current_proto || index < 0 ||
-                    (std::size_t)index >= g_current_proto->slots.size() ||
+                if (!frame || !g_current_ir || index < 0 ||
+                    (std::size_t)index >= g_current_ir->slots.size() ||
                     (std::size_t)index >= frame->slots.size())
                     return false;
                 out = frame->slots[(std::size_t)index];
@@ -1629,8 +1629,8 @@ void *get_index_frame_values(void *frame_ptr, long long base_kind,
                        struct value_t *&out) -> bool {
         switch (kind) {
             case 0:
-                if (!frame || !g_current_proto || index < 0 ||
-                    (std::size_t)index >= g_current_proto->slots.size() ||
+                if (!frame || !g_current_ir || index < 0 ||
+                    (std::size_t)index >= g_current_ir->slots.size() ||
                     (std::size_t)index >= frame->slots.size())
                     return false;
                 out = frame->slots[(std::size_t)index];
@@ -1692,8 +1692,8 @@ void *binary_frame_values(void *frame_ptr, long long left_kind,
                        struct value_t *&out) -> bool {
         switch (kind) {
             case 0:
-                if (!frame || !g_current_proto || index < 0 ||
-                    (std::size_t)index >= g_current_proto->slots.size() ||
+                if (!frame || !g_current_ir || index < 0 ||
+                    (std::size_t)index >= g_current_ir->slots.size() ||
                     (std::size_t)index >= frame->slots.size())
                     return false;
                 out = frame->slots[(std::size_t)index];
@@ -1938,9 +1938,9 @@ struct field_cache_block {
 
 struct field_cache_tls_state {
     std::uint64_t provider_generation = 0;
-    const ski::bc::BytecodeIr *last_proto = nullptr;
+    const ski::bc::BytecodeIr *last_ir = nullptr;
     field_cache_block *last_block = nullptr;
-    const ski::bc::BytecodeIr *recent_proto[8] = {};
+    const ski::bc::BytecodeIr *recent_ir[8] = {};
     field_cache_block *recent_block[8] = {};
     std::vector<std::unique_ptr<field_cache_block>> blocks;
     std::unordered_map<const ski::bc::BytecodeIr *, field_cache_block *> map;
@@ -1953,24 +1953,24 @@ void *fast_field_cache_init() {
         g_aot_provider_generation.load(std::memory_order_relaxed);
     if (field_cache_tls.provider_generation != generation) {
         field_cache_tls.provider_generation = generation;
-        field_cache_tls.last_proto = nullptr;
+        field_cache_tls.last_ir = nullptr;
         field_cache_tls.last_block = nullptr;
         for (int i = 0; i < 8; ++i) {
-            field_cache_tls.recent_proto[i] = nullptr;
+            field_cache_tls.recent_ir[i] = nullptr;
             field_cache_tls.recent_block[i] = nullptr;
         }
         field_cache_tls.blocks.clear();
         field_cache_tls.map.clear();
     }
-    const ski::bc::BytecodeIr *ir = g_current_proto;
+    const ski::bc::BytecodeIr *ir = g_current_ir;
     if (!ir)
         return nullptr;
-    if (field_cache_tls.last_proto == ir && field_cache_tls.last_block)
+    if (field_cache_tls.last_ir == ir && field_cache_tls.last_block)
         return (void *)&field_cache_tls.last_block->entries[0];
     for (int i = 0; i < 8; ++i) {
-        if (field_cache_tls.recent_proto[i] == ir &&
+        if (field_cache_tls.recent_ir[i] == ir &&
             field_cache_tls.recent_block[i]) {
-            field_cache_tls.last_proto = ir;
+            field_cache_tls.last_ir = ir;
             field_cache_tls.last_block = field_cache_tls.recent_block[i];
             return (void *)&field_cache_tls.last_block->entries[0];
         }
@@ -1987,12 +1987,12 @@ void *fast_field_cache_init() {
         field_cache_tls.map.emplace(ir, block);
     }
     for (int i = 7; i > 0; --i) {
-        field_cache_tls.recent_proto[i] = field_cache_tls.recent_proto[i - 1];
+        field_cache_tls.recent_ir[i] = field_cache_tls.recent_ir[i - 1];
         field_cache_tls.recent_block[i] = field_cache_tls.recent_block[i - 1];
     }
-    field_cache_tls.recent_proto[0] = ir;
+    field_cache_tls.recent_ir[0] = ir;
     field_cache_tls.recent_block[0] = block;
-    field_cache_tls.last_proto = ir;
+    field_cache_tls.last_ir = ir;
     field_cache_tls.last_block = block;
     return (void *)&block->entries[0];
 }
@@ -2007,7 +2007,7 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     }
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
     const bool borrow_params =
-        nparams > 0 && bytecode_ir_params_borrowable(g_current_proto);
+        nparams > 0 && bytecode_ir_params_borrowable(g_current_ir);
     frame->params_borrowed = borrow_params;
     bool need_roots = false;
     for (long long i = 0; i < nparams; ++i) {
@@ -2021,11 +2021,11 @@ void *frame_new(void **args, long long nparams, long long nslots) {
     }
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
     const bool tracks_defers =
-        g_current_proto && g_current_proto->uses_defers;
+        g_current_ir && g_current_ir->uses_defers;
     if (tracks_defers)
         frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
-        (!g_current_def || native_bytecode_ir_needs_scope(g_current_proto))) {
+        (!g_current_def || native_bytecode_ir_needs_scope(g_current_ir))) {
         std::shared_ptr<scope_t> closure =
             g_current_def ? g_current_def->closure : current_scope();
         pushscope_closure(closure);
@@ -2048,7 +2048,7 @@ void *fast_frame_enter(void **args, long long nparams, long long nslots) {
     }
     frame->params.resize((std::size_t)(nparams < 0 ? 0 : nparams));
     const bool borrow_params =
-        nparams > 0 && bytecode_ir_params_borrowable(g_current_proto);
+        nparams > 0 && bytecode_ir_params_borrowable(g_current_ir);
     frame->params_borrowed = borrow_params;
     bool need_roots = false;
     for (long long i = 0; i < nparams; ++i) {
@@ -2060,7 +2060,7 @@ void *fast_frame_enter(void **args, long long nparams, long long nslots) {
             need_roots = true;
     }
     frame->slots.resize((std::size_t)(nslots < 0 ? 0 : nslots));
-    const ski::bc::BytecodeIr *ir = g_current_proto;
+    const ski::bc::BytecodeIr *ir = g_current_ir;
     if (ir && ir->uses_defers)
         frame->defer_scopes.emplace_back();
     if (!g_top_level_call &&
@@ -2239,15 +2239,15 @@ static struct value_t *slot_store_internal(native_frame *frame,
                                            long long index,
                                            struct value_t *value,
                                            bool define, bool exact) {
-    if (!frame || !g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->slots.size() ||
+    if (!frame || !g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->slots.size() ||
         (std::size_t)index >= frame->slots.size()) {
         yyerror("invalid bytecode slot");
         freeval(value);
         return nullptr;
     }
     const ski::bc::SlotDesc &slot =
-        g_current_proto->slots[(std::size_t)index];
+        g_current_ir->slots[(std::size_t)index];
     if (!define && slot.is_const) {
         yyerror("cannot assign to constant %s", slot.name.c_str());
         freeval(value);
@@ -2333,7 +2333,7 @@ void *binary_slots(void *pointer, long long left_index,
                    long long right_index, long long dest_index,
                    long long op, long long keep_result) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto ||
+    if (!frame || !g_current_ir ||
         left_index < 0 || right_index < 0 || dest_index < 0 ||
         (std::size_t)left_index >= frame->slots.size() ||
         (std::size_t)right_index >= frame->slots.size() ||
@@ -2358,7 +2358,7 @@ void *binary_slots(void *pointer, long long left_index,
 void *binary_slot_const(void *pointer, long long slot_index, long long op,
                         void *rhs, long long keep_result) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto || slot_index < 0 ||
+    if (!frame || !g_current_ir || slot_index < 0 ||
         (std::size_t)slot_index >= frame->slots.size()) {
         yyerror("invalid bytecode slot");
         return nullptr;
@@ -2380,7 +2380,7 @@ void *compound_slot(void *pointer, long long slot_index, long long op,
                     void *rhs, long long binary_assign,
                     long long keep_result) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto || slot_index < 0 ||
+    if (!frame || !g_current_ir || slot_index < 0 ||
         (std::size_t)slot_index >= frame->slots.size()) {
         yyerror("invalid bytecode slot");
         return nullptr;
@@ -2404,7 +2404,7 @@ void *compound_slot(void *pointer, long long slot_index, long long op,
 void *incdec_slot(void *pointer, long long slot_index, long long delta,
                   long long prefix, long long keep_result) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto || slot_index < 0 ||
+    if (!frame || !g_current_ir || slot_index < 0 ||
         (std::size_t)slot_index >= frame->slots.size()) {
         yyerror("invalid bytecode slot");
         return nullptr;
@@ -2436,14 +2436,14 @@ void *param_store(void *pointer, long long index, void *input,
                   long long exact) {
     native_frame *frame = (native_frame *)pointer;
     struct value_t *value = (struct value_t *)input;
-    if (!frame || !g_current_proto || index < 0 ||
+    if (!frame || !g_current_ir || index < 0 ||
         (std::size_t)index >= frame->params.size()) {
         yyerror("invalid bytecode parameter slot");
         freeval(value);
         return nullptr;
     }
-    if (index == 0 && g_current_proto->is_method &&
-        !g_current_proto->inout_receiver) {
+    if (index == 0 && g_current_ir->is_method &&
+        !g_current_ir->inout_receiver) {
         yyerror("cannot assign to constant self");
         freeval(value);
         return nullptr;
@@ -2454,8 +2454,8 @@ void *param_store(void *pointer, long long index, void *input,
     }
     struct value_t *old = frame->params[(std::size_t)index];
     const struct type_constraint *type =
-        (std::size_t)index < g_current_proto->param_types.size()
-            ? &g_current_proto->param_types[(std::size_t)index]
+        (std::size_t)index < g_current_ir->param_types.size()
+            ? &g_current_ir->param_types[(std::size_t)index]
             : nullptr;
     if (exact) {
         value = coerce_store_exact(value);
@@ -2471,8 +2471,8 @@ void *param_store(void *pointer, long long index, void *input,
             return nullptr;
         if (!type_constraint_matches(type, value)) {
             yyerror("parameter %s expects %s, got %s",
-                    index < (long long)g_current_proto->param_names.size()
-                        ? g_current_proto->param_names[(std::size_t)index]
+                    index < (long long)g_current_ir->param_names.size()
+                        ? g_current_ir->param_names[(std::size_t)index]
                               .c_str()
                         : "?",
                     type_constraint_name(type), typename_of(value));
@@ -2625,10 +2625,10 @@ void *call_spread_ex(void *callee, void **items, long long count,
         }
     }
     std::vector<std::shared_ptr<const struct type_constraint>> type_args;
-    if (g_current_proto && desc_index >= 0 &&
-        (std::size_t)desc_index < g_current_proto->call_descs.size())
+    if (g_current_ir && desc_index >= 0 &&
+        (std::size_t)desc_index < g_current_ir->call_descs.size())
         type_args =
-            g_current_proto->call_descs[(std::size_t)desc_index].type_args;
+            g_current_ir->call_descs[(std::size_t)desc_index].type_args;
     struct value_t *call_callee = (struct value_t *)callee;
     struct value_t *duplicated = nullptr;
     if (!type_args.empty() &&
@@ -2775,7 +2775,7 @@ void run_native_defer_scope(native_frame *frame,
         }
 #else
         } else if (!ski::vm::aot_strict_vm_fallback(*defers[i - 1].ir)) {
-            result = ski_vm_execute_proto(*defers[i - 1].ir, def);
+            result = ski_vm_execute_ir(*defers[i - 1].ir, def);
         }
 #endif
         scopes.current = saved_scope;
@@ -2805,7 +2805,7 @@ void run_native_defer_scope(native_frame *frame,
 void push_scope(void *pointer) {
     native_frame *frame = (native_frame *)pointer;
     if (frame) {
-        if (g_current_proto && g_current_proto->uses_defers)
+        if (g_current_ir && g_current_ir->uses_defers)
             frame->defer_scopes.emplace_back();
         ++frame->scope_depth;
     }
@@ -2995,13 +2995,13 @@ void *fiber_yield(void *value) {
 void *index_write(long long mode, long long desc_index, void *slot_address,
                   void **indices, long long count, long long op,
                   long long delta, long long prefix, void *value) {
-    if (!g_current_proto || !slot_address || desc_index < 0 ||
-        (std::size_t)desc_index >= g_current_proto->index_ops.size()) {
+    if (!g_current_ir || !slot_address || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_ir->index_ops.size()) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::IndexDesc &desc =
-        g_current_proto->index_ops[(std::size_t)desc_index];
+        g_current_ir->index_ops[(std::size_t)desc_index];
     if (count <= 0 || (std::size_t)count != desc.fields.size()) {
         freeval((struct value_t *)value);
         return nullptr;
@@ -3074,11 +3074,11 @@ void *export_name(void *name_value) {
 }
 
 void *bind_type_args(void *value, long long desc_index) {
-    if (!value || !g_current_proto || desc_index < 0 ||
-        (std::size_t)desc_index >= g_current_proto->call_descs.size())
+    if (!value || !g_current_ir || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_ir->call_descs.size())
         return value;
     const std::vector<std::shared_ptr<const struct type_constraint>>
-        &args = g_current_proto->call_descs[(std::size_t)desc_index]
+        &args = g_current_ir->call_descs[(std::size_t)desc_index]
                      .type_args;
     if (!args.empty()) {
         if (((struct value_t *)value)->type == T_func)
@@ -3124,11 +3124,11 @@ void *make_control(long long kind, void *label) {
 
 void *make_closure(void *pointer, long long index) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->consts.size())
+    if (!frame || !g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->consts.size())
         return nullptr;
     const ski::bc::Constant &constant =
-        g_current_proto->consts[(std::size_t)index];
+        g_current_ir->consts[(std::size_t)index];
     if (constant.kind != ski::bc::ConstantKind::Function ||
         !constant.function)
         return nullptr;
@@ -3151,41 +3151,41 @@ void *make_closure(void *pointer, long long index) {
         bool is_const = false;
         if (slot != UINT32_MAX && slot < frame->slots.size()) {
             storage = &frame->slots[slot];
-            if (slot < g_current_proto->slots.size()) {
-                type = &g_current_proto->slots[slot].type;
-                is_const = g_current_proto->slots[slot].is_const;
+            if (slot < g_current_ir->slots.size()) {
+                type = &g_current_ir->slots[slot].type;
+                is_const = g_current_ir->slots[slot].is_const;
             }
         }
         if (!storage) {
             for (std::size_t j = 0;
-                 j < g_current_proto->param_names.size() &&
+                 j < g_current_ir->param_names.size() &&
                  j < frame->params.size();
                  ++j) {
-                if (g_current_proto->param_names[j] == name) {
+                if (g_current_ir->param_names[j] == name) {
                     storage = &frame->params[j];
-                    if (j < g_current_proto->param_types.size())
-                        type = &g_current_proto->param_types[j];
+                    if (j < g_current_ir->param_types.size())
+                        type = &g_current_ir->param_types[j];
                     break;
                 }
             }
         }
         if (!storage) {
-            for (std::size_t j = 0; j < g_current_proto->slots.size() &&
+            for (std::size_t j = 0; j < g_current_ir->slots.size() &&
                                     j < frame->slots.size();
                  ++j) {
-                if (g_current_proto->slots[j].name == name) {
+                if (g_current_ir->slots[j].name == name) {
                     storage = &frame->slots[j];
-                    type = &g_current_proto->slots[j].type;
+                    type = &g_current_ir->slots[j].type;
                     break;
                 }
             }
         }
         if (!storage && g_current_def) {
             for (std::size_t j = 0;
-                 j < g_current_proto->upvalues.size() &&
+                 j < g_current_ir->upvalues.size() &&
                  j < g_current_def->upvalues.size();
                  ++j) {
-                if (g_current_proto->upvalues[j] == name &&
+                if (g_current_ir->upvalues[j] == name &&
                     g_current_def->upvalues[j]) {
                     def->upvalues.push_back(g_current_def->upvalues[j]);
                     storage = nullptr;
@@ -3228,11 +3228,11 @@ void *make_closure(void *pointer, long long index) {
 }
 
 void *declare_struct(long long index) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->struct_decls.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->struct_decls.size())
         return nullptr;
     const ski::bc::StructDeclMeta &meta =
-        g_current_proto->struct_decls[(std::size_t)index];
+        g_current_ir->struct_decls[(std::size_t)index];
     std::vector<struct field_meta> fields;
     fields.reserve(meta.fields.size());
     for (const ski::bc::DeclFieldMeta &field : meta.fields) {
@@ -3262,16 +3262,16 @@ ski::intrusive_ptr<struct upvalue_cell> capture_upvalue(
         g_frame_stack.empty() ? nullptr : g_frame_stack.back();
     if (!frame)
         return nullptr;
-    for (std::size_t i = 0; i < g_current_proto->param_names.size(); ++i) {
-        if (g_current_proto->param_names[i] == name)
+    for (std::size_t i = 0; i < g_current_ir->param_names.size(); ++i) {
+        if (g_current_ir->param_names[i] == name)
             return frame->upvalues.open(&frame->params[i], nullptr, name,
                                        false);
     }
-    for (std::size_t i = 0; i < g_current_proto->slots.size(); ++i) {
-        if (g_current_proto->slots[i].name == name) {
+    for (std::size_t i = 0; i < g_current_ir->slots.size(); ++i) {
+        if (g_current_ir->slots[i].name == name) {
             return frame->upvalues.open(
-                &frame->slots[i], &g_current_proto->slots[i].type, name,
-                g_current_proto->slots[i].is_const);
+                &frame->slots[i], &g_current_ir->slots[i].type, name,
+                g_current_ir->slots[i].is_const);
         }
     }
     if (g_current_def) {
@@ -3285,11 +3285,11 @@ ski::intrusive_ptr<struct upvalue_cell> capture_upvalue(
 }
 
 void *declare_enum(long long index) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->enum_decls.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->enum_decls.size())
         return nullptr;
     const ski::bc::EnumDeclMeta &meta =
-        g_current_proto->enum_decls[(std::size_t)index];
+        g_current_ir->enum_decls[(std::size_t)index];
     std::vector<struct variant_meta> variants;
     variants.reserve(meta.variants.size());
     for (const ski::bc::EnumVariantMeta &variant : meta.variants) {
@@ -3322,11 +3322,11 @@ void *declare_enum(long long index) {
 }
 
 void *declare_protocol(long long index) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->protocol_decls.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->protocol_decls.size())
         return nullptr;
     const ski::bc::ProtocolDeclMeta &meta =
-        g_current_proto->protocol_decls[(std::size_t)index];
+        g_current_ir->protocol_decls[(std::size_t)index];
     std::vector<struct protocol_method_meta> methods;
     methods.reserve(meta.methods.size());
     for (const ski::bc::ProtocolMethodMeta &method : meta.methods) {
@@ -3361,11 +3361,11 @@ void *declare_protocol(long long index) {
 }
 
 void *declare_impl(long long index) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->impl_decls.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->impl_decls.size())
         return nullptr;
     const ski::bc::ImplDeclMeta &meta =
-        g_current_proto->impl_decls[(std::size_t)index];
+        g_current_ir->impl_decls[(std::size_t)index];
     std::vector<std::pair<std::string, std::shared_ptr<function_code>>>
         methods;
     methods.reserve(meta.methods.size());
@@ -3516,7 +3516,7 @@ static void *new_construct_impl(long long index, void **items,
                                 long long count, long long is_enum,
                                 long long line, long long column,
                                 bool checked) {
-    const ski::bc::BytecodeIr *ir = g_current_proto;
+    const ski::bc::BytecodeIr *ir = g_current_ir;
     if (!ir || index < 0 ||
         (std::size_t)index >= ir->constructs.size())
         return nullptr;
@@ -3718,19 +3718,19 @@ void inout_publish(void *value) {
     }
     if (!g_inout_places.empty()) {
         const inout_place_entry place = g_inout_places.back();
-        if (!place.base || !g_current_proto || place.desc_index < 0 ||
+        if (!place.base || !g_current_ir || place.desc_index < 0 ||
             (std::size_t)place.desc_index >=
-                g_current_proto->index_ops.size()) {
+                g_current_ir->index_ops.size()) {
             freeval((struct value_t *)value);
             return;
         }
         const ski::bc::IndexDesc &desc =
-            g_current_proto->index_ops[(std::size_t)place.desc_index];
+            g_current_ir->index_ops[(std::size_t)place.desc_index];
         if (desc.const_key == UINT32_MAX || desc.fields.size() != 1 ||
-            desc.const_key >= g_current_proto->consts.size() ||
-            g_current_proto->consts[desc.const_key].kind !=
+            desc.const_key >= g_current_ir->consts.size() ||
+            g_current_ir->consts[desc.const_key].kind !=
                 ski::bc::ConstantKind::Value ||
-            !g_current_proto->consts[desc.const_key].value) {
+            !g_current_ir->consts[desc.const_key].value) {
             freeval((struct value_t *)value);
             return;
         }
@@ -3741,7 +3741,7 @@ void inout_publish(void *value) {
         sym.global_slot = UINT32_MAX;
         type_constraint_set_any(&sym.type);
         const struct value_t *key =
-            g_current_proto->consts[desc.const_key].value.get();
+            g_current_ir->consts[desc.const_key].value.get();
         struct value_t *result = assign_index_const_symbol(
             &sym, desc.base_name.c_str(), key, desc.fields[0],
             !desc.slices.empty() && desc.slices[0],
@@ -3804,13 +3804,13 @@ void inout_store(void *pointer, long long kind, long long slot,
             break;
         }
         default: {
-            if (!g_current_proto ||
-                (std::size_t)index >= g_current_proto->consts.size()) {
+            if (!g_current_ir ||
+                (std::size_t)index >= g_current_ir->consts.size()) {
                 freeval((struct value_t *)value);
                 break;
             }
             const std::string &name =
-                g_current_proto->consts[(std::size_t)index].name;
+                g_current_ir->consts[(std::size_t)index].name;
             struct symbol *sym =
                 current_global_symbol(slot, name.c_str());
             if (!sym) {
@@ -3863,29 +3863,29 @@ void pop_all_scopes(void *pointer) {
         pop_scope(frame);
 }
 
-void defer_push(void *pointer, long long proto_index) {
+void defer_push(void *pointer, long long ir_index) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto || proto_index < 0 ||
-        (std::size_t)proto_index >= g_current_proto->defer_protos.size() ||
+    if (!frame || !g_current_ir || ir_index < 0 ||
+        (std::size_t)ir_index >= g_current_ir->defer_irs.size() ||
         frame->defer_scopes.empty())
         return;
     ensure_frame_roots(frame);
     defer_record record;
-    record.ir = g_current_proto->defer_protos[(std::size_t)proto_index];
-    if ((std::size_t)proto_index < g_current_proto->defer_captures.size()) {
+    record.ir = g_current_ir->defer_irs[(std::size_t)ir_index];
+    if ((std::size_t)ir_index < g_current_ir->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
-             g_current_proto->defer_captures[(std::size_t)proto_index]) {
+             g_current_ir->defer_captures[(std::size_t)ir_index]) {
             ski::intrusive_ptr<struct upvalue_cell> cell;
             if (capture.kind == ski::bc::DeferCaptureKind::Slot) {
                 if (capture.index < frame->slots.size()) {
                     const struct type_constraint *type =
-                        capture.index < g_current_proto->slots.size()
-                            ? &g_current_proto->slots[capture.index].type
+                        capture.index < g_current_ir->slots.size()
+                            ? &g_current_ir->slots[capture.index].type
                             : nullptr;
                     cell = frame->upvalues.open(
                         &frame->slots[capture.index], type, capture.name,
-                        capture.index < g_current_proto->slots.size() &&
-                            g_current_proto->slots[capture.index].is_const);
+                        capture.index < g_current_ir->slots.size() &&
+                            g_current_ir->slots[capture.index].is_const);
                 }
             } else if (capture.kind == ski::bc::DeferCaptureKind::Param) {
                 if (capture.index < frame->params.size())
@@ -3992,23 +3992,23 @@ static bool try_bind_simple_match_pattern(native_frame *frame,
 long long match_pattern(void *pointer, long long index, void *subject,
                         long long mode, long long binding_const) {
     native_frame *frame = (native_frame *)pointer;
-    if (!frame || !g_current_proto || !subject || index < 0 ||
-        (std::size_t)index >= g_current_proto->patterns.size())
+    if (!frame || !g_current_ir || !subject || index < 0 ||
+        (std::size_t)index >= g_current_ir->patterns.size())
         return 0;
     if (mode == 1 &&
-        try_bind_simple_match_pattern(frame, *g_current_proto,
+        try_bind_simple_match_pattern(frame, *g_current_ir,
                                       (std::uint32_t)index,
                                       (struct value_t *)subject,
                                       binding_const != 0))
         return 1;
     std::vector<struct pattern_binding> bindings;
 #ifdef SKI_NATIVE_AOT_RUNTIME
-    const bool matched = match_pattern_proto_native(
-        *g_current_proto, (std::uint32_t)index, (struct value_t *)subject,
+    const bool matched = match_pattern_ir_native(
+        *g_current_ir, (std::uint32_t)index, (struct value_t *)subject,
         bindings);
 #else
-    const bool matched = ski_vm_match_pattern_proto(
-        *g_current_proto, (std::uint32_t)index, (struct value_t *)subject,
+    const bool matched = ski_vm_match_pattern_ir(
+        *g_current_ir, (std::uint32_t)index, (struct value_t *)subject,
         bindings);
 #endif
     if (!matched) {
@@ -4019,7 +4019,7 @@ long long match_pattern(void *pointer, long long index, void *subject,
         return 0;
     }
     const ski::bc::PatternDesc &pattern =
-        g_current_proto->patterns[(std::size_t)index];
+        g_current_ir->patterns[(std::size_t)index];
     for (struct pattern_binding &binding : bindings) {
         if (!binding.value)
             continue;
@@ -4530,7 +4530,7 @@ lookup_tiny_direct_info_slow(const function_code *code) {
     if (code->variadic || code->is_generator || code->is_method ||
         !code->generic_params.empty() || code->required_params != code->nparams)
         return cached;
-    const ski::bc::BytecodeIr *body = ski_vm_cached_code_proto_raw(code);
+    const ski::bc::BytecodeIr *body = ski_vm_cached_code_ir_raw(code);
     if (!body)
         return cached;
     const ski::bc::BytecodeIr &ir = *body;
@@ -5109,7 +5109,7 @@ static bool scalar_direct_kind_valid(std::uint8_t raw) {
     return raw >= 1 && raw <= 5;
 }
 
-static bool scalar_proto_matches_signature(
+static bool scalar_ir_matches_signature(
     const ski::bc::BytecodeIr &ir, std::uint64_t packed,
     std::uint8_t &return_kind, std::vector<std::uint8_t> &param_kinds) {
     if (!ski::scalar::unpack_scalar_direct_signature(
@@ -5160,7 +5160,7 @@ static bool validate_scalar_direct_graph(
         return false;
     std::uint8_t return_kind = 0;
     std::vector<std::uint8_t> param_kinds;
-    if (!scalar_proto_matches_signature(ir, signature, return_kind,
+    if (!scalar_ir_matches_signature(ir, signature, return_kind,
                                         param_kinds))
         return false;
     function_code *code = def->code.get();
@@ -5267,12 +5267,12 @@ static bool validate_scalar_direct_graph(
                 desc->scalar_return_kind, desc->scalar_param_kinds);
         if (target_sig == 0)
             return false;
-        ski::bc::BytecodeIrPtr target_proto =
+        ski::bc::BytecodeIrPtr target_ir =
             ski_vm_cached_function_body(target);
-        if (!target_proto)
+        if (!target_ir)
             return false;
         if (!validate_scalar_direct_graph(root_def, target.get(),
-                                          *target_proto, target_sig,
+                                          *target_ir, target_sig,
                                           visited, provider, cross_module))
             return false;
     }
@@ -5312,7 +5312,7 @@ void *scalar_direct_resolve_op(long long slot, const char *name,
     }
     std::uint8_t return_kind = 0;
     std::vector<std::uint8_t> param_kinds;
-    if (!scalar_proto_matches_signature(*ir,
+    if (!scalar_ir_matches_signature(*ir,
                                         static_cast<std::uint64_t>(signature),
                                         return_kind, param_kinds)) {
         ski::scalar::scalar_stats_note_guard(Channel::AotResolve, false,
@@ -5782,11 +5782,11 @@ void *get_field_frame_hint_cached(void *frame_ptr, long long kind,
 }
 
 void *get_field_or_enum(long long index) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->field_or_enum.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->field_or_enum.size())
         return nullptr;
     const ski::bc::FieldOrEnumDesc &desc =
-        g_current_proto->field_or_enum[(std::size_t)index];
+        g_current_ir->field_or_enum[(std::size_t)index];
     struct symbol *base = lookupsym(desc.base.c_str());
     if (base && base->val) {
         struct string_value_t probe{};
@@ -5978,7 +5978,7 @@ static void classify_tiny_method(method_fast_cache_entry &cache,
     cache.tiny_op_count = 0;
     if (!method || !method->code || !owner)
         return;
-    ski::bc::BytecodeIrPtr body = ski_vm_cached_code_proto(method->code);
+    ski::bc::BytecodeIrPtr body = ski_vm_cached_code_ir(method->code);
     if (!body)
         return;
 
@@ -6775,25 +6775,25 @@ void *store_back_place(long long desc_index, void *slot_address,
                        void *value) {
     if (!value)
         return nullptr;
-    if (!g_current_proto || !slot_address || desc_index < 0 ||
-        (std::size_t)desc_index >= g_current_proto->store_back_descs.size()) {
+    if (!g_current_ir || !slot_address || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_ir->store_back_descs.size()) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::StoreBackDesc &store =
-        g_current_proto->store_back_descs[(std::size_t)desc_index];
+        g_current_ir->store_back_descs[(std::size_t)desc_index];
     if (!store.index_slots.empty() ||
-        store.index_desc >= g_current_proto->index_ops.size()) {
+        store.index_desc >= g_current_ir->index_ops.size()) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::IndexDesc &index =
-        g_current_proto->index_ops[store.index_desc];
+        g_current_ir->index_ops[store.index_desc];
     if (index.const_key == UINT32_MAX || index.fields.size() != 1 ||
-        index.const_key >= g_current_proto->consts.size() ||
-        g_current_proto->consts[index.const_key].kind !=
+        index.const_key >= g_current_ir->consts.size() ||
+        g_current_ir->consts[index.const_key].kind !=
             ski::bc::ConstantKind::Value ||
-        !g_current_proto->consts[index.const_key].value) {
+        !g_current_ir->consts[index.const_key].value) {
         freeval((struct value_t *)value);
         return nullptr;
     }
@@ -6805,7 +6805,7 @@ void *store_back_place(long long desc_index, void *slot_address,
     sym.global_slot = UINT32_MAX;
     type_constraint_set_any(&sym.type);
     const struct value_t *key =
-        g_current_proto->consts[index.const_key].value.get();
+        g_current_ir->consts[index.const_key].value.get();
     struct value_t *result = assign_index_const_symbol(
         &sym, index.base_name.c_str(), key, index.fields[0],
         !index.slices.empty() && index.slices[0], (struct value_t *)value,
@@ -6819,25 +6819,25 @@ void *store_back_place_global(long long desc_index, long long slot,
                               void *name_value, void *value) {
     if (!value)
         return nullptr;
-    if (!g_current_proto || desc_index < 0 ||
-        (std::size_t)desc_index >= g_current_proto->store_back_descs.size()) {
+    if (!g_current_ir || desc_index < 0 ||
+        (std::size_t)desc_index >= g_current_ir->store_back_descs.size()) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::StoreBackDesc &store =
-        g_current_proto->store_back_descs[(std::size_t)desc_index];
+        g_current_ir->store_back_descs[(std::size_t)desc_index];
     if (!store.index_slots.empty() ||
-        store.index_desc >= g_current_proto->index_ops.size()) {
+        store.index_desc >= g_current_ir->index_ops.size()) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::IndexDesc &index =
-        g_current_proto->index_ops[store.index_desc];
+        g_current_ir->index_ops[store.index_desc];
     if (index.const_key == UINT32_MAX || index.fields.size() != 1 ||
-        index.const_key >= g_current_proto->consts.size() ||
-        g_current_proto->consts[index.const_key].kind !=
+        index.const_key >= g_current_ir->consts.size() ||
+        g_current_ir->consts[index.const_key].kind !=
             ski::bc::ConstantKind::Value ||
-        !g_current_proto->consts[index.const_key].value) {
+        !g_current_ir->consts[index.const_key].value) {
         freeval((struct value_t *)value);
         return nullptr;
     }
@@ -6848,7 +6848,7 @@ void *store_back_place_global(long long desc_index, long long slot,
         return nullptr;
     }
     const struct value_t *key =
-        g_current_proto->consts[index.const_key].value.get();
+        g_current_ir->consts[index.const_key].value.get();
     struct value_t *result = assign_index_const_symbol(
         sym, index.base_name.c_str(), key, index.fields[0],
         !index.slices.empty() && index.slices[0], (struct value_t *)value,
@@ -6858,11 +6858,11 @@ void *store_back_place_global(long long desc_index, long long slot,
 }
 
 void *import_module(long long index, long long slot) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->imports.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->imports.size())
         return nullptr;
     const ski::bc::ImportDesc &desc =
-        g_current_proto->imports[(std::size_t)index];
+        g_current_ir->imports[(std::size_t)index];
     ski::import_runtime::request request;
     request.path = desc.path;
     request.base = desc.base;
@@ -6947,11 +6947,11 @@ void *import_module(long long index, long long slot) {
 }
 
 void *declare_package(long long index) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->packages.size())
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->packages.size())
         return nullptr;
     const ski::bc::PackageDesc &desc =
-        g_current_proto->packages[(std::size_t)index];
+        g_current_ir->packages[(std::size_t)index];
     if (!desc.body)
         return nullptr;
     if (package_is_loading())
@@ -6966,7 +6966,7 @@ void *declare_package(long long index) {
     diag_set_package_name(package_name);
     bool native_handled = false;
     struct value_t *body_ret =
-        execute_native_proto(*desc.body, nullptr, 0, true, native_handled);
+        execute_native_ir(*desc.body, nullptr, 0, true, native_handled);
     if (!native_handled) {
 #ifdef SKI_NATIVE_AOT_RUNTIME
         yyerror("native-AOT runtime cannot execute a non-native package body");
@@ -6974,7 +6974,7 @@ void *declare_package(long long index) {
         diag_set_package_name(saved_package);
         return nullptr;
 #else
-        body_ret = ski_vm_execute_proto(*desc.body);
+        body_ret = ski_vm_execute_ir(*desc.body);
 #endif
     }
     const bool invalid_control =
@@ -7038,13 +7038,13 @@ long long check_redefine_named(const char *data, long long length) {
 
 void *define_decl(long long index, void *value, long long has_value,
                   long long exact) {
-    if (!g_current_proto || index < 0 ||
-        (std::size_t)index >= g_current_proto->decls.size()) {
+    if (!g_current_ir || index < 0 ||
+        (std::size_t)index >= g_current_ir->decls.size()) {
         freeval((struct value_t *)value);
         return nullptr;
     }
     const ski::bc::DeclDesc &def =
-        g_current_proto->decls[(std::size_t)index];
+        g_current_ir->decls[(std::size_t)index];
     struct value_t *stored =
         has_value ? (struct value_t *)value
                   : ski_vm_default_value_for_type(&def.type);
@@ -7096,11 +7096,11 @@ void *define_decl(long long index, void *value, long long has_value,
 
 
 long long is_type(long long index, void *value) {
-    if (!g_current_proto || index < 0 || !value ||
-        (std::size_t)index >= g_current_proto->consts.size())
+    if (!g_current_ir || index < 0 || !value ||
+        (std::size_t)index >= g_current_ir->consts.size())
         return 0;
     const struct type_constraint *type =
-        g_current_proto->consts[(std::size_t)index].type;
+        g_current_ir->consts[(std::size_t)index].type;
     if (!type)
         return 0;
     struct type_constraint resolved;
@@ -7866,7 +7866,7 @@ static std::string provider_metadata_key(const ski::ipc::CodeId &id) {
 
 void native_provider::clear_manifest_metadata() {
     metadata_functions_.clear();
-    metadata_protos_.clear();
+    metadata_irs_.clear();
     types_.clear();
 }
 
@@ -8092,7 +8092,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
                 code = std::move(placeholder);
                 return true;
             };
-        hooks.read_proto_ref =
+        hooks.read_ir_ref =
             [&](transfer_codec::reader &reader_value,
                 std::shared_ptr<ski::bc::BytecodeIr> &ir,
                 std::string &hook_error) {
@@ -8388,9 +8388,9 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         return false;
     }
 
-    metadata_protos_ = std::move(irs);
-    metadata_functions_.reserve(metadata_protos_.size());
-    for (const auto &item : metadata_protos_) {
+    metadata_irs_ = std::move(irs);
+    metadata_functions_.reserve(metadata_irs_.size());
+    for (const auto &item : metadata_irs_) {
         native_metadata_function meta;
         meta.name = item.second->name;
         meta.ir = item.second;
@@ -8407,9 +8407,9 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
                     meta.defaults.push_back(nullptr);
                     continue;
                 }
-                auto ir = metadata_protos_.find(
+                auto ir = metadata_irs_.find(
                     provider_metadata_key(raw.default_ids[i]));
-                if (ir == metadata_protos_.end()) {
+                if (ir == metadata_irs_.end()) {
                     error = "native provider manifest default metadata is missing";
                     clear_manifest_metadata();
                     return false;
@@ -8417,14 +8417,14 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
                 meta.defaults.push_back(ir->second);
             }
             if (raw.has_pattern) {
-                auto pattern = metadata_protos_.find(
+                auto pattern = metadata_irs_.find(
                     provider_metadata_key(raw.pattern_id));
-                if (pattern == metadata_protos_.end()) {
+                if (pattern == metadata_irs_.end()) {
                     error = "native provider manifest pattern metadata is missing";
                     clear_manifest_metadata();
                     return false;
                 }
-                meta.pattern_proto = pattern->second;
+                meta.pattern_ir = pattern->second;
                 meta.pattern_roots = raw.pattern_roots;
             }
         }
@@ -8518,7 +8518,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
             payload.name = meta.ir ? meta.ir->name : meta.name;
             payload.ir = meta.ir;
             payload.defaults = meta.defaults;
-            payload.pattern_proto = meta.pattern_proto;
+            payload.pattern_ir = meta.pattern_ir;
             payload.pattern_roots = meta.pattern_roots;
             payload.upvalue_slots = meta.upvalue_slots;
             std::string resolve_error;
@@ -8545,7 +8545,7 @@ bool native_provider::load_manifest_bytes(std::string_view raw,
         slot = std::move(code);
         return true;
     };
-    for (auto &item : metadata_protos_) {
+    for (auto &item : metadata_irs_) {
         ski::bc::BytecodeIr &ir = *item.second;
         for (ski::bc::Constant &constant : ir.consts) {
             if (constant.kind == ski::bc::ConstantKind::Function &&
@@ -8837,7 +8837,7 @@ static struct value_t *try_native_call_def(
         canonical_package = cached.interned_package;
         canonical_source = cached.interned_source;
     } else {
-        ir = ski_vm_cached_code_proto_raw(code);
+        ir = ski_vm_cached_code_ir_raw(code);
         if (!ir)
             return nullptr;
         entry = find_bytecode_ir_entry(provider, *ir);
@@ -9154,7 +9154,7 @@ struct value_t *try_native_call(
                                handled, allow_generator);
 }
 
-struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
+struct value_t *execute_native_ir(const ski::bc::BytecodeIr &ir,
                                      struct value_t **args,
                                      std::size_t argc, bool top_level,
                                      bool &handled) {
@@ -9288,9 +9288,9 @@ void clear_literal_string_cache() { clear_literal_string_cache_impl(); }
 
 native_call_scope::native_call_scope(const ski::bc::BytecodeIr *ir,
                                      function_def *def, bool top_level)
-    : saved_proto_(g_current_proto), saved_def_(g_current_def),
+    : saved_ir_(g_current_ir), saved_def_(g_current_def),
       saved_private_package_(current_private_package) {
-    g_current_proto = ir;
+    g_current_ir = ir;
     g_current_def = def;
     saved_top_level_ = g_top_level_call;
     g_top_level_call = top_level;
@@ -9348,7 +9348,7 @@ native_call_scope::native_call_scope(const ski::bc::BytecodeIr *ir,
 }
 
 native_call_scope::~native_call_scope() {
-    g_current_proto = saved_proto_;
+    g_current_ir = saved_ir_;
     g_current_def = saved_def_;
     g_top_level_call = saved_top_level_;
     current_private_package = saved_private_package_;
@@ -9376,8 +9376,8 @@ void native_thread_state_swap(native_thread_state &state) {
     g_current_def = (function_def *)state.def;
     state.def = def;
 
-    const void *ir = g_current_proto;
-    g_current_proto = (const ski::bc::BytecodeIr *)state.ir;
+    const void *ir = g_current_ir;
+    g_current_ir = (const ski::bc::BytecodeIr *)state.ir;
     state.ir = ir;
 
     const std::string *private_package = current_private_package;

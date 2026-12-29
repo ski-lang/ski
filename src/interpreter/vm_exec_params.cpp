@@ -119,7 +119,7 @@ bool Executor::bind_param_patterns(function_code *code){
         std::vector<pattern_binding> &bindings = pattern_bindings_scratch_;
         free_pattern_bindings(bindings);
         bool matched =
-            match_pattern_proto(ir(), root, subject, bindings);
+            match_pattern_ir(ir(), root, subject, bindings);
         if (context_.runtime_error_count != errors_before_ || !matched) {
             free_pattern_bindings(bindings);
             if (!matched)

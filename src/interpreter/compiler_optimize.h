@@ -5,5 +5,5 @@
 
 #include <string>
 
-bool finalize_proto(ski::bc::BytecodeIr &ir, std::string &error);
+bool finalize_ir(ski::bc::BytecodeIr &ir, std::string &error);
 #endif

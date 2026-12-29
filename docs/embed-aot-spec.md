@@ -175,7 +175,7 @@ SDK 内最终 `.dll`）自身必须静态链接：
 从 v0.3.0 起，以下格式作为第一个长期兼容基线冻结：
 
 - `.skim` application image format `v10`，`.skie` embed image format `v2`；
-- BytecodeIr codec ABI `3010`（`kProtoAbiVersion`）；追加容器 trailer
+- BytecodeIr codec ABI `3010`（`kIrAbiVersion`）；追加容器 trailer
   `SKIPKIMG` / `SKIPSKIE`。
 
 约定：

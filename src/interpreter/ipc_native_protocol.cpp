@@ -1084,12 +1084,12 @@ std::string provider_id_hex(const ProviderId &id) {
     return out;
 }
 
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir) {
+CodeId code_id_from_ir(const ski::bc::BytecodeIr &ir) {
     return ski::aot::bytecode_ir_identity_code_id(ir);
 }
 
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir,
-                          const ProtoLayout &layout) {
+CodeId code_id_from_ir(const ski::bc::BytecodeIr &ir,
+                          const IrLayout &layout) {
     if (ir.has_native_code_id) {
         CodeId id;
         id.bytes = ir.native_code_id;

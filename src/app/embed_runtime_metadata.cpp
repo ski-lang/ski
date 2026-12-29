@@ -135,7 +135,7 @@ int main(int argc, char **argv) {
     text += "\n";
     text += "runtime_abi_hash=" + std::to_string(runtime_abi_hash()) + "\n";
     text += "bytecode_ir_codec_version=" +
-            std::to_string(ski::bc::store::kProtoAbiVersion) + "\n";
+            std::to_string(ski::bc::store::kIrAbiVersion) + "\n";
     text += "std_fingerprint=" + std::to_string(kStdFingerprint) + "\n";
     text += "helper_table_version=" +
             std::to_string(kSkiAotHelpersVersion) + "\n";

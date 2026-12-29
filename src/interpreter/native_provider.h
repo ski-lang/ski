@@ -23,10 +23,10 @@ std::uint64_t bytecode_ir_fingerprint(const ski::bc::BytecodeIr &ir);
 ski::ipc::CodeId bytecode_ir_identity_code_id(const ski::bc::BytecodeIr &ir);
 /* Normalized semantic byte stream shared by fingerprint and code_id. */
 std::string bytecode_ir_semantic_descriptor(const ski::bc::BytecodeIr &ir,
-                                      const ski::ipc::ProtoLayout *layout = nullptr);
+                                      const ski::ipc::IrLayout *layout = nullptr);
 /* Capture closure/default/pattern layout owned by a function_code. */
 bool capture_function_layout(const function_code &code,
-                             ski::ipc::ProtoLayout &out);
+                             ski::ipc::IrLayout &out);
 /* Cached layout-qualified identity for a function_code-owned BytecodeIr body. */
 bool function_code_identity(const function_code &code,
                             const ski::bc::BytecodeIr &body,
@@ -61,7 +61,7 @@ class native_call_scope {
     native_call_scope &operator=(const native_call_scope &) = delete;
 
   private:
-    const ski::bc::BytecodeIr *saved_proto_ = nullptr;
+    const ski::bc::BytecodeIr *saved_ir_ = nullptr;
     function_def *saved_def_ = nullptr;
     bool saved_top_level_ = false;
     const std::string *saved_private_package_ = nullptr;
@@ -75,7 +75,7 @@ class native_call_scope {
 
 /* Execute a BytecodeIr through the active provider when it has an entry.
  * `handled` is false when the caller should use the VM instead. */
-struct value_t *execute_native_proto(const ski::bc::BytecodeIr &ir,
+struct value_t *execute_native_ir(const ski::bc::BytecodeIr &ir,
                                      struct value_t **args,
                                      std::size_t argc, bool top_level,
                                      bool &handled);
@@ -107,7 +107,7 @@ struct native_metadata_function {
     std::string name;
     ski::bc::BytecodeIrPtr ir;
     std::vector<ski::bc::BytecodeIrPtr> defaults;
-    ski::bc::BytecodeIrPtr pattern_proto;
+    ski::bc::BytecodeIrPtr pattern_ir;
     std::vector<std::uint32_t> pattern_roots;
     std::vector<std::uint32_t> upvalue_slots;
 };
@@ -180,7 +180,7 @@ class native_provider {
     };
     std::vector<bundle_component> components_;
     std::unordered_map<std::string, std::shared_ptr<ski::bc::BytecodeIr>>
-        metadata_protos_;
+        metadata_irs_;
     std::unordered_map<std::string, native_metadata_function> metadata_functions_;
     std::unordered_map<std::string, ski::ipc::TypeDesc> types_;
     std::string temporary_root_;

@@ -24,16 +24,16 @@ inline constexpr uint32_t kRuntimeAbiVersion = 3u;
  * invalid on every platform (opcode set, codec layout, VM semantics), never
  * for pointer width, endianness, compiler or feature differences: .skim
  * application images are meant to run on any platform. */
-inline constexpr uint32_t kProtoAbiVersion = kRuntimeAbiVersion * 1000u + 10u;
+inline constexpr uint32_t kIrAbiVersion = kRuntimeAbiVersion * 1000u + 10u;
 /* Oldest BytecodeIr ABI a current runtime still reads.  A new codec version
- * may only bump kProtoAbiVersion while keeping decoding for every supported
+ * may only bump kIrAbiVersion while keeping decoding for every supported
  * version; raise this floor only when dropping an older decoder.  The v0.3.0
- * compatibility baseline starts at kProtoAbiVersion. */
-inline constexpr uint32_t kMinSupportedProtoAbiVersion = kProtoAbiVersion;
+ * compatibility baseline starts at kIrAbiVersion. */
+inline constexpr uint32_t kMinSupportedIrAbiVersion = kIrAbiVersion;
 
-inline compat_result proto_abi_version_compat(uint32_t version) {
-    return check_supported_version(version, kMinSupportedProtoAbiVersion,
-                                   kProtoAbiVersion);
+inline compat_result ir_abi_version_compat(uint32_t version) {
+    return check_supported_version(version, kMinSupportedIrAbiVersion,
+                                   kIrAbiVersion);
 }
 
 /* Fingerprint of the embedded standard library.  It is derived from the
@@ -52,13 +52,13 @@ enum class Section : uint32_t {
     Strings = 1,
     Types = 2,
     Constants = 3,
-    Protos = 4,
+    Irs = 4,
     Packages = 5,
     SourceMap = 6,
 };
 
 struct section_entry {
-    Section id = Section::Protos;
+    Section id = Section::Irs;
     uint32_t offset = 0;
     uint32_t size = 0;
 };

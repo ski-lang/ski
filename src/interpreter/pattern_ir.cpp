@@ -18,7 +18,7 @@
 
 namespace {
 
-bool match_pattern_proto_runtime(
+bool match_pattern_ir_runtime(
     const ski::bc::BytecodeIr &ir, uint32_t index, value_t *value,
     std::vector<pattern_binding> &bindings,
     value_t *(*eval_literal_expr)(const ski::bc::BytecodeIr &ir)) {
@@ -65,7 +65,7 @@ bool match_pattern_proto_runtime(
             case ski::bc::PatternDesc::Kind::Or: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
-                    if (match_pattern_proto_runtime(ir, item_index, value, bindings, eval_literal_expr))
+                    if (match_pattern_ir_runtime(ir, item_index, value, bindings, eval_literal_expr))
                         return true;
                     for (size_t i = mark; i < bindings.size(); ++i)
                         freeval(bindings[i].value);
@@ -76,7 +76,7 @@ bool match_pattern_proto_runtime(
             case ski::bc::PatternDesc::Kind::And: {
                 size_t mark = bindings.size();
                 for (uint32_t item_index : pattern.items) {
-                    if (match_pattern_proto_runtime(ir, item_index, value, bindings, eval_literal_expr))
+                    if (match_pattern_ir_runtime(ir, item_index, value, bindings, eval_literal_expr))
                         continue;
                     for (size_t i = mark; i < bindings.size(); ++i)
                         freeval(bindings[i].value);
@@ -92,7 +92,7 @@ bool match_pattern_proto_runtime(
                        ((struct int_value_t *)value)->value <=
                            pattern.range_end;
             case ski::bc::PatternDesc::Kind::As:
-                if (!match_pattern_proto_runtime(ir, pattern.child, value, bindings, eval_literal_expr))
+                if (!match_pattern_ir_runtime(ir, pattern.child, value, bindings, eval_literal_expr))
                     return false;
                 return bind_pattern_value(bindings, pattern.name.c_str(),
                                           value);
@@ -133,7 +133,7 @@ bool match_pattern_proto_runtime(
                     }
                     if (item_index >= list->payload->items.size())
                         return false;
-                    if (!match_pattern_proto_runtime(
+                    if (!match_pattern_ir_runtime(
                             ir, pattern_index,
                             list->payload->items[item_index], bindings, eval_literal_expr))
                         return false;
@@ -150,7 +150,7 @@ bool match_pattern_proto_runtime(
                 if (pattern.items.size() != list->payload->items.size())
                     return false;
                 for (size_t i = 0; i < pattern.items.size(); ++i) {
-                    if (!match_pattern_proto_runtime(
+                    if (!match_pattern_ir_runtime(
                             ir, pattern.items[i],
                             list->payload->items[i], bindings, eval_literal_expr))
                         return false;
@@ -257,7 +257,7 @@ bool match_pattern_proto_runtime(
                             return false;
                         }
                         seen.set((size_t)field_index);
-                        if (!match_pattern_proto_runtime(ir,
+                        if (!match_pattern_ir_runtime(ir,
                                 field.pattern,
                                 instance->payload
                                     ->fields[(size_t)field_index],
@@ -334,7 +334,7 @@ bool match_pattern_proto_runtime(
                             return false;
                         }
                         seen.set((size_t)field_index);
-                        if (!match_pattern_proto_runtime(ir,
+                        if (!match_pattern_ir_runtime(ir,
                                 field.pattern,
                                 instance->payload
                                     ->fields[(size_t)field_index],
@@ -386,7 +386,7 @@ bool match_pattern_proto_runtime(
                         dict, field.key.c_str());
                     if (field_index < 0)
                         return false;
-                    if (!match_pattern_proto_runtime(ir,
+                    if (!match_pattern_ir_runtime(ir,
                             field.pattern,
                             dict->payload->items[(size_t)field_index].second,
                             bindings, eval_literal_expr))
@@ -430,7 +430,7 @@ bool match_pattern_proto_runtime(
 
 value_t *eval_native_pattern_literal(const ski::bc::BytecodeIr &ir) {
     bool handled = false;
-    value_t *value = ski::aot::execute_native_proto(
+    value_t *value = ski::aot::execute_native_ir(
         ir, nullptr, 0, true, handled);
     if (!handled) {
         freeval(value);
@@ -442,9 +442,9 @@ value_t *eval_native_pattern_literal(const ski::bc::BytecodeIr &ir) {
 
 } // namespace
 
-bool match_pattern_proto_native(const ski::bc::BytecodeIr &ir, uint32_t index,
+bool match_pattern_ir_native(const ski::bc::BytecodeIr &ir, uint32_t index,
                                 struct value_t *value,
                                 std::vector<pattern_binding> &bindings) {
-    return match_pattern_proto_runtime(ir, index, value, bindings,
+    return match_pattern_ir_runtime(ir, index, value, bindings,
                                        eval_native_pattern_literal);
 }

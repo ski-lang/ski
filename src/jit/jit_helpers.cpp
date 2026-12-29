@@ -3079,14 +3079,14 @@ extern "C" SKI_JIT_SYSV int ski_jit_defer_push(
     unpack_loc(packed_loc, line, column);
     jit_set_location(line, column);
     if (!ts || !ir || !frame_values || !def ||
-        index >= ir->defer_protos.size() || !ir->defer_protos[index] ||
+        index >= ir->defer_irs.size() || !ir->defer_irs[index] ||
         ts->defer_scopes.empty()) {
         yyerror("invalid bytecode defer descriptor");
         return 0;
     }
 
     ski::jit::thread_state::defer_record record;
-    record.ir = ir->defer_protos[index];
+    record.ir = ir->defer_irs[index];
     if (index < ir->defer_captures.size()) {
         for (const ski::bc::DeferCapture &capture :
              ir->defer_captures[index]) {

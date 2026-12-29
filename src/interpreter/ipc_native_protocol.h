@@ -165,7 +165,7 @@ std::string provider_id_hex(const ProviderId &id);
  * default thunks and parameter-pattern metadata.  It participates in the
  * normalized semantic code identity so two bodies differing only in these
  * layouts cannot share a code_id. */
-struct ProtoLayout {
+struct IrLayout {
     std::vector<std::uint32_t> upvalue_slots;
     std::vector<std::uint8_t> default_present;
     std::vector<CodeId> default_ids;
@@ -176,9 +176,9 @@ struct ProtoLayout {
 
 /* Domain-separated 128-bit code identity derived from the normalized semantic
  * BytecodeIr descriptor.  The wire field is fixed at 16 bytes. */
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir);
-CodeId code_id_from_proto(const ski::bc::BytecodeIr &ir,
-                          const ProtoLayout &layout);
+CodeId code_id_from_ir(const ski::bc::BytecodeIr &ir);
+CodeId code_id_from_ir(const ski::bc::BytecodeIr &ir,
+                          const IrLayout &layout);
 ProviderId provider_id_from_bytes(std::string_view bytes);
 
 

@@ -442,7 +442,7 @@ bool parse_package_source(const std::string &source_text,
             return false;
         }
         bool native_handled = false;
-        value_t *value = ski::aot::execute_native_proto(
+        value_t *value = ski::aot::execute_native_ir(
             *metadata.ir, nullptr, 0, true, native_handled);
         if (!native_handled) {
             yyerror("native-AOT runtime cannot execute a non-native cached "
@@ -451,16 +451,16 @@ bool parse_package_source(const std::string &source_text,
         }
 #else
         (void)module;
-        std::shared_ptr<ski::bc::BytecodeIr> cached_proto;
+        std::shared_ptr<ski::bc::BytecodeIr> cached_ir;
         std::string decode_error;
-        if (!ski_vm_decode_proto_payload(payload, cached_proto,
+        if (!ski_vm_decode_ir_payload(payload, cached_ir,
                                         decode_error))
             return false;
         bool native_handled = false;
-        value_t *value = ski::aot::execute_native_proto(
-            *cached_proto, nullptr, 0, true, native_handled);
+        value_t *value = ski::aot::execute_native_ir(
+            *cached_ir, nullptr, 0, true, native_handled);
         if (!native_handled) {
-            value = ski_vm_execute_proto(*cached_proto);
+            value = ski_vm_execute_ir(*cached_ir);
         }
 #endif
         if (!value)
@@ -502,7 +502,7 @@ bool parse_package_source(const std::string &source_text,
         if (artifact_read) {
             const std::string *payload = nullptr;
             for (const auto &section : sections) {
-                if (section.first == store::Section::Protos) {
+                if (section.first == store::Section::Irs) {
                     payload = &section.second;
                     break;
                 }
@@ -556,7 +556,7 @@ bool parse_package_source(const std::string &source_text,
                 } else {
                     std::vector<std::pair<store::Section, std::string>>
                         sections;
-                    sections.emplace_back(store::Section::Protos,
+                    sections.emplace_back(store::Section::Irs,
                                           std::move(slot->pending));
                     std::string artifact;
                     std::string cache_error;
@@ -883,7 +883,7 @@ bool load_package_file(const resolved_package &resolved,
             ir = metadata.ir;
 #else
             std::shared_ptr<ski::bc::BytecodeIr> ir;
-            if (!ski_vm_decode_proto_payload(module->payload, ir, error))
+            if (!ski_vm_decode_ir_payload(module->payload, ir, error))
                 return false;
 #endif
 
@@ -908,14 +908,14 @@ bool load_package_file(const resolved_package &resolved,
                 diag_set_source_name(module->source_name);
             eval_push_isolated_scope();
             bool native_handled = false;
-            value_t *value = ski::aot::execute_native_proto(
+            value_t *value = ski::aot::execute_native_ir(
                 *ir, nullptr, 0, true, native_handled);
             if (!native_handled) {
 #ifdef SKI_NATIVE_AOT_RUNTIME
                 yyerror("native-AOT runtime cannot execute a non-native image "
                         "package body");
 #else
-                value = ski_vm_execute_proto(*ir);
+                value = ski_vm_execute_ir(*ir);
 #endif
             }
             eval_popscope();

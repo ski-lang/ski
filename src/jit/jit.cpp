@@ -985,7 +985,7 @@ bool can_compile(const ski::bc::BytecodeIr &ir, bool top_level,
                     return reject("runtime-error message");
                 break;
             case ski::bc::Op::DeferPush:
-                if (ins.b >= ir.defer_protos.size())
+                if (ins.b >= ir.defer_irs.size())
                     return reject("defer descriptor");
                 break;
             case ski::bc::Op::LoadConst:
@@ -1852,7 +1852,7 @@ std::vector<JitSlotCopyElision> jit_detect_slot_copy_elisions(
     if (ir.has_closures || ir.uses_defers || ir.uses_handlers ||
         !ir.iters.empty() || !ir.store_back_descs.empty() ||
         !ir.patterns.empty() || !ir.index_ops.empty() ||
-        !ir.defer_protos.empty() || !ir.match_arms.empty())
+        !ir.defer_irs.empty() || !ir.match_arms.empty())
         return result;
     const size_t count = ir.code.size();
     for (size_t i = 0; i + 3 < count; ++i) {
@@ -2243,7 +2243,7 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &ir, bool top_level,
     return true;
 }
 
-bool can_compile_scalar_proto(const ski::bc::BytecodeIr &ir) {
+bool can_compile_scalar_ir(const ski::bc::BytecodeIr &ir) {
     return jit_scalar_fastpath_enabled() &&
            can_compile_scalar(ir, false, false);
 }

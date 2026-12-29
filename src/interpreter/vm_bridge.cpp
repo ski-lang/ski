@@ -202,9 +202,9 @@ function_vm_cache *cache_for(function_code *code) {
             entry->ir->call_method_ic.clear();
             entry->param_patterns = source->param_patterns;
             entry->failure = source->failure;
-        } else if (code->retained_proto) {
+        } else if (code->retained_ir) {
             entry->ir =
-                std::make_shared<ski::bc::BytecodeIr>(*code->retained_proto);
+                std::make_shared<ski::bc::BytecodeIr>(*code->retained_ir);
             entry->ir->name_ic.clear();
             entry->ir->member_ic.clear();
             entry->ir->index_read_ic.clear();
@@ -331,9 +331,9 @@ ski::bc::BytecodeIrPtr prepare_function_body_code(function_code *code) {
         return nullptr;
     if (cache.ir)
         return cache.ir;
-    if (code->retained_proto) {
+    if (code->retained_ir) {
         ski::bc::BytecodeIrPtr ir =
-            std::make_shared<ski::bc::BytecodeIr>(*code->retained_proto);
+            std::make_shared<ski::bc::BytecodeIr>(*code->retained_ir);
         ir->name_ic.clear();
         ir->member_ic.clear();
         ir->index_read_ic.clear();
@@ -403,7 +403,7 @@ struct bridge_depth_guard {
 };
 
 #ifdef SKI_ENABLE_JIT
-void jit_debug_proto(const char *what, const ski::bc::BytecodeIr &ir) {
+void jit_debug_ir(const char *what, const ski::bc::BytecodeIr &ir) {
     if (!read_bool_env("SKI_JIT_DEBUG", false))
         return;
     std::fprintf(stderr,
@@ -552,7 +552,7 @@ bool jit_loop_entry_enabled() {
  * call is included because recursive tail calls must enter the JIT: a
  * standalone VM frame cannot reuse itself for a tail call.
  */
-bool proto_has_loop(const ski::bc::BytecodeIr &ir) {
+bool ir_has_loop(const ski::bc::BytecodeIr &ir) {
     for (size_t pc = 0; pc < ir.code.size(); ++pc) {
         const ski::bc::Instr &ins = ir.code[pc];
         switch (static_cast<ski::bc::Op>(ins.op)) {
@@ -577,7 +577,7 @@ bool function_has_loop(const ski::intrusive_ptr<function_def> &def,
     if (cache->jit_loops >= 0)
         return cache->jit_loops != 0;
     ski::bc::BytecodeIrPtr ir = prepare_function_body(def);
-    cache->jit_loops = ir && proto_has_loop(*ir) ? 1 : 0;
+    cache->jit_loops = ir && ir_has_loop(*ir) ? 1 : 0;
     return cache->jit_loops != 0;
 }
 
@@ -681,7 +681,7 @@ bool jit_resolve_and_enter(value_t *callee, value_t **args,
             return false;
         ski::bc::BytecodeIrPtr ir = prepare_function_body(def);
         if (ir)
-            jit_debug_proto("try", *ir);
+            jit_debug_ir("try", *ir);
         if (ir && ski::bc::bytecode_ir_may_suspend(*ir)) {
             if (read_bool_env("SKI_JIT_DEBUG", false))
                 std::fprintf(stderr, "[jit] suspendable %s\n",
@@ -1282,7 +1282,7 @@ static void jit_run_defer_scope(
             ski::intrusive_ptr<function_def> def =
                 ski::make_intrusive<function_def>();
             def->upvalues = defers[i - 1].upvalues;
-            result = ski_vm_execute_proto(*defers[i - 1].ir, def);
+            result = ski_vm_execute_ir(*defers[i - 1].ir, def);
         }
         freeval(result);
         if (context.control == EVAL_CONTROL_NONE)
@@ -2564,7 +2564,7 @@ static bool jit_scalar_direct_kind_valid(uint8_t raw) {
            raw <= static_cast<uint8_t>(ski::bc::ScalarKind::Byte);
 }
 
-static bool jit_scalar_proto_matches_signature(
+static bool jit_scalar_ir_matches_signature(
     const ski::bc::BytecodeIr &ir, uint64_t packed) {
     uint8_t return_kind = 0;
     std::vector<uint8_t> param_kinds;
@@ -2646,7 +2646,7 @@ static void *jit_ensure_scalar_internal(function_def *def) {
         return nullptr;
     ski::bc::BytecodeIrPtr ir = prepare_function_body_code(code);
     if (!ir || ski::bc::bytecode_ir_may_suspend(*ir) ||
-        !ski::jit::can_compile_scalar_proto(*ir) ||
+        !ski::jit::can_compile_scalar_ir(*ir) ||
         !ski::jit::can_compile(*ir, false, false))
         return nullptr;
     const auto jit_compile_start = std::chrono::steady_clock::now();
@@ -2690,9 +2690,9 @@ static bool jit_validate_scalar_direct_graph(
         cross_module = true;
         return false;
     }
-    if (!jit_scalar_proto_matches_signature(ir, signature))
+    if (!jit_scalar_ir_matches_signature(ir, signature))
         return false;
-    if (!ski::jit::can_compile_scalar_proto(ir))
+    if (!ski::jit::can_compile_scalar_ir(ir))
         return false;
     if (!jit_ensure_scalar_internal(def))
         return false;
@@ -2786,11 +2786,11 @@ static bool jit_validate_scalar_direct_graph(
                 desc->scalar_return_kind, desc->scalar_param_kinds);
         if (target_sig == 0)
             return false;
-        ski::bc::BytecodeIrPtr target_proto = prepare_function_body(target);
-        if (!target_proto)
+        ski::bc::BytecodeIrPtr target_ir = prepare_function_body(target);
+        if (!target_ir)
             return false;
         if (!jit_validate_scalar_direct_graph(
-                root_def, target.get(), *target_proto, target_sig,
+                root_def, target.get(), *target_ir, target_sig,
                 visited, cross_module))
             return false;
     }
@@ -2798,7 +2798,7 @@ static bool jit_validate_scalar_direct_graph(
 }
 
 static void *jit_scalar_direct_resolve_callback(
-    function_def *caller_def, const ski::bc::BytecodeIr *caller_proto,
+    function_def *caller_def, const ski::bc::BytecodeIr *caller_ir,
     uint32_t slot, uint32_t name_index, uint64_t signature,
     function_def **target_def_out) {
     using Channel = ski::scalar::ScalarGuardChannel;
@@ -2810,10 +2810,10 @@ static void *jit_scalar_direct_resolve_callback(
         ski::scalar::scalar_stats_note_guard(channel, false, cross_module);
         return nullptr;
     };
-    if (!caller_def || !caller_def->code || !caller_proto ||
-        name_index >= caller_proto->consts.size())
+    if (!caller_def || !caller_def->code || !caller_ir ||
+        name_index >= caller_ir->consts.size())
         return fail();
-    const char *name = caller_proto->consts[name_index].name.c_str();
+    const char *name = caller_ir->consts[name_index].name.c_str();
     if (!name || !*name)
         return fail();
     const long long resolved_slot =
@@ -2822,13 +2822,13 @@ static void *jit_scalar_direct_resolve_callback(
         jit_scalar_resolve_def(caller_def, resolved_slot, name);
     if (!target || !target->code)
         return fail();
-    ski::bc::BytecodeIrPtr target_proto = prepare_function_body(target);
-    if (!target_proto)
+    ski::bc::BytecodeIrPtr target_ir = prepare_function_body(target);
+    if (!target_ir)
         return fail();
     std::unordered_set<const ski::bc::BytecodeIr *> visited;
     bool cross_module = false;
     if (!jit_validate_scalar_direct_graph(
-            caller_def, target.get(), *target_proto, signature, visited,
+            caller_def, target.get(), *target_ir, signature, visited,
             cross_module))
         return fail(cross_module);
     void *entry = jit_ensure_scalar_internal(target.get());
@@ -3009,7 +3009,7 @@ ski::bc::BytecodeIrPtr ski_vm_cached_function_body(
     return cache.ir;
 }
 
-ski::bc::BytecodeIrPtr ski_vm_cached_code_proto(
+ski::bc::BytecodeIrPtr ski_vm_cached_code_ir(
     const std::shared_ptr<function_code> &code) {
     if (!code)
         return nullptr;
@@ -3017,7 +3017,7 @@ ski::bc::BytecodeIrPtr ski_vm_cached_code_proto(
     return cache.ir;
 }
 
-const ski::bc::BytecodeIr *ski_vm_cached_code_proto_raw(
+const ski::bc::BytecodeIr *ski_vm_cached_code_ir_raw(
     const function_code *code) {
     if (!code)
         return nullptr;
@@ -3052,7 +3052,7 @@ static void populate_ast_upvalues(const ski::intrusive_ptr<function_def> &def) {
     }
 }
 
-static void recover_ast_proto_upvalues(
+static void recover_ast_ir_upvalues(
     const ski::intrusive_ptr<function_def> &def, ski::bc::BytecodeIr &copy) {
     if (!copy.upvalues.empty() || !def->closure)
         return;
@@ -3100,7 +3100,7 @@ static void recover_ast_proto_upvalues(
     }
 }
 
-static std::shared_ptr<ski::bc::BytecodeIr> clone_thread_proto(
+static std::shared_ptr<ski::bc::BytecodeIr> clone_thread_ir(
     const ski::bc::BytecodeIrPtr &source) {
     std::shared_ptr<ski::bc::BytecodeIr> copy =
         std::make_shared<ski::bc::BytecodeIr>(*source);
@@ -3121,7 +3121,7 @@ static std::shared_ptr<ski::bc::BytecodeIr> clone_thread_proto(
  * irs before the transfer.  cache_for() then clones those irs in the
  * worker thread.
  */
-static void prepare_nested_thread_function_protos(
+static void prepare_nested_thread_function_irs(
     const ski::bc::BytecodeIr &ir,
     std::unordered_set<const function_code *> &visiting) {
     for (const ski::bc::Constant &constant : ir.consts) {
@@ -3135,7 +3135,7 @@ static void prepare_nested_thread_function_protos(
         nested->code = constant.function;
         ski::bc::BytecodeIrPtr compiled = prepare_function_body(nested);
         if (compiled)
-            prepare_nested_thread_function_protos(*compiled, visiting);
+            prepare_nested_thread_function_irs(*compiled, visiting);
         visiting.erase(raw);
     }
 }
@@ -3149,7 +3149,7 @@ static bool validate_transferable_body(
     return true;
 }
 
-bool ski_vm_prepare_thread_proto(
+bool ski_vm_prepare_thread_ir(
     const struct value_t *function, ski::bc::BytecodeIrPtr &ir,
     std::string &error) {
     if (!function || function->type != T_func) {
@@ -3180,10 +3180,10 @@ bool ski_vm_prepare_thread_proto(
         return false;
     {
         std::unordered_set<const function_code *> visiting;
-        prepare_nested_thread_function_protos(*source, visiting);
+        prepare_nested_thread_function_irs(*source, visiting);
     }
-    std::shared_ptr<ski::bc::BytecodeIr> copy = clone_thread_proto(source);
-    recover_ast_proto_upvalues(def, *copy);
+    std::shared_ptr<ski::bc::BytecodeIr> copy = clone_thread_ir(source);
+    recover_ast_ir_upvalues(def, *copy);
     ir = std::move(copy);
     return true;
 }
@@ -3219,10 +3219,10 @@ bool ski_vm_prepare_thread_helper(
         return false;
     {
         std::unordered_set<const function_code *> visiting;
-        prepare_nested_thread_function_protos(*source, visiting);
+        prepare_nested_thread_function_irs(*source, visiting);
     }
-    std::shared_ptr<ski::bc::BytecodeIr> copy = clone_thread_proto(source);
-    recover_ast_proto_upvalues(def, *copy);
+    std::shared_ptr<ski::bc::BytecodeIr> copy = clone_thread_ir(source);
+    recover_ast_ir_upvalues(def, *copy);
     ir = std::move(copy);
     return true;
 }
@@ -3318,11 +3318,11 @@ std::shared_ptr<function_code> make_transfer_code(
     cache.ir = payload.ir;
     cache.failure = CompileFailure::None;
     if (ir.has_native_code_id)
-        code->retained_proto = payload.ir;
-    if (payload.pattern_proto && !payload.pattern_roots.empty()) {
+        code->retained_ir = payload.ir;
+    if (payload.pattern_ir && !payload.pattern_roots.empty()) {
         std::shared_ptr<compiled_pattern_set> compiled =
             std::make_shared<compiled_pattern_set>();
-        compiled->ir = payload.pattern_proto;
+        compiled->ir = payload.pattern_ir;
         compiled->roots = payload.pattern_roots;
         cache.param_patterns = compiled;
     }
@@ -3826,19 +3826,19 @@ SKI_THREAD_LOCAL int g_statement_record_suspend = 0;
 SKI_THREAD_LOCAL std::unordered_map<const struct ast *, std::size_t>
     g_statement_positions;
 
-bool encode_statement_proto(const ski::bc::BytecodeIr &ir,
+bool encode_statement_ir(const ski::bc::BytecodeIr &ir,
                             std::string &encoded) {
     if (g_package_loading != 0)
         return false;
     std::string error;
-    return ski_vm_encode_proto_payload(ir, encoded, error);
+    return ski_vm_encode_ir_payload(ir, encoded, error);
 }
 
-bool record_statement_proto(const ski::bc::BytecodeIr &ir) {
+bool record_statement_ir(const ski::bc::BytecodeIr &ir) {
     if (!g_statement_record || g_statement_record_suspend > 0)
         return false;
     std::string encoded;
-    if (!encode_statement_proto(ir, encoded))
+    if (!encode_statement_ir(ir, encoded))
         return false;
     g_statement_record->push_back(std::move(encoded));
     return true;
@@ -3846,7 +3846,7 @@ bool record_statement_proto(const ski::bc::BytecodeIr &ir) {
 
 /* The deferred type checker rewrites statements after they were recorded;
  * recompile the checked AST so the image keeps the rewritten call shape. */
-void forget_proto_functions_recursive(
+void forget_ir_functions_recursive(
     const ski::bc::BytecodeIr &ir,
     std::unordered_set<const ski::bc::BytecodeIr *> &visited,
     std::unordered_set<function_code *> &seen_codes) {
@@ -3858,7 +3858,7 @@ void forget_proto_functions_recursive(
         function_vm_cache &cache = *cache_for(code);
         if (cache.ir) {
             ski::bc::BytecodeIrPtr cached = cache.ir;
-            forget_proto_functions_recursive(*cached, visited, seen_codes);
+            forget_ir_functions_recursive(*cached, visited, seen_codes);
         }
         ski_vm_forget_function_code(code);
     };
@@ -3909,10 +3909,10 @@ void rerecord_statement(struct ast *statement) {
     {
         std::unordered_set<const ski::bc::BytecodeIr *> visited;
         std::unordered_set<function_code *> seen_codes;
-        forget_proto_functions_recursive(*ir, visited, seen_codes);
+        forget_ir_functions_recursive(*ir, visited, seen_codes);
     }
     std::string encoded;
-    if (encode_statement_proto(*ir, encoded))
+    if (encode_statement_ir(*ir, encoded))
         (*g_statement_record)[found->second] = std::move(encoded);
 }
 #endif
@@ -3966,7 +3966,7 @@ bool ski_vm_record_statement(struct ast *statement) {
     if (!ir)
         return false;
     const std::size_t position = g_statement_record->size();
-    if (!record_statement_proto(*ir))
+    if (!record_statement_ir(*ir))
         return false;
     g_statement_positions[statement] = position;
     return true;
@@ -4078,7 +4078,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     if (vm_stats_enabled)
         ++vm_stats.statements_compiled;
 #ifndef SKI_NO_SOURCE_FALLBACK
-    if (record_statement_proto(*ir) && statement &&
+    if (record_statement_ir(*ir) && statement &&
         statement->nodetype == 'Z' && g_statement_record &&
         g_statement_record_suspend == 0)
         g_statement_positions[statement] = g_statement_record->size() - 1;
@@ -4090,7 +4090,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
             if (slot->write) {
                 std::string encoded;
                 std::string cache_error;
-                if (ski_vm_encode_proto_payload(*ir, encoded,
+                if (ski_vm_encode_ir_payload(*ir, encoded,
                                                 cache_error))
                     slot->pending = std::move(encoded);
             }
@@ -4126,7 +4126,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
     }
 #endif
     const auto execute_start = std::chrono::steady_clock::now();
-    value_t *result = ski_vm_execute_proto(*ir);
+    value_t *result = ski_vm_execute_ir(*ir);
     if (vm_stats_enabled)
         vm_stats.execute_ns += elapsed_ns(execute_start);
     if (active_eval_context().control != EVAL_CONTROL_NONE)
@@ -4135,7 +4135,7 @@ struct value_t *ski_vm_eval_statement(struct ast *statement) {
 #endif
 }
 
-std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_protos(
+std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_irs(
     const function_code *code) {
     std::vector<ski::bc::BytecodeIrPtr> out;
     if (!code)
@@ -4147,7 +4147,7 @@ std::vector<ski::bc::BytecodeIrPtr> ski_vm_default_protos(
     return out;
 }
 
-bool ski_vm_cached_param_pattern_proto(
+bool ski_vm_cached_param_pattern_ir(
     const function_code *code, ski::bc::BytecodeIrPtr &ir,
     std::vector<std::uint32_t> &roots) {
     ir.reset();
@@ -4226,7 +4226,7 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
     if (!compiled)
         return false;
     bool native_handled = false;
-    out = ski::aot::execute_native_proto(
+    out = ski::aot::execute_native_ir(
         *compiled,
         (std::size_t)index <= args.size()
             ? const_cast<struct value_t **>(args.data())
@@ -4240,7 +4240,7 @@ bool ski_vm_try_eval_default(const ski::intrusive_ptr<function_def> &def,
                 "parameter");
         return false;
 #else
-        out = ski_vm_execute_proto(*compiled);
+        out = ski_vm_execute_ir(*compiled);
 #endif
     }
     return true;
@@ -4305,10 +4305,10 @@ ParamPatternResult ski_vm_match_parameter_pattern(
         return ParamPatternResult::Unsupported;
 
 #ifdef SKI_NATIVE_AOT_RUNTIME
-    bool matched = match_pattern_proto_native(
+    bool matched = match_pattern_ir_native(
         *compiled->ir, root, value, bindings);
 #else
-    bool matched = ski_vm_match_pattern_proto(
+    bool matched = ski_vm_match_pattern_ir(
         *compiled->ir, root, value, bindings);
 #endif
     return matched ? ParamPatternResult::Matched
@@ -4394,7 +4394,7 @@ bool ski_vm_try_execute_function_body(
         (uint64_t)context.vm_call_depth > vm_stats.max_depth)
         vm_stats.max_depth = context.vm_call_depth;
 #ifndef SKI_NATIVE_AOT_RUNTIME
-    out = ski_vm_execute_proto(*ir, def);
+    out = ski_vm_execute_ir(*ir, def);
 #endif
     return true;
 }

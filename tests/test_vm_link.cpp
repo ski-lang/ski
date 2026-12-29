@@ -54,7 +54,7 @@ int main() {
     load.op = static_cast<uint8_t>(Op::LoadConst);
     ir.code.push_back(load);
 
-    value_t *result = ski_vm_execute_proto(ir);
+    value_t *result = ski_vm_execute_ir(ir);
     bool ok = result && result->type == T_int &&
               ((int_value_t *)result)->value == 42;
     freeval(result);

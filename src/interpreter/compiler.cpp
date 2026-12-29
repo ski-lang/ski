@@ -841,7 +841,7 @@ struct Compiler {
                                      : child.error.c_str());
             return 0;
         }
-        if (!finalize_proto(child.ir, child.error)) {
+        if (!finalize_ir(child.ir, child.error)) {
             fail(child.error.c_str());
             return 0;
         }
@@ -1141,7 +1141,7 @@ struct Compiler {
         return captures;
     }
 
-    uint32_t add_expression_proto(
+    uint32_t add_expression_ir(
         struct ast *expression, const std::string &suffix,
         const std::vector<ski::bc::DeferCapture> *captures = nullptr,
         bool forbid_control_exit = false) {
@@ -1164,22 +1164,22 @@ struct Compiler {
                                      : child.error.c_str());
             return 0;
         }
-        if (!finalize_proto(child.ir, child.error)) {
+        if (!finalize_ir(child.ir, child.error)) {
             fail(child.error.c_str());
             return 0;
         }
-        ir.defer_protos.push_back(
+        ir.defer_irs.push_back(
             std::make_shared<const BytecodeIr>(std::move(child.ir)));
         ir.defer_captures.push_back(
             captures ? *captures
                      : std::vector<ski::bc::DeferCapture>());
-        return static_cast<uint32_t>(ir.defer_protos.size() - 1);
+        return static_cast<uint32_t>(ir.defer_irs.size() - 1);
     }
 
-    uint32_t add_defer_proto(struct ast *expression) {
+    uint32_t add_defer_ir(struct ast *expression) {
         std::vector<ski::bc::DeferCapture> captures =
             collect_defer_captures(expression);
-        return add_expression_proto(expression, "$defer", &captures, true);
+        return add_expression_ir(expression, "$defer", &captures, true);
     }
 
     uint32_t add_import(const struct import_node *node,
@@ -3072,7 +3072,7 @@ struct Compiler {
                     emit(Op::RuntimeError, 0, 0, message, here);
                     return;
                 }
-                uint32_t descriptor = add_defer_proto(node->l);
+                uint32_t descriptor = add_defer_ir(node->l);
                 if (!ok) return;
                 emit(Op::DeferPush, 0, 0, descriptor, here);
                 emit_null(here);
@@ -3751,11 +3751,11 @@ struct Compiler {
                                        : "";
                 }
                 if (!desc.literal_value) {
-                    uint32_t proto_index =
-                        add_expression_proto(literal, "$pattern");
+                    uint32_t ir_index =
+                        add_expression_ir(literal, "$pattern");
                     if (!ok)
                         return UINT32_MAX;
-                    desc.literal_expr = ir.defer_protos[proto_index];
+                    desc.literal_expr = ir.defer_irs[ir_index];
                 }
                 break;
             }
@@ -5327,7 +5327,7 @@ BytecodeIrPtr ski_compile_statement(struct ast *statement,
                                        : compiler.error;
         return nullptr;
     }
-    if (!finalize_proto(compiler.ir, error))
+    if (!finalize_ir(compiler.ir, error))
         return nullptr;
     return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
@@ -5360,7 +5360,7 @@ BytecodeIrPtr ski_compile_default_expression(
                                        : compiler.error;
         return nullptr;
     }
-    if (!finalize_proto(compiler.ir, error))
+    if (!finalize_ir(compiler.ir, error))
         return nullptr;
     return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
@@ -5472,7 +5472,7 @@ ski_compile_parameter_patterns(struct function_code *code,
         compiled->roots.push_back(index);
     }
 
-    if (!finalize_proto(compiler.ir, error))
+    if (!finalize_ir(compiler.ir, error))
         return nullptr;
     compiled->ir =
         std::make_shared<const BytecodeIr>(std::move(compiler.ir));
@@ -5627,7 +5627,7 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
         diag_report_warning(entry.second.line, entry.second.column,
                             "warning", message.c_str());
     }
-    if (!finalize_proto(compiler.ir, error))
+    if (!finalize_ir(compiler.ir, error))
         return nullptr;
     return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }

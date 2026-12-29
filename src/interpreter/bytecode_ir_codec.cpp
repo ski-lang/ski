@@ -48,21 +48,21 @@ struct codec_scope {
 
 const bytecode_ir_codec_hooks &active_hooks() { return *g_state->hooks; }
 
-bool write_proto_body(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_body(writer &out, const ski::bc::BytecodeIr &ir,
                       std::string &error);
-bool read_proto_body(reader &in, const std::shared_ptr<ski::bc::BytecodeIr> &ir,
+bool read_ir_body(reader &in, const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error);
 
 /* Write one BytecodeIr reference through the object table: a back-reference for
  * an already emitted node, otherwise a new-object marker and its body. */
-bool write_proto_ref(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_ref(writer &out, const ski::bc::BytecodeIr &ir,
                      std::string &error) {
     if (g_state->metadata_only) {
-        if (!active_hooks().write_proto_ref) {
+        if (!active_hooks().write_ir_ref) {
             error = "metadata codec requires a BytecodeIr reference hook";
             return false;
         }
-        return active_hooks().write_proto_ref(out, ir, error);
+        return active_hooks().write_ir_ref(out, ir, error);
     }
     auto found = g_state->write_ids.find(&ir);
     if (found != g_state->write_ids.end()) {
@@ -72,17 +72,17 @@ bool write_proto_ref(writer &out, const ski::bc::BytecodeIr &ir,
     }
     g_state->write_ids.emplace(&ir, g_state->next_id++);
     out.u8(0);
-    return write_proto_body(out, ir, error);
+    return write_ir_body(out, ir, error);
 }
 
-bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &ir,
+bool read_ir_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &ir,
                     std::string &error) {
     if (g_state->metadata_only) {
-        if (!active_hooks().read_proto_ref) {
+        if (!active_hooks().read_ir_ref) {
             error = "metadata codec requires a BytecodeIr reference hook";
             return false;
         }
-        return active_hooks().read_proto_ref(in, ir, error);
+        return active_hooks().read_ir_ref(in, ir, error);
     }
     uint8_t marker = 0;
     if (!in.u8(marker)) {
@@ -104,7 +104,7 @@ bool read_proto_ref(reader &in, std::shared_ptr<ski::bc::BytecodeIr> &ir,
     }
     auto object = std::make_shared<ski::bc::BytecodeIr>();
     g_state->read_objects.push_back(object);
-    if (!read_proto_body(in, object, error))
+    if (!read_ir_body(in, object, error))
         return false;
     ir = std::move(object);
     return true;
@@ -128,7 +128,7 @@ bool write_pattern(writer &out, const ski::bc::PatternDesc &pattern,
         return false;
     out.u8(pattern.literal_expr ? 1 : 0);
     if (pattern.literal_expr) {
-        if (!write_proto_ref(out, *pattern.literal_expr, error))
+        if (!write_ir_ref(out, *pattern.literal_expr, error))
             return false;
     }
     out.u32((uint32_t)pattern.items.size());
@@ -199,7 +199,7 @@ bool read_pattern(reader &in, ski::bc::PatternDesc &pattern,
     }
     if (has_expr) {
         std::shared_ptr<ski::bc::BytecodeIr> expr;
-        if (!read_proto_ref(in, expr, error))
+        if (!read_ir_ref(in, expr, error))
             return false;
         pattern.literal_expr = std::move(expr);
     }
@@ -268,7 +268,7 @@ bool read_pattern(reader &in, ski::bc::PatternDesc &pattern,
     return true;
 }
 
-bool write_proto_core(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_core(writer &out, const ski::bc::BytecodeIr &ir,
                       std::string &error) {
 
     out.str(ir.name);
@@ -335,7 +335,7 @@ bool write_proto_core(writer &out, const ski::bc::BytecodeIr &ir,
     return true;
 }
 
-bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_meta(writer &out, const ski::bc::BytecodeIr &ir,
                       std::string &error) {
     out.u32((uint32_t)ir.iters.size());
     for (const ski::bc::IterDesc &iter : ir.iters) {
@@ -446,7 +446,7 @@ bool write_proto_meta(writer &out, const ski::bc::BytecodeIr &ir,
     return true;
 }
 
-bool write_proto_symbols(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_symbols(writer &out, const ski::bc::BytecodeIr &ir,
                          std::string &error) {
     (void)error;
     out.u32((uint32_t)ir.param_names.size());
@@ -546,7 +546,7 @@ bool write_proto_symbols(writer &out, const ski::bc::BytecodeIr &ir,
     return true;
 }
 
-bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_decl_meta(writer &out, const ski::bc::BytecodeIr &ir,
                            std::string &error) {
     out.u32((uint32_t)ir.struct_decls.size());
     for (const ski::bc::StructDeclMeta &decl : ir.struct_decls) {
@@ -651,13 +651,13 @@ bool write_proto_decl_meta(writer &out, const ski::bc::BytecodeIr &ir,
     return true;
 }
 
-bool write_proto_defers(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_defers(writer &out, const ski::bc::BytecodeIr &ir,
                         std::string &error) {
-    out.u32((uint32_t)ir.defer_protos.size());
+    out.u32((uint32_t)ir.defer_irs.size());
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         ir.defer_protos) {
+         ir.defer_irs) {
         out.u8(defer ? 1 : 0);
-        if (defer && !write_proto_ref(out, *defer, error))
+        if (defer && !write_ir_ref(out, *defer, error))
             return false;
     }
     out.u32((uint32_t)ir.defer_captures.size());
@@ -673,29 +673,29 @@ bool write_proto_defers(writer &out, const ski::bc::BytecodeIr &ir,
     return true;
 }
 
-bool write_proto_packages(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_packages(writer &out, const ski::bc::BytecodeIr &ir,
                           std::string &error) {
     out.u32((uint32_t)ir.packages.size());
     for (const ski::bc::PackageDesc &package : ir.packages) {
         out.str(package.name);
         out.u8(package.body ? 1 : 0);
-        if (package.body && !write_proto_ref(out, *package.body, error))
+        if (package.body && !write_ir_ref(out, *package.body, error))
             return false;
     }
     return true;
 }
 
-bool write_proto_body(writer &out, const ski::bc::BytecodeIr &ir,
+bool write_ir_body(writer &out, const ski::bc::BytecodeIr &ir,
                  std::string &error) {
-    return write_proto_core(out, ir, error) &&
-           write_proto_meta(out, ir, error) &&
-           write_proto_packages(out, ir, error) &&
-           write_proto_symbols(out, ir, error) &&
-           write_proto_decl_meta(out, ir, error) &&
-           write_proto_defers(out, ir, error);
+    return write_ir_core(out, ir, error) &&
+           write_ir_meta(out, ir, error) &&
+           write_ir_packages(out, ir, error) &&
+           write_ir_symbols(out, ir, error) &&
+           write_ir_decl_meta(out, ir, error) &&
+           write_ir_defers(out, ir, error);
 }
 
-bool read_proto_core(reader &in,
+bool read_ir_core(reader &in,
                      const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error) {
 
@@ -800,7 +800,7 @@ bool read_proto_core(reader &in,
     return true;
 }
 
-bool read_proto_meta(reader &in,
+bool read_ir_meta(reader &in,
                      const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error) {
     uint32_t iter_count = 0;
@@ -928,7 +928,7 @@ bool read_proto_meta(reader &in,
     return true;
 }
 
-bool read_proto_symbols(reader &in,
+bool read_ir_symbols(reader &in,
                         const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                         std::string &error) {
     uint32_t import_count = 0;
@@ -1151,7 +1151,7 @@ bool read_proto_symbols(reader &in,
     return true;
 }
 
-bool read_proto_decl_meta(reader &in,
+bool read_ir_decl_meta(reader &in,
                           const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                           std::string &error) {
     uint32_t param_count = 0;
@@ -1416,7 +1416,7 @@ bool read_proto_decl_meta(reader &in,
     return true;
 }
 
-bool read_proto_defers(reader &in,
+bool read_ir_defers(reader &in,
                        const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                        std::string &error) {
     uint32_t struct_count = 0;
@@ -1683,7 +1683,7 @@ bool read_proto_defers(reader &in,
         error = in.error;
         return false;
     }
-    ir->defer_protos.reserve(defer_count);
+    ir->defer_irs.reserve(defer_count);
     for (uint32_t i = 0; i < defer_count; ++i) {
         uint8_t present = 0;
         if (!in.u8(present)) {
@@ -1691,13 +1691,13 @@ bool read_proto_defers(reader &in,
             return false;
         }
         if (!present) {
-            ir->defer_protos.push_back(nullptr);
+            ir->defer_irs.push_back(nullptr);
             continue;
         }
         std::shared_ptr<ski::bc::BytecodeIr> defer;
-        if (!read_proto_ref(in, defer, error))
+        if (!read_ir_ref(in, defer, error))
             return false;
-        ir->defer_protos.push_back(std::move(defer));
+        ir->defer_irs.push_back(std::move(defer));
     }
     uint32_t defer_capture_count = 0;
     if (!in.count(defer_capture_count)) {
@@ -1741,7 +1741,7 @@ bool read_proto_defers(reader &in,
     return true;
 }
 
-bool read_proto_packages(reader &in, ski::bc::BytecodeIr &ir,
+bool read_ir_packages(reader &in, ski::bc::BytecodeIr &ir,
                          std::string &error) {
     uint32_t count = 0;
     if (!in.count(count)) {
@@ -1758,7 +1758,7 @@ bool read_proto_packages(reader &in, ski::bc::BytecodeIr &ir,
         }
         if (has_body) {
             std::shared_ptr<ski::bc::BytecodeIr> body;
-            if (!read_proto_ref(in, body, error))
+            if (!read_ir_ref(in, body, error))
                 return false;
             package.body = std::move(body);
         }
@@ -1767,18 +1767,18 @@ bool read_proto_packages(reader &in, ski::bc::BytecodeIr &ir,
     return true;
 }
 
-bool read_proto_body(reader &in,
+bool read_ir_body(reader &in,
                      const std::shared_ptr<ski::bc::BytecodeIr> &ir,
                      std::string &error) {
-    if (!(read_proto_core(in, ir, error) &&
-          read_proto_meta(in, ir, error) &&
-          read_proto_symbols(in, ir, error) &&
+    if (!(read_ir_core(in, ir, error) &&
+          read_ir_meta(in, ir, error) &&
+          read_ir_symbols(in, ir, error) &&
           /* The reader's meta/symbols split spans the writer's meta
            * section, so packages follow symbols to keep the byte order
            * identical. */
-          read_proto_packages(in, *ir, error) &&
-          read_proto_decl_meta(in, ir, error) &&
-          read_proto_defers(in, ir, error)))
+          read_ir_packages(in, *ir, error) &&
+          read_ir_decl_meta(in, ir, error) &&
+          read_ir_defers(in, ir, error)))
         return false;
     ir->returns_exact = bytecode_ir_returns_exact(*ir);
     return true;
@@ -1787,20 +1787,20 @@ bool read_proto_body(reader &in,
 
 } // namespace
 
-bool write_proto(writer &out, const BytecodeIr &ir,
+bool write_ir(writer &out, const BytecodeIr &ir,
                  const bytecode_ir_codec_hooks &hooks, std::string &error) {
     codec_scope scope(hooks);
     /* The root is object 0 so a nested node can point back to it. */
     g_state->write_ids.emplace(&ir, g_state->next_id++);
-    return write_proto_body(out, ir, error);
+    return write_ir_body(out, ir, error);
 }
 
-bool read_proto(reader &in, std::shared_ptr<BytecodeIr> &ir,
+bool read_ir(reader &in, std::shared_ptr<BytecodeIr> &ir,
                 const bytecode_ir_codec_hooks &hooks, std::string &error) {
     codec_scope scope(hooks);
     ir = std::make_shared<BytecodeIr>();
     g_state->read_objects.push_back(ir);
-    return read_proto_body(in, ir, error);
+    return read_ir_body(in, ir, error);
 }
 
 bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &ir,
@@ -1808,7 +1808,7 @@ bool write_bytecode_ir_metadata(writer &out, const BytecodeIr &ir,
                           std::string &error) {
     codec_scope scope(hooks);
     g_state->metadata_only = true;
-    return write_proto_body(out, ir, error);
+    return write_ir_body(out, ir, error);
 }
 
 bool read_bytecode_ir_metadata(reader &in, std::shared_ptr<BytecodeIr> &ir,
@@ -1818,7 +1818,7 @@ bool read_bytecode_ir_metadata(reader &in, std::shared_ptr<BytecodeIr> &ir,
     g_state->metadata_only = true;
     ir = std::make_shared<BytecodeIr>();
     g_state->read_objects.push_back(ir);
-    if (!read_proto_body(in, ir, error))
+    if (!read_ir_body(in, ir, error))
         return false;
     ir->returns_exact = false;
     return true;

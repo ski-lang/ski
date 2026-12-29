@@ -77,7 +77,7 @@ struct thread_transfer_function {
      * the function is called. */
     std::vector<ski::bc::BytecodeIrPtr> defaults;
     /* Optional compiled parameter-pattern set, parallel to the symlist. */
-    ski::bc::BytecodeIrPtr pattern_proto;
+    ski::bc::BytecodeIrPtr pattern_ir;
     std::vector<uint32_t> pattern_roots;
     /* Runtime-only hint: this function value is attached as a type method
      * even when the cached BytecodeIr predates method registration. */
@@ -228,7 +228,7 @@ void ski_vm_shutdown();
  * run without the parent's global scope.  Captured upvalues are carried by
  * value and re-bound in the child runtime.
  */
-bool ski_vm_prepare_thread_proto(
+bool ski_vm_prepare_thread_ir(
     const struct value_t *function, ski::bc::BytecodeIrPtr &ir,
     std::string &error);
 

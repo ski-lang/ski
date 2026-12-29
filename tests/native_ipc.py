@@ -1068,10 +1068,10 @@ def main():
                 symbols = subprocess.run(
                     [nm, "-C", str(native)], capture_output=True,
                     text=True, timeout=TIMEOUT).stdout
-                for forbidden in ("ski_vm_decode_proto_payload(",
-                               "ski_vm_encode_proto_payload(",
-                               "anonymous namespace)::read_proto(",
-                               "anonymous namespace)::write_proto("):
+                for forbidden in ("ski_vm_decode_ir_payload(",
+                               "ski_vm_encode_ir_payload(",
+                               "anonymous namespace)::read_ir(",
+                               "anonymous namespace)::write_ir("):
                     if forbidden in symbols:
                         failures.append(
                             f"native runtime still links SKPR/STTH symbol: "

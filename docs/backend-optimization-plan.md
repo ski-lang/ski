@@ -368,8 +368,8 @@ CI 策略：
 - **U1 部分完成**
   - `bytecode.h` 增加 `ScalarKind` / `ScalarParamInfo` / `ScalarSlotInfo` / `ScalarOpInfo` / `ScalarPlan`；
   - `bytecode.cpp` 增加保守 `build_scalar_plan()`，覆盖标量参数 / 槽位 / 运算 / 比较 / 分支 / 循环资格分析；
-  - 编译器在 `finalize_proto()` 生成计划，并从显式标量类型与字面量推断槽位种子；
-  - `bytecode_ir_codec` 完成计划序列化 / 反序列化与合法性检查，`kPayloadVersion`、`kProtoAbiVersion` 递增；`proto_fingerprint` 纳入计划；
+  - 编译器在 `finalize_ir()` 生成计划，并从显式标量类型与字面量推断槽位种子；
+  - `bytecode_ir_codec` 完成计划序列化 / 反序列化与合法性检查，`kPayloadVersion`、`kIrAbiVersion` 递增；`proto_fingerprint` 纳入计划；
   - `bytecode_ir_codec_test` 增加计划 round-trip 断言。
 - **U2 核心完成（随机 fuzz / 统计待补）**
   - 新增 `src/interpreter/scalar_contract.{h,cpp}`，提供共享无 boxing 的 `int` / `float` / `bool` 运算、比较、truthy、negate、increment 快路原语和 owning `apply_*` 慢路径；
@@ -447,7 +447,7 @@ CI 策略：
     VM 仍保持参考语义路径；当前收益来自 eligible 帧避免逐 op 装箱 / 引用计数 / 动态类型分派，通用 VM 路径未改变语义；
   - 测试：`vm_differential` 增加固定标量循环 / 浮点 / char / 错误诊断对照（160 例通过），`jit_differential`（48 例）、`vm_link_test`、`aot_probe`、`bytecode_ir_codec`、`scalar_contract`、`docs_sync` 全部通过。
 - **U7 部分落地（AOT / JIT / VM 标量自递归 / tail self-call 未装箱内部调用 + AOT / JIT / VM 跨函数标量直接调用 / direct tail）**
-  - 类型检查器在静态解析到 callee 函数代码等于当前正在检查函数时记录 `ufncall::scalar_self_call`，在函数体内解析到其他静态已知函数时记录 `ufncall::scalar_direct_code`；编译器为普通非 tail 与 return 位置的 tail 调用（无 spread / type-args / launch / raw-async 的简单命名调用）在 callee load（`LoadGlobal` / `LoadName`）与 `Call` / `TailCall` 上写入 `kInstrFlagScalarSelfCall = 0x20` 或 `kInstrFlagScalarDirectCall = 0x40`，并为非 self 直接调用附加 `CallDesc` scalar 参数 / 返回 kind 元数据；`CallDesc` 编码字段追加，`kProtoAbiVersion` 递增到 7，bytecode / verifier / 通用后端忽略未知标记并保持原动态调用语义；
+  - 类型检查器在静态解析到 callee 函数代码等于当前正在检查函数时记录 `ufncall::scalar_self_call`，在函数体内解析到其他静态已知函数时记录 `ufncall::scalar_direct_code`；编译器为普通非 tail 与 return 位置的 tail 调用（无 spread / type-args / launch / raw-async 的简单命名调用）在 callee load（`LoadGlobal` / `LoadName`）与 `Call` / `TailCall` 上写入 `kInstrFlagScalarSelfCall = 0x20` 或 `kInstrFlagScalarDirectCall = 0x40`，并为非 self 直接调用附加 `CallDesc` scalar 参数 / 返回 kind 元数据；`CallDesc` 编码字段追加，`kIrAbiVersion` 递增到 7，bytecode / verifier / 通用后端忽略未知标记并保持原动态调用语义；
   - `compute_scalar_plan` 识别成对标记：`LoadGlobal/LoadName` 作为内部 callee token，self `Call` / `TailCall` 要求 argc 与当前函数参数个数一致、每个实参的静态 scalar kind 与参数类型匹配并以函数 `return_kind` 推导；direct `Call` / `TailCall` 从 `CallDesc` 校验参数 kind 并取得静态返回 kind，`Call` 继续栈类型推导，`TailCall` 作为终止控制流不 fallthrough；普通调用 / 混合参数 / 动态 callee 仍使函数保持 ineligible 并走通用路径；
   - AOT scalar lowering 对每个 scalar-plan BytecodeIr 生成 boxed wrapper + 内部未装箱 ABI：
     - 对外 `@symbol` boxed wrapper：保留原 entry guard / unpack / box 边界，新增入口 self-binding guard（`scalar_self_guard`）与直接目标 guard（`scalar_direct_guard`，递归校验目标及其可达 scalar direct-call graph、目标签名与 provider 内部 ABI 注册），失败回退 generic native entry（仍零 VM 回退）；随后以 raw i64 参数数组调用内部 ABI 并装箱结果；

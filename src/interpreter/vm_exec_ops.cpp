@@ -99,13 +99,13 @@ Executor::OpResult Executor::run_handler_defer_op(Op op, const Instr &ins) {
                 return OpResult::Continue;
 
             case Op::DeferPush: {
-                if (ins.b >= ir().defer_protos.size() ||
+                if (ins.b >= ir().defer_irs.size() ||
                     defer_scopes_.empty()) {
                     yyerror("invalid bytecode defer descriptor");
                     return OpResult::Abort;
                 }
                 defer_record record;
-                record.ir = ir().defer_protos[ins.b];
+                record.ir = ir().defer_irs[ins.b];
                 if (ins.b < ir().defer_captures.size()) {
                     const std::vector<ski::bc::DeferCapture> &captures =
                         ir().defer_captures[ins.b];
@@ -158,7 +158,7 @@ Executor::OpResult Executor::run_module_op(Op op, const Instr &ins) {
                         ? desc.name
                         : saved_package;
                 diag_set_package_name(package_name);
-                value_t *body_ret = execute_proto(*desc.body);
+                value_t *body_ret = execute_ir(*desc.body);
                 bool invalid_control =
                     body_ret && (body_ret->type == T_return ||
                                  body_ret->type == T_break ||
@@ -530,7 +530,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     pattern_bindings_scratch_;
                 free_pattern_bindings(bindings);
                 bool matched =
-                    match_pattern_proto(ir(), ins.b, subject, bindings);
+                    match_pattern_ir(ir(), ins.b, subject, bindings);
                 freeval(subject);
                 if (context_.runtime_error_count != errors_before_) {
                     free_pattern_bindings(bindings);
@@ -579,7 +579,7 @@ Executor::OpResult Executor::run_pattern_op(Op op, const Instr &ins) {
                     pattern_bindings_scratch_;
                 free_pattern_bindings(bindings);
                 bool matched =
-                    match_pattern_proto(ir(), ins.b, value, bindings);
+                    match_pattern_ir(ir(), ins.b, value, bindings);
                 if (context_.runtime_error_count != errors_before_) {
                     free_pattern_bindings(bindings);
                     freeval(value);

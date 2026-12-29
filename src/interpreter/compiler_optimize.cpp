@@ -630,7 +630,7 @@ void remove_nops(BytecodeIr &ir) {
     ir.locs = std::move(locs);
 }
 
-void optimize_proto(BytecodeIr &ir) {
+void optimize_ir(BytecodeIr &ir) {
     if (!bytecode_optimization_enabled())
         return;
     thread_jumps(ir);
@@ -720,9 +720,9 @@ bool bytecode_ir_inout_self_unchanged(const BytecodeIr &ir) {
 
 } // namespace
 
-bool finalize_proto(ski::bc::BytecodeIr &ir, std::string &error) {
+bool finalize_ir(ski::bc::BytecodeIr &ir, std::string &error) {
 
-    optimize_proto(ir);
+    optimize_ir(ir);
     ir.call_method_ic.assign(ir.code.size(),
                                 ski::bc::MethodCallCacheEntry{});
     uint32_t max_stack = 0;

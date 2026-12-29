@@ -1734,7 +1734,7 @@ bool validate_runtime_metadata(const runtime_payload &payload,
     }
     if (payload.bytecode_ir_codec_version != runtime_profile.bytecode_ir_codec_version ||
         payload.bytecode_ir_codec_version !=
-            (std::uint64_t)ski::bc::store::kProtoAbiVersion) {
+            (std::uint64_t)ski::bc::store::kIrAbiVersion) {
         error = "runtime payload BytecodeIr codec version does not match this CLI";
         return false;
     }

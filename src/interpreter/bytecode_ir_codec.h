@@ -53,15 +53,15 @@ struct bytecode_ir_codec_hooks {
      * instead of recursively embedding their bodies. */
     std::function<bool(transfer_codec::writer &, const BytecodeIr &,
                        std::string &error)>
-        write_proto_ref;
+        write_ir_ref;
     std::function<bool(transfer_codec::reader &, std::shared_ptr<BytecodeIr> &,
                        std::string &error)>
-        read_proto_ref;
+        read_ir_ref;
 };
 
-bool write_proto(transfer_codec::writer &out, const BytecodeIr &ir,
+bool write_ir(transfer_codec::writer &out, const BytecodeIr &ir,
                  const bytecode_ir_codec_hooks &hooks, std::string &error);
-bool read_proto(transfer_codec::reader &in, std::shared_ptr<BytecodeIr> &ir,
+bool read_ir(transfer_codec::reader &in, std::shared_ptr<BytecodeIr> &ir,
                 const bytecode_ir_codec_hooks &hooks, std::string &error);
 
 /* Metadata-only variant: omits instruction/location arrays and requires the

@@ -546,14 +546,14 @@ bool effect_for(const BytecodeIr &ir, const Instr &ins, size_t pc,
             stack(1, 0);
             break;
         case Op::DeferPush:
-            if (ins.b >= ir.defer_protos.size())
+            if (ins.b >= ir.defer_irs.size())
                 return fail(error, at_pc("defer descriptor out of range", pc));
             if (!ir.uses_defers)
                 return fail(error, at_pc("defer flag missing", pc));
             if (ins.b < ir.defer_captures.size()) {
                 const std::vector<DeferCapture> &captures =
                     ir.defer_captures[ins.b];
-                const BytecodeIrPtr &child = ir.defer_protos[ins.b];
+                const BytecodeIrPtr &child = ir.defer_irs[ins.b];
                 if (!child || child->upvalues.size() != captures.size())
                     return fail(error,
                                 at_pc("defer capture count mismatch", pc));
@@ -845,7 +845,7 @@ bool verify_tree_impl(const BytecodeIr &ir, std::string &error,
     if (!verify_single(ir, error, nullptr))
         return false;
 
-    for (const BytecodeIrPtr &child : ir.defer_protos) {
+    for (const BytecodeIrPtr &child : ir.defer_irs) {
         if (child && !verify_tree_impl(*child, error, visiting, done))
             return false;
     }

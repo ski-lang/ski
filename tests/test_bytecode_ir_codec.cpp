@@ -77,8 +77,8 @@ std::shared_ptr<BytecodeIr> make_root() {
     append_return(*child);
     /* The same child appears in several sections: the object table must
      * emit it once and restore the sharing on read. */
-    root->defer_protos.push_back(child);
-    root->defer_protos.push_back(child);
+    root->defer_irs.push_back(child);
+    root->defer_irs.push_back(child);
     root->defer_captures.resize(2);
 
     PackageDesc first;
@@ -133,28 +133,28 @@ bool run() {
 
     std::string error;
     writer first;
-    if (!ski::bc::codec::write_proto(first, *root, hooks, error))
+    if (!ski::bc::codec::write_ir(first, *root, hooks, error))
         return fail("write failed", error);
     writer second;
-    if (!ski::bc::codec::write_proto(second, *root, hooks, error))
+    if (!ski::bc::codec::write_ir(second, *root, hooks, error))
         return fail("second write failed", error);
     if (first.data != second.data)
         return fail("encoding is not deterministic");
 
     reader in(first.data);
     std::shared_ptr<BytecodeIr> decoded;
-    if (!ski::bc::codec::read_proto(in, decoded, hooks, error))
+    if (!ski::bc::codec::read_ir(in, decoded, hooks, error))
         return fail("read failed", error);
     if (in.pos != in.data.size())
         return fail("reader did not consume the whole payload");
-    if (decoded->defer_protos.size() != 2 ||
-        decoded->defer_protos[0] != decoded->defer_protos[1])
+    if (decoded->defer_irs.size() != 2 ||
+        decoded->defer_irs[0] != decoded->defer_irs[1])
         return fail("defer sharing was not restored");
     if (decoded->packages.size() != 2 ||
         decoded->packages[0].body != decoded->packages[1].body)
         return fail("package sharing was not restored");
     if (decoded->patterns.empty() ||
-        decoded->patterns[0].literal_expr != decoded->defer_protos[0])
+        decoded->patterns[0].literal_expr != decoded->defer_irs[0])
         return fail("cross-section sharing was not restored");
     if (decoded->scalar_plan.version != root->scalar_plan.version ||
         decoded->scalar_plan.eligible != root->scalar_plan.eligible ||
@@ -205,7 +205,7 @@ bool run_store() {
     header.build_id = 42;
 
     const std::vector<std::pair<Section, std::string>> sections = {
-        {Section::Protos, "ir-bytes"},
+        {Section::Irs, "ir-bytes"},
         {Section::SourceMap, std::string(300, 'x')},
     };
     std::string artifact;
@@ -261,7 +261,7 @@ bool run_store_file() {
     header.typecheck_mode = 1;
     header.dep_closure_hash = 7;
     const std::vector<std::pair<Section, std::string>> sections = {
-        {Section::Protos, "payload"},
+        {Section::Irs, "payload"},
     };
     std::string artifact;
     std::string error;
@@ -386,7 +386,7 @@ bool run_image() {
         return fail("image rejected diagnostic-only std fingerprint metadata",
                     error);
     std::string future_abi = bytes;
-    const std::uint32_t too_new_abi = kProtoAbiVersion + 1;
+    const std::uint32_t too_new_abi = kIrAbiVersion + 1;
     for (int i = 0; i < 4; ++i)
         future_abi[20 + i] = (char)((too_new_abi >> (8 * i)) & 0xFFu);
     const std::string digest =

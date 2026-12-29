@@ -53,13 +53,13 @@ class native_module_builder {
         std::vector<std::string> global_names;
     };
     struct function_identity {
-        ski::ipc::ProtoLayout layout;
+        ski::ipc::IrLayout layout;
         ski::ipc::CodeId code_id;
         bool has_code_id = false;
         std::uint64_t generation = 0;
     };
     bool add_impl(const ski::bc::BytecodeIr &ir,
-                  const ski::ipc::ProtoLayout *layout,
+                  const ski::ipc::IrLayout *layout,
                   const ski::ipc::CodeId *identity_override,
                   std::uint64_t &hash, std::string &error);
     const function_identity &ensure_function_identity(
@@ -69,7 +69,7 @@ class native_module_builder {
     void note_function_code(const std::shared_ptr<function_code> &code);
     std::vector<entry> entries_;
     std::string functions_;
-    std::map<std::string, std::shared_ptr<ski::bc::BytecodeIr>> metadata_protos_;
+    std::map<std::string, std::shared_ptr<ski::bc::BytecodeIr>> metadata_irs_;
     std::map<std::string, function_meta> function_meta_;
     std::unordered_set<std::string> scanned_metadata_;
     std::unordered_map<const function_code *, function_identity>

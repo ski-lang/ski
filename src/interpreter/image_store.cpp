@@ -304,7 +304,7 @@ bool decode_image(std::string_view data,
         fingerprint.format_version = std::uint32_t(kFormatVersion);
         image.fingerprint = fingerprint;
         const compat_result abi_compat =
-            proto_abi_version_compat(fingerprint.bytecode_ir_codec_version);
+            ir_abi_version_compat(fingerprint.bytecode_ir_codec_version);
         if (abi_compat == compat_result::TooNew)
             return fail(error,
                         "application image requires a newer runtime "
@@ -318,7 +318,7 @@ bool decode_image(std::string_view data,
                         "supported");
         const compat_result requirements_compat = check_compat_requirements(
             requirements, fingerprint.bytecode_ir_codec_version,
-            kMinSupportedProtoAbiVersion, kProtoAbiVersion);
+            kMinSupportedIrAbiVersion, kIrAbiVersion);
         if (requirements_compat == compat_result::TooNew)
             return fail(error,
                         "application image requires a newer runtime "

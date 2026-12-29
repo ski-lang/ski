@@ -167,7 +167,7 @@ void apply_runtime_profile(artifact_header &header) {
     header.compiler_hash = profile.compiler_hash;
     header.std_hash = profile.std_hash;
     header.platform_key = profile.platform_key;
-    header.bytecode_ir_codec_version = kProtoAbiVersion;
+    header.bytecode_ir_codec_version = kIrAbiVersion;
 }
 
 bool fingerprint_matches(const artifact_header &header,
@@ -195,7 +195,7 @@ bool image_fingerprint_matches(const artifact_header &header,
      * image carries its own compiled std modules) must not reject an image. */
     if (header.format_version != expected.format_version)
         return false;
-    return proto_abi_version_compat(header.bytecode_ir_codec_version) ==
+    return ir_abi_version_compat(header.bytecode_ir_codec_version) ==
            compat_result::Ok;
 }
 

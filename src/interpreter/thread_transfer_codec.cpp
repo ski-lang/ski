@@ -341,7 +341,7 @@ bool read_value_ctx(reader &in, value_owner &value, int depth,
 bool read_value_body(reader &in, value_tag tag, value_owner &value,
                      int depth, std::string &error, value_read_memo &memo);
 
-bool validate_heap_comparator_proto_impl(
+bool validate_heap_comparator_ir_impl(
     const ski::bc::BytecodeIr &ir,
     std::unordered_set<const ski::bc::BytecodeIr *> &visited, int depth,
     std::string &error) {
@@ -438,18 +438,18 @@ bool validate_heap_comparator_proto_impl(
         }
     }
     for (const std::shared_ptr<const ski::bc::BytecodeIr> &defer :
-         ir.defer_protos) {
-        if (defer && !validate_heap_comparator_proto_impl(
+         ir.defer_irs) {
+        if (defer && !validate_heap_comparator_ir_impl(
                          *defer, visited, depth + 1, error))
             return false;
     }
     return true;
 }
 
-bool validate_heap_comparator_proto(const ski::bc::BytecodeIr &ir,
+bool validate_heap_comparator_ir(const ski::bc::BytecodeIr &ir,
                                     std::string &error) {
     std::unordered_set<const ski::bc::BytecodeIr *> visited;
-    return validate_heap_comparator_proto_impl(ir, visited, 0, error);
+    return validate_heap_comparator_ir_impl(ir, visited, 0, error);
 }
 
 bool prepare_heap_comparator(const struct value_t *less,
@@ -478,7 +478,7 @@ bool prepare_heap_comparator(const struct value_t *less,
                                       : prepare_error;
         return false;
     }
-    return validate_heap_comparator_proto(*ir, error);
+    return validate_heap_comparator_ir(*ir, error);
 }
 
 bool validate_heap_comparator_value(const struct value_t *less,
@@ -496,11 +496,11 @@ bool write_heap_comparator(writer &out, const struct value_t *less,
     ski::bc::BytecodeIrPtr ir;
     if (!prepare_heap_comparator(less, ir, error))
         return false;
-    std::string proto_bytes;
-    if (!ski_vm_encode_thread_proto_payload(*ir, proto_bytes, error))
+    std::string ir_bytes;
+    if (!ski_vm_encode_thread_ir_payload(*ir, ir_bytes, error))
         return false;
     out.str(function->def->code->name);
-    out.str(proto_bytes);
+    out.str(ir_bytes);
     out.u8(ir->has_native_code_id ? 1 : 0);
     if (ir->has_native_code_id) {
         for (std::uint8_t byte : ir->native_code_id)
@@ -513,13 +513,13 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
                           std::string &error) {
     less = nullptr;
     std::string name;
-    std::string proto_bytes;
-    if (!in.str(name) || !in.str(proto_bytes)) {
+    std::string ir_bytes;
+    if (!in.str(name) || !in.str(ir_bytes)) {
         error = in.error;
         return false;
     }
     std::shared_ptr<ski::bc::BytecodeIr> ir;
-    if (!ski_vm_decode_thread_proto_payload(proto_bytes, ir, error))
+    if (!ski_vm_decode_thread_ir_payload(ir_bytes, ir, error))
         return false;
     std::uint8_t has_native_code_id = 0;
     if (!in.u8(has_native_code_id) || has_native_code_id > 1) {
@@ -542,7 +542,7 @@ bool read_heap_comparator(reader &in, struct value_t *&less,
             return false;
         }
     }
-    if (!validate_heap_comparator_proto(*ir, error))
+    if (!validate_heap_comparator_ir(*ir, error))
         return false;
     std::shared_ptr<thread_transfer_function> function =
         std::make_shared<thread_transfer_function>();

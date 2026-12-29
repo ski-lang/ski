@@ -47,7 +47,7 @@ AOT 指「提前编译」，不是「编译成机器码」。按产物分级（A
 
 - 语义重心在运行时：值语义 + COW、引用计数 + 环收集器、`ref` / `weak`、upvalue cell、handler / defer、generator / fiber、渐进类型。任何 AOT 都不能绕过 `value_t` 运行时。
 - `BytecodeIr` 不是纯数据：常量池含 `value_t`、`type_constraint`、`function_code`，还有可变的内联缓存（`name_ic` / `member_ic` / `index_read_ic` / `call_method_ic`），见 `src/interpreter/bytecode.h`。
-- 已有 BytecodeIr 编解码：`src/interpreter/thread_transfer_serialize.cpp`（`write_proto` / `read_proto`），服务于线程入口传输与 `std.entry.encode`。它拒绝带嵌套 package 的 BytecodeIr，也不序列化可变 IC。
+- 已有 BytecodeIr 编解码：`src/interpreter/thread_transfer_serialize.cpp`（`write_ir` / `read_ir`），服务于线程入口传输与 `std.entry.encode`。它拒绝带嵌套 package 的 BytecodeIr，也不序列化可变 IC。
 - 已有校验器：`bc::verify()`（`src/interpreter/verifier.cpp`）校验 opcode、跳转、栈深、各类索引与 BytecodeIr 图环。
 - 已有产物校验先例：`src/interpreter/native_artifact.cpp` 用 `artifact.meta` 记录 source hash、编译器版本、构建命令 hash、产物 hash，并在加载时校验。
 - 已有缓存与锁设施：`file_lock`、`modfile::cache_path`、`modfile::dirhash`、`modfile::native_build_dir`。
@@ -220,7 +220,7 @@ platform_key             // os-arch-compiler
 
 ### 7.6 运行时裁剪：frontend vs exec host（后续目标，v1 不裁剪）
 
-**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** 默认构建与安装都会产出 `ski`、`ski_bytecode_runtime`（字节码版）与 `ski_native_runtime`（native 版）；两个 runtime 都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译字节码加载。`ski_native_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern BytecodeIr 匹配抽到 `pattern_proto.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/BytecodeIr，源码 include、宏导入和动态 source fallback 会明确失败。
+**当前状态：frontend 已从两个 CLI-free runtime 裁剪，native runtime 已无 VM/JIT。** 默认构建与安装都会产出 `ski`、`ski_bytecode_runtime`（字节码版）与 `ski_native_runtime`（native 版）；两个 runtime 都以 `SKI_NO_SOURCE_FALLBACK=1` 编译 exec host，不包含 parser、AST 求值器、编译器/优化器、宏与 formatter；运行期类型内核（`typecheck_types` / `typecheck_type_match` / `typecheck_protocol` / `typecheck_key_contract`）已划归 `ski_exec_host`，不再从 `ski_frontend` 拉入。两个 runtime 也不再嵌入 `lib/std` 源码字符串，只保留 `std_modules_source.inc` 模块名清单与空的 `std.adapter` 占位，std 脚本模块从镜像中的预编译字节码加载。`ski_native_runtime` 不链接 `ski_vm`（VM interpreter/Executor），只链接 `ski_vm_support`（host/config/stats/helpers）与 builtins；VM 执行路径在 `SKI_NATIVE_AOT_RUNTIME` 下编译期改为报错，pattern BytecodeIr 匹配抽到 `pattern_ir.cpp` 并在 `literal_expr` 上调用 native entry。镜像必须携带预编译模块/BytecodeIr，源码 include、宏导入和动态 source fallback 会明确失败。
 
 裁剪现状（2026-12-24）：两个 runtime target 的链接中均无 `libski_frontend.a`，`yyparse`、`yylex`、`eval(ast*)`、compiler/optimizer、`user_macros`、formatter、`ski_compile_statement` 均为 0；剩余 `ski::typecheck::` 符号来自运行期类型关系/类型文本解析/类型匹配（已随 `typecheck_types.cpp` 等并入 `ski_exec_host`），属于运行时类型内核，不再视为编译器前端。
 
@@ -412,7 +412,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
   - 默认 Release：`ski_bytecode_runtime` 8,842,472 字节，`ski_native_runtime` 8,031,464 字节；相比裁剪前 fresh Release native runtime 的 8,551,656 字节，移除嵌入式 std 源码并加入内置对象加载器后减少 520,192 字节（约 6.1%）；
   - `-DSKI_STANDALONE_MIN_SIZE=ON`（`-Os` / `MinSizeRel`）：`ski_bytecode_runtime` 4,431,752 字节，`ski_native_runtime` 3,866,504 字节；native runtime 较裁剪前 Release 减少 54.8%；
   - `-DSKI_STANDALONE_MIN_SIZE=ON -DSKI_LTO=ON`：`ski_bytecode_runtime` 3,960,800 字节，`ski_native_runtime` 3,440,624 字节；native runtime 较裁剪前 Release 减少 59.8%；
-  - `ski_native_runtime` 剩余 `kStd*Source` 仅 2,578 字节（`std_modules_source` 清单 + 空 `std.adapter` 占位），JIT/asmjit 符号 0，`ski_vm_execute_proto` / `ski_vm_match_pattern_proto` / `ski::vm_exec::Executor` 均为 0；
+  - `ski_native_runtime` 剩余 `kStd*Source` 仅 2,578 字节（`std_modules_source` 清单 + 空 `std.adapter` 占位），JIT/asmjit 符号 0，`ski_vm_execute_ir` / `ski_vm_match_pattern_ir` / `ski::vm_exec::Executor` 均为 0；
   - 两个运行时 `yyparse` / `yylex` / `user_macros` / `formatter` / `ski_compile_statement` 均为 0，运行期 `ski::typecheck::` 服务仍保留在 exec host 中；
   - `ski_native_runtime` 链接层只依赖 `ski_vm_support` + builtins + 值/字节码运行时，不依赖 `ski_vm`；
   - 全局 `SKI_ENABLE_JIT=OFF` 时两个 runtime 均无 JIT；native runtime 仍保持无 VM；
@@ -422,7 +422,7 @@ v1 携带完整前端（见 7.6），不做 `ski_interpreter` 拆分。
 - 验收：干净容器（无 Ski 安装、无 `lib/std`、无 `ski.mod`、无环境变量）运行完整测试集；记录二进制体积与启动基线；glibc 符号版本在 CI 上限内；可选 `--static` musl 构建通过；aarch64 交叉构建 + QEMU 通过。
   - 现状：hello 级镜像已在 `env -i`、无源码树的目录中通过。使用 `std.test` 的较大测试脚本从镜像运行时仍会在 `PendingCase` cast 处报类型身份不一致（同名 struct 的两份实例），属于镜像 std 模块与运行时 std 的类型身份问题，待单独处理。
   - std 模块打包现状：镜像只能携带编译成 BytecodeIr 的 std 模块（envelope 记录在 package 语句上）。`std.nn` 已合并为单文件，`std.adapter` / `std.linalg` / `std.complex` / `std.test` / `std.nn` 等都会进入镜像；镜像模块现在保存编译时的 source 身份（`image_module.source_name`），执行其 BytecodeIr 时会恢复该身份，因此 import 别名和 struct 声明注册到同一模块。使用 `std.nn` / `std.tensor` / `std.json` / `std.math` / `std.linalg` 的脚本已验证可在 `env -i` 下由 CLI 镜像和 packed standalone 运行。
-  - 已修复：类型编解码现在以结构化类型图保存每个节点的 kind/name/source（替换原来的 display 文本重建），解码后的 named type 与原始类型解析到同一 package；`PendingCase` cast 问题已消除（`kProtoAbiVersion` 与 thread payload 版本已递增）。
+  - 已修复：类型编解码现在以结构化类型图保存每个节点的 kind/name/source（替换原来的 display 文本重建），解码后的 named type 与原始类型解析到同一 package；`PendingCase` cast 问题已消除（`kIrAbiVersion` 与 thread payload 版本已递增）。
 - 后续裁剪阶段（非 v1）：拆分 `ski_interpreter` 为 `ski_frontend` / `ski_exec_host`，并按 7.6 的裁剪验收执行。
 
 ### P8

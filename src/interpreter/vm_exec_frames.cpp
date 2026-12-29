@@ -615,6 +615,6 @@ bool ski_vm_match_exhaustive(const ski::bc::BytecodeIr &ir,
 bool ski_vm_match_pattern(const ski::bc::BytecodeIr &ir,
                           uint32_t pattern_index, value_t *subject,
                           std::vector<pattern_binding> &bindings) {
-    return ski::vm_exec::Executor::match_pattern_proto(
+    return ski::vm_exec::Executor::match_pattern_ir(
         ir, pattern_index, subject, bindings);
 }

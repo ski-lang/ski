@@ -439,7 +439,7 @@ int main(int argc, char **argv) {
     for (std::string_view payload : image.entry.irs) {
         std::shared_ptr<ski::bc::BytecodeIr> ir;
         std::string decode_error;
-        if (!ski_vm_decode_proto_payload(payload, ir, decode_error)) {
+        if (!ski_vm_decode_ir_payload(payload, ir, decode_error)) {
             std::fprintf(stderr, "%s: %s\n", kRuntimeName,
                          decode_error.c_str());
             status = 1;
@@ -469,7 +469,7 @@ int main(int argc, char **argv) {
             status = 1;
             break;
         }
-        value_t *value = ski_vm_execute_proto(*ir);
+        value_t *value = ski_vm_execute_ir(*ir);
         freeval(value);
         if (diag_error_count() > 0) {
             status = 1;
