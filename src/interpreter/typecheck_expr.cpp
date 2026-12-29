@@ -389,6 +389,12 @@ bool Checker::check_return_expr(struct ast *expr, const TypeNode *expected, Env 
             infer(expr, env);
         return true;
     }
+    if (is_byte_literal_expr(expr) && char_literal_expected(expected)) {
+        promote_byte_literal_to_char(expr);
+        if (expr)
+            infer(expr, env);
+        return true;
+    }
     if (needs_static_check(expected)) {
         const bool saved = strict_expected_;
         strict_expected_ = declared || saved;
@@ -547,6 +553,13 @@ bool Checker::check_expr_impl(struct ast *expr, const TypeNode *expected, Env &e
             report_error(expr->line, expr->column, message);
             return false;
         }
+    }
+    if (is_byte_literal_expr(expr) && char_literal_expected(expected)) {
+        promote_byte_literal_to_char(expr);
+        if (stored_type)
+            *stored_type =
+                store_result_type(type_builtin(TYPE_CHAR), expected);
+        return true;
     }
     if (!no_implicit_ref && expected && expected->kind == TYPE_REF &&
         !expected->args.empty() && expected->args[0] &&

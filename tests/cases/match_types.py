@@ -460,6 +460,15 @@ def run_cases():
           r"'\u{110000}'" + "\n", stderr="not a Unicode scalar value")
     check("char conversion error",
           "char(\"ab\")\n", stderr="char() expects exactly one UTF-8 character")
+    check("char byte conversion requires ASCII",
+          "char(byte(128))\n",
+          stderr="char() byte is not an ASCII character")
+    check("char byte conversion rejects 255",
+          "char(byte(255))\n",
+          stderr="char() byte is not an ASCII character")
+    check("char bytes conversion rejects partial UTF-8",
+          'char(std.bytes.from_hex("80"))\n',
+          stderr="char() expects exactly one UTF-8 character")
     check("byte range error",
           "byte(256)\n", stderr="byte() value out of range")
     check("byte negative range error",
@@ -468,6 +477,19 @@ def run_cases():
           "byte('你')\n", stderr="byte() value out of range")
     check("char needs byte() for byte target",
           "let b: byte = 'A';\n", stderr="expected byte, got char")
+    check("byte variable needs char() for char target",
+          "let b: byte = 65;\nlet c: char = b;\n",
+          stderr="expected char, got byte")
+    check("byte return needs char() for char target",
+          "let b: byte = 65;\nfunc f(): char { return b; }\n",
+          stderr="expected char, got byte")
+    check("byte argument needs char() for char target",
+          "func f(c: char) {}\nlet b: byte = 65;\nf(b);\n",
+          stderr="expected char, got byte")
+    check("byte field needs char() for char target",
+          "struct S { c: char; }\nlet b: byte = 65;\n"
+          "let s = S { c: b };\n",
+          stderr="expected char, got byte")
     check("float needs int() for int target",
           "let i: int = 1.5;\n", stderr="type error: expected int, got float")
     check("int needs char() for char target",

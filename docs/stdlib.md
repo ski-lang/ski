@@ -3318,6 +3318,26 @@ b.build();                     // bytes "ABCDE"
 - `build` 返回独立的 bytes 快照；
 - `b.extend_in_place(chunk)` 原地追加 bytes 或 string：唯一时复用容量，有别名时先 COW 分离并写回接收者。
 
+### std.bytes.view
+
+`std.bytes.view(bytes, start[, length])`（方法形式 `bytes.view(start[, length])`）返回共享底层 buffer、不复制的只读 bytes 视图。
+
+```ski
+let data = std.bytes.from_string("abcdef");
+let v = std.bytes.view(data, 1, 3); // "bcd"
+let tail = data.view(4);            // "ef"
+```
+
+```text
+std.bytes.view(bytes, start[, length]) -> bytes
+bytes.view(start[, length]) -> bytes
+```
+
+- `start` / `length` 不能为负，越界会截断；
+- 视图读取（`length` / `get` / 索引 / `find` / `to_string` / `to_int` / `concat` 等）不物化复制底层数据；
+- 视图写入按 COW 物化分离，不修改原值；对未物化的只读视图原地修改会报 `cannot modify read-only bytes`；
+- 适合词法扫描、零拷贝切分等只读场景；需要可变独立副本时使用 `std.bytes.slice` / `std.bytes.from_string`。
+
 ### std.bytes.find
 
 `std.bytes.find` 在 bytes 中按字节查找子串：
@@ -8217,6 +8237,7 @@ std.ffi.type
 std.bytes.length
 std.bytes.get
 std.bytes.slice
+std.bytes.view
 std.bytes.concat
 std.bytes.builder
 std.bytes.find

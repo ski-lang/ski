@@ -4,10 +4,12 @@
 #include "float16.h"
 
 #include <cstring>
+#include <memory>
+#include <string_view>
 
-static bool is_valid_utf8(const std::string &data) {
+static bool is_valid_utf8(const char *data, size_t size) {
     size_t pos = 0;
-    while (pos < data.size()) {
+    while (pos < size) {
         unsigned char c = (unsigned char)data[pos];
         if (c < 0x80) {
             ++pos;
@@ -33,7 +35,7 @@ static bool is_valid_utf8(const std::string &data) {
         } else {
             return false;
         }
-        if (pos + n > data.size())
+        if (pos + n > size)
             return false;
         unsigned char second = (unsigned char)data[pos + 1];
         if (second < low || second > high)
@@ -47,11 +49,11 @@ static bool is_valid_utf8(const std::string &data) {
     return true;
 }
 
-static std::string bytes_to_hex_string(const std::string &data) {
+static std::string bytes_to_hex_string(const char *data, size_t size) {
     static const char digits[] = "0123456789abcdef";
     std::string result;
-    result.reserve(data.size() * 2);
-    for (size_t i = 0; i < data.size(); ++i) {
+    result.reserve(size * 2);
+    for (size_t i = 0; i < size; ++i) {
         unsigned char byte = (unsigned char)data[i];
         result.push_back(digits[byte >> 4]);
         result.push_back(digits[byte & 0x0F]);
@@ -183,16 +185,18 @@ struct value_t *call_bytes_builtin(
                         typename_of(arg));
                 break;
             }
-            const std::string &data = ((struct bytes_value_t *)arg)->value;
-            if (data.find('\0') != std::string::npos) {
+            const bytes_buffer &data = ((struct bytes_value_t *)arg)->value;
+            const char *ptr = data.data();
+            const size_t len = data.size();
+            if (std::memchr(ptr, '\0', len) != nullptr) {
                 yyerror("bytes_to_string: bytes contain NUL byte");
                 break;
             }
-            if (!is_valid_utf8(data)) {
+            if (!is_valid_utf8(ptr, len)) {
                 yyerror("bytes_to_string: bytes are not valid UTF-8");
                 break;
             }
-            ret = newstrval(data.c_str());
+            ret = newstrval(ptr, len);
             break;
         }
         case B_bytes_from_char: {
@@ -215,7 +219,7 @@ struct value_t *call_bytes_builtin(
                         typename_of(arg));
                 break;
             }
-            const std::string &data = ((struct bytes_value_t *)arg)->value;
+            const bytes_buffer &data = ((struct bytes_value_t *)arg)->value;
             size_t consumed = 0;
             unsigned int codepoint = 0;
             if (!utf8_decode_one(data.data(), data.size(), consumed,
@@ -246,7 +250,7 @@ struct value_t *call_bytes_builtin(
                         typename_of(args[1]));
                 break;
             }
-            const std::string &data = ((struct bytes_value_t *)args[0])->value;
+            const bytes_buffer &data = ((struct bytes_value_t *)args[0])->value;
             long long i = ((struct int_value_t *)args[1])->value;
             if (i < 0 || (unsigned long long)i >= data.size()) {
                 yyerror("bytes_get index %lld out of range", i);
@@ -275,12 +279,58 @@ struct value_t *call_bytes_builtin(
                 }
                 count = (size_t)((struct int_value_t *)args[2])->value;
             }
-            const std::string &data = ((struct bytes_value_t *)arg)->value;
-            if (start > data.size())
-                start = data.size();
-            if (count > data.size() - start)
-                count = data.size() - start;
-            ret = newbytesval(data.substr(start, count));
+            const bytes_buffer &data = ((struct bytes_value_t *)arg)->value;
+            const size_t size = data.size();
+            if (start > size)
+                start = size;
+            if (count > size - start)
+                count = size - start;
+            ret = newbytesval(std::string(data.data() + start, count));
+            break;
+        }
+        case B_bytes_view: {
+            if (arg->type != T_bytes) {
+                yyerror("bytes_view expects bytes, got %s", typename_of(arg));
+                break;
+            }
+            if (args.size() < 2 || args.size() > 3) {
+                yyerror("bytes_view expects 2 or 3 arguments, got %d",
+                        (int)args.size());
+                break;
+            }
+            if (args[1]->type != T_int ||
+                ((struct int_value_t *)args[1])->value < 0) {
+                yyerror("bytes_view start must be a non-negative integer");
+                break;
+            }
+            size_t start = (size_t)((struct int_value_t *)args[1])->value;
+            size_t count = std::string::npos;
+            if (args.size() == 3) {
+                if (args[2]->type != T_int ||
+                    ((struct int_value_t *)args[2])->value < 0) {
+                    yyerror("bytes_view length must be a non-negative integer");
+                    break;
+                }
+                count = (size_t)((struct int_value_t *)args[2])->value;
+            }
+            const bytes_buffer &data = ((struct bytes_value_t *)arg)->value;
+            const size_t size = data.size();
+            if (start > size)
+                start = size;
+            if (count > size - start)
+                count = size - start;
+            const char *base = data.data();
+            std::shared_ptr<void> owner;
+            if (data.storage) {
+                owner = data.storage;
+            } else if (data.owner) {
+                owner = data.owner;
+            } else {
+                auto copy = std::make_shared<std::string>(base, size);
+                base = copy->data();
+                owner = copy;
+            }
+            ret = newbytesview(base + start, count, std::move(owner));
             break;
         }
         case B_bytes_extend_in_place: {
@@ -294,9 +344,10 @@ struct value_t *call_bytes_builtin(
                 break;
             }
             std::string extra;
-            if (args[1] && args[1]->type == T_bytes)
-                extra = ((struct bytes_value_t *)args[1])->value.read();
-            else if (args[1] && args[1]->type == T_string)
+            if (args[1] && args[1]->type == T_bytes) {
+                const bytes_buffer &src = ((struct bytes_value_t *)args[1])->value;
+                extra.assign(src.data(), src.size());
+            } else if (args[1] && args[1]->type == T_string)
                 extra = ((struct string_value_t *)args[1])->value;
             else {
                 yyerror("std.bytes.extend_in_place expects bytes or string, "
@@ -320,8 +371,10 @@ struct value_t *call_bytes_builtin(
                         typename_of(args[0]), typename_of(args[1]));
                 break;
             }
-            std::string data = ((struct bytes_value_t *)args[0])->value;
-            data += ((struct bytes_value_t *)args[1])->value;
+            const bytes_buffer &left = ((struct bytes_value_t *)args[0])->value;
+            const bytes_buffer &right = ((struct bytes_value_t *)args[1])->value;
+            std::string data(left.data(), left.size());
+            data.append(right.data(), right.size());
             ret = newbytesval(std::move(data));
             break;
         }
@@ -331,11 +384,13 @@ struct value_t *call_bytes_builtin(
                 yyerror("bytes_find expects bytes, needle and optional start");
                 break;
             }
-            std::string needle;
+            std::string_view needle;
             if (args[1] && args[1]->type == T_bytes) {
-                needle = ((struct bytes_value_t *)args[1])->value.read();
+                const bytes_buffer &src = ((struct bytes_value_t *)args[1])->value;
+                needle = std::string_view(src.data(), src.size());
             } else if (args[1] && args[1]->type == T_string) {
-                needle = ((struct string_value_t *)args[1])->value;
+                needle = std::string_view(
+                    ((struct string_value_t *)args[1])->value);
             } else {
                 yyerror("bytes_find needle must be bytes or string");
                 break;
@@ -349,14 +404,14 @@ struct value_t *call_bytes_builtin(
                 }
                 start = ((struct int_value_t *)args[2])->value;
             }
-            const std::string &data =
-                ((struct bytes_value_t *)args[0])->value.read();
+            const bytes_buffer &buf = ((struct bytes_value_t *)args[0])->value;
+            std::string_view data(buf.data(), buf.size());
             if ((unsigned long long)start > data.size()) {
                 ret = newintval(-1);
                 break;
             }
             const size_t found = data.find(needle, (size_t)start);
-            ret = newintval(found == std::string::npos
+            ret = newintval(found == std::string_view::npos
                                 ? -1
                                 : (long long)found);
             break;
@@ -366,8 +421,9 @@ struct value_t *call_bytes_builtin(
                 yyerror("bytes_hex expects bytes, got %s", typename_of(arg));
                 break;
             }
-            ret = newstrval(bytes_to_hex_string(
-                ((struct bytes_value_t *)arg)->value).c_str());
+            const bytes_buffer &data = ((struct bytes_value_t *)arg)->value;
+            ret = newstrval(
+                bytes_to_hex_string(data.data(), data.size()).c_str());
             break;
         }
         case B_bytes_from_hex: {
@@ -428,7 +484,7 @@ struct value_t *call_bytes_builtin(
                 offset = ((struct int_value_t *)args[3])->value;
             }
             bool is_signed = args.size() == 5 && truthy(args[4]);
-            const std::string &data = ((struct bytes_value_t *)args[0])->value;
+            const bytes_buffer &data = ((struct bytes_value_t *)args[0])->value;
             size_t start = (size_t)offset;
             size_t count = (size_t)size;
             if (start > data.size() || count > data.size() - start) {

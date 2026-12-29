@@ -211,6 +211,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_len, "_bytes", "length", nullptr},
     {B_bytes_get, "_bytes", "get", &kBytesIntToByte},
     {B_bytes_slice, "_bytes", "slice", nullptr},
+    {B_bytes_view, "_bytes", "view", nullptr},
     {B_bytes_concat, "_bytes", "concat", &kBytes2ToBytes},
     {B_bytes_builder, "_bytes", "builder", nullptr},
     {B_bytes_extend_in_place, "_bytes", "extend_in_place", &kBytesAnyToBytes},

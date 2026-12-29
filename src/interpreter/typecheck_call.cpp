@@ -165,6 +165,11 @@ bool Checker::check_direct_argument(struct ast *expr, const TypeNode *expected,
         return true;
     }
     refine_generator_send(expr, expected);
+    if (is_byte_literal_expr(expr) && char_literal_expected(expected)) {
+        promote_byte_literal_to_char(expr);
+        infer(expr, env);
+        return true;
+    }
     /* Unresolved std.ops operator constraints: check concrete operator
      * support at call site. */
     if (expected->kind == TYPE_NAMED && expected->source == "std.ops") {

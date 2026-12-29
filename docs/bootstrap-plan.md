@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 实施中：stage0 前端闭环、最小 stage1 代码生成 / `.skim` 镜像闭环、正式 package module / 镜像模块图与 stage1 自编译 / stage2 固定点已落地，`for` / `for-in`、`match` 基础及扩展模式（`is` 类型、struct / enum variant、list / tuple / dict、rest、负范围、标量 `==`）与 `let` / `const` 解构、多目标解构（`let` / `const a, b = ...`、裸元组赋值）与 `for` 模式循环、`switch`、三元/位运算、lambda / 闭包捕获、复合赋值 / 自增自减、基础 struct、`impl` 方法、基础 enum 与字段默认值、字段 / 索引位置写入（含复合赋值与 `++`/`--`）、struct 内联方法与 enum `impl` 方法、ASCII 字节字面量 `b'...'` 与 seed `byte` 类型支持垂直切片已接入，继续推进完整前端 parity 与诊断差分；触发背景见 [`roadmap.md`](roadmap.md) |
+| 状态 | 实施中：stage0 前端闭环、最小 stage1 代码生成 / `.skim` 镜像闭环、正式 package module / 镜像模块图与 stage1 自编译 / stage2 固定点已落地，`for` / `for-in`、`match` 基础及扩展模式（`is` 类型、struct / enum variant、list / tuple / dict、rest、负范围、标量 `==`）与 `let` / `const` 解构、多目标解构（`let` / `const a, b = ...`、裸元组赋值）与 `for` 模式循环、`switch`、三元/位运算、lambda / 闭包捕获、复合赋值 / 自增自减、基础 struct、`impl` 方法、基础 enum 与字段默认值、字段 / 索引位置写入（含复合赋值与 `++`/`--`）、struct 内联方法与 enum `impl` 方法、ASCII 字节字面量 `b'...'`（作为 `char` 上下文右值可隐式使用，普通 `byte` 需显式 `char()`）与 seed `byte` 类型支持、`std.bytes.view` 只读子视图与 seed lexer 零拷贝切片垂直切片已接入，继续推进完整前端 parity 与诊断差分；触发背景见 [`roadmap.md`](roadmap.md) |
 | 关联 | [`roadmap.md`](roadmap.md)、[`architecture.md`](architecture.md)、[`aot-plan.md`](aot-plan.md)、[`embedding.md`](embedding.md)、[`embedded-minimal-plan.md`](embedded-minimal-plan.md) |
 | 定位 | 记录前端 / 中端自举的实现顺序、lexer / parser 路线，以及嵌入式执行与 AOT / 共享库的交付边界 |
 

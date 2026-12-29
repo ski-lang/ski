@@ -213,6 +213,7 @@ drv_modules = [];
 drv_entry_program = null;
 drv_diags = [];
 drv_collect_file(input, "");
+codegen.set_char_literals(typecheck.get_char_literal_keys());
 
 let image_modules = [];
 if ((drv_diags).length() == 0) {

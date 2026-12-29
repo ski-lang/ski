@@ -29,6 +29,11 @@ static bool parse_float_string(const char *s, double &out) {
     return true;
 }
 
+static bool valid_unicode_scalar(long long value) {
+    return value >= 0 && value <= 0x10FFFF &&
+           !(value >= 0xD800 && value <= 0xDFFF);
+}
+
 static const char *kind_of_value(const struct value_t *v) {
     if (!v) return "null";
     switch (v->type) {
@@ -179,11 +184,15 @@ struct value_t *call_convert_builtin(
             if (arg->type == T_char) {
                 ret = dupval(arg);
             } else if (arg->type == T_byte) {
-                ret = newcharval(((struct byte_value_t *)arg)->value);
+                long long value = ((struct byte_value_t *)arg)->value;
+                if (value < 0 || value > 0x7F) {
+                    yyerror("char() byte is not an ASCII character");
+                } else {
+                    ret = newcharval((unsigned int)value);
+                }
             } else if (arg->type == T_int) {
                 long long value = ((struct int_value_t *)arg)->value;
-                if (value < 0 || value > 0x10FFFF ||
-                    (value >= 0xD800 && value <= 0xDFFF)) {
+                if (!valid_unicode_scalar(value)) {
                     yyerror("char() codepoint out of range");
                 } else {
                     ret = newcharval((unsigned int)value);

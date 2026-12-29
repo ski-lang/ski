@@ -1165,7 +1165,6 @@ constexpr kind_relation_entry kKindRelations[] = {
     {TYPE_INT, TYPE_FLOAT, StoreRelation::Convert},
     {TYPE_BYTE, TYPE_FLOAT, StoreRelation::Convert},
     {TYPE_CHAR, TYPE_FLOAT, StoreRelation::Convert},
-    {TYPE_BYTE, TYPE_CHAR, StoreRelation::Convert},
 };
 
 /* One named-type conversion.  A null source name matches `actual_kind`

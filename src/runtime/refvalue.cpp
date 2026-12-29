@@ -1079,12 +1079,6 @@ struct value_t *coerce_store_value(const struct type_constraint *type,
         freeval(value);
         return converted;
     }
-    if (type && type->kind == TYPE_CHAR && value->type == T_byte) {
-        unsigned int number = ((struct byte_value_t *)value)->value;
-        value_t *converted = newcharval(number);
-        freeval(value);
-        return converted;
-    }
     if (type && type->kind == TYPE_INT && value->type == T_char) {
         unsigned int number = ((struct char_value_t *)value)->value;
         value_t *converted = newintval((long long)number);

@@ -57,6 +57,20 @@ package codegen {
   let cg_source = "";
   let cg_base_dir = ".";
   let cg_hidden_counter = 0;
+  let cg_char_literals = {};
+
+  export func set_char_literals(keys) {
+    cg_char_literals = keys;
+  }
+
+  func cg_node_key(node) {
+    if (node == null) { return ""; }
+    let sp = std.dict.get(node, "span", null);
+    if (sp == null) { return ""; }
+    return sp["file"] + "|" + str(sp["startOffset"]) + "|" +
+           str(sp["endOffset"]) + "|" + str(sp["startLine"]) + "|" +
+           str(sp["startCol"]);
+  }
 
   func cg_error(message, node) {
     let span = null;
@@ -1534,7 +1548,11 @@ package codegen {
     }
     if (kind == "byte_char") {
       let value = fields["value"];
-      let idx = cg_add_const({"kind": 0, "tag": 5, "value": value});
+      let tag = 5;
+      if (std.dict.has(cg_char_literals, cg_node_key(node)) == 1) {
+        tag = 4;
+      }
+      let idx = cg_add_const({"kind": 0, "tag": tag, "value": value});
       cg_emit(2, 0, 0, idx);
       return;
     }

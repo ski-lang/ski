@@ -349,7 +349,7 @@ count = 3;          // 允许
 count = "three";    // 错误：variable count expects int, got string
 ```
 
-- 类型在运行时的初始化和重新赋值时检查；标量支持隐式扩宽（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须调用 `byte()` / `char()` / `int()` 并检查范围；`char` 始终是合法 Unicode 标量，不参与整数算术；完整规则见 2.10；
+- 类型在运行时的初始化和重新赋值时检查；标量支持隐式扩宽（`char`→`int`→`float`、`byte`→`int`、`byte`→`float`），收窄与 `byte`→`char` 必须调用 `byte()` / `char()` / `int()` 并检查范围（ASCII 字节字面量 `b'...'` 作为右值可直接用于 `char` 上下文）；`char` 始终是合法 Unicode 标量，不参与整数算术；完整规则见 2.10；
 - 固定类型目标的声明初始化和变量/字段赋值支持从其他类型构造：若右值不能直接赋给目标类型 `T`，且 `T` 有单参数构造函数 `new` 能接收右值（参数可用 `union` 覆盖多个来源类型，尾部参数可带默认值），则调用 `T.new(y)`，例如 `let t: Tag = 1` 或 `t = "x"`；未标注的 `let x = y` 仍直接按右值推导类型；函数参数、返回值和容器元素插入不自动构造；
 - 支持 `any int float number bool string char byte bytes list dict deque heap set function builtin callable null userdata result error task generator socket listener websocket stream file pair tuple union`；
 - 带类型标注的 `let` 可以省略初始值，使用默认值：
@@ -1317,7 +1317,7 @@ apply(std.math.sqrt, 16)
 
 - 语法为 `参数名: 类型`，不写类型表示 `any`；
 - 支持 `any`、`int`、`float`、`number`、`bool`、`string`、`char`、`byte`、`bytes`、`list`、`dict`、`function`、`builtin`、`null`、`userdata`、`task`、`generator`、`socket`、`listener`、`websocket`、`stream`、`file`、`pair`、`tuple`、`union`，以及 `std.traits.Callable` 等 proto；
-- 调用时做运行时检查；标量参数允许隐式扩宽转换（`byte`→`char`→`int`→`float`、`byte`→`int`），收窄必须显式 `byte()` / `char()` / `int()`；
+- 调用时做运行时检查；标量参数允许隐式扩宽转换（`char`→`int`→`float`、`byte`→`int`、`byte`→`float`），收窄与 `byte`→`char` 必须显式 `byte()` / `char()` / `int()`（ASCII 字节字面量 `b'...'` 作为右值可直接用于 `char` 实参）；
 - 类型错误不会进入函数体；
 - 逻辑运算和比较运算都返回 `bool`。
 
@@ -1969,8 +1969,8 @@ Ski 的通用标量刻意保持极简：只有一种 64 位有符号 `int` 和�
 
 - `int` 是 64 位有符号整数（`int64`）；十进制整数字面量超出 64 位范围时按 `float` 解析，`0x` / `0b` / `0o` 字面量超出 `int64` 范围时报词法错误，整数运算溢出会报 `integer overflow`。
 - `byte` 是 8 位无符号整数（`uint8`，`0..255`）；`char` 是合法 Unicode 标量（底层 `uint32`，值域 `0..0x10FFFF` 且排除 `D800..DFFF`），不参与整数算术；`float` 是双精度浮点。
-- 标量隐式转换只沿扩宽方向：`byte`→`char`、`byte`→`int`、`char`→`int`、`byte`/`char`/`int`→`float`；适用于变量、参数、返回值、struct 字段和可空标量。
-- 收窄必须显式转换：`int`→`byte` 用 `byte(x)`，`int`/`char`→`byte` 越界 `0..255` 抛 `byte() value out of range`；`int`/`byte`→`char` 用 `char(x)`，越界或代理区抛 `char() codepoint out of range`；`float`→`int` 用 `int(x)`，按 C 语言默认语义向零截断（如 `int(1.9) == 1`、`int(-1.9) == -1`）；
+- 标量隐式转换只沿扩宽方向：`byte`→`int`、`char`→`int`、`byte`/`char`/`int`→`float`；适用于变量、参数、返回值、struct 字段和可空标量。`byte` 类型本身不能隐式转为 `char`，必须显式 `char(x)`；但编译器校验过的 ASCII 字节字面量 `b'...'` 作为右值可直接用于上述 `char` 上下文。
+- 收窄必须显式转换：`int`→`byte` 用 `byte(x)`，`int`/`char`→`byte` 越界 `0..255` 抛 `byte() value out of range`；`int`→`char` 用 `char(i)`，越界或代理区抛 `char() codepoint out of range`，`byte`→`char` 用 `char(b)`，仅 ASCII 字节 `0..127` 合法，否则抛 `char() byte is not an ASCII character`（UTF-8 多字节序列用 `std.bytes.to_char` / `char(bytes)` 整体解码）；`float`→`int` 用 `int(x)`，按 C 语言默认语义向零截断（如 `int(1.9) == 1`、`int(-1.9) == -1`）；
 - `int` 与 `float` 混合运算提升为 `float`，例如 `1 + 2.5` 得到 `3.5`；`1 == 1.0` 为真。超过 2^53 的整数与 float 比较仍按数学值精确判断，但转成 `float`（混合运算或 `float()`）时会丢失精度。
 - 整数字面量支持 `0x` / `0X`、`0b` / `0B`、`0o` / `0O` 进制前缀，浮点字面量支持科学计数法（如 `1e3`、`1.5e-2`）；数字之间可以用 `_` 分隔，例如 `1_000_000`、`0xFF_FF`、`1.5e1_0`。下划线只能位于两个数字之间。
 - `byte` 与 `byte` 运算按 8 位无符号数进行，结果溢出截断到低 8 位；`byte` 与 `int` 混合二元运算提升为 `int`，`byte` 与 `float` 混合提升为 `float`；一元 `-` 和 `~` 对 `byte` 仍返回截断后的 `byte`；复合赋值与 `++` / `--` 把结果按左值类型写回，`byte` 左值截断回 `byte`（例如 `b += 1`）；普通 `b + 1` 是 `int`，赋回 `byte` 需要显式 `byte(...)` 或复合赋值；
@@ -1995,7 +1995,7 @@ Ski 的通用标量刻意保持极简：只有一种 64 位有符号 `int` 和�
   - `int(x)`：整数、`float`（向零截断）、`bool`、`char`、`byte` 或可解析字符串；`float` 为 NaN/无穷或超出 `int64` 范围报错；
   - `float(x)`：整数、`float`、`bool`、`char`、`byte` 或可解析字符串；
   - `byte(x)`：`int` 或 `char` 必须在 `0..255`，`byte` 原样返回；越界报 `byte() value out of range`；
-  - `char(x)`：`int` 必须是合法 Unicode 标量，`byte` 按码点转换，`char` 原样返回，`string`/`bytes` 必须恰好是一个 UTF-8 字符；越界、代理区或多个字符报错；
+  - `char(x)`：`int` 必须是合法 Unicode 标量；`byte` 必须是 ASCII 字节（`0..127`），否则报 `char() byte is not an ASCII character`；`char` 原样返回，`string`/`bytes` 必须恰好是一个 UTF-8 字符（`bytes` 按完整 UTF-8 序列解码，单个非 ASCII 字节无效）；越界、代理区或多个字符报错；
   - `bool(x)` 按真值规则转换；`str(x)` 接受任意值。
   - 类型标注请用规范类型名 `string`（`str` 作为类型别名也可用，但仅 `str(x)` 是转换函数）。
 - 浮点数输出使用可往返的最短表示并保留 `.0`：`1.0` 显示为 `1.0`，`1.23456` 显示为 `1.23456`。
@@ -2395,7 +2395,7 @@ f["close"]()
 - `char` 可隐式转为 `int`（码点）；`int` 转 `char` 必须用 `char(i)`，越界或代理区报错；
 - `int` 可隐式转为 `float`；`float` 转 `int` 用 `int(x)`，向零截断（C 语言默认语义）；
 - `char` 可与字符串拼接：`'a' + "bc"`；
-- `std.bytes.from_char(c)` / `std.bytes.to_char(b)` / `char(b)` 做 UTF-8 字节互转；
+- `std.bytes.from_char(c)` / `std.bytes.to_char(b)` 做 UTF-8 字节序列与 `char` 互转；`char(b)` 仅接受 ASCII 字节 `0..127`，非 ASCII 多字节 UTF-8 必须用 `std.bytes.to_char` 对完整序列解码；
 - JSON 编码为单字符字符串；
 - 空、多字符、代理区、超过 `0x10FFFF` 报错。
 
@@ -2414,7 +2414,7 @@ b += 10;                // 9，溢出截断到低 8 位
 - 可直接写 ASCII 字节字面量 `b'A'`（类型为 `byte`，值 65），支持 `b'\n'`、`b'\t'`、`b'\r'`、`b'\0'`、`b'\\'`、`b'\''`、`b'"'`；仅允许单个 ASCII 字符（`0x00..0x7F`）或上述转义，空、多字符、非 ASCII 与 `\x` / `\u` 转义报错；`b` 后不紧跟 `'` 时仍按普通标识符处理；
 - 在期望 `byte` 的位置可以直接写 `0..255` 的整数字面量；超出范围报错，非字面量 `int` 仍用 `byte(int)` 显式转换；
 - `byte` 赋值给 `int` 允许隐式转换（结果为 `int`）；`int` 赋值给 `byte` 必须通过 `byte(x)`，负数或超出 `0..255` 报错；
-- `byte` 可以隐式转为 `char`（码点等于字节值，用于 ASCII 处理）；`char` 转为 `byte` 必须通过 `byte(c)`，码点超过 `0..255` 报错；`char(byte)` 也可显式构造；
+- `byte` 转为 `char` 必须显式使用 `char(b)`，且仅 ASCII 字节 `0..127` 合法（非 ASCII 单字节不是完整 UTF-8 字符，报 `char() byte is not an ASCII character`；完整多字节序列用 `char(bytes)` / `std.bytes.to_char`）；ASCII 字节字面量 `b'...'` 作为右值可直接用于 `char` 上下文（变量、参数、返回值、struct 字段等）；`char` 转为 `byte` 必须通过 `byte(c)`，码点超过 `0..255` 报错；`char(byte)` 也可显式构造；
 - `int(byte)` 取回 `0..255`；`byte(int)` 超出范围报错；
 - 支持 `int` 的全部运算符；`byte` 与 `byte` 按 8 位无符号数运算并在溢出时截断，`byte` 与 `int` 混合提升为 `int`，`byte` 与 `float` 混合提升为 `float`；
 - 复合赋值与 `++ --` 把结果写回 `byte` 左值并截断，例如 `b += 1`；普通 `b + 1` 是 `int`；
@@ -2434,6 +2434,7 @@ std.bytes.to_string(bytes)         → string
 std.bytes.length(bytes)            → int
 std.bytes.get(bytes, index)        → byte
 std.bytes.slice(bytes, start[, length]) → bytes
+std.bytes.view(bytes, start[, length])  → bytes（只读视图，共享底层 buffer，不拷贝）
 std.bytes.concat(a, b)             → bytes
 std.bytes.hex(bytes)               → 十六进制字符串
 std.bytes.from_hex(text)            → bytes
@@ -2483,7 +2484,7 @@ std.bytes.hex(std.bytes.from_int(-1, 2, std.bytes.ByteOrder.Little))
 - 直接打印 `bytes` 时显示为 `<bytes: N>`，不会把原始二进制写到终端；需要查看内容时使用 `std.bytes.hex`；
 - `std.bytes.length`、`std.bytes.get`、`std.bytes.slice`、索引和 `std.io.seek` 都使用**字节下标**，不是 UTF-8 码点；
 - `bytes[i]`、`std.bytes.get(bytes, i)` 和 `for` 遍历都返回 `byte`（`0..255`）；索引赋值接受 `byte` 或 `0..255` 的 `int`，越界报错；对 `bytes[i]` 做复合赋值 / `++` 时按 `byte` 截断回绕；
-- `std.bytes.slice` 的 `start` / `length` 不能为负数，越界会截断；
+- `std.bytes.slice` 的 `start` / `length` 不能为负数，越界会截断；`std.bytes.view(bytes, start[, length])` / `bytes.view(start[, length])` 返回共享底层 buffer、不拷贝的只读 bytes 视图，`start` / `length` 不能为负，越界会截断；读取（长度、索引、`get` / `find` / `to_string` / `to_int` 等）不物化复制，写入按 COW 分离，对未物化的只读视图原地修改会报 `cannot modify read-only bytes`；适合词法扫描、零拷贝切分；
 - `std.bytes.from_hex` 只接受偶数个十六进制数字，大小写均可；
 - `std.bytes.to_int` 的 `size` 为 1..8，`byteorder` 使用 `std.bytes.ByteOrder.Little` / `std.bytes.ByteOrder.Big`；
 - `std.bytes.to_int` 的 `offset` 默认 0，`signed` 默认 `false`；`offset + size` 超出 buffer 会报错，不会静默截断；

@@ -162,9 +162,10 @@ struct iter_source {
             }
             case T_bytes: {
                 auto *bytes = (struct bytes_value_t *)value;
-                out.reserve(bytes->value.size());
-                for (unsigned char byte : bytes->value.read())
-                    out.push_back(newbyteval(byte));
+                const size_t size = bytes->value.size();
+                out.reserve(size);
+                for (size_t i = 0; i < size; ++i)
+                    out.push_back(newbyteval((unsigned char)bytes->value[i]));
                 return true;
             }
             case T_deque:

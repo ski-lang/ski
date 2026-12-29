@@ -938,7 +938,9 @@ enum bifs {
     B_thread_shared,
     B_thread_locked,
     /* Appended string read-only bytes view. */
-    B_string_as_bytes
+    B_string_as_bytes,
+    /* Appended read-only bytes subview. */
+    B_bytes_view
 };
 
 #endif

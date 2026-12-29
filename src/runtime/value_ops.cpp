@@ -421,9 +421,13 @@ bool value_equals(struct value_t *a, struct value_t *b) {
         case T_byte:
             return ((struct byte_value_t *)a)->value ==
                    ((struct byte_value_t *)b)->value;
-        case T_bytes:
-            return ((struct bytes_value_t *)a)->value.read() ==
-                   ((struct bytes_value_t *)b)->value.read();
+        case T_bytes: {
+            const bytes_buffer &left = ((struct bytes_value_t *)a)->value;
+            const bytes_buffer &right = ((struct bytes_value_t *)b)->value;
+            if (left.size() != right.size())
+                return false;
+            return std::memcmp(left.data(), right.data(), left.size()) == 0;
+        }
         case T_tensor: {
             const tensor_storage_ptr &left =
                 ((struct tensor_value_t *)a)->value.read();

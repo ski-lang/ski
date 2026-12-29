@@ -1205,6 +1205,10 @@ const TypeNode *builtin_function_type(int functype) {
             return poly_builtin(
                 {type_builtin(TYPE_BYTES), any_type(), integer()},
                 integer(), 1);
+        case B_bytes_view:
+            return poly_builtin(
+                {bytes_type(), integer(), integer()},
+                bytes_type(), 1);
         case B_int_to_bytes:
             return builtin_sig(
                 {integer(), integer(), byte_order_type()},

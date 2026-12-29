@@ -187,6 +187,41 @@ bool has_concrete_container_arg(const TypeNode *type) {
 
 } // namespace
 
+bool is_byte_literal_expr(const struct ast *expr) {
+    if (!expr || expr->nodetype != 'V')
+        return false;
+    const struct value_t *literal = ((const struct val *)expr)->val;
+    return literal && literal->type == T_byte;
+}
+
+void promote_byte_literal_to_char(struct ast *expr) {
+    if (!expr || expr->nodetype != 'V')
+        return;
+    struct val *literal = (struct val *)expr;
+    if (!literal->val || literal->val->type != T_byte)
+        return;
+    unsigned int value = ((struct byte_value_t *)literal->val)->value;
+    literal->val = newcharval(value);
+}
+
+bool char_literal_expected(const TypeNode *expected) {
+    if (!expected)
+        return false;
+    if (expected->kind == TYPE_CHAR)
+        return true;
+    if (expected->kind != TYPE_UNION)
+        return false;
+    bool has_char = false;
+    for (const TypeNode *member : expected->args) {
+        if (!member || member->kind == TYPE_NULL)
+            continue;
+        if (member->kind != TYPE_CHAR)
+            return false;
+        has_char = true;
+    }
+    return has_char;
+}
+
 ByteLiteralKind byte_literal_kind(const struct ast *expr, long long &value) {
     if (!expr)
         return ByteLiteralKind::NotLiteral;

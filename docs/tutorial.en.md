@@ -347,7 +347,7 @@ count = 3;          // Allowed
 count = "three";    // Error: variable count expects int, got string
 ```
 
-- Types are checked during initialization and reassignment at runtime; scalars support implicit widening (`byte`→`char`→`int`→`float`, `byte`→`int`), while narrowing must call `byte()` / `char()` / `int()` and check the range; `char` is always a valid Unicode scalar and does not participate in integer arithmetic; see 2.10 for the complete rules;
+- Types are checked during initialization and reassignment at runtime; scalars support implicit widening (`char`→`int`→`float`, `byte`→`int`, `byte`→`float`), while narrowing and `byte`→`char` must call `byte()` / `char()` / `int()` and check the range (an ASCII byte literal `b'...'` may be used directly as an rvalue in a `char` context); `char` is always a valid Unicode scalar and does not participate in integer arithmetic; see 2.10 for the complete rules;
 - Declarations initialized for fixed-type targets and variable/field assignments support construction from other types: if the RHS cannot be directly assigned to the target type `T`, and `T` has a single-parameter constructor `new` that can accept the RHS (the parameter may use `union` to cover multiple source types, and trailing parameters may have default values), then `T.new(y)` is called, for example `let t: Tag = 1` or `t = "x"`; an unannotated `let x = y` still directly infers its type from the RHS; function parameters, return values, and container element insertion do not auto-construct;
 - Supports any int float number bool string char byte bytes list dict deque heap set function builtin callable null userdata result error task generator socket listener websocket stream file pair tuple union;
 - A typed `let` can omit the initial value and use a default value:
@@ -1313,7 +1313,7 @@ apply(std.math.sqrt, 16)
 
 - The syntax is `param: type`; omitting the type means `any`;
 - Supports `any`, `int`, `float`, `number`, `bool`, `string`, `char`, `byte`, `bytes`, `list`, `dict`, `function`, `builtin`, `null`, `userdata`, `task`, `generator`, `socket`, `listener`, `websocket`, `stream`, `file`, `pair`, `tuple`, `union`, as well as irs such as `std.traits.Callable`;
-- Runtime checks are performed on calls; scalar parameters allow implicit widening conversions (`byte`→`char`→`int`→`float`, `byte`→`int`), and narrowing must be explicit with `byte()` / `char()` / `int()`;
+- Runtime checks are performed on calls; scalar parameters allow implicit widening conversions (`char`→`int`→`float`, `byte`→`int`, `byte`→`float`), and narrowing and `byte`→`char` must be explicit with `byte()` / `char()` / `int()` (an ASCII byte literal `b'...'` may be used directly as an rvalue for a `char` argument);
 - Type errors do not enter the function body;
 - Logical operations and comparison operations both return `bool`.
 
@@ -1948,8 +1948,8 @@ Ski's general-purpose scalars are deliberately minimal: there is only one 64-bit
 
 - `int` is a 64-bit signed integer (`int64`); decimal integer literals that exceed the 64-bit range are parsed as `float`, while `0x` / `0b` / `0o` literals that exceed the `int64` range report a lexical error; integer arithmetic overflow reports `integer overflow`.
 - `byte` is an 8-bit unsigned integer (`uint8`, `0..255`); `char` is a valid Unicode scalar (underlying `uint32`, range `0..0x10FFFF` excluding `D800..DFFF`) and does not participate in integer arithmetic; `float` is a double-precision floating-point number.
-- Implicit scalar conversions only go in widening directions: `byte`→`char`, `byte`→`int`, `char`→`int`, `byte`/`char`/`int`→`float`; they apply to variables, parameters, return values, struct fields, and nullable scalars.
-- Narrowing must use explicit conversion: `int`→`byte` uses `byte(x)`, and `int`/`char`→`byte` outside `0..255` throws `byte() value out of range`; `int`/`byte`→`char` uses `char(x)`, with out-of-range or surrogate-range values throwing `char() codepoint out of range`; `float`→`int` uses `int(x)`, truncating toward zero according to C's default semantics (e.g. `int(1.9) == 1`, `int(-1.9) == -1`);
+- Implicit scalar conversions only go in widening directions: `byte`→`int`, `char`→`int`, `byte`/`char`/`int`→`float`; they apply to variables, parameters, return values, struct fields, and nullable scalars. A `byte` value is not implicitly converted to `char`—use explicit `char(x)`—but a compiler-validated ASCII byte literal `b'...'` may be used directly as an rvalue in those `char` contexts.
+- Narrowing must use explicit conversion: `int`→`byte` uses `byte(x)`, and `int`/`char`→`byte` outside `0..255` throws `byte() value out of range`; `int`→`char` uses `char(i)`, with out-of-range or surrogate-range values throwing `char() codepoint out of range`, while `byte`→`char` uses `char(b)` and accepts only ASCII bytes `0..127`, otherwise throwing `char() byte is not an ASCII character` (decode a complete multi-byte UTF-8 sequence with `std.bytes.to_char` / `char(bytes)`); `float`→`int` uses `int(x)`, truncating toward zero according to C's default semantics (e.g. `int(1.9) == 1`, `int(-1.9) == -1`);
 - Mixed `int` and `float` operations promote to `float`, e.g. `1 + 2.5` gives `3.5`; `1 == 1.0` is true. Comparisons between integers above 2^53 and floats are still decided exactly by mathematical value, but precision is lost when converting to `float` (mixed arithmetic or `float()`).
 - Integer literals support the `0x` / `0X`, `0b` / `0B`, and `0o` / `0O` radix prefixes, and float literals support scientific notation (e.g. `1e3`, `1.5e-2`); `_` may separate digits, e.g. `1_000_000`, `0xFF_FF`, `1.5e1_0`. An underscore can only appear between two digits.
 - Arithmetic between two `byte` values is performed as 8-bit unsigned, with overflowing results truncated to the low 8 bits; mixed binary operations between `byte` and `int` promote to `int`, and `byte` with `float` promotes to `float`; unary `-` and `~` on `byte` still return a truncated `byte`; compound assignments and `++` / `--` write the result back according to the lvalue type, truncating a `byte` lvalue back to `byte` (e.g. `b += 1`); ordinary `b + 1` is an `int`, and assigning it back to `byte` requires explicit `byte(...)` or a compound assignment;
@@ -1974,7 +1974,7 @@ Ski's general-purpose scalars are deliberately minimal: there is only one 64-bit
   - `int(x)`: integer, `float` (truncated toward zero), `bool`, `char`, `byte`, or a parseable string; a NaN/infinite `float` or a value outside the `int64` range reports an error;
   - `float(x)`: integer, `float`, `bool`, `char`, `byte`, or a parseable string;
   - `byte(x)`: `int` or `char` must be in `0..255`; `byte` is returned as-is; out of range reports `byte() value out of range`;
-  - `char(x)`: `int` must be a valid Unicode scalar, `byte` is converted as a code point, `char` is returned as-is, and `string`/`bytes` must be exactly one UTF-8 character; out of range, surrogates, or multiple characters report an error;
+  - `char(x)`: `int` must be a valid Unicode scalar; `byte` must be an ASCII byte (`0..127`), otherwise `char() byte is not an ASCII character` is reported; `char` is returned as-is, and `string`/`bytes` must be exactly one UTF-8 character (`bytes` is decoded as a complete UTF-8 sequence, so a single non-ASCII byte is invalid); out of range, surrogates, or multiple characters report an error;
   - `bool(x)` converts according to truthiness rules; `str(x)` accepts any value.
   - For type annotations, use the canonical type name `string` (`str` is also usable as a type alias, but only `str(x)` is a conversion function).
 - Floating-point output uses the shortest round-trippable representation and preserves `.0`: `1.0` displays as `1.0`, and `1.23456` displays as `1.23456`.
@@ -2372,7 +2372,7 @@ File functions can access any path the process has permission to access and shou
 - `char` can implicitly convert to `int` (code point); converting `int` to `char` must use `char(i)`, out of range or surrogate area reports an error;
 - `int` can implicitly convert to `float`; converting `float` to `int` uses `int(x)`, truncating toward zero (C language default semantics);
 - `char` can be concatenated with strings: `'a' + "bc"`;
-- `std.bytes.from_char(c)` / `std.bytes.to_char(b)` / `char(b)` convert to and from UTF-8 bytes;
+- `std.bytes.from_char(c)` / `std.bytes.to_char(b)` convert between UTF-8 byte sequences and `char`; `char(b)` accepts only ASCII bytes `0..127`, and multi-byte non-ASCII UTF-8 must be decoded as a complete sequence with `std.bytes.to_char`;
 - JSON encodes it as a single-character string;
 - Empty, multi-character, surrogate area, and values above `0x10FFFF` report an error.
 
@@ -2391,7 +2391,7 @@ b += 10;                // 9, overflow truncates to the low 8 bits
 - ASCII byte literals can be written as `b'A'` (type `byte`, value 65), supporting `b'\n'`, `b'\t'`, `b'\r'`, `b'\0'`, `b'\\'`, `b'\''`, and `b'"'`; only a single ASCII character (`0x00..0x7F`) or those escapes is allowed—empty, multi-character, non-ASCII, and `\x` / `\u` escapes report errors; `b` remains an ordinary identifier unless immediately followed by `'`;
 - Where a `byte` is expected, integer literals in `0..255` can be written directly; out of range reports an error, and non-literal `int` still uses explicit `byte(int)` conversion;
 - Assigning `byte` to `int` allows implicit conversion (result is `int`); assigning `int` to `byte` must go through `byte(x)`, negative or outside `0..255` reports an error;
-- `byte` can implicitly convert to `char` (code point equals the byte value, used for ASCII processing); converting `char` to `byte` must go through `byte(c)`, code point above `0..255` reports an error; `char(byte)` can also construct explicitly;
+- Converting `byte` to `char` must be explicit with `char(b)`, and only ASCII bytes `0..127` are valid (a single non-ASCII byte is not a complete UTF-8 character and reports `char() byte is not an ASCII character`; decode complete multi-byte sequences with `char(bytes)` / `std.bytes.to_char`); an ASCII byte literal `b'...'` may be used directly as an rvalue in `char` contexts (variables, parameters, return values, struct fields, etc.); converting `char` to `byte` must go through `byte(c)`, code point above `0..255` reports an error; `char(byte)` can also construct explicitly;
 - `int(byte)` retrieves `0..255`; `byte(int)` out of range reports an error;
 - Supports all `int` operators; `byte` with `byte` operates as 8-bit unsigned numbers and truncates on overflow, `byte` mixed with `int` promotes to `int`, `byte` mixed with `float` promotes to `float`;
 - Compound assignment and `++ --` write the result back to the `byte` lvalue and truncate, e.g. `b += 1`; ordinary `b + 1` is `int`;
@@ -2411,6 +2411,7 @@ std.bytes.to_string(bytes)         → string
 std.bytes.length(bytes)            → int
 std.bytes.get(bytes, index)        → byte
 std.bytes.slice(bytes, start[, length]) → bytes
+std.bytes.view(bytes, start[, length])  → bytes (read-only view, shares underlying buffer, no copy)
 std.bytes.concat(a, b)             → bytes
 std.bytes.hex(bytes)               → hexadecimal string
 std.bytes.from_hex(text)           → bytes
@@ -2460,7 +2461,7 @@ Rules:
 - Printing `bytes` directly displays `<bytes: N>` and does not write raw binary to the terminal; when you need to inspect the content use `std.bytes.hex`;
 - `std.bytes.length`, `std.bytes.get`, `std.bytes.slice`, indexing, and `std.io.seek` all use **byte indices**, not UTF-8 code points;
 - `bytes[i]`, `std.bytes.get(bytes, i)`, and `for` iteration all return `byte` (`0..255`); index assignment accepts `byte` or an `int` in `0..255`, out of bounds reports an error; compound assignment / `++` on `bytes[i]` truncates and wraps as `byte`;
-- `std.bytes.slice`'s `start` / `length` cannot be negative; out of bounds is truncated;
+- `std.bytes.slice`'s `start` / `length` cannot be negative; out of bounds is truncated; `std.bytes.view(bytes, start[, length])` / `bytes.view(start[, length])` returns a read-only bytes view sharing the underlying buffer without copying; `start` / `length` cannot be negative and out-of-bounds values are truncated; reads (length, indexing, `get` / `find` / `to_string` / `to_int`, etc.) do not materialize a copy, writes detach via COW, and modifying an unmaterialized read-only view reports `cannot modify read-only bytes`; suitable for lexical scanning and zero-copy slicing;
 - `std.bytes.from_hex` only accepts an even number of hexadecimal digits, either case;
 - `std.bytes.to_int`'s `size` is 1..8, and `byteorder` uses `std.bytes.ByteOrder.Little` / `std.bytes.ByteOrder.Big`;
 - `std.bytes.to_int`'s `offset` defaults to 0, `signed` defaults to `false`; if `offset + size` exceeds the buffer it reports an error and does not silently truncate;

@@ -3954,6 +3954,46 @@ def run_cases():
     check("bytes_slice clamps length",
           'std.bytes.hex(std.bytes.slice(std.bytes.from_string("abc"), 1, 100))\n',
           stdout="= 6263")
+    check("bytes_view reads without copying",
+          "import std;\n"
+          'let b = std.bytes.from_string("abcdef");\n'
+          "let v = std.bytes.view(b, 1, 3);\n"
+          "std.console.write_line(std.bytes.to_string(v));\n"
+          "std.console.write_line(std.bytes.hex(v));\n"
+          'std.console.write_line(str(int(v[0])) + ":" + str(int(v[2])) + ":" + str((v).length()));\n'
+          "std.console.write_line(std.bytes.to_string(v.view(1, 1)));\n"
+          'std.console.write_line(str(std.bytes.find(v, "cd")));\n'
+          "std.console.write_line(str(std.bytes.to_int(v, 2, std.bytes.ByteOrder.Big)));\n"
+          "std.console.write_line(std.bytes.to_string(std.bytes.view(b, 4)));\n"
+          "let empty = std.bytes.view(b, 20);\n"
+          'std.console.write_line(str((empty).length()) + ":" + std.bytes.to_string(empty));\n',
+          stdout_all=["bcd", "626364", "98:100:3", "c", "1", "25187", "ef", "0:"])
+    check("bytes_view COW isolation",
+          "import std;\n"
+          'let b = std.bytes.from_string("abc");\n'
+          "let v = std.bytes.view(b, 0, 2);\n"
+          'b[0] = 120;\n'
+          'std.console.write_line(std.bytes.to_string(b) + ":" + std.bytes.to_string(v));\n'
+          'let s = std.string.as_bytes("hello");\n'
+          "let sv = s.view(1, 3);\n"
+          "std.console.write_line(std.bytes.to_string(sv));\n",
+          stdout_all=["xbc:ab", "ell"])
+    check("bytes_view write materializes copy",
+          "import std;\n"
+          'let b = std.bytes.from_string("abc");\n'
+          "let v = std.bytes.view(b, 0, 2);\n"
+          "v[0] = 120;\n"
+          'std.console.write_line(std.bytes.to_string(b) + ":" + std.bytes.to_string(v));\n',
+          stdout_all=["abc:xb"])
+    check("bytes_view readonly extend",
+          'std.bytes.extend_in_place(std.bytes.view(std.bytes.from_string("abc"), 0, 2), "x");\n',
+          stderr="cannot modify read-only bytes")
+    check("bytes_view negative start",
+          'std.bytes.view(std.bytes.from_string("abc"), -1)\n',
+          stderr="bytes_view start must be a non-negative integer")
+    check("bytes_view negative length",
+          'std.bytes.view(std.bytes.from_string("abc"), 0, -1)\n',
+          stderr="bytes_view length must be a non-negative integer")
     check("bytes_concat", 'std.bytes.hex(std.bytes.concat('
           'std.bytes.from_string("ab"), std.bytes.from_string("cd")))\n',
           stdout="= 61626364")

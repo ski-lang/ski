@@ -68,6 +68,15 @@ enum class MatchResult {
 const TypeNode *value_static_type(const struct value_t *value);
 enum class ByteLiteralKind { NotLiteral, InRange, OutOfRange };
 ByteLiteralKind byte_literal_kind(const struct ast *expr, long long &value);
+/* True when `expr` is a source-level ASCII byte literal (`b'A'`). */
+bool is_byte_literal_expr(const struct ast *expr);
+/* Rewrite a source-level byte literal into its char value once the checker
+ * accepts it in a `char` context; later compilation then sees/emits a char
+ * constant directly. */
+void promote_byte_literal_to_char(struct ast *expr);
+/* True when `expected` is `char` (or a union of char/null), the only
+ * non-char scalar context where a byte literal is accepted implicitly. */
+bool char_literal_expected(const TypeNode *expected);
 bool scalar_implicit_conversion(const TypeNode *actual,
                                 const TypeNode *expected);
 /* A strong ref stored into an explicit concrete named type is read as its

@@ -10,7 +10,7 @@ package lexer {
   }
 
   func text_slice(data, start, end) {
-    return std.bytes.to_string(std.bytes.slice(data, start, end - start));
+    return std.bytes.to_string(std.bytes.view(data, start, end - start));
   }
 
   func emit_token(file, kind, text, so, eo, sl, sc, el, ec) {

@@ -3954,10 +3954,11 @@ struct value_t *read_member_value(struct value_t *container,
         }
         long long i = ((struct int_value_t *)index)->value;
         const long long original = i;
-        const std::string &data = ((struct bytes_value_t *)container)->value.read();
+        const bytes_buffer &data = ((struct bytes_value_t *)container)->value;
+        const long long size = (long long)data.size();
         if (i < 0)
-            i += (long long)data.size();
-        if (i < 0 || (unsigned long long)i >= data.size()) {
+            i += size;
+        if (i < 0 || i >= size) {
             yyerror("bytes index %lld out of range", original);
             return NULL;
         }

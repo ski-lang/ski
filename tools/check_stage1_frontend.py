@@ -1040,8 +1040,21 @@ let eq = match (b'A') {
 };
 println(eq);
 println(str(byte(65) == a));
+let c: char = b'A';
+let nlch: char = b'\\n';
+func takes_char(ch: char): char { return ch; }
+let rc: char = takes_char(b'B');
+struct CharLitS { ch: char; }
+let sc = CharLitS { ch: b'C' };
+func ret_char(): char { return b'D'; }
+let rd: char = ret_char();
+let c2: char = 'x';
+c2 = b'E';
+let lc: list[char] = [b'F', b'G'];
+println(str(c) + ":" + std.type.kind_of(c) + ":" + str(int(nlch)) + ":" + str(rc) + ":" + str(sc.ch) + ":" + str(rd) + ":" + str(c2) + ":" + str(lc[1]));
+println(str(int(char(byte(0)))) + ":" + str(int(char(byte(127)))));
 ''',
-        "65:byte:10,9,13,0,92,39,34\nslash;tab;digit;other;\nzero\neq\ntrue\n",
+        "65:byte:10,9,13,0,92,39,34\nslash;tab;digit;other;\nzero\neq\ntrue\nA:char:10:B:C:D:E:G\n0:127\n",
     ),
 ]
 
@@ -1102,6 +1115,11 @@ ERROR_CASES = [
         "let x = b'\\x41';\n",
         "PAR0001",
     ),
+    (
+        "byte_variable_to_char",
+        "let b = b'A';\nlet c: char = b;\n",
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -1157,6 +1175,11 @@ RUNTIME_ERROR_CASES = [
         "const_multi_target_assign",
         "const c, d = (1, 2);\nc = 5;\nprintln(c);\n",
         "cannot assign to constant c",
+    ),
+    (
+        "char_byte_non_ascii",
+        "let b = byte(128);\nprintln(str(char(b)));\n",
+        "char() byte is not an ASCII character",
     ),
 ]
 

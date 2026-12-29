@@ -237,17 +237,22 @@ check.test("byte widens to int", func() {
 
 check.test("byte char conversions", func() {
   let b: byte = 65;
-  let c: char = b;
+  let c: char = b'A';
   check.equal(c, 'A');
   check.equal(str(c), "A");
   check.equal(std.type.kind_of(c), "char");
-  let s = CharStructC { ch: b };
-  check.equal(s.ch, 'A');
+  let nl: char = b'\n';
+  check.equal(int(nl), 10);
+  let s = CharStructC { ch: b'B' };
+  check.equal(s.ch, 'B');
   func takes_char(ch: char): char { return ch; }
-  check.equal(takes_char(b), 'A');
-  func returns_char(ch: byte): char { return ch; }
-  check.equal(returns_char(b), 'A');
-  check.equal(std.type.kind_of(returns_char(b)), "char");
+  check.equal(takes_char(b'C'), 'C');
+  func returns_char(): char { return b'D'; }
+  check.equal(returns_char(), 'D');
+  check.equal(std.type.kind_of(returns_char()), "char");
+  func converts_char(ch: byte): char { return char(ch); }
+  check.equal(converts_char(b), 'A');
+  check.equal(char(b), 'A');
   check.equal(byte('A'), byte(65));
   check.equal(byte(c), b);
   check.equal(str(char(b)), "A");
@@ -292,6 +297,17 @@ check.test("char int conversions", func() {
   check.equal(std.type.kind_of(returns_int(c)), "int");
   check.equal(char(65), 'A');
   check.equal(char(byte(66)), 'B');
+  check.equal(std.type.kind_of(char(byte(0))), "char");
+  check.equal(int(char(byte(0))), 0);
+  check.equal(int(char(byte(127))), 127);
+  check.equal(int(char(255)), 255);
+  check.equal(int(char(std.bytes.from_hex("c3bf"))), 255);
+  check.error(func() { return char(byte(128)); },
+              "char() byte is not an ASCII character");
+  check.error(func() { return char(byte(255)); },
+              "char() byte is not an ASCII character");
+  check.error(func() { return char(std.bytes.from_hex("80")); },
+              "char() expects exactly one UTF-8 character");
   check.error(func() { return char(-1); },
            "char() codepoint out of range");
   check.error(func() { return char(0x110000); },

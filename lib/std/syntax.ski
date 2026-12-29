@@ -191,7 +191,7 @@ package syntax {
     if (start < 0 || end < start || end > (src.data).length()) {
       std.error.fail!("syntax.slice_text range is out of bounds");
     }
-    return std.bytes.to_string(std.bytes.slice(src.data, start, end - start));
+    return std.bytes.to_string(std.bytes.view(src.data, start, end - start));
   }
 
   export func make_span(src, start, end) {

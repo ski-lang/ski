@@ -1380,6 +1380,12 @@ static bool validate_legacy_builtin_args(
                     (int)args.size());
             return false;
         }
+    } else if (functype == B_bytes_view) {
+        if (args.size() < 2 || args.size() > 3) {
+            yyerror("bytes_view expects 2 or 3 arguments, got %d",
+                    (int)args.size());
+            return false;
+        }
     } else if (functype == B_bytes_to_int) {
         if (args.size() < 3 || args.size() > 5) {
             yyerror("bytes_to_int expects 3 to 5 arguments, got %d",
@@ -2123,7 +2129,8 @@ static struct value_t *call_builtin_legacy(
         functype == B_bytes_byte_order)
         return call_bytes_builtin(functype, args);
     if (functype == B_bytes_find ||
-        functype == B_bytes_extend_in_place)
+        functype == B_bytes_extend_in_place ||
+        functype == B_bytes_view)
         return call_bytes_builtin(functype, args);
     if (functype >= B_bytes_from_f16 && functype <= B_bytes_from_byte)
         return call_bytes_builtin(functype, args);

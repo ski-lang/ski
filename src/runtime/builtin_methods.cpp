@@ -108,6 +108,7 @@ constexpr builtin_method_info kMethodInfos[] = {
     {"_bytes", "hex", builtin_receiver::bytes, false, builtin_effect::read_only},
     {"_bytes", "length", builtin_receiver::bytes, true, builtin_effect::none},
     {"_bytes", "slice", builtin_receiver::bytes, false, builtin_effect::read_only},
+    {"_bytes", "view", builtin_receiver::bytes, true, builtin_effect::read_only},
     {"_bytes", "to_int", builtin_receiver::bytes, false, builtin_effect::read_only},
     {"_bytes", "to_string", builtin_receiver::bytes, false, builtin_effect::read_only},
     {"_tuple", "iter", builtin_receiver::tuple, true, builtin_effect::none, "std.iter.elements"},
