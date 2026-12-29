@@ -58,9 +58,14 @@ package codegen {
   let cg_base_dir = ".";
   let cg_hidden_counter = 0;
   let cg_char_literals = {};
+  let cg_ctor_calls = {};
 
   export func set_char_literals(keys) {
     cg_char_literals = keys;
+  }
+
+  export func set_ctor_calls(calls) {
+    cg_ctor_calls = calls;
   }
 
   func cg_node_key(node) {
@@ -321,8 +326,12 @@ package codegen {
       let method = methods[i];
       let mfields = method["fields"];
       let name = mfields["name"];
+      let params = mfields["params"];
+      let inout = std.dict.get(mfields, "inout_receiver", false);
+      let is_method = false;
+      if ((params).length() > 0 && params[0] == "self") { is_method = true; }
       let payload = cg_compile_function_body(
-        name, mfields["params"], mfields["body"]);
+        name, params, mfields["body"], is_method, inout);
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
     }
@@ -1769,37 +1778,37 @@ package codegen {
       }
       return;
     }
-    if (kind == "index") {
-      let base_name = cg_chain_base_name(receiver);
-      if (base_name != "") {
-        let steps = cg_chain_steps(receiver);
+    if (kind == "index" || kind == "member") {
+      let place = cg_place(receiver);
+      if (place != null) {
+        let base_name = place["base_name"];
+        let steps = place["steps"];
         let index_slots = [];
         let i = 0;
         while (i < (steps).length()) {
           let slot = cg_hidden_slot();
           index_slots.append_in_place(slot);
-          cg_compile_expr(steps[i]);
-          cg_emit(19, 0, 0, slot);
+          let s = steps[i];
+          if (s["field"] == 1) {
+            let key_idx = cg_add_const(
+              {"kind": 0, "tag": 6, "value": s["name"]});
+            cg_emit(2, 0, 0, key_idx);
+          } else {
+            cg_compile_expr(s["expr"]);
+          }
+          cg_emit(17, 1, 0, slot);
           cg_emit(29, 0, 0, 0);
           i += 1;
         }
-        let info = cg_base_info(base_name);
-        let field_flags = [];
-        let slice_flags = [];
-        i = 0;
-        while (i < (steps).length()) {
-          field_flags.append_in_place(0);
-          slice_flags.append_in_place(0);
-          i += 1;
-        }
-        let desc_idx = cg_add_index_desc(
-          info["base_name"], info["base_kind"], info["base_index"],
-          field_flags, slice_flags);
         cg_load_base(base_name);
         i = 0;
         while (i < (steps).length()) {
           cg_emit(18, 0, 0, index_slots[i]);
-          cg_emit(60, 0, 0, 0);
+          if (steps[i]["field"] == 1) {
+            cg_emit(63, 0, 0, 0);
+          } else {
+            cg_emit(60, 0, 0, 0);
+          }
           i += 1;
         }
         i = 0;
@@ -1809,6 +1818,7 @@ package codegen {
         }
         let name_idx = cg_add_name(method_name);
         cg_emit(103, 1, (args).length(), name_idx);
+        let desc_idx = cg_place_index_desc(place);
         let sb_idx = cg_add_store_back_desc(desc_idx, index_slots);
         cg_emit(105, 0, 0, sb_idx);
         if (std.string.ends_with(method_name, "_in_place") == 1) {
@@ -1831,6 +1841,19 @@ package codegen {
     let fields = node["fields"];
     let callee = fields["callee"];
     let args = fields["args"];
+    let ctor_type = std.dict.get(cg_ctor_calls, cg_node_key(node), null);
+    if (ctor_type != null) {
+      let desc = cg_add_field_or_enum(cg_source, ctor_type, "new");
+      cg_emit(65, 0, 0, desc);
+      let ci = 0;
+      while (ci < (args).length()) {
+        cg_compile_expr(args[ci]);
+        ci += 1;
+      }
+      let cargc = (args).length();
+      cg_emit(102, 0, cargc, cargc);
+      return;
+    }
     let handled = false;
     if (callee["kind"] == "ident") {
       let name = callee["fields"]["value"];
@@ -2238,7 +2261,7 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
-  func cg_compile_function_body(name, params, body) {
+  func cg_compile_function_body(name, params, body, is_method, inout_receiver) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -2250,6 +2273,8 @@ package codegen {
       pushed_outer = true;
     }
     cg_ir = bytecode.new_ir(name, cg_package);
+    cg_ir["is_method"] = is_method;
+    cg_ir["inout_receiver"] = inout_receiver;
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
@@ -2291,7 +2316,8 @@ package codegen {
     let name = fields["name"];
     let params = fields["params"];
     let body = fields["body"];
-    let fn_payload = cg_compile_function_body(name, params, body);
+    let fn_payload = cg_compile_function_body(
+      name, params, body, false, false);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -2306,7 +2332,8 @@ package codegen {
     let fields = node["fields"];
     let params = fields["params"];
     let body = fields["body"];
-    let fn_payload = cg_compile_function_body("<lambda>", params, body);
+    let fn_payload = cg_compile_function_body(
+      "<lambda>", params, body, false, false);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;

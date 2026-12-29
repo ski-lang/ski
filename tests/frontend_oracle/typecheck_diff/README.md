@@ -12,7 +12,9 @@ C++ diagnostics also assert that the seed checker produces no diagnostics.
 Covered parity cases: typed `let`/`const`, `return`, assignment, function and
 method argument mismatch, too many function/method arguments, list element
 mismatch, struct field mismatch, nested call return, global declarations,
-member assignment, and valid untyped reassignment/mixed-list inference.
+member assignment, read-only `self` calling `&self` method, `&self` method as a
+value, missing type-level constructor call, and valid untyped
+reassignment/mixed-list inference.
 
 Known differences being tracked separately:
 

@@ -1,0 +1,4 @@
+struct P {
+  x: int;
+}
+let p = P(3);

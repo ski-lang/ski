@@ -11,6 +11,8 @@ let drv_modules = [];
 let drv_entry_program = null;
 let drv_diags = [];
 let drv_entry_dir = ".";
+let drv_char_literals = {};
+let drv_ctor_calls = {};
 
 func drv_last_separator(path) {
   let data = std.string.as_bytes(path);
@@ -187,6 +189,14 @@ func drv_collect_file(path, dotted) {
     drv_diags.append_in_place(diags[i]);
     i += 1;
   }
+  let char_keys = typecheck.get_char_literal_keys();
+  for (let ck in std.dict.keys(char_keys)) {
+    drv_char_literals[ck] = true;
+  }
+  let ctor_keys = typecheck.get_ctor_calls();
+  for (let ctor_key in std.dict.keys(ctor_keys)) {
+    drv_ctor_calls[ctor_key] = ctor_keys[ctor_key];
+  }
   if (dotted == "") {
     drv_entry_program = program;
   } else {
@@ -212,8 +222,11 @@ drv_manifests = [];
 drv_modules = [];
 drv_entry_program = null;
 drv_diags = [];
+drv_char_literals = {};
+drv_ctor_calls = {};
 drv_collect_file(input, "");
-codegen.set_char_literals(typecheck.get_char_literal_keys());
+codegen.set_char_literals(drv_char_literals);
+codegen.set_ctor_calls(drv_ctor_calls);
 
 let image_modules = [];
 if ((drv_diags).length() == 0) {

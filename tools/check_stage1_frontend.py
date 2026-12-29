@@ -1056,6 +1056,79 @@ println(str(int(char(byte(0)))) + ":" + str(int(char(byte(127)))));
 ''',
         "65:byte:10,9,13,0,92,39,34\nslash;tab;digit;other;\nzero\neq\ntrue\nA:char:10:B:C:D:E:G\n0:127\n",
     ),
+    (
+        "inout_self_methods",
+        '''
+struct Counter {
+  n: int = 0;
+  func bump(&self, d: int) { self.n += d; }
+  func add_and_get(&self, d: int): int {
+    self.bump(d);
+    return self.n;
+  }
+}
+impl Counter {
+  func inc(&self) { self.n += 1; }
+  func label(&self): string { return "n=" + str(self.n); }
+}
+struct Box { c: Counter; }
+func use_copy(c: Counter): int {
+  c.inc();
+  return c.n;
+}
+let c = Counter { n: 5 };
+println(str(c.n));
+c.bump(3);
+println(str(c.n));
+println(str(c.add_and_get(2)));
+println(str(c.n));
+println(c.label());
+let arr = [Counter { n: 1 }];
+arr[0].inc();
+println(str(arr[0].n));
+let box = Box { c: Counter { n: 7 } };
+box.c.inc();
+println(str(box.c.n));
+println(str(use_copy(c)) + ":" + str(c.n));
+c.inc();
+println(str(c.n));
+''',
+        "5\n8\n10\n10\nn=10\n2\n8\n11:10\n11\n",
+    ),
+    (
+        "struct_constructors",
+        '''
+struct Point {
+  x: float;
+  func new(x: float) { return Point { x: x }; }
+  func shifted(self, d: float): Point {
+    return Point.new(self.x + d);
+  }
+}
+impl Point {
+  func scale(&self, k: float): Point {
+    return Point(self.x * k);
+  }
+}
+struct Holder { p: Point; }
+struct Pair { a: int; b: int; }
+impl Pair {
+  func new(a: int, b: int) { return Pair { a: a, b: b }; }
+}
+let a = Point.new(1.5);
+let b = Point(2.5);
+let c = a.shifted(2.0);
+let d = c.scale(3.0);
+let t = Point.new(3.0).shifted(1.0);
+let e = t.scale(2.0);
+let holder = Holder { p: Point(4.0) };
+let p1 = Pair(3, 4);
+let p2 = Pair.new(5, 6);
+println(str(a.x) + ":" + str(b.x) + ":" + str(c.x) + ":" + str(d.x) + ":" + str(e.x) + ":" + str(holder.p.x));
+println(str(p1.a + p1.b) + ":" + str(p2.a * p2.b));
+''',
+        "1.5:2.5:3.5:10.5:8.0:4.0\n7:30\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -1120,6 +1193,41 @@ ERROR_CASES = [
         "let b = b'A';\nlet c: char = b;\n",
         "TYP0001",
     ),
+    (
+        "inout_self_readonly_call",
+        'struct C { n: int; }\n'
+        'impl C {\n'
+        '  func inc(&self) { self.n = self.n + 1; }\n'
+        '  func bad(self) { self.inc(); }\n'
+        '}\n'
+        'let c = C { n: 0 };\n'
+        'c.bad();\n',
+        "TYP0001",
+    ),
+    (
+        "inout_self_as_value",
+        'struct C { n: int; func bump(&self) { self.n = self.n + 1; } }\n'
+        'let c = C { n: 0 };\n'
+        'let f = c.bump;\n',
+        "TYP0001",
+    ),
+    (
+        "constructor_implicit_return",
+        'struct Point { x: int; }\n'
+        'impl Point { func new(x): Point { return Point { x: x }; } }\n',
+        "TYP0001",
+    ),
+    (
+        "constructor_requires_struct",
+        'enum Color { Red; }\n'
+        'impl Color { func new() { return Color.Red; } }\n',
+        "TYP0001",
+    ),
+    (
+        "constructor_missing",
+        'struct P { x: int; }\nlet p = P(3);\n',
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -1180,6 +1288,14 @@ RUNTIME_ERROR_CASES = [
         "char_byte_non_ascii",
         "let b = byte(128);\nprintln(str(char(b)));\n",
         "char() byte is not an ASCII character",
+    ),
+    (
+        "constructor_not_instance_method",
+        'struct Point { x: float; }\n'
+        'impl Point { func new(x) { return Point { x: x }; } }\n'
+        'let p = Point.new(1.0);\n'
+        'p.new(2.0);\n',
+        "field new not found in Point",
     ),
 ]
 

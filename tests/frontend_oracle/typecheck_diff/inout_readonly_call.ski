@@ -1,0 +1,11 @@
+struct C {
+  n: int;
+  func inc(&self) {
+    self.n = self.n + 1;
+  }
+  func bad(self) {
+    self.inc();
+  }
+}
+let c = C { n: 0 };
+c.bad();

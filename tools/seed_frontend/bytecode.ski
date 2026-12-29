@@ -35,6 +35,8 @@ package bytecode {
       "uses_slots": false,
       "slots_direct_safe": true,
       "params_direct": false,
+      "is_method": false,
+      "inout_receiver": false,
       "max_stack": 64
     };
   }
@@ -508,9 +510,9 @@ package bytecode {
     enc_u8(out, 0);  // uses_handlers
     enc_u8(out, 0);  // variadic
     enc_u8(out, 0);  // is_generator
-    enc_u8(out, 0);  // is_method
+    enc_flag(out, ir["is_method"]);
     enc_u8(out, 0);  // fast_frame_blocked
-    enc_u8(out, 0);  // inout_receiver
+    enc_flag(out, ir["inout_receiver"]);
     enc_u8(out, 0);  // suppress_inout_capture
     enc_u8(out, 0);  // checks_return_type
     enc_u8(out, 0);  // may_need_type_env

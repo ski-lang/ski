@@ -1119,7 +1119,7 @@ package parser {
                  {"items": items.build()}), j];
   }
 
-  func parse_func_decl(toks, i) {
+  func parse_func_decl(toks, i, allow_inout) {
     let t = tok(toks, i);
     let name = tok(toks, i + 1);
     let j = i + 2;
@@ -1127,15 +1127,24 @@ package parser {
     let params = std.list.builder();
     let param_types = std.list.builder();
     let any_typed = false;
+    let inout_receiver = false;
     if (tok(toks, j)["kind"] == "lparen") {
       j += 1;
       if (tok(toks, j)["kind"] != "rparen") {
         let pdone = false;
         while (!pdone) {
           let p = tok(toks, j);
-          params.push(p["text"]);
-          j += 1;
           let ptype = "";
+          if (p["kind"] == "amp" && allow_inout &&
+              tok(toks, j + 1)["kind"] == "ident" &&
+              tok(toks, j + 1)["text"] == "self") {
+            params.push("self");
+            inout_receiver = true;
+            j += 2;
+          } else {
+            params.push(p["text"]);
+            j += 1;
+          }
           if (tok(toks, j)["kind"] == "colon") {
             j += 1;
             let tr = parse_type_name(toks, j);
@@ -1164,6 +1173,7 @@ package parser {
     j = body[1];
     let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
     if (any_typed) { fields["param_types"] = param_types.build(); }
+    if (inout_receiver) { fields["inout_receiver"] = true; }
     if (ret != "") { fields["return_type"] = ret; }
     return [node("func", span_dict(t["span"], body[0]["span"]), fields), j];
   }
@@ -1180,7 +1190,7 @@ package parser {
              tok(toks, j)["kind"] != "eof") {
         let it = tok(toks, j);
         if (it["kind"] == "keyword" && it["text"] == "func") {
-          let fr = parse_func_decl(toks, j);
+          let fr = parse_func_decl(toks, j, true);
           methods.push(fr[0]);
           j = fr[1];
           continue;
@@ -1286,15 +1296,24 @@ package parser {
           let params = std.list.builder();
           let param_types = std.list.builder();
           let any_typed = false;
+          let inout_receiver = false;
           if (tok(toks, k)["kind"] == "lparen") {
             k += 1;
             if (tok(toks, k)["kind"] != "rparen") {
               let pdone = false;
               while (!pdone) {
                 let p = tok(toks, k);
-                params.push(p["text"]);
-                k += 1;
                 let ptype = "";
+                if (p["kind"] == "amp" &&
+                    tok(toks, k + 1)["kind"] == "ident" &&
+                    tok(toks, k + 1)["text"] == "self") {
+                  params.push("self");
+                  inout_receiver = true;
+                  k += 2;
+                } else {
+                  params.push(p["text"]);
+                  k += 1;
+                }
                 if (tok(toks, k)["kind"] == "colon") {
                   let tr = parse_type_name(toks, k + 1);
                   ptype = tr[0];
@@ -1321,6 +1340,7 @@ package parser {
           }
           let mfields = {"name": mname, "params": params.build()};
           if (any_typed) { mfields["param_types"] = param_types.build(); }
+          if (inout_receiver) { mfields["inout_receiver"] = true; }
           mfields["return_type"] = ret;
           methods.push(mfields);
           j = k;
@@ -1347,7 +1367,7 @@ package parser {
              tok(toks, j)["kind"] != "eof") {
         let it = tok(toks, j);
         if (it["kind"] == "keyword" && it["text"] == "func") {
-          let fr = parse_func_decl(toks, j);
+          let fr = parse_func_decl(toks, j, true);
           methods.push(fr[0]);
           j = fr[1];
         } else {
@@ -1941,7 +1961,7 @@ package parser {
       return parse_switch_stmt(toks, i);
     }
     if (t["kind"] == "keyword" && t["text"] == "func") {
-      return parse_func_decl(toks, i);
+      return parse_func_decl(toks, i, false);
     }
     if (t["kind"] == "keyword" && t["text"] == "struct") {
       return parse_struct_decl(toks, i);

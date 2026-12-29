@@ -1,0 +1,6 @@
+struct C {
+  n: int;
+  func bump(&self) { self.n = self.n + 1; }
+}
+let c = C { n: 0 };
+let f = c.bump;
