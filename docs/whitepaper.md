@@ -5,7 +5,7 @@
 **面向 Web 后端、科学计算与 AI 训练/推理的函数式渐进类型语言**
 
 > 适用基线：v0.3.0  
-> 项目仓库：<https://github.com/ski-lang/ski>  
+> 项目仓库：[https://github.com/ski-lang/ski]
 > 本文阐述 Ski 的设计动机、语义模型、类型规则与工程交付方式；实现细节与最新状态以仓库文档及发布说明为准。
 
 ---
@@ -224,7 +224,7 @@ func render(x: Drawable) {
 - 匹配依据是方法名、参数个数/类型、`self` 接收者与返回类型，不需要显式 `impl` 声明；
 - 支持默认方法体；无默认体的方法需由 inline/`impl` 方法实现；
 - 没有类继承体系，没有 `trait`/显式实现绑定；
-- 泛型约束可直接使用协议与组合约束（如 `[T Hashable & Drawable]`）；
+- 泛型约束可直接使用协议与组合约束（如 `<T Hashable & Drawable>`）；
 - 未标注类型的方法调用按运行时能力查找；`x is Proto` 按结构签名检查。
 
 ### 4.4 泛型与调用点实例化
@@ -238,7 +238,7 @@ func render(x: Drawable) {
 
 ### 4.5 union / intersection / 可空与流敏感收窄
 
-- `A | B` 表示 union，`A & B` 表示 intersection，`T?` 等价于 `union<T, null>`；
+- `A | B` 表示 union，`A & B` 表示 intersection，`T?` 等价于 `union[T, null]`；
 - `is`、`match`、`?.` 与控制流分析提供类型收窄；
 - union/intersection 在运行时按成员校验；容器/字段路径收窄在赋值后安全回退；
 - 类型系统通过静态检查提前拒绝明显不满足约束的调用与赋值，但不阻止渐进脚本运行。
@@ -468,7 +468,7 @@ Ski 的扩展按清晰接口划分为几类：
 
 ## 附录 B：参考文档
 
-- **GitHub 仓库**：<https://github.com/ski-lang/ski>
+- **GitHub 仓库**：[https://github.com/ski-lang/ski]
 - [`README.md`](../README.md)：语言与工具链总览
 - [`SYNTAX.md`](../SYNTAX.md)：词法、语法、类型与求值语义
 - [`docs/tutorial.md`](tutorial.md)：从入门到工程化教程

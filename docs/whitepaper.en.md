@@ -5,7 +5,7 @@
 **A functional, gradually typed language for Web backends, scientific computing, and AI training/inference**
 
 > Baseline: v0.3.0  
-> Project repository: <https://github.com/ski-lang/ski>  
+> Project repository: [https://github.com/ski-lang/ski]
 > This document describes Ski's design motivation, semantic model, type rules, and engineering delivery approach; for implementation details and the latest status, refer to the repository documentation and release notes.
 
 ---
@@ -238,7 +238,7 @@ func render(x: Drawable) {
 
 ### 4.5 Union / Intersection / Nullable and Flow-Sensitive Narrowing
 
-- `A | B` denotes a union, `A & B` denotes an intersection, and `T?` is equivalent to `union<T, null>`;
+- `A | B` denotes a union, `A & B` denotes an intersection, and `T?` is equivalent to `union[T, null];
 - `is`, `match`, `?.`, and control-flow analysis provide type narrowing;
 - Unions/intersections are validated by member at runtime; container/field path narrowing safely falls back after assignment;
 - The type system rejects calls and assignments that clearly violate constraints ahead of time through static checking, but does not prevent gradual scripts from running.
@@ -468,7 +468,7 @@ Principle: **the core stays general-purpose and predictable; optional third-part
 
 ## Appendix B: Reference Documentation
 
-- **GitHub repository**: <https://github.com/ski-lang/ski>
+- **GitHub repository**: [https://github.com/ski-lang/ski]
 - [`README.en.md`](../README.en.md): Language and toolchain overview
 - [`SYNTAX.en.md`](../SYNTAX.en.md): Lexical, syntactic, type, and evaluation semantics
 - [`docs/tutorial.en.md`](tutorial.en.md): Tutorial from basics to engineering

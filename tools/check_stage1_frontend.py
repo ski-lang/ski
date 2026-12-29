@@ -1050,7 +1050,7 @@ func ret_char(): char { return b'D'; }
 let rd: char = ret_char();
 let c2: char = 'x';
 c2 = b'E';
-let lc: list[char] = [b'F', b'G'];
+let lc: list<char> = [b'F', b'G'];
 println(str(c) + ":" + std.type.kind_of(c) + ":" + str(int(nlch)) + ":" + str(rc) + ":" + str(sc.ch) + ":" + str(rd) + ":" + str(c2) + ":" + str(lc[1]));
 println(str(int(char(byte(0)))) + ":" + str(int(char(byte(127)))));
 ''',
