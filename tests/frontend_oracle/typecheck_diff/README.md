@@ -13,8 +13,8 @@ Covered parity cases: typed `let`/`const`, `return`, assignment, function and
 method argument mismatch, too many function/method arguments, list element
 mismatch, struct field mismatch, nested call return, global declarations,
 member assignment, read-only `self` calling `&self` method, `&self` method as a
-value, missing type-level constructor call, and valid untyped
-reassignment/mixed-list inference.
+value, missing type-level constructor call, protocol missing method and
+signature mismatch, and valid untyped reassignment/mixed-list inference.
 
 Known differences being tracked separately:
 

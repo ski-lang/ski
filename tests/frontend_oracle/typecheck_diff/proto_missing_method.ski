@@ -1,0 +1,11 @@
+proto Drawable {
+  func draw(self): string;
+}
+struct Bad {
+  x: int;
+}
+func render(d: Drawable): string {
+  return d.draw();
+}
+let b = Bad { x: 1 };
+println(render(b));

@@ -1129,6 +1129,78 @@ println(str(p1.a + p1.b) + ":" + str(p2.a * p2.b));
 ''',
         "1.5:2.5:3.5:10.5:8.0:4.0\n7:30\n",
     ),
+    (
+        "proto_structural_dispatch",
+        '''
+proto Drawable { func draw(self): string; }
+proto Greeter {
+  func name(self): string;
+  func greet(self): string { return "hi " + self.name(); }
+}
+proto CounterP { func bump(&self, d: int): int; }
+struct Point {
+  x: int;
+  y: int;
+  func draw(self): string { return "P(" + str(self.x) + "," + str(self.y) + ")"; }
+  func name(self): string { return "pt"; }
+  func bump(&self, d: int): int { self.x += d; return self.x; }
+}
+impl Point {
+  func label(&self): string { return self.name() + ":" + self.greet(); }
+}
+enum Shape { Circle { r: int; }; Square { r: int; } }
+impl Shape {
+  func draw(self): string {
+    return match (self) {
+      case Shape.Circle { r: r } => "C" + str(r);
+      case Shape.Square { r: r } => "S" + str(r);
+    };
+  }
+}
+func render(d: Drawable): string { return d.draw(); }
+func use_counter(c: CounterP): int { return c.bump(2); }
+func use_greeter(g: Greeter): string { return g.greet(); }
+let p = Point { x: 1, y: 2 };
+println(render(p));
+println(p.greet() + ":" + p.label());
+println(use_greeter(p));
+let c = Point { x: 3, y: 4 };
+println(str(use_counter(c)));
+println(str(p.x));
+let q = Point { x: 5, y: 6 };
+let f = q;
+println(str(f.bump(1)) + ":" + str(f.x));
+let s = Shape.Circle { r: 7 };
+println(render(s));
+''',
+        "P(1,2)\nhi pt:pt:hi pt\nhi pt\n5\n1\n6:6\nC7\n",
+    ),
+    (
+        "proto_typed_signatures",
+        '''
+proto Adder {
+  func add(self, d: int): int;
+  func sum(self, xs: list<int>): int;
+}
+struct Acc {
+  base: int;
+  func add(self, d: int): int { return self.base + d; }
+  func sum(self, xs: list<int>): int {
+    let t = self.base;
+    let i = 0;
+    while (i < xs.length()) { t += xs[i]; i += 1; }
+    return t;
+  }
+}
+func run(a: Adder): string {
+  return str(a.add(4)) + ":" + str(a.sum([1, 2, 3]));
+}
+let acc = Acc { base: 10 };
+println(run(acc));
+println(str(acc.add(5)));
+''',
+        "14:16\n15\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -1144,8 +1216,8 @@ ERROR_CASES = [
         "CG0001",
     ),
     (
-        "unsupported_proto",
-        'proto P { func f(self); }\n',
+        "unsupported_generic_proto",
+        'proto Keyed<K any> { func key(self): K; }\n',
         "CG0001",
     ),
     (
@@ -1228,6 +1300,29 @@ ERROR_CASES = [
         'struct P { x: int; }\nlet p = P(3);\n',
         "TYP0001",
     ),
+    (
+        "proto_signature_mismatch",
+        'proto Drawable { func draw(self): string; }\n'
+        'struct Bad { func draw(self): int { return 1; } }\n'
+        'func render(d: Drawable): string { return d.draw(); }\n'
+        'let b = Bad {};\n'
+        'println(render(b));\n',
+        "TYP0001",
+    ),
+    (
+        "proto_missing_method",
+        'proto Drawable { func draw(self): string; }\n'
+        'struct Bad { x: int; }\n'
+        'func render(d: Drawable): string { return d.draw(); }\n'
+        'let b = Bad { x: 1 };\n'
+        'println(render(b));\n',
+        "TYP0001",
+    ),
+    (
+        "proto_duplicate_method",
+        'proto P { func f(self); func f(self); }\n',
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -1296,6 +1391,24 @@ RUNTIME_ERROR_CASES = [
         'let p = Point.new(1.0);\n'
         'p.new(2.0);\n',
         "field new not found in Point",
+    ),
+    (
+        "proto_runtime_conformance",
+        'proto Drawable { func draw(self): string; }\n'
+        'struct Bad { x: int; }\n'
+        'func render(d: Drawable): string { return d.draw(); }\n'
+        'let b: any = Bad { x: 1 };\n'
+        'println(render(b));\n',
+        "function render argument 1 (d) expects Drawable, got Bad",
+    ),
+    (
+        "proto_return_mismatch_any",
+        'proto Drawable { func draw(self): string; }\n'
+        'struct Bad { func draw(self): int { return 1; } }\n'
+        'func render(d: Drawable): string { return d.draw(); }\n'
+        'let b: any = Bad {};\n'
+        'println(render(b));\n',
+        "function render argument 1 (d) expects Drawable, got Bad",
     ),
 ]
 

@@ -1283,7 +1283,9 @@ package parser {
   func parse_proto_decl(toks, i) {
     let t = tok(toks, i);
     let name = tok(toks, i + 1);
-    let j = skip_optional_generics(toks, i + 2);
+    let gen_start = i + 2;
+    let j = skip_optional_generics(toks, gen_start);
+    let has_generic = j != gen_start;
     let methods = std.list.builder();
     if (tok(toks, j)["kind"] == "lbrace") {
       j += 1;
@@ -1333,16 +1335,33 @@ package parser {
             ret = tr[0];
             k = tr[1];
           }
+          let body = null;
+          let has_body = false;
           if (tok(toks, k)["kind"] == "lbrace") {
-            k = skip_balanced(toks, k, "lbrace", "rbrace");
+            let br = parse_block(toks, k);
+            body = br[0];
+            has_body = true;
+            k = br[1];
+          } else if (tok(toks, k)["kind"] == "arrow") {
+            let er = parse_expr(toks, k + 1);
+            let endj = er[1];
+            if (tok(toks, endj)["kind"] == "semi") { endj += 1; }
+            let rsp = span_dict(tok(toks, k)["span"],
+                                tok(toks, endj - 1)["span"]);
+            let rnode = node("return", rsp, {"value": er[0]});
+            body = node("block", rsp, {"items": [rnode]});
+            has_body = true;
+            k = endj;
           } else if (tok(toks, k)["kind"] == "semi") {
             k += 1;
           }
           let mfields = {"name": mname, "params": params.build()};
           if (any_typed) { mfields["param_types"] = param_types.build(); }
           if (inout_receiver) { mfields["inout_receiver"] = true; }
+          if (has_body) { mfields["body"] = body; }
           mfields["return_type"] = ret;
-          methods.push(mfields);
+          let msp = span_dict(mt["span"], tok(toks, k - 1)["span"]);
+          methods.push(node("func", msp, mfields));
           j = k;
         } else {
           j += 1;
@@ -1350,10 +1369,13 @@ package parser {
       }
       if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
     }
-    return [node("proto", span_dict(t["span"], tok(toks, j - 1)["span"]), {
+    let pfields = {
       "name": name["text"],
       "methods": methods.build()
-    }), j];
+    };
+    if (has_generic) { pfields["generic"] = true; }
+    return [node("proto", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                 pfields), j];
   }
 
   func parse_impl_decl(toks, i) {

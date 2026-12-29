@@ -91,6 +91,141 @@ package codegen {
     });
   }
 
+  func cg_type_primitive_kind(name: string) {
+    if (name == "int") { return 1; }
+    if (name == "float") { return 2; }
+    if (name == "number") { return 3; }
+    if (name == "bool") { return 4; }
+    if (name == "string") { return 5; }
+    if (name == "char") { return 6; }
+    if (name == "byte") { return 7; }
+    if (name == "bytes") { return 8; }
+    if (name == "list") { return 9; }
+    if (name == "dict") { return 10; }
+    if (name == "deque") { return 11; }
+    if (name == "heap") { return 12; }
+    if (name == "set") { return 13; }
+    if (name == "function") { return 14; }
+    if (name == "builtin") { return 15; }
+    if (name == "callable") { return 16; }
+    if (name == "null") { return 17; }
+    if (name == "void") { return 18; }
+    if (name == "userdata") { return 19; }
+    if (name == "result") { return 20; }
+    if (name == "error") { return 21; }
+    if (name == "task") { return 27; }
+    if (name == "generator") { return 28; }
+    if (name == "socket") { return 29; }
+    if (name == "listener") { return 30; }
+    if (name == "udp_socket") { return 31; }
+    if (name == "websocket") { return 32; }
+    if (name == "stream") { return 33; }
+    if (name == "file") { return 34; }
+    if (name == "pair") { return 35; }
+    if (name == "tuple") { return 38; }
+    return 0;
+  }
+
+  func cg_type_split_top(text: string, sep_code: int) {
+    let data = std.string.as_bytes(text);
+    let out = std.list.builder();
+    let depth = 0;
+    let start = 0;
+    let i = 0;
+    let n = (data).length();
+    while (i < n) {
+      let c = int(data[i]);
+      if (c == 60) { depth += 1; }
+      if (c == 62) { depth -= 1; }
+      if (depth == 0 && c == sep_code) {
+        out.push(std.string.substr(text, start, i - start));
+        start = i + 1;
+      }
+      i += 1;
+    }
+    out.push(std.string.substr(text, start, n - start));
+    return out.build();
+  }
+
+  func cg_type_from_text(text: string, source: string) {
+    if (text == "" || text == "any") { return null; }
+    let nullable = false;
+    if (std.string.ends_with(text, "?") == 1) {
+      nullable = true;
+      text = std.string.substr(text, 0, (text).length() - 1);
+    }
+    let display = text;
+    if (nullable) { display = text + "?"; }
+    let pipes = cg_type_split_top(text, 124);
+    if ((pipes).length() > 1) {
+      let args = [];
+      let pi = 0;
+      while (pi < (pipes).length()) {
+        args.append_in_place(cg_type_from_text(pipes[pi], source));
+        pi += 1;
+      }
+      return {"kind": 36, "name": "", "source": "", "nullable": nullable,
+              "args": args, "display": display};
+    }
+    let amps = cg_type_split_top(text, 38);
+    if ((amps).length() > 1) {
+      let args = [];
+      let ai = 0;
+      while (ai < (amps).length()) {
+        args.append_in_place(cg_type_from_text(amps[ai], source));
+        ai += 1;
+      }
+      return {"kind": 37, "name": "", "source": "", "nullable": nullable,
+              "args": args, "display": display};
+    }
+    if (std.string.starts_with(text, "ref ") == 1) {
+      let inner = std.string.substr(text, 4, (text).length() - 4);
+      let child = cg_type_from_text(inner, source);
+      let nm = inner;
+      if (child != null && child["kind"] == 22) { nm = child["name"]; }
+      return {"kind": 23, "name": nm, "source": source,
+              "nullable": nullable, "args": [child], "display": display};
+    }
+    if (std.string.starts_with(text, "weak ") == 1) {
+      let inner = std.string.substr(text, 5, (text).length() - 5);
+      let child = cg_type_from_text(inner, source);
+      let nm = inner;
+      if (child != null && child["kind"] == 22) { nm = child["name"]; }
+      return {"kind": 24, "name": nm, "source": source,
+              "nullable": nullable, "args": [child], "display": display};
+    }
+    let lt = std.string.find(text, "<");
+    if (lt > 0 && std.string.ends_with(text, ">") == 1) {
+      let base = std.string.substr(text, 0, lt);
+      let inner = std.string.substr(text, lt + 1,
+                                    (text).length() - lt - 2);
+      let parts = cg_type_split_top(inner, 44);
+      let args = [];
+      let gi = 0;
+      while (gi < (parts).length()) {
+        args.append_in_place(cg_type_from_text(parts[gi], source));
+        gi += 1;
+      }
+      let kind = cg_type_primitive_kind(base);
+      let nm = "";
+      let src = "";
+      if (kind == 0) {
+        kind = 22;
+        nm = base;
+        src = source;
+      }
+      return {"kind": kind, "name": nm, "source": src,
+              "nullable": nullable, "args": args, "display": display};
+    }
+    let kind = cg_type_primitive_kind(text);
+    if (kind > 0) {
+      return {"kind": kind, "name": "", "source": "",
+              "nullable": nullable, "args": [], "display": display};
+    }
+    return {"kind": 22, "name": text, "source": source,
+            "nullable": nullable, "args": [], "display": display};
+  }
+
   func cg_emit(op, flags, a, b) {
     cg_ir["code"].append_in_place({
       "op": op,
@@ -330,8 +465,10 @@ package codegen {
       let inout = std.dict.get(mfields, "inout_receiver", false);
       let is_method = false;
       if ((params).length() > 0 && params[0] == "self") { is_method = true; }
+      let ptypes = std.dict.get(mfields, "param_types", null);
+      let ret_type = std.dict.get(mfields, "return_type", "");
       let payload = cg_compile_function_body(
-        name, params, mfields["body"], is_method, inout);
+        name, params, mfields["body"], is_method, inout, ptypes, ret_type);
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
     }
@@ -350,6 +487,76 @@ package codegen {
   func cg_compile_impl_decl(node) {
     let fields = node["fields"];
     cg_emit_impl_methods(fields["type_name"], fields["methods"]);
+  }
+
+  func cg_compile_proto_decl(node, exported) {
+    let nf = node["fields"];
+    let name = nf["name"];
+    if (std.dict.get(nf, "generic", false)) {
+      cg_error("codegen does not support generic proto declarations", node);
+      return;
+    }
+    let methods = nf["methods"];
+    let decl_methods = [];
+    let i = 0;
+    while (i < (methods).length()) {
+      let m = methods[i];
+      let mf = m["fields"];
+      let mname = mf["name"];
+      let params = mf["params"];
+      let ptypes_text = std.dict.get(mf, "param_types", null);
+      let inout = std.dict.get(mf, "inout_receiver", false);
+      let decl_params = [];
+      let pi = 0;
+      while (pi < (params).length()) {
+        let ttxt = "";
+        if (ptypes_text != null && pi < (ptypes_text).length()) {
+          ttxt = ptypes_text[pi];
+        }
+        let pd = null;
+        if (ttxt != "" && ttxt != "any") {
+          pd = cg_type_from_text(ttxt, cg_source);
+        }
+        let is_inout = false;
+        if (pi == 0 && inout) { is_inout = true; }
+        decl_params.append_in_place({
+          "name": params[pi],
+          "type": pd,
+          "variadic": 0,
+          "has_default": 0,
+          "inout_receiver": is_inout
+        });
+        pi += 1;
+      }
+      let ret_text = std.dict.get(mf, "return_type", "");
+      let rdesc = null;
+      if (ret_text != "" && ret_text != "any") {
+        rdesc = cg_type_from_text(ret_text, cg_source);
+      }
+      let payload = null;
+      let body = std.dict.get(mf, "body", null);
+      if (body != null) {
+        payload = cg_compile_function_body(
+          mname, params, body, true, inout, ptypes_text, ret_text);
+      }
+      decl_methods.append_in_place({
+        "name": mname,
+        "params": decl_params,
+        "return_type": rdesc,
+        "payload": payload
+      });
+      i += 1;
+    }
+    cg_ir["protocol_decls"].append_in_place({
+      "source": cg_source,
+      "module": cg_package,
+      "name": name,
+      "exported": exported,
+      "methods": decl_methods
+    });
+    let idx = (cg_ir["protocol_decls"]).length() - 1;
+    cg_emit(94, 0, 0, idx);
+    cg_emit(29, 0, 0, 0);
   }
 
   func cg_compile_struct_decl(node, exported) {
@@ -2261,7 +2468,8 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
-  func cg_compile_function_body(name, params, body, is_method, inout_receiver) {
+  func cg_compile_function_body(name, params, body, is_method, inout_receiver,
+                                param_type_texts, return_type_text) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -2275,6 +2483,21 @@ package codegen {
     cg_ir = bytecode.new_ir(name, cg_package);
     cg_ir["is_method"] = is_method;
     cg_ir["inout_receiver"] = inout_receiver;
+    let ptypes = [];
+    let ti = 0;
+    while (ti < (params).length()) {
+      let ttxt = "";
+      if (param_type_texts != null && ti < (param_type_texts).length()) {
+        ttxt = param_type_texts[ti];
+      }
+      ptypes.append_in_place(cg_type_from_text(ttxt, cg_source));
+      ti += 1;
+    }
+    cg_ir["param_types"] = ptypes;
+    if (return_type_text != "") {
+      cg_ir["return_type"] = cg_type_from_text(return_type_text, cg_source);
+      cg_ir["checks_return_type"] = true;
+    }
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
@@ -2316,8 +2539,10 @@ package codegen {
     let name = fields["name"];
     let params = fields["params"];
     let body = fields["body"];
+    let ptypes = std.dict.get(fields, "param_types", null);
+    let ret_type = std.dict.get(fields, "return_type", "");
     let fn_payload = cg_compile_function_body(
-      name, params, body, false, false);
+      name, params, body, false, false, ptypes, ret_type);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -2332,8 +2557,10 @@ package codegen {
     let fields = node["fields"];
     let params = fields["params"];
     let body = fields["body"];
+    let ptypes = std.dict.get(fields, "param_types", null);
+    let ret_type = std.dict.get(fields, "return_type", "");
     let fn_payload = cg_compile_function_body(
-      "<lambda>", params, body, false, false);
+      "<lambda>", params, body, false, false, ptypes, ret_type);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;
@@ -2398,6 +2625,10 @@ package codegen {
     }
     if (kind == "enum") {
       cg_compile_enum_decl(node, false);
+      return;
+    }
+    if (kind == "proto") {
+      cg_compile_proto_decl(node, false);
       return;
     }
     if (kind == "impl") {

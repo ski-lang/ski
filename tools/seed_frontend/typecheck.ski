@@ -106,6 +106,10 @@ package typecheck {
     tc_enums[name] = value;
   }
 
+  func tc_get_proto(name) {
+    return std.dict.get(tc_protos, name, null);
+  }
+
   func tc_is_root_value(name) {
     if (name == "print" || name == "println" || name == "input" ||
         name == "list" || name == "dict" || name == "tuple" ||
@@ -120,6 +124,49 @@ package typecheck {
     return ty == "int" || ty == "float" || ty == "byte";
   }
   func tc_is_any(ty) { return ty == "any"; }
+
+  func tc_conforms_proto(actual, proto_name) {
+    if (actual == proto_name) { return true; }
+    if (std.string.starts_with(actual, "ref ")) {
+      actual = std.string.substr(actual, 4, (actual).length() - 4);
+    }
+    let info = tc_get_struct(actual);
+    if (info == null) { info = tc_get_enum(actual); }
+    if (info == null) { return false; }
+    let pinfo = tc_get_proto(proto_name);
+    if (pinfo == null) { return false; }
+    let pmethods = pinfo["methods"];
+    let amethods = std.dict.get(info, "methods", {});
+    let keys = std.dict.keys(pmethods);
+    let i = 0;
+    while (i < (keys).length()) {
+      let mname = keys[i];
+      let psig = pmethods[mname];
+      let asig = std.dict.get(amethods, mname, null);
+      if (asig == null) {
+        if (!psig["default"]) { return false; }
+      } else {
+        if (psig["inout"] && !asig["inout"]) { return false; }
+        let pparams = psig["params"];
+        let aparams = asig["params"];
+        if ((pparams).length() != (aparams).length()) { return false; }
+        let ptypes = psig["param_types"];
+        let atypes = asig["param_types"];
+        let j = 1;
+        while (j < (pparams).length()) {
+          let pexp = ptypes[j];
+          let aact = atypes[j];
+          if (pexp != "any" && pexp != aact) { return false; }
+          j += 1;
+        }
+        let pret = psig["return"];
+        let aret = asig["return"];
+        if (pret != "any" && pret != aret) { return false; }
+      }
+      i += 1;
+    }
+    return true;
+  }
 
   func tc_compatible(expected, actual) {
     if (expected == "any" || actual == "any") { return true; }
@@ -138,6 +185,9 @@ package typecheck {
         if (tc_compatible(parts[i], actual)) { return true; }
         i += 1;
       }
+    }
+    if (std.dict.has(tc_protos, expected) == 1) {
+      return tc_conforms_proto(actual, expected);
     }
     return false;
   }
@@ -383,8 +433,51 @@ package typecheck {
   }
 
   func tc_predeclare_proto(node) {
-    let name = node["fields"]["name"];
-    tc_protos[name] = true;
+    let fields = node["fields"];
+    let name = fields["name"];
+    let methods = {};
+    let list = fields["methods"];
+    let i = 0;
+    while (i < (list).length()) {
+      let m = list[i];
+      let mf = m["fields"];
+      let mname = mf["name"];
+      let params = mf["params"];
+      let has_self = (params).length() > 0 && params[0] == "self";
+      if (!has_self) {
+        tc_add_error("TYP0001",
+                     "proto method " + mname + " must start with self", m);
+      }
+      let annotated = std.dict.get(mf, "param_types", null);
+      if (has_self && annotated != null && annotated[0] != "") {
+        tc_add_error("TYP0001",
+                     "proto method " + mname + " self must be untyped", m);
+      }
+      if (std.dict.has(methods, mname) == 1) {
+        tc_add_error("TYP0001", "proto method repeated " + mname, m);
+      }
+      let sig = tc_make_sig(m, name);
+      sig["inout"] = std.dict.get(mf, "inout_receiver", false);
+      sig["constructor"] = false;
+      sig["default"] = std.dict.get(mf, "body", null) != null;
+      methods[mname] = sig;
+      i += 1;
+    }
+    tc_protos[name] = {"name": name, "methods": methods};
+  }
+
+  func tc_check_proto_node(node) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let methods = fields["methods"];
+    let i = 0;
+    while (i < (methods).length()) {
+      let m = methods[i];
+      if (std.dict.get(m["fields"], "body", null) != null) {
+        tc_check_function(m, name);
+      }
+      i += 1;
+    }
   }
 
   func tc_predeclare_impl(node) {
@@ -674,6 +767,7 @@ package typecheck {
     }
     let info = tc_get_struct(target_ty);
     if (info == null) { info = tc_get_enum(target_ty); }
+    if (info == null) { info = tc_get_proto(target_ty); }
     if (info == null) {
       tc_add_error("TYP0001",
                    "type " + target_ty + " has no method '" + mname + "'", node);
@@ -681,6 +775,24 @@ package typecheck {
     }
     let methods = std.dict.get(info, "methods", {});
     let sig = std.dict.get(methods, mname, null);
+    if (sig == null && tc_get_struct(target_ty) != null ||
+        sig == null && tc_get_enum(target_ty) != null) {
+      let proto_names = std.dict.keys(tc_protos);
+      let pn = 0;
+      while (pn < (proto_names).length()) {
+        let pname = proto_names[pn];
+        let pinfo = tc_get_proto(pname);
+        if (pinfo != null) {
+          let pms = pinfo["methods"];
+          let pmsig = std.dict.get(pms, mname, null);
+          if (pmsig != null && pmsig["default"] &&
+              tc_conforms_proto(target_ty, pname)) {
+            sig = pmsig;
+          }
+        }
+        pn += 1;
+      }
+    }
     if (sig == null) {
       tc_add_error("TYP0001",
                    "type " + target_ty + " has no method '" + mname + "'", node);
@@ -1355,7 +1467,7 @@ package typecheck {
     if (kind == "lambda") { tc_check_function(node, null); return "any"; }
     if (kind == "struct") { tc_check_struct_node(node); return "void"; }
     if (kind == "enum") { tc_check_enum_node(node); return "void"; }
-    if (kind == "proto") { return "void"; }
+    if (kind == "proto") { tc_check_proto_node(node); return "void"; }
     if (kind == "impl") { tc_check_impl_node(node); return "void"; }
     if (kind == "package" || kind == "module") {
       let items = node["fields"]["items"];

@@ -20,7 +20,11 @@ package bytecode {
       "constructs": [],
       "struct_decls": [],
       "enum_decls": [],
+      "protocol_decls": [],
       "impl_decls": [],
+      "param_types": [],
+      "return_type": null,
+      "checks_return_type": false,
       "upvalues": [],
       "upvalue_slots": [],
       "has_closures": false,
@@ -174,6 +178,21 @@ package bytecode {
       i += 1;
     }
     enc_u8(out, 0);  // rest
+  }
+
+  func enc_type_constraint(out, desc) {
+    if (desc == null) {
+      enc_u8(out, 0);
+      return;
+    }
+    enc_u8(out, 1);
+    enc_u8(out, desc["kind"]);
+    enc_str(out, desc["name"]);
+    enc_str(out, desc["source"]);
+    if (desc["nullable"]) { enc_u8(out, 1); } else { enc_u8(out, 0); }
+    enc_u32(out, (desc["args"]).length());
+    enc_str(out, desc["display"]);
+    enc_type_node(out, desc);
   }
 
   func enc_pattern_type(out, pat) {
@@ -458,13 +477,14 @@ package bytecode {
       enc_str(out, params[i]);
       i += 1;
     }
-    enc_u32(out, (params).length());
+    let param_types = ir["param_types"];
+    enc_u32(out, (param_types).length());
     i = 0;
-    while (i < (params).length()) {
-      enc_u8(out, 0);
+    while (i < (param_types).length()) {
+      enc_type_constraint(out, param_types[i]);
       i += 1;
     }
-    enc_u8(out, 0);  // return type
+    enc_type_constraint(out, ir["return_type"]);
     enc_u32(out, 0);  // generic params
     enc_u32(out, 0);  // generic constraints
     let upvalues = ir["upvalues"];
@@ -514,7 +534,7 @@ package bytecode {
     enc_u8(out, 0);  // fast_frame_blocked
     enc_flag(out, ir["inout_receiver"]);
     enc_u8(out, 0);  // suppress_inout_capture
-    enc_u8(out, 0);  // checks_return_type
+    enc_flag(out, ir["checks_return_type"]);
     enc_u8(out, 0);  // may_need_type_env
     enc_u8(out, 0);  // inout_self_unchanged
     enc_u8(out, 0);  // uses_block_scope_names
@@ -600,7 +620,46 @@ package bytecode {
       }
       i += 1;
     }
-    enc_u32(out, 0);  // protocol decls
+    let protocol_decls = ir["protocol_decls"];
+    enc_u32(out, (protocol_decls).length());
+    i = 0;
+    while (i < (protocol_decls).length()) {
+      let decl = protocol_decls[i];
+      enc_str(out, decl["source"]);
+      enc_str(out, decl["module"]);
+      enc_str(out, decl["name"]);
+      enc_flag(out, decl["exported"]);
+      enc_u32(out, 0);  // generic params
+      enc_u32(out, 0);  // generic constraints
+      let methods = decl["methods"];
+      enc_u32(out, (methods).length());
+      let k = 0;
+      while (k < (methods).length()) {
+        let method = methods[k];
+        enc_str(out, method["name"]);
+        let mparams = method["params"];
+        enc_u32(out, (mparams).length());
+        let p = 0;
+        while (p < (mparams).length()) {
+          let param = mparams[p];
+          enc_str(out, param["name"]);
+          enc_type_constraint(out, param["type"]);
+          enc_flag(out, param["variadic"]);
+          enc_flag(out, param["has_default"]);
+          enc_flag(out, param["inout_receiver"]);
+          p += 1;
+        }
+        enc_type_constraint(out, method["return_type"]);
+        let payload = method["payload"];
+        if (payload == null) {
+          enc_u8(out, 0);
+        } else {
+          out.push(payload);
+        }
+        k += 1;
+      }
+      i += 1;
+    }
     let impl_decls = ir["impl_decls"];
     enc_u32(out, (impl_decls).length());
     i = 0;
