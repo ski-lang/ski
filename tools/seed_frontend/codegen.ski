@@ -551,10 +551,10 @@ package codegen {
   func cg_compile_proto_decl(node, exported) {
     let nf = node["fields"];
     let name = nf["name"];
-    if (std.dict.get(nf, "generic", false)) {
-      cg_error("codegen does not support generic proto declarations", node);
-      return;
-    }
+    let proto_gparams = std.dict.get(nf, "generic_params", []);
+    let proto_gcons = std.dict.get(nf, "generic_constraints", []);
+    let saved_generic_names = cg_generic_names;
+    cg_generic_names = proto_gparams;
     let methods = nf["methods"];
     let decl_methods = [];
     let i = 0;
@@ -597,7 +597,7 @@ package codegen {
       if (body != null) {
         payload = cg_compile_function_body(
           mname, params, body, true, inout, ptypes_text, ret_text,
-          [], [], [], []);
+          [], [], [], proto_gparams);
       }
       decl_methods.append_in_place({
         "name": mname,
@@ -612,11 +612,14 @@ package codegen {
       "module": cg_package,
       "name": name,
       "exported": exported,
+      "generic_params": proto_gparams,
+      "generic_constraints": proto_gcons,
       "methods": decl_methods
     });
     let idx = (cg_ir["protocol_decls"]).length() - 1;
     cg_emit(94, 0, 0, idx);
     cg_emit(29, 0, 0, 0);
+    cg_generic_names = saved_generic_names;
   }
 
   func cg_compile_struct_decl(node, exported) {

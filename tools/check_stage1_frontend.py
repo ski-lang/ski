@@ -903,6 +903,34 @@ println(str(a.value) + ":" + str(b.value) + ":" + str(n) + ":" + str(p.first) + 
         "3:x:3:1s:7:3\n",
     ),
     (
+        "generic_proto_structural_dispatch",
+        '''
+proto Keyed<K any> {
+  func key(self): K;
+}
+proto Mapper<A any, B any> {
+  func map(self, x: A): B;
+  func identity(self, x: A): A { return x; }
+}
+struct Item {
+  id: int;
+  func key(self): int { return self.id; }
+  func map(self, x: string): string { return x + "!"; }
+}
+func get_key(x: Keyed<int>): int { return x.key(); }
+func run_map(m: Mapper<string, string>, x: string): string { return m.map(x); }
+func run_ident(m: Mapper<string, string>, x: string): string {
+  return m.identity(x);
+}
+let it = Item { id: 7 };
+println(str(get_key(it)));
+println(run_map(it, "a"));
+println(run_ident(it, "b"));
+println(str(it.key()) + ":" + it.map("c"));
+''',
+        "7\na!\nb\n7:c!\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1276,9 +1304,13 @@ ERROR_CASES = [
         "CG0001",
     ),
     (
-        "unsupported_generic_proto",
-        'proto Keyed<K any> { func key(self): K; }\n',
-        "CG0001",
+        "generic_proto_missing_method",
+        'proto Keyed<K any> { func key(self): K; }\n'
+        'struct Bad { id: int; }\n'
+        'func get_key(x: Keyed<int>): int { return x.key(); }\n'
+        'let b = Bad { id: 1 };\n'
+        'println(str(get_key(b)));\n',
+        "TYP0001",
     ),
     (
         "return_outside_function",

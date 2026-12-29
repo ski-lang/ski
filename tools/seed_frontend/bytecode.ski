@@ -726,8 +726,20 @@ package bytecode {
       enc_str(out, decl["module"]);
       enc_str(out, decl["name"]);
       enc_flag(out, decl["exported"]);
-      enc_u32(out, 0);  // generic params
-      enc_u32(out, 0);  // generic constraints
+      let pgparams = decl["generic_params"];
+      enc_u32(out, (pgparams).length());
+      let pk = 0;
+      while (pk < (pgparams).length()) {
+        enc_str(out, pgparams[pk]);
+        pk += 1;
+      }
+      let pgcons = decl["generic_constraints"];
+      enc_u32(out, (pgcons).length());
+      pk = 0;
+      while (pk < (pgcons).length()) {
+        enc_str(out, pgcons[pk]);
+        pk += 1;
+      }
       let methods = decl["methods"];
       enc_u32(out, (methods).length());
       let k = 0;

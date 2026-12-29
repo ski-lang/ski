@@ -1420,9 +1420,9 @@ package parser {
   func parse_proto_decl(toks, i) {
     let t = tok(toks, i);
     let name = tok(toks, i + 1);
-    let gen_start = i + 2;
-    let j = skip_optional_generics(toks, gen_start);
-    let has_generic = j != gen_start;
+    let gr = parse_generic_params(toks, i + 2);
+    let ginfo = gr[0];
+    let j = gr[1];
     let methods = std.list.builder();
     if (tok(toks, j)["kind"] == "lbrace") {
       j += 1;
@@ -1510,7 +1510,12 @@ package parser {
       "name": name["text"],
       "methods": methods.build()
     };
-    if (has_generic) { pfields["generic"] = true; }
+    if (ginfo["has"]) {
+      pfields["generic_params"] = ginfo["names"];
+      pfields["generic_constraints"] = ginfo["constraints"];
+      pfields["generic_defaults"] = ginfo["defaults"];
+      pfields["generic"] = true;
+    }
     return [node("proto", span_dict(t["span"], tok(toks, j - 1)["span"]),
                  pfields), j];
   }

@@ -242,6 +242,10 @@ package typecheck {
     if (std.dict.has(tc_protos, expected) == 1) {
       return tc_conforms_proto(actual, expected);
     }
+    let peb = tc_type_base_name(expected);
+    if (peb != expected && std.dict.has(tc_protos, peb) == 1) {
+      return tc_conforms_proto(actual, peb);
+    }
     if (std.string.starts_with(expected, "list<") &&
         std.string.starts_with(actual, "list<") &&
         std.string.ends_with(expected, ">") == 1 &&
@@ -560,6 +564,7 @@ package typecheck {
   func tc_predeclare_proto(node) {
     let fields = node["fields"];
     let name = fields["name"];
+    let gparams = std.dict.get(fields, "generic_params", []);
     let methods = {};
     let list = fields["methods"];
     let i = 0;
@@ -581,14 +586,18 @@ package typecheck {
       if (std.dict.has(methods, mname) == 1) {
         tc_add_error("TYP0001", "proto method repeated " + mname, m);
       }
-      let sig = tc_make_sig(m, name, []);
+      let sig = tc_make_sig(m, name, gparams);
       sig["inout"] = std.dict.get(mf, "inout_receiver", false);
       sig["constructor"] = false;
       sig["default"] = std.dict.get(mf, "body", null) != null;
       methods[mname] = sig;
       i += 1;
     }
-    tc_protos[name] = {"name": name, "methods": methods};
+    tc_protos[name] = {
+      "name": name,
+      "methods": methods,
+      "generic_params": gparams
+    };
   }
 
   func tc_check_proto_node(node) {
@@ -1682,6 +1691,7 @@ package typecheck {
     if (owner != null) {
       let oinfo = tc_get_struct(owner);
       if (oinfo == null) { oinfo = tc_get_enum(owner); }
+      if (oinfo == null) { oinfo = tc_get_proto(owner); }
       if (oinfo != null) {
         extra_gparams = std.dict.get(oinfo, "generic_params", []);
       }
