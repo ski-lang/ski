@@ -429,9 +429,93 @@ struct Compiler {
         return type;
     }
 
+    static bool constraint_from_type_node(const TypeNode *type,
+                                          struct type_constraint &out) {
+        if (!type || type->kind == TYPE_ANY || type->kind == TYPE_INVALID)
+            return false;
+        struct type_constraint *constraint =
+            ski::typecheck::type_constraint_from_node(type);
+        if (!constraint)
+            return false;
+        out = *constraint;
+        free_type_constraint(constraint);
+        return true;
+    }
+
+    static bool scalar_constraint_kind(const struct type_constraint &type,
+                                       ski::bc::ScalarKind &out) {
+        if (type.nullable)
+            return false;
+        out = ski::bc::scalar_kind_from_constraint(&type);
+        return out != ski::bc::ScalarKind::None;
+    }
+
+    static bool scalar_binary_constraint(
+        int op_node, const struct type_constraint &left,
+        const struct type_constraint &right, struct type_constraint &out) {
+        ski::bc::ScalarKind lhs = ski::bc::ScalarKind::None;
+        ski::bc::ScalarKind rhs = ski::bc::ScalarKind::None;
+        if (!scalar_constraint_kind(left, lhs) ||
+            !scalar_constraint_kind(right, rhs))
+            return false;
+        using K = ski::bc::ScalarKind;
+        auto is_integer = [](K k) {
+            return k == K::Int || k == K::Byte;
+        };
+        auto is_numeric = [](K k) {
+            return k == K::Int || k == K::Float || k == K::Byte;
+        };
+        K result = K::None;
+        const char op = static_cast<char>(op_node);
+        if (op == '&' || op == '|' || op == '^' || op == '%' ||
+            op == 's' || op == 'r' || op == 'z') {
+            if (!is_integer(lhs) || !is_integer(rhs))
+                return false;
+            result = (lhs == K::Byte && rhs == K::Byte) ? K::Byte : K::Int;
+        } else if (op == '+' || op == '-' || op == '*' || op == '/') {
+            if (!is_numeric(lhs) || !is_numeric(rhs))
+                return false;
+            if (lhs == K::Float || rhs == K::Float)
+                result = K::Float;
+            else if (lhs == K::Byte && rhs == K::Byte)
+                result = K::Byte;
+            else
+                result = K::Int;
+        } else {
+            return false;
+        }
+        out = type_constraint();
+        out.kind = result == K::Int ? TYPE_INT
+                   : result == K::Float ? TYPE_FLOAT
+                   : result == K::Byte ? TYPE_BYTE
+                   : TYPE_ANY;
+        return out.kind != TYPE_ANY;
+    }
+
+    static bool merge_constraint(struct type_constraint &acc,
+                                 const struct type_constraint &next) {
+        if (type_equal(type_from_constraint(&acc),
+                       type_from_constraint(&next)))
+            return true;
+        struct type_constraint *merged =
+            ski::typecheck::type_make_union(
+                clone_constraint(&acc), clone_constraint(&next));
+        if (!merged)
+            return false;
+        acc = *merged;
+        free_type_constraint(merged);
+        return true;
+    }
+
     bool infer_decl_type(ast *value, struct type_constraint &out) {
         if (!value)
             return false;
+        if (value->nodetype == 'N' || value->nodetype == NODE_CAST ||
+            value->nodetype == 'G' || value->nodetype == 'j' ||
+            value->nodetype == NODE_REF_TARGET) {
+            if (constraint_from_type_node(receiver_type(value), out))
+                return true;
+        }
         if (value->nodetype == 'V') {
             const struct value_t *literal = ((struct val *)value)->val;
             if (!literal)
@@ -451,11 +535,23 @@ struct Compiler {
         }
         if (value->nodetype == 'l') {
             struct list_node *item = (struct list_node *)value;
-            if (!item || !item->value)
-                return false;
             struct type_constraint element{};
-            if (!infer_decl_type(item->value, element))
-                return false;
+            if (!item || !item->value) {
+                element = type_constraint();
+                element.kind = TYPE_ANY;
+            } else {
+                if (!infer_decl_type(item->value, element))
+                    return false;
+                for (item = (struct list_node *)item->next; item;
+                     item = (struct list_node *)item->next) {
+                    if (!item->value)
+                        continue;
+                    struct type_constraint next{};
+                    if (!infer_decl_type(item->value, next) ||
+                        !merge_constraint(element, next))
+                        return false;
+                }
+            }
             struct type_constraint *combined =
                 ski::typecheck::type_apply_generic(
                     new_type_constraint(TYPE_LIST),
@@ -469,13 +565,30 @@ struct Compiler {
         }
         if (value->nodetype == 'd') {
             struct dict_node *entry = (struct dict_node *)value;
-            if (!entry || !entry->key || !entry->value)
-                return false;
             struct type_constraint key{};
             struct type_constraint element{};
-            if (!infer_decl_type(entry->key, key) ||
-                !infer_decl_type(entry->value, element))
-                return false;
+            if (!entry || !entry->key || !entry->value) {
+                key = type_constraint();
+                key.kind = TYPE_ANY;
+                element = type_constraint();
+                element.kind = TYPE_ANY;
+            } else {
+                if (!infer_decl_type(entry->key, key) ||
+                    !infer_decl_type(entry->value, element))
+                    return false;
+                for (entry = (struct dict_node *)entry->next; entry;
+                     entry = (struct dict_node *)entry->next) {
+                    if (!entry->key || !entry->value)
+                        continue;
+                    struct type_constraint next_key{};
+                    struct type_constraint next_value{};
+                    if (!infer_decl_type(entry->key, next_key) ||
+                        !infer_decl_type(entry->value, next_value) ||
+                        !merge_constraint(key, next_key) ||
+                        !merge_constraint(element, next_value))
+                        return false;
+                }
+            }
             struct type_constraint *combined =
                 ski::typecheck::type_apply_generic(
                     new_type_constraint(TYPE_DICT),
@@ -485,6 +598,133 @@ struct Compiler {
                 return false;
             out = *combined;
             free_type_constraint(combined);
+            return true;
+        }
+        if (value->nodetype == NODE_TUPLE) {
+            std::vector<struct type_constraint *> args;
+            for (struct list_node *item = (struct list_node *)value; item;
+                 item = (struct list_node *)item->next) {
+                if (!item->value)
+                    continue;
+                struct type_constraint element{};
+                if (!infer_decl_type(item->value, element)) {
+                    for (struct type_constraint *arg : args)
+                        free_type_constraint(arg);
+                    return false;
+                }
+                args.push_back(clone_constraint(&element));
+            }
+            struct type_constraint *combined = NULL;
+            if (args.size() == 2) {
+                combined = ski::typecheck::type_apply_generic(
+                    new_type_constraint(TYPE_PAIR), args[0], args[1]);
+            } else {
+                combined = ski::typecheck::type_apply_generic_list(
+                    new_type_constraint(TYPE_TUPLE), args);
+            }
+            if (!combined)
+                return false;
+            out = *combined;
+            free_type_constraint(combined);
+            return true;
+        }
+        if (value->nodetype == 'M' || value->nodetype == '~' ||
+            value->nodetype == '!') {
+            if (value->nodetype == '!') {
+                out = type_constraint();
+                out.kind = TYPE_BOOL;
+                return true;
+            }
+            struct type_constraint operand{};
+            if (!infer_decl_type(value->l, operand))
+                return false;
+            ski::bc::ScalarKind kind = ski::bc::ScalarKind::None;
+            if (!scalar_constraint_kind(operand, kind))
+                return false;
+            if (value->nodetype == '~' &&
+                kind != ski::bc::ScalarKind::Int &&
+                kind != ski::bc::ScalarKind::Byte)
+                return false;
+            if (value->nodetype == 'M' &&
+                kind != ski::bc::ScalarKind::Int &&
+                kind != ski::bc::ScalarKind::Float &&
+                kind != ski::bc::ScalarKind::Byte)
+                return false;
+            out = type_constraint();
+            out.kind = operand.kind;
+            return true;
+        }
+        if ((value->nodetype >= '1' && value->nodetype <= '6') ||
+            value->nodetype == 'A' || value->nodetype == 'Q' ||
+            value->nodetype == 'k') {
+            out = type_constraint();
+            out.kind = TYPE_BOOL;
+            return true;
+        }
+        if (value->nodetype == '+' || value->nodetype == '-' ||
+            value->nodetype == '*' || value->nodetype == '/' ||
+            value->nodetype == '%' || value->nodetype == '&' ||
+            value->nodetype == '|' || value->nodetype == '^' ||
+            value->nodetype == 's' || value->nodetype == 'r' ||
+            value->nodetype == NODE_BINARY_USHR) {
+            struct type_constraint left{};
+            struct type_constraint right{};
+            if (!value->r || !infer_decl_type(value->l, left) ||
+                !infer_decl_type(value->r, right))
+                return false;
+            if (value->nodetype == '+') {
+                const TypeNode *left_node =
+                    type_from_constraint(&left);
+                const TypeNode *right_node =
+                    type_from_constraint(&right);
+                if (left_node && right_node &&
+                    left_node->kind == TYPE_STRING &&
+                    right_node->kind == TYPE_STRING) {
+                    out = type_constraint();
+                    out.kind = TYPE_STRING;
+                    return true;
+                }
+                if (left_node && right_node &&
+                    left_node->kind == TYPE_LIST &&
+                    right_node->kind == TYPE_LIST) {
+                    const TypeNode *left_elem = type_element(left_node, 0);
+                    const TypeNode *right_elem = type_element(right_node, 0);
+                    struct type_constraint elem_left{};
+                    struct type_constraint elem_right{};
+                    if (left_elem &&
+                        right_elem &&
+                        constraint_from_type_node(left_elem, elem_left) &&
+                        constraint_from_type_node(right_elem, elem_right) &&
+                        merge_constraint(elem_left, elem_right)) {
+                        struct type_constraint *combined =
+                            ski::typecheck::type_apply_generic(
+                                new_type_constraint(TYPE_LIST),
+                                clone_constraint(&elem_left), nullptr);
+                        if (!combined)
+                            return false;
+                        out = *combined;
+                        free_type_constraint(combined);
+                        return true;
+                    }
+                }
+            }
+            char op = value->nodetype == NODE_BINARY_USHR
+                          ? 'z'
+                          : static_cast<char>(value->nodetype);
+            return scalar_binary_constraint(op, left, right, out);
+        }
+        if (value->nodetype == 'T') {
+            struct flow *flow = (struct flow *)value;
+            struct type_constraint then_type{};
+            struct type_constraint else_type{};
+            if (!flow->tl || !flow->el ||
+                !infer_decl_type(flow->tl, then_type) ||
+                !infer_decl_type(flow->el, else_type))
+                return false;
+            if (!type_equal(type_from_constraint(&then_type),
+                            type_from_constraint(&else_type)))
+                return false;
+            out = then_type;
             return true;
         }
         if (value->nodetype == 'y') {
@@ -516,6 +756,29 @@ struct Compiler {
                 resolved_call_return_type(call)) {
             out = *ret;
             return true;
+        }
+        if (call->callee && call->callee->nodetype == 'V') {
+            const struct value_t *callee =
+                ((const struct val *)call->callee)->val;
+            if (callee && callee->type == T_builtin) {
+                const int builtin = ((const struct builtin_value_t *)callee)
+                                        ->functype;
+                enum type_constraint_kind kind = TYPE_INVALID;
+                switch (builtin) {
+                    case B_int: kind = TYPE_INT; break;
+                    case B_float: kind = TYPE_FLOAT; break;
+                    case B_str: kind = TYPE_STRING; break;
+                    case B_bool: kind = TYPE_BOOL; break;
+                    case B_char: kind = TYPE_CHAR; break;
+                    case B_byte: kind = TYPE_BYTE; break;
+                    default: break;
+                }
+                if (kind != TYPE_INVALID) {
+                    out = type_constraint();
+                    out.kind = kind;
+                    return true;
+                }
+            }
         }
         std::string path;
         if (!ski::ast_analysis::ast_name_path(call->callee, path))
@@ -4311,6 +4574,10 @@ struct Compiler {
             /* `r.*` keeps the ref type here; method lookup unwraps it. */
             return receiver_type(node->l);
         }
+        if (node->nodetype == NODE_CAST) {
+            struct cast_node *cast = (struct cast_node *)node;
+            return cast->type ? type_from_constraint(cast->type) : nullptr;
+        }
         if (node->nodetype == 'G') {
             const TypeNode *base = receiver_type(node->l);
             if (!base)
@@ -4323,6 +4590,10 @@ struct Compiler {
                     return type_element(base, 0);
                 case TYPE_DICT:
                     return type_element(base, 1);
+                case TYPE_STRING:
+                    return ski::typecheck::type_builtin(TYPE_CHAR);
+                case TYPE_BYTES:
+                    return ski::typecheck::type_builtin(TYPE_BYTE);
                 default:
                     return nullptr;
             }

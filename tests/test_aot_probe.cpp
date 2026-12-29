@@ -1208,6 +1208,16 @@ bool run_from_source() {
             "func byte_cmp(a: byte, b: int): bool { return a < b; }\n"
             "byte_cmp\n",
             {newbyteval(200), newintval(300)}, T_bool, 1, "byte_cmp");
+        const bool inferred_locals_ok = probe_scalar(
+            "func inferred_locals(a: int, b: int): int {\n"
+            "  let sum = a + b;\n"
+            "  let prod = sum * 2;\n"
+            "  let neg = -a;\n"
+            "  let ok = prod > a;\n"
+            "  let picked = ok ? (prod + neg) : (prod - b);\n"
+            "  return picked;\n"
+            "}\ninferred_locals\n",
+            {newintval(2), newintval(3)}, T_int, 8, "inferred_locals");
         auto generic_only = [&](const std::string &source,
                                 const char *label) -> bool {
             struct value_t *fn = nullptr;
@@ -1249,8 +1259,9 @@ bool run_from_source() {
             "closure-boundary");
         if (!char_ok || !byte_add_ok || !byte_mix_ok ||
             !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
-            !char_not_ok || !byte_cmp_ok || !defer_boundary_ok ||
-            !handler_boundary_ok || !closure_boundary_ok) {
+            !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
+            !defer_boundary_ok || !handler_boundary_ok ||
+            !closure_boundary_ok) {
             std::fprintf(stderr, "char/byte or boundary scalar probe failed\n");
             ok = false;
         }
