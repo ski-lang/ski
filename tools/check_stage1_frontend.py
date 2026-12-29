@@ -931,6 +931,74 @@ println(str(f([1, 2])) + ":" + str(f(20)) + ":" + str(f(3)) + ":" + nested);
 ''',
         "152\n103\n9:1:-1\n3:20:0:yes\n",
     ),
+    (
+        "for_pattern_destructuring",
+        '''
+func make_pairs() { return [(1, "a"), (2, "b")]; }
+func make_triples() { return [(1, true, "x"), (2, false, "y")]; }
+func collect(): string {
+  let out = "";
+  for (a, b) in make_pairs() { out += str(a) + ":" + b + ";"; }
+  for a, b in make_pairs() { out += str(a) + ":" + b + ";"; }
+  for a, b, c in make_triples() {
+    out += str(a) + ":" + str(b) + ":" + c + ";";
+  }
+  for (a, b, c, d) in [(1, 2, 3, 4)] {
+    out += str(a + b + c + d) + ";";
+  }
+  for (a, _, c) in [(7, 8, 9)] {
+    out += str(a) + ":" + str(c) + ";";
+  }
+  for k, v in {"x": 10, "y": 20} {
+    out += k + "=" + str(v) + ";";
+  }
+  return out;
+}
+let dm: dict = {"p": 3, "q": 4};
+let sum = 0;
+for k, v in dm {
+  if (k == "p") { sum += v; } else { sum += v * 10; }
+}
+println(collect());
+println(str(sum));
+''',
+        "1:a;2:b;1:a;2:b;1:true:x;2:false:y;10;7:9;x=10;y=20;\n43\n",
+    ),
+    (
+        "multi_target_destructure",
+        '''
+func pair_values(x, y) { return (x, y); }
+let a, b = 1, 2;
+const c, d = (3, 4);
+let p, q = pair_values(5, 6);
+println(str(a) + ":" + str(b) + ":" + str(c * d) + ":" + str(p) + ":" + str(q));
+let x = 10;
+let y = 20;
+x, y = y, x;
+println(str(x) + ":" + str(y));
+let i = 0;
+let j = 9;
+let k = 0;
+i, _, k = (1, 2, 3);
+println(str(i) + ":" + str(j) + ":" + str(k));
+func fib_loop(): string {
+  let f = 0;
+  let g = 1;
+  for (let n = 0; n < 6; n++) f, g = g, f + g;
+  return str(f) + ":" + str(g);
+}
+func swap_args(): string {
+  let u = 1;
+  let v = 2;
+  let w = 3;
+  u, v, w = (w + 1, u + 2, v + 3);
+  return str(u) + ":" + str(v) + ":" + str(w);
+}
+println(fib_loop());
+println(swap_args());
+''',
+        "1:2:12:5:6\n20:10\n1:9:3\n8:13\n4:3:5\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -963,6 +1031,11 @@ ERROR_CASES = [
     (
         "destructure_redefinition",
         'let [a, b] = [1, 2];\nlet [a, d] = [3, 4];\n',
+        "TYP0001",
+    ),
+    (
+        "multi_target_undefined",
+        "a, b = (1, 2);\n",
         "TYP0001",
     ),
 ]
@@ -1015,6 +1088,11 @@ RUNTIME_ERROR_CASES = [
         "const_destructure_assign",
         'const [a, b] = [1, 2];\na = 5;\nprintln(a);\n',
         "cannot assign to constant a",
+    ),
+    (
+        "const_multi_target_assign",
+        "const c, d = (1, 2);\nc = 5;\nprintln(c);\n",
+        "cannot assign to constant c",
     ),
 ]
 

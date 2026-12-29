@@ -3,6 +3,7 @@ package parser {
   import .lexer;
 
   let parse_no_struct = false;
+  let parse_hidden_counter = 0;
 
   export func lex_parse_tokens(source_name, text) {
     let all = lexer.lex_all(source_name, text);
@@ -610,6 +611,9 @@ package parser {
                     span_dict(t["span"], tok(toks, j - 1)["span"]),
                     sfields);
       return [node("block", sn["span"], {"items": [sn]}), j];
+    }
+    if (is_py_assign_start(toks, i)) {
+      return parse_py_assign(toks, i);
     }
     let ex = parse_expr(toks, i);
     let j = ex[1];
@@ -1471,10 +1475,170 @@ package parser {
                   "is_const": is_const}), j];
   }
 
+  func parse_name_target_list(toks, i) {
+    let j = i;
+    let patterns = [];
+    let names = [];
+    let spans = [];
+    let count = 0;
+    let ok = true;
+    let done = false;
+    while (!done && ok) {
+      let t = tok(toks, j);
+      if (t["kind"] != "ident") {
+        ok = false;
+      } else {
+        let pn = node("match_binding", t["span"], {"name": t["text"]});
+        if (t["text"] == "_") {
+          pn = node("match_wildcard", t["span"], {});
+        }
+        patterns.append_in_place(pn);
+        names.append_in_place(t["text"]);
+        spans.append_in_place(t["span"]);
+        count += 1;
+        j += 1;
+        if (tok(toks, j)["kind"] == "comma") {
+          let nx = tok(toks, j + 1);
+          if (nx["kind"] == "ident") {
+            j += 1;
+          } else {
+            ok = false;
+          }
+        } else {
+          done = true;
+        }
+      }
+    }
+    return {"ok": ok, "count": count, "patterns": patterns,
+            "names": names, "spans": spans, "next": j};
+  }
+
+  func pattern_tuple_node(patterns, spans) {
+    let sp = span_dict(spans[0], spans[(spans).length() - 1]);
+    return node("match_tuple", sp, {"items": patterns});
+  }
+
+  func is_multi_target_decl_start(toks, i) {
+    if (tok(toks, i)["kind"] != "ident") { return false; }
+    if (tok(toks, i + 1)["kind"] != "comma") { return false; }
+    return tok(toks, i + 2)["kind"] == "ident";
+  }
+
+  func parse_py_assign_rhs(toks, i) {
+    let first = parse_expr(toks, i);
+    let j = first[1];
+    if (tok(toks, j)["kind"] != "comma") { return first; }
+    let items = std.list.builder();
+    items.push(first[0]);
+    while (tok(toks, j)["kind"] == "comma") {
+      j += 1;
+      let nx = parse_expr(toks, j);
+      items.push(nx[0]);
+      j = nx[1];
+    }
+    let arr = items.build();
+    let sp = span_dict(first[0]["span"], arr[(arr).length() - 1]["span"]);
+    return [node("tuple", sp, {"items": arr}), j];
+  }
+
+  func parse_multi_target_decl(toks, i, is_const) {
+    let t = tok(toks, i);
+    let nr = parse_name_target_list(toks, i + 1);
+    let j = nr["next"];
+    if (tok(toks, j)["kind"] == "eq") { j += 1; }
+    let rhs = parse_py_assign_rhs(toks, j);
+    j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    let pat = pattern_tuple_node(nr["patterns"], nr["spans"]);
+    return [node("destructure",
+                 span_dict(t["span"], tok(toks, j - 1)["span"]),
+                 {"pattern": pat, "value": rhs[0],
+                  "is_const": is_const}), j];
+  }
+
+  func is_py_assign_start(toks, i) {
+    if (tok(toks, i)["kind"] != "ident") { return false; }
+    let nr = parse_name_target_list(toks, i);
+    if (!nr["ok"] || nr["count"] < 2) { return false; }
+    return tok(toks, nr["next"])["kind"] == "eq";
+  }
+
+  func parse_py_assign(toks, i) {
+    let t = tok(toks, i);
+    let nr = parse_name_target_list(toks, i);
+    let j = nr["next"];
+    if (tok(toks, j)["kind"] == "eq") { j += 1; }
+    let rhs = parse_py_assign_rhs(toks, j);
+    j = rhs[1];
+    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    let endspan = tok(toks, j - 1)["span"];
+    parse_hidden_counter += 1;
+    let id = parse_hidden_counter;
+    let names = nr["names"];
+    let spans = nr["spans"];
+    let pat_items = [];
+    let stores = [];
+    let k = 0;
+    while (k < (names).length()) {
+      if (names[k] == "_") {
+        pat_items.append_in_place(
+          node("match_wildcard", spans[k], {}));
+      } else {
+        let hidden = "$tup" + str(id) + "_" + str(k);
+        pat_items.append_in_place(
+          node("match_binding", spans[k], {"name": hidden}));
+        let hident = node("ident", spans[k], {"value": hidden});
+        stores.append_in_place(
+          node("assign", spans[k],
+               {"name": names[k], "value": hident}));
+      }
+      k += 1;
+    }
+    let psp = span_dict(spans[0], spans[(spans).length() - 1]);
+    let pat = node("match_tuple", psp, {"items": pat_items});
+    let full = span_dict(t["span"], endspan);
+    let destr = node("destructure", full,
+                     {"pattern": pat, "value": rhs[0],
+                      "is_const": false});
+    let block_items = [destr];
+    k = 0;
+    while (k < (stores).length()) {
+      block_items.append_in_place(stores[k]);
+      k += 1;
+    }
+    return [node("block", full, {"items": block_items}), j];
+  }
+
+  func build_pattern_forin(pat, iterable_node, body_node, start_span) {
+    parse_hidden_counter += 1;
+    let hidden = "$forpat" + str(parse_hidden_counter);
+    let hspan = pat["span"];
+    let hident = node("ident", hspan, {"value": hidden});
+    let destr = node("destructure", hspan,
+                     {"pattern": pat, "value": hident,
+                      "is_const": false});
+    let items = std.list.builder();
+    items.push(destr);
+    let orig_items = body_node["fields"]["items"];
+    let k = 0;
+    while (k < (orig_items).length()) {
+      items.push(orig_items[k]);
+      k += 1;
+    }
+    let newbody = node("block", body_node["span"],
+                       {"items": items.build()});
+    let fields = {"name": hidden, "value_name": "",
+                  "iterable": iterable_node, "body": newbody};
+    return node("forin", span_dict(start_span, body_node["span"]), fields);
+  }
+
   func parse_for_step(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "rparen" || t["kind"] == "lbrace") {
       return [null, i];
+    }
+    if (is_py_assign_start(toks, i)) {
+      return parse_py_assign(toks, i);
     }
     let nk = tok(toks, i + 1)["kind"];
     if (t["kind"] == "ident" && is_assign_op(nk)) {
@@ -1507,22 +1671,30 @@ package parser {
       paren = true;
       j += 1;
     }
+    if (paren) {
+      let pr = parse_name_target_list(toks, j);
+      if (pr["ok"] && pr["count"] >= 1 &&
+          tok(toks, pr["next"])["kind"] == "rparen" &&
+          tok(toks, pr["next"] + 1)["kind"] == "keyword" &&
+          tok(toks, pr["next"] + 1)["text"] == "in") {
+        let saved_ns = parse_no_struct;
+        parse_no_struct = true;
+        let iterable = parse_expr(toks, pr["next"] + 2);
+        parse_no_struct = saved_ns;
+        let body = parse_block(toks, iterable[1]);
+        let pat = pattern_tuple_node(pr["patterns"], pr["spans"]);
+        return [build_pattern_forin(pat, iterable[0], body[0], t["span"]),
+                body[1]];
+      }
+    }
     let probe = j;
     if (tok(toks, probe)["kind"] == "keyword" &&
         tok(toks, probe)["text"] == "let") {
       probe += 1;
     }
-    let name_tok = tok(toks, probe);
-    if (name_tok["kind"] == "ident") {
-      let after = probe + 1;
-      let second_name = "";
-      if (tok(toks, after)["kind"] == "comma") {
-        let vname = tok(toks, after + 1);
-        if (vname["kind"] == "ident") {
-          second_name = vname["text"];
-          after += 2;
-        }
-      }
+    let nr = parse_name_target_list(toks, probe);
+    if (nr["ok"] && nr["count"] >= 1) {
+      let after = nr["next"];
       let in_tok = tok(toks, after);
       if (in_tok["kind"] == "keyword" && in_tok["text"] == "in") {
         let saved_ns = parse_no_struct;
@@ -1532,9 +1704,14 @@ package parser {
         let k = iterable[1];
         if (paren && tok(toks, k)["kind"] == "rparen") { k += 1; }
         let body = parse_block(toks, k);
+        if (nr["count"] >= 2) {
+          let pat = pattern_tuple_node(nr["patterns"], nr["spans"]);
+          return [build_pattern_forin(pat, iterable[0], body[0], t["span"]),
+                  body[1]];
+        }
         let fields = {
-          "name": name_tok["text"],
-          "value_name": second_name,
+          "name": nr["names"][0],
+          "value_name": "",
           "iterable": iterable[0],
           "body": body[0]
         };
@@ -1626,6 +1803,9 @@ package parser {
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "keyword" && t["text"] == "let") {
+      if (is_multi_target_decl_start(toks, i + 1)) {
+        return parse_multi_target_decl(toks, i, false);
+      }
       if (is_destructure_start(toks, i + 1)) {
         return parse_destructure_decl(toks, i, false);
       }
@@ -1646,6 +1826,9 @@ package parser {
       return [node("let", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
     }
     if (t["kind"] == "keyword" && t["text"] == "const") {
+      if (is_multi_target_decl_start(toks, i + 1)) {
+        return parse_multi_target_decl(toks, i, true);
+      }
       if (is_destructure_start(toks, i + 1)) {
         return parse_destructure_decl(toks, i, true);
       }
@@ -1736,6 +1919,9 @@ package parser {
     if (t["kind"] == "lbrace") {
       return parse_block(toks, i);
     }
+    if (is_py_assign_start(toks, i)) {
+      return parse_py_assign(toks, i);
+    }
     let nk = tok(toks, i + 1)["kind"];
     if (t["kind"] == "ident" && is_assign_op(nk)) {
       let op = tok(toks, i + 1)["text"];
@@ -1765,6 +1951,7 @@ package parser {
   }
 
   export func parse_program(toks) {
+    parse_hidden_counter = 0;
     let i = 0;
     let items = std.list.builder();
     while (tok(toks, i)["kind"] != "eof") {
