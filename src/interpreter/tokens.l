@@ -1152,9 +1152,9 @@ static bool question_starts_ternary(void) {
 }
 
 /*
- * Consume a generic argument payload up to (but not including) its matching
- * ']'.  Called from a parser mid-rule action when the callee is a known
- * generic, so the payload never has to be a valid expression.  Normal lexer
+ * Consume a `<...>` generic argument payload up to (but not including) its
+ * matching closing angle token.  Called from a parser mid-rule action so the
+ * payload can use type syntax instead of expression grammar.  Normal lexer
  * rules run for every token, keeping scanner state consistent.  Returns false
  * on end of input.
  */
@@ -1169,14 +1169,11 @@ bool ski_consume_generic_payload(void) {
             restore_lexer_state(before);
             return false;
         }
-        if (tok == '[' || tok == SKI_TOK_GENERIC_OPEN) {
+        if (tok == SKI_TOK_GENERIC_OPEN) {
             ++depth;
-        } else if (tok == ']' || tok == SKI_TOK_GENERIC_CLOSE) {
+        } else if (tok == SKI_TOK_GENERIC_CLOSE) {
             if (depth == 0) {
-                std::string close_text =
-                    tok == SKI_TOK_GENERIC_CLOSE
-                        ? std::string(yytext, (size_t)yyleng)
-                        : std::string("]");
+                std::string close_text(yytext, (size_t)yyleng);
                 restore_lexer_state(before);
                 push_back_lookahead_text(close_text.c_str(),
                                          (int)close_text.size());

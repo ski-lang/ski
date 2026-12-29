@@ -1852,8 +1852,8 @@ static bool is_known_generic_function(struct ast *expr) {
     return ref->name && g_generic_function_names.count(ref->name) != 0;
 }
 
-/* For a known generic callee, consume the bracket payload as raw tokens; the
- * type arguments are later re-parsed from the source span. */
+/* For an angle generic application, consume the payload as raw tokens; the
+ * type arguments are later parsed from the source span. */
 static void begin_generic_payload(struct ast *callee) {
     (void)callee;
     if (!ski_consume_generic_payload())
@@ -1996,10 +1996,10 @@ static void free_bracket_args(struct bracket_args *args) {
 
 
 
-/* Parse explicit type arguments once, while the source span is still live,
- * and let the AST own the resulting constraints.  Typechecking must never go
- * back to the original source text: macro expansion clones AST nodes, and the
- * clone's source span need not correspond to the generated syntax. */
+/* Parse explicit angle type arguments once, while the source span is still
+ * live, and let the AST own the resulting constraints.  Typechecking must
+ * never go back to the original source text: macro expansion clones AST nodes,
+ * and the clone's source span need not correspond to the generated syntax. */
 static struct generic_type_arg *capture_generic_type_args(
     int start_line, int start_column, int end_line, int end_column,
     char **error_out) {
@@ -2009,7 +2009,7 @@ static struct generic_type_arg *capture_generic_type_args(
     std::string error;
 
     /* Keep any diagnostics emitted while building the constraints anchored to
-     * the opening bracket, matching the old typecheck-time reports. */
+     * the opening angle token. */
     int saved_line = g_token_line;
     int saved_column = g_token_column;
     g_token_line = start_line;
@@ -2029,18 +2029,16 @@ static struct generic_type_arg *capture_generic_type_args(
     return args;
 }
 
-static struct ast *new_index_with_generic_args(
-    struct ast *container, struct ast *index, int start_line,
-    int start_column, int end_line, int end_column, bool generic_candidate,
-    bool generic_function_value) {
+static struct ast *new_generic_index_expr(
+    struct ast *callee, int start_line, int start_column, int end_line,
+    int end_column, bool generic_function_value) {
     struct ast *result =
-        newindex(container, index, start_line, start_column, end_line,
-                 end_column, generic_candidate, generic_function_value);
+        newindex(callee, NULL, start_line, start_column, end_line,
+                 end_column, true, generic_function_value);
     struct index_node *node = (struct index_node *)result;
-    if (generic_candidate || generic_function_value)
-        node->type_args = capture_generic_type_args(
-            start_line, start_column, end_line, end_column,
-            &node->type_args_error);
+    node->type_args = capture_generic_type_args(
+        start_line, start_column, end_line, end_column,
+        &node->type_args_error);
     return result;
 }
 
@@ -2055,16 +2053,15 @@ static struct ast *make_bracket_expr(struct bracket_args *args) {
             result = newnullast();
             break;
         case bracket_args::index:
-            result = new_index_with_generic_args(
+            result = newindex(
                 callee, args->first, args->start_line, args->start_column,
-                args->end_line, args->end_column, false, false);
+                args->end_line, args->end_column);
             args->first = nullptr;
             break;
         case bracket_args::multi:
-            result = new_index_with_generic_args(
+            result = newindex(
                 callee, bracket_args_list(args->first), args->start_line,
-                args->start_column, args->end_line, args->end_column,
-                false, false);
+                args->start_column, args->end_line, args->end_column);
             args->first = nullptr;
             break;
         case bracket_args::slice:
@@ -2081,9 +2078,9 @@ static struct ast *make_generic_expr(struct bracket_args *args) {
     if (!args)
         return nullptr;
     struct ast *callee = args->callee;
-    struct ast *result = new_index_with_generic_args(
-        callee, NULL, args->start_line, args->start_column,
-        args->end_line, args->end_column, true,
+    struct ast *result = new_generic_index_expr(
+        callee, args->start_line, args->start_column,
+        args->end_line, args->end_column,
         is_known_generic_function(callee));
     free_bracket_args(args);
     return result;
@@ -2101,9 +2098,9 @@ static void attach_struct_lit_generic_args(
 }
 
 /*
- * `Option[int].None` is parsed as member access, but when the receiver is a
+ * `Option<int>.None` is parsed as member access, but when the receiver is a
  * generic type application it is really an enum variant with no fields.
- * The decision is made here so ordinary `xs[0].field` stays member access.
+ * The decision is made here so ordinary index member access stays distinct.
  */
 /* Shared by `launch e` and `await e`.  `on error` binds tighter than these
  * prefixes, so the inner call is marked while the handler stays outside. */
