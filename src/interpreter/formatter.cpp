@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "unicode_ident.h"
@@ -31,6 +32,8 @@ struct Token {
     TokenKind kind = TokenKind::Unknown;
     std::string raw;
     bool space_before = false;
+    bool generic_open = false;
+    bool generic_close = false;
 };
 
 struct Line {
@@ -301,6 +304,109 @@ bool is_trivia(TokenKind kind) {
            kind == TokenKind::Shebang;
 }
 
+/* Mark C++-style generic `<...>` spans so the formatter can keep them compact
+ * like `[]` type arguments instead of spacing them as comparison operators.
+ * The marker mirrors the parser's generic-name discovery: builtin generic
+ * names plus generic functions/structs/enums/protocols declared in the file. */
+void mark_generic_angles(std::vector<Token> &tokens) {
+    static const char *const builtin_generic_names[] = {
+        "list", "dict", "deque", "heap", "set", "result", "task",
+        "generator", "pair", "union", "tuple", "Shared", "Locked",
+        "LockedGuard", "ref", "weak",
+    };
+    std::unordered_set<std::string> generic_names;
+    for (const char *name : builtin_generic_names)
+        generic_names.insert(name);
+
+    std::vector<std::size_t> sig;
+    sig.reserve(tokens.size());
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (!is_trivia(tokens[i].kind))
+            sig.push_back(i);
+    }
+    auto is_decl_keyword = [](const std::string &word) {
+        return word == "func" || word == "struct" || word == "enum" ||
+               word == "proto";
+    };
+    for (std::size_t k = 0; k + 2 < sig.size(); ++k) {
+        const Token &keyword = tokens[sig[k]];
+        const Token &name = tokens[sig[k + 1]];
+        const Token &open = tokens[sig[k + 2]];
+        if (keyword.kind != TokenKind::Word ||
+            !is_decl_keyword(keyword.raw) ||
+            name.kind != TokenKind::Word || open.raw != "<")
+            continue;
+        generic_names.insert(name.raw);
+    }
+
+    std::vector<Token> marked;
+    marked.reserve(tokens.size());
+    Token prev;
+    Token prev2;
+    int depth = 0;
+    auto note_sig = [&](const Token &token) {
+        prev2 = prev;
+        prev = token;
+    };
+    for (const Token &token : tokens) {
+        if (is_trivia(token.kind)) {
+            marked.push_back(token);
+            continue;
+        }
+        if (token.raw == "<") {
+            bool declaration = prev.kind == TokenKind::Word &&
+                               prev2.kind == TokenKind::Word &&
+                               is_decl_keyword(prev2.raw);
+            bool known = prev.kind == TokenKind::Word &&
+                         generic_names.count(prev.raw) != 0;
+            if (depth > 0 || declaration || known) {
+                Token open = token;
+                open.generic_open = true;
+                marked.push_back(open);
+                note_sig(open);
+                ++depth;
+                continue;
+            }
+        }
+        int closes = 0;
+        if (depth > 0) {
+            while (closes < (int)token.raw.size() &&
+                   token.raw[(std::size_t)closes] == '>')
+                ++closes;
+        }
+        if (closes == 0) {
+            marked.push_back(token);
+            note_sig(token);
+            continue;
+        }
+        /* A run of `>` tokens may also carry a trailing `=` when the source
+         * is written compactly (`Box<int>=...`).  Split it so the formatter
+         * can put normal assignment spacing after the closing angles. */
+        const int take = closes < depth ? closes : depth;
+        if (take == closes && closes == (int)token.raw.size()) {
+            Token close = token;
+            close.generic_close = true;
+            marked.push_back(close);
+            note_sig(close);
+            depth -= closes;
+            continue;
+        }
+        Token close = token;
+        close.raw.assign((std::size_t)take, '>');
+        close.generic_close = true;
+        marked.push_back(close);
+        note_sig(close);
+        depth -= take;
+        Token rest = token;
+        rest.raw = token.raw.substr((std::size_t)take);
+        rest.space_before = false;
+        rest.generic_close = false;
+        marked.push_back(rest);
+        note_sig(rest);
+    }
+    tokens.swap(marked);
+}
+
 bool is_open(const std::string &text) {
     return text == "(" || text == "[" || text == "{";
 }
@@ -364,6 +470,19 @@ bool should_space(const Token &prev, const Token &cur, bool expect_operand,
 
     if (prev_unary)
         return false;
+    if (cur.generic_open || prev.generic_open)
+        return false;
+    if (cur.generic_close)
+        return false;
+    if (prev.generic_close) {
+        if (c == "(" || c == "[" || c == "." || c == "::" || c == "?")
+            return false;
+        if (c == "{")
+            return true;
+        if (is_pair_operator(c))
+            return true;
+        return cur.space_before;
+    }
     if (c == "," || c == ";" || c == ")" || c == "]" || c == "." ||
         c == "::" || c == "++" || c == "--")
         return false;
@@ -440,7 +559,18 @@ std::string render_tokens(const std::vector<Token> &code) {
             ternary_pending = false;
         }
 
-        if (is_open(cur.raw)) {
+        if (cur.generic_open) {
+            operand_stack.push_back(expect_operand);
+            expect_operand = true;
+            prev_unary = false;
+        } else if (cur.generic_close) {
+            expect_operand = false;
+            if (!operand_stack.empty()) {
+                expect_operand = operand_stack.back();
+                operand_stack.pop_back();
+            }
+            prev_unary = false;
+        } else if (is_open(cur.raw)) {
             operand_stack.push_back(expect_operand);
             expect_operand = true;
             prev_unary = false;
@@ -989,6 +1119,7 @@ bool format_source(const std::string &source, std::string &formatted,
     std::vector<Token> tokens;
     if (!tokenize(source, tokens, error))
         return false;
+    mark_generic_angles(tokens);
 
     std::size_t crlf_count = 0;
     std::size_t lf_count = 0;
@@ -1078,6 +1209,7 @@ bool format_source(const std::string &source, std::string &formatted,
         error = "formatted output cannot be tokenized: " + output_error;
         return false;
     }
+    mark_generic_angles(output_tokens);
     if (!semantic_equal(tokens, output_tokens, error))
         return false;
 

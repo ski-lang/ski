@@ -4117,6 +4117,83 @@ def run_cases():
         'f("x", 1);\n')
     assert proc.stderr.count("type error:") == 1, proc.stderr
 
+    check("angle generic functions and types",
+          "import std;\n"
+          "func identity<T any>(x: T): T { return x; }\n"
+          "func choose<T any, U any>(a: T, b: U): T { return a; }\n"
+          "struct Box<T any> { value: T; }\n"
+          "enum Maybe<T any> { None; Some { value: T; } }\n"
+          "func test(): int {\n"
+          "  let a = identity<int>(3);\n"
+          "  let b: Box<list<int>> = Box<list<int>> { value: [1, 2] };\n"
+          "  let c = choose<int, string>(4, \"x\");\n"
+          "  let d = Maybe<int>.Some { value: 5 };\n"
+          "  let f = identity<Box<int>>;\n"
+          "  return a + b.value[1] + c + d.value + f(Box<int> { value: 6 }).value;\n"
+          "}\n"
+          "let nested: dict<string, list<Box<int>>> = {\"k\": []};\n"
+          "std.console.write_line(str(test()) + \":\" + str(nested[\"k\"].length()));\n",
+          stdout="20:0")
+
+    check("angle generic explicit call rejects mismatch",
+          "import std;\n"
+          "func identity<T any>(x: T): T { return x; }\n"
+          "let bad = identity<int>(\"x\");\n",
+          stderr="type error: expected int, got string")
+
+    check("angle and bracket generic syntax stay compatible",
+          "import std;\n"
+          "func identity<T any>(x: T): T { return x; }\n"
+          "struct Box<T any> { value: T; }\n"
+          "let a = identity<int>(1);\n"
+          "let b = identity[int](2);\n"
+          "let c = Box<int> { value: 3 };\n"
+          "let d = Box[int] { value: 4 };\n"
+          "let e: list<dict<string, int>> = [{\"k\": 5}];\n"
+          "let f = identity<list<int>>([6, 7]);\n"
+          "std.console.write_line(str(a + b + c.value + d.value + "
+          "e[0][\"k\"] + f[1]));\n",
+          stdout="22")
+
+    check("angle generics preserve comparison and shift operators",
+          "import std;\n"
+          "func identity<T any>(x: T): T { return x; }\n"
+          "func test(): int {\n"
+          "  let a = 7;\n"
+          "  let b = 3;\n"
+          "  let lt = a < b;\n"
+          "  let gt = a > b;\n"
+          "  let ne = a <> b;\n"
+          "  let shl = a << 2;\n"
+          "  let shr = a >> 1;\n"
+          "  let typed = identity<bool>(a < b);\n"
+          "  let c = a;\n"
+          "  c >>= 1;\n"
+          "  return lt == false and gt and ne and shl == 28 and "
+          "shr == 3 and not typed and c == 3 ? 1 : 0;\n"
+          "}\n"
+          "std.console.write_line(str(test()));\n",
+          stdout="1")
+
+    check("angle generic macros and meta descriptors",
+          "import std;\n"
+          "import std.meta;\n"
+          "struct Box<T any> { value: T; }\n"
+          "macro make(T: type, v: expr) { let x: #T = #v; return x; }\n"
+          "let direct: Box<Box<int>> = "
+          "Box<Box<int>> { value: Box<int> { value: 8 } };\n"
+          "func make_many(): list<Box<int>> {\n"
+          "  return make!(list<Box<int>>, [Box<int> { value: 9 }]);\n"
+          "}\n"
+          "let made = make_many();\n"
+          "let type_args = std.meta.type_args(\"Box<dict<string, list<int>>>\");\n"
+          "let decoded = std.struct.decode("
+          "{\"value\": {\"value\": 10}}, \"Box<Box<int>>\");\n"
+          "std.console.write_line(str(direct.value.value) + \":\" + "
+          "str(made[0].value) + \":\" + str(type_args[0]) + \":\" + "
+          "str(decoded.value.value));\n",
+          stdout="8:9:dict[string, list[int]]:10")
+
     # Embedded std packages skip the checker at startup for speed.  The
     # SKI_TYPECHECK_EMBEDDED override keeps them covered by this suite.
     embedded_env = dict(os.environ, SKI_TYPECHECK="strict",

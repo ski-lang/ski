@@ -657,6 +657,41 @@ def run_cases():
         finally:
             os.unlink(path)
 
+    angle_source = (
+        "func id<T any>(x:T):T{return x;}\n"
+        "struct Box<T any>{value:T;}\n"
+        "let a:id<list<dict<string,int>>>=id<list<dict<string,int>>>"
+        "([{\"k\":1}]);\n"
+        "let old:list[int]=[id<int>(1)];\n"
+        "let cmp=1<2;\n"
+        "let shift=8>>1;\n"
+    )
+    angle_expected = (
+        "func id<T any>(x: T): T { return x; }\n"
+        "struct Box<T any> { value: T; }\n"
+        "let a: id<list<dict<string, int>>> = id<list<dict<string, int>>>"
+        "([{ \"k\": 1}]);\n"
+        "let old: list[int] = [id<int>(1)];\n"
+        "let cmp = 1 < 2;\n"
+        "let shift = 8 >> 1;\n"
+    )
+    angle_path = write_temp(angle_source)
+    try:
+        formatted = run_fmt(angle_path)
+        assert formatted.returncode == 0, decode(formatted.stderr)
+        assert decode(formatted.stdout) == angle_expected, decode(
+            formatted.stdout
+        )
+        second = run_fmt("-", stdin=formatted.stdout)
+        assert second.returncode == 0, decode(second.stderr)
+        assert second.stdout == formatted.stdout, (
+            "fmt must be idempotent for generic angles\n"
+            f"first:\n{decode(formatted.stdout)}\n"
+            f"second:\n{decode(second.stdout)}"
+        )
+    finally:
+        os.unlink(angle_path)
+
     keyword_source = (
         "let a=1 in [1,2];\n"
         "let b=3 not in [1,2];\n"

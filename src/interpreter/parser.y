@@ -1745,6 +1745,26 @@ static std::unordered_set<std::string> g_generic_decl_names;
 static std::unordered_set<std::string> g_generic_function_names;
 static std::vector<std::unordered_set<std::string>> g_generic_type_scopes;
 
+bool ski_parser_is_generic_decl_name(const char *name) {
+    if (!name || !*name)
+        return false;
+    static const char *const builtin_generic_types[] = {
+        "list", "dict", "deque", "heap", "set", "result", "task",
+        "generator", "pair", "union", "tuple", "Shared", "Locked",
+        "LockedGuard", "ref", "weak",
+    };
+    for (const char *builtin : builtin_generic_types) {
+        if (std::strcmp(name, builtin) == 0)
+            return true;
+    }
+    return g_generic_decl_names.count(name) != 0;
+}
+
+bool ski_parser_is_generic_function_name(const char *name) {
+    return name && *name &&
+           g_generic_function_names.count(name) != 0;
+}
+
 static void push_generic_scope() {
     g_generic_type_scopes.emplace_back();
 }

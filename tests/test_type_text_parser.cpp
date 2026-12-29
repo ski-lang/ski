@@ -109,6 +109,9 @@ int main() {
     check("pkg.Foo", "pkg.Foo");
     check("list[int]", "list[int]");
     check("dict[string, list[int]]", "dict[string, list[int]]");
+    check("list<int>", "list[int]");
+    check("dict<string, list<int>>", "dict[string, list[int]]");
+    check("Box<dict<string, list<int>>>", "Box[dict[string, list[int]]]", true);
     check("list[int]?", "list[int]?");
     check("Box[int]?", "Box[int]?", true);
     check("ref Foo", "ref Foo");

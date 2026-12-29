@@ -29,9 +29,16 @@ private:
         if (!parse_name(out.name, out.package))
             return false;
         skip_space();
-        if (consume('[')) {
+        char close = ']';
+        if (peek() == '<') {
+            ++pos_;
+            close = '>';
+        } else if (!consume('[')) {
+            close = '\0';
+        }
+        if (close) {
             skip_space();
-            if (consume(']'))
+            if (consume(close))
                 return fail("empty type argument list");
             for (;;) {
                 type_descriptor_ptr arg = std::make_shared<type_descriptor>();
@@ -39,10 +46,12 @@ private:
                     return false;
                 out.args.push_back(std::move(arg));
                 skip_space();
-                if (consume(']'))
+                if (consume(close))
                     break;
                 if (!consume(','))
-                    return fail("expected ',' or ']' in type descriptor");
+                    return fail(close == '>'
+                                    ? "expected ',' or '>' in type descriptor"
+                                    : "expected ',' or ']' in type descriptor");
             }
         }
         skip_space();
