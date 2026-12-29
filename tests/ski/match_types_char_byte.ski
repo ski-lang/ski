@@ -353,6 +353,43 @@ check.test("byte sort", func() {
   check.equal(std.list.map(xs, func(x) { return int(x); }), [1, 2, 3]);
 });
 
+check.test("byte ASCII literals", func() {
+  let a = b'A';
+  check.equal(std.type.kind_of(a), "byte");
+  check.equal(int(a), 65);
+  check.equal(a, byte(65));
+  check.equal(a, b'A');
+  check.equal(int(b'\n'), 10);
+  check.equal(int(b'\t'), 9);
+  check.equal(int(b'\r'), 13);
+  check.equal(int(b'\0'), 0);
+  check.equal(int(b'\\'), 92);
+  check.equal(int(b'\''), 39);
+  check.equal(int(b'"'), 34);
+  let data = std.bytes.from_hex("2f0930ff");
+  check.equal(data[0], b'/');
+  check.equal(data[1], b'\t');
+  check.equal(data[2], b'0');
+  let kind = match (data[1]) {
+    case b'\t' => "tab";
+    default => "other";
+  };
+  check.equal(kind, "tab");
+  let sw = "";
+  switch (data[0]) {
+    case b'/' => sw = "slash";
+    default => sw = "other";
+  }
+  check.equal(sw, "slash");
+  let eq = match (b'A') {
+    case == b'A' => "eq";
+    default => "no";
+  };
+  check.equal(eq, "eq");
+  let keyed = {b'A': 7};
+  check.equal(keyed[b'A'], 7);
+});
+
 check.test("bytes indexing yields byte", func() {
   let b = std.bytes.from_string("AB");
   check.equal(std.type.kind_of(b[0]), "byte");

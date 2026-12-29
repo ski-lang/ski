@@ -2244,6 +2244,7 @@ static struct ast *new_qualified_structlit(const std::string &path,
 %token <fn> BUILTIN "built-in function"
 %token <str> XSTRING "string"
 %token <i> CHAR "character"
+%token <i> BYTE_CHAR "byte character"
 %token EOL "end of line"
 %token IF "if" ELSE "else" WHILE "while" DO "do" FOR "for" FUNC "func" LET "let" CONST "const"
 %token POW "**"
@@ -3924,6 +3925,7 @@ value: INT                                { $$ = newint($1); }
     | FALSE                               { $$ = newbool(false); }
     | XSTRING                             { $$ = newstr($1); free($1); }
     | CHAR                                { $$ = newchar($1); }
+    | BYTE_CHAR                           { $$ = newbyte($1); }
     | BUILTIN                             { $$ = newbuiltin($1); }
     | NULLVAL                             { $$ = newnullast(); }
     ;
@@ -4001,6 +4003,7 @@ match_arm: CASE pattern ARROW scope       { $$ = newmatcharm($2, NULL, $4, NULL)
 pattern: INT                              { $$ = newpatternlit(newint($1)); }
     | XSTRING                             { $$ = newpatternlit(newstr($1)); free($1); }
     | CHAR                                { $$ = newpatternlit(newchar($1)); }
+    | BYTE_CHAR                           { $$ = newpatternlit(newbyte($1)); }
     | TRUE                                { $$ = newpatternlit(newbool(true)); }
     | FALSE                               { $$ = newpatternlit(newbool(false)); }
     | NULLVAL                             { $$ = newpatternlit(newnullast()); }

@@ -439,6 +439,19 @@ def run_cases():
           stderr="std.list.sort comparator must return int, got string")
     check("char invalid empty",
           "''\n", stderr="empty character literal")
+    check("byte literal non-ascii",
+          "let x = b'é';\n",
+          stderr="byte literal is not an ASCII character")
+    check("byte literal multi-char",
+          "let x = b'AB';\n",
+          stderr="byte literal must contain exactly one character")
+    check("byte literal empty",
+          "let x = b'';\n", stderr="empty byte literal")
+    check("byte literal invalid escape",
+          "let x = b'\\x41';\n",
+          stderr="invalid escape in byte literal")
+    check("byte literal unterminated",
+          "let x = b'A\n", stderr="unterminated byte literal")
     check("char invalid multi",
           "'ab'\n", stderr="exactly one character")
     check("char invalid surrogate",

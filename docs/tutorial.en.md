@@ -2388,6 +2388,7 @@ let b: byte = 255;
 b += 10;                // 9, overflow truncates to the low 8 bits
 ```
 
+- ASCII byte literals can be written as `b'A'` (type `byte`, value 65), supporting `b'\n'`, `b'\t'`, `b'\r'`, `b'\0'`, `b'\\'`, `b'\''`, and `b'"'`; only a single ASCII character (`0x00..0x7F`) or those escapes is allowed—empty, multi-character, non-ASCII, and `\x` / `\u` escapes report errors; `b` remains an ordinary identifier unless immediately followed by `'`;
 - Where a `byte` is expected, integer literals in `0..255` can be written directly; out of range reports an error, and non-literal `int` still uses explicit `byte(int)` conversion;
 - Assigning `byte` to `int` allows implicit conversion (result is `int`); assigning `int` to `byte` must go through `byte(x)`, negative or outside `0..255` reports an error;
 - `byte` can implicitly convert to `char` (code point equals the byte value, used for ASCII processing); converting `char` to `byte` must go through `byte(c)`, code point above `0..255` reports an error; `char(byte)` can also construct explicitly;

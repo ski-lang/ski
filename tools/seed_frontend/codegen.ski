@@ -948,6 +948,9 @@ package codegen {
     if (kind == "char") {
       return {"tag": 4, "value": cg_decode_char_code(raw)};
     }
+    if (kind == "byte_char") {
+      return {"tag": 5, "value": lit["fields"]["value"]};
+    }
     if (kind == "literal") {
       if (raw == "true") { return {"tag": 1, "value": true}; }
       if (raw == "false") { return {"tag": 1, "value": false}; }
@@ -1526,6 +1529,12 @@ package codegen {
     if (kind == "char") {
       let value = cg_decode_char_code(fields["value"]);
       let idx = cg_add_const({"kind": 0, "tag": 4, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (kind == "byte_char") {
+      let value = fields["value"];
+      let idx = cg_add_const({"kind": 0, "tag": 5, "value": value});
       cg_emit(2, 0, 0, idx);
       return;
     }

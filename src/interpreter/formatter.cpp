@@ -77,7 +77,7 @@ const char *const OPERATORS[] = {
 };
 
 bool consume_quoted(const std::string &source, std::size_t &pos, char quote,
-                    std::string &error) {
+                    std::string &error, const char *what = nullptr) {
     ++pos;
     while (pos < source.size()) {
         unsigned char c = (unsigned char)source[pos];
@@ -94,14 +94,17 @@ bool consume_quoted(const std::string &source, std::size_t &pos, char quote,
             return true;
         }
         if (c == '\n') {
-            error = quote == '"' ? "unterminated string literal"
-                                 : "unterminated character literal";
+            error = std::string("unterminated ") +
+                    (what ? what : (quote == '"' ? "string literal"
+                                                 : "character literal"));
             return false;
         }
         ++pos;
     }
-    error = quote == '"' ? "unterminated string literal at end of input"
-                         : "unterminated character literal at end of input";
+    error = std::string("unterminated ") +
+            (what ? what : (quote == '"' ? "string literal"
+                                         : "character literal")) +
+            " at end of input";
     return false;
 }
 
@@ -247,6 +250,18 @@ bool tokenize(const std::string &source, std::vector<Token> &tokens,
             tokens.push_back(
                 Token{TokenKind::BlockComment, raw, space_before});
             space_before = true;
+            continue;
+        }
+        if (c == 'b' && pos + 1 < source.size() &&
+            source[pos + 1] == '\'') {
+            std::size_t qpos = pos + 1;
+            if (!consume_quoted(source, qpos, '\'', error, "byte literal"))
+                return false;
+            pos = qpos;
+            tokens.push_back(Token{TokenKind::Char,
+                                   source.substr(start, pos - start),
+                                   space_before});
+            space_before = false;
             continue;
         }
         if (c == '"' || c == '\'') {

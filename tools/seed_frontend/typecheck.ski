@@ -113,7 +113,9 @@ package typecheck {
   }
 
   func tc_is_bool(ty) { return ty == "bool"; }
-  func tc_is_numeric(ty) { return ty == "int" || ty == "float"; }
+  func tc_is_numeric(ty) {
+    return ty == "int" || ty == "float" || ty == "byte";
+  }
   func tc_is_any(ty) { return ty == "any"; }
 
   func tc_compatible(expected, actual) {
@@ -392,7 +394,7 @@ package typecheck {
     }
     if (op == "~") {
       if (ty == "any") { return "any"; }
-      if (ty == "int") { return "int"; }
+      if (ty == "int" || ty == "byte") { return ty; }
       tc_add_error("TYP0001",
                    "operator '~' is not defined for " + ty, node);
       return "any";
@@ -409,7 +411,12 @@ package typecheck {
       return "bool";
     }
     if (op == "==" || op == "!=") {
-      if (!tc_compatible(left, right) && !tc_compatible(right, left)) {
+      let compatible = tc_compatible(left, right) ||
+                       tc_compatible(right, left);
+      if (!compatible && tc_is_numeric(left) && tc_is_numeric(right)) {
+        compatible = true;
+      }
+      if (!compatible) {
         tc_add_error("TYP0001",
                      "operator '" + op + "' is not defined for " +
                      left + " and " + right, node);
@@ -431,8 +438,10 @@ package typecheck {
     }
     if (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
       if (left == "any" || right == "any") { return "any"; }
-      if (tc_is_numeric(left) && tc_is_numeric(right) && left == right) {
-        return left;
+      if (tc_is_numeric(left) && tc_is_numeric(right)) {
+        if (left == "float" || right == "float") { return "float"; }
+        if (left == "int" || right == "int") { return "int"; }
+        return "byte";
       }
       tc_add_error("TYP0001",
                    "operator '" + op + "' is not defined for " +
@@ -441,7 +450,18 @@ package typecheck {
     }
     if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
       if (left == "any" || right == "any") { return "any"; }
-      if (left == "int" && right == "int") { return "int"; }
+      let l = 0;
+      if (left == "int" || left == "byte") {
+        l = 1;
+      }
+      let r = 0;
+      if (right == "int" || right == "byte") {
+        r = 1;
+      }
+      if (l == 1 && r == 1) {
+        if (left == "byte" && right == "byte") { return "byte"; }
+        return "int";
+      }
       tc_add_error("TYP0001",
                    "operator '" + op + "' is not defined for " +
                    left + " and " + right, node);
@@ -467,6 +487,7 @@ package typecheck {
     if (name == "float") { out = "float"; }
     if (name == "bool") { out = "bool"; }
     if (name == "char") { out = "char"; }
+    if (name == "byte") { out = "byte"; }
     if (name == "bytes") { out = "bytes"; }
     let i = 0;
     while (i < (args).length()) {
@@ -553,7 +574,8 @@ package typecheck {
     }
     let name = callee["fields"]["value"];
     if (name == "str" || name == "int" || name == "float" ||
-        name == "bool" || name == "char" || name == "bytes" ||
+        name == "bool" || name == "char" || name == "byte" ||
+        name == "bytes" ||
         name == "string") {
       return tc_builtin_call(name, args, node);
     }
@@ -643,7 +665,11 @@ package typecheck {
       tc_require("int", index_ty, fields["index"], "index");
       return std.string.substr(target_ty, 5, (target_ty).length() - 6);
     }
-    if (target_ty == "string" || target_ty == "bytes") {
+    if (target_ty == "bytes") {
+      tc_require("int", index_ty, fields["index"], "index");
+      return "byte";
+    }
+    if (target_ty == "string") {
       tc_require("int", index_ty, fields["index"], "index");
       return "int";
     }
@@ -913,6 +939,7 @@ package typecheck {
     if (kind == "float") { return "float"; }
     if (kind == "string") { return "string"; }
     if (kind == "char") { return "char"; }
+    if (kind == "byte_char") { return "byte"; }
     if (kind == "literal") {
       let value = node["fields"]["value"];
       if (value == "null") { return "null"; }

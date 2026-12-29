@@ -112,6 +112,8 @@ package bytecode {
         enc_f64(out, value);
       } else if (tag == 4) {
         enc_u32(out, value);
+      } else if (tag == 5) {
+        enc_u32(out, value);
       } else if (tag == 6) {
         enc_str(out, value);
       } else if (tag == 14) {
@@ -138,6 +140,8 @@ package bytecode {
     } else if (tag == 3) {
       enc_f64(out, value);
     } else if (tag == 4) {
+      enc_u32(out, value);
+    } else if (tag == 5) {
       enc_u32(out, value);
     } else if (tag == 6) {
       enc_str(out, value);

@@ -160,6 +160,48 @@ package lexer {
         if (!ok) { kind = "error"; }
         out.push(emit_token(source_name, kind, text_slice(data, so, pos),
                             so, pos, sl, sc, line, col));
+      } else if (c == 98 && pos + 1 < n &&
+                 (int(data[pos + 1])) == 39) {
+        pos += 2;
+        col += 2;
+        let ok = true;
+        let cdone = false;
+        while (!cdone) {
+          if (pos >= n) {
+            ok = false;
+            cdone = true;
+          } else {
+            let d = int(data[pos]);
+            if (d == 10) {
+              ok = false;
+              cdone = true;
+            } else if (d == 92) {
+              pos += 1;
+              col += 1;
+              if (pos < n) {
+                let nb = int(data[pos]);
+                pos += 1;
+                if (nb == 10) {
+                  line += 1;
+                  col = 1;
+                } else {
+                  col += 1;
+                }
+              }
+            } else if (d == 39) {
+              pos += 1;
+              col += 1;
+              cdone = true;
+            } else {
+              pos += 1;
+              col += 1;
+            }
+          }
+        }
+        let kind = "byte_char";
+        if (!ok) { kind = "error"; }
+        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                            so, pos, sl, sc, line, col));
       } else if (is_alpha(c)) {
         while (pos < n) {
           let b = data[pos] as int;

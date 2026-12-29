@@ -316,6 +316,18 @@ struct ast *newchar(long long c) {
     return (struct ast *)a;
 }
 
+struct ast *newbyte(long long b) {
+    struct val *a = (struct val *)ast_node_alloc(sizeof(struct val));
+    if (!a) {
+        yyerror("out of space");
+        std::exit(0);
+    }
+    a->nodetype = 'V';
+    set_loc(a, 0, 0);
+    a->val = newbyteval((unsigned int)b);
+    return (struct ast *)a;
+}
+
 struct ast *newbuiltin(int functype) {
     struct val *a = (struct val *)ast_node_alloc(sizeof(struct val));
     if (!a) {

@@ -999,6 +999,50 @@ println(swap_args());
 ''',
         "1:2:12:5:6\n20:10\n1:9:3\n8:13\n4:3:5\n",
     ),
+    (
+        "byte_ascii_literals",
+        '''
+let a = b'A';
+let esc = [b'\\n', b'\\t', b'\\r', b'\\0', b'\\\\', b'\\'', b'"'];
+let vals = "";
+let i = 0;
+while (i < esc.length()) {
+  if (i > 0) { vals += ","; }
+  vals += str(int(esc[i]));
+  i += 1;
+}
+println(str(int(a)) + ":" + std.type.kind_of(a) + ":" + vals);
+let data = std.bytes.from_hex("2f0930ff");
+let out = "";
+let j = 0;
+while (j < data.length()) {
+  let kind = match (data[j]) {
+    case b'/' => "slash";
+    case b'\\t' => "tab";
+    case b'0' => "digit";
+    case b'~' => "tilde";
+    default => "other";
+  };
+  out += kind + ";";
+  j += 1;
+}
+println(out);
+let x = b'0';
+let ro = "";
+switch (x) {
+  case b'0' => ro = "zero";
+  default => ro = "no";
+}
+println(ro);
+let eq = match (b'A') {
+  case == b'A' => "eq";
+  default => "no";
+};
+println(eq);
+println(str(byte(65) == a));
+''',
+        "65:byte:10,9,13,0,92,39,34\nslash;tab;digit;other;\nzero\neq\ntrue\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -1037,6 +1081,26 @@ ERROR_CASES = [
         "multi_target_undefined",
         "a, b = (1, 2);\n",
         "TYP0001",
+    ),
+    (
+        "byte_non_ascii_literal",
+        "let x = b'é';\n",
+        "PAR0001",
+    ),
+    (
+        "byte_multi_char_literal",
+        "let x = b'AB';\n",
+        "PAR0001",
+    ),
+    (
+        "byte_empty_literal",
+        "let x = b'';\n",
+        "PAR0001",
+    ),
+    (
+        "byte_invalid_escape",
+        "let x = b'\\x41';\n",
+        "PAR0001",
     ),
 ]
 

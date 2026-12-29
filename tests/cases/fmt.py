@@ -723,6 +723,40 @@ def run_cases():
     finally:
         os.unlink(keyword_path)
 
+    byte_source = (
+        "let x=b'A';\n"
+        "let y=[b'\\n',b'\\'',b'\"'];\n"
+        "match (x) { case b'A' => y; default => []; };\n"
+    )
+    byte_expected = (
+        "let x = b'A';\n"
+        "let y = [b'\\n', b'\\'', b'\"'];\n"
+        "match (x) { case b'A' => y; default => []; };\n"
+    )
+    byte_path = write_temp(byte_source)
+    try:
+        formatted = run_fmt(byte_path)
+        assert formatted.returncode == 0, decode(formatted.stderr)
+        assert decode(formatted.stdout) == byte_expected, decode(
+            formatted.stdout
+        )
+        second = run_fmt("-", stdin=formatted.stdout)
+        assert second.returncode == 0, decode(second.stderr)
+        assert second.stdout == formatted.stdout, (
+            "fmt must be idempotent for byte literals\n"
+            f"first:\n{decode(formatted.stdout)}\n"
+            f"second:\n{decode(second.stdout)}"
+        )
+    finally:
+        os.unlink(byte_path)
+
+    bad_byte = run_fmt("-", stdin=b"let x = b'A\n")
+    assert bad_byte.returncode == 1, decode(bad_byte.stderr)
+    assert b"unterminated byte literal" in bad_byte.stderr, decode(
+        bad_byte.stderr
+    )
+    assert bad_byte.stdout == b"", decode(bad_byte.stdout)
+
     proto_source = (
         "proto Drawable {\n"
         " func draw(self);\n"

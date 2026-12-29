@@ -55,6 +55,7 @@ static int string_start_column = 1;
 static std::string char_buffer;
 static int char_start_line = 1;
 static int char_start_column = 1;
+static bool char_literal_is_byte = false;
 
 static int last_token = 0;
 static int prev_token = 0;
@@ -324,6 +325,7 @@ static bool expression_end_token(int tok) {
         case SKI_TOK_FLOAT:
         case SKI_TOK_XSTRING:
         case SKI_TOK_CHAR:
+        case SKI_TOK_BYTE_CHAR:
         case SKI_TOK_TRUE:
         case SKI_TOK_FALSE:
         case SKI_TOK_NULLVAL:
@@ -1772,6 +1774,56 @@ static bool parse_char_literal(const std::string &text, unsigned int &codepoint,
     }
 
     codepoint = value;
+    return true;
+}
+
+static bool parse_byte_literal(const std::string &text, unsigned int &byte_value,
+                               std::string &error) {
+    size_t pos = 0;
+    bool have_value = false;
+    unsigned int value = 0;
+
+    while (pos < text.size()) {
+        if (have_value) {
+            error = "byte literal must contain exactly one character";
+            return false;
+        }
+        unsigned char c = (unsigned char)text[pos];
+        if (c == '\\') {
+            ++pos;
+            if (pos >= text.size()) {
+                error = "invalid escape in byte literal";
+                return false;
+            }
+            char esc = text[pos++];
+            switch (esc) {
+                case 'n': value = '\n'; break;
+                case 't': value = '\t'; break;
+                case 'r': value = '\r'; break;
+                case '0': value = 0; break;
+                case '\\': value = '\\'; break;
+                case '\'': value = '\''; break;
+                case '"': value = '"'; break;
+                default:
+                    error = "invalid escape in byte literal";
+                    return false;
+            }
+        } else {
+            if (c > 0x7F) {
+                error = "byte literal is not an ASCII character";
+                return false;
+            }
+            value = c;
+            ++pos;
+        }
+        have_value = true;
+    }
+
+    if (!have_value) {
+        error = "empty byte literal";
+        return false;
+    }
+    byte_value = value;
     return true;
 }
 
@@ -3267,25 +3319,40 @@ r\" {
     }
 }
 
+"b'" {
+    char_start_line = g_token_line;
+    char_start_column = g_token_column;
+    char_buffer.clear();
+    char_literal_is_byte = true;
+    BEGIN(CHARLIT);
+}
+
 "'" {
     char_start_line = g_token_line;
     char_start_column = g_token_column;
     char_buffer.clear();
+    char_literal_is_byte = false;
     BEGIN(CHARLIT);
 }
 
 <CHARLIT>{
     \n {
         diag_report_lexical(char_start_line, char_start_column,
-                            "unterminated character literal");
+                            char_literal_is_byte
+                                ? "unterminated byte literal"
+                                : "unterminated character literal");
         char_buffer.clear();
+        char_literal_is_byte = false;
         BEGIN(INITIAL);
         YYRET(SKI_TOK_EOL);
     }
     <<EOF>> {
         diag_report_lexical(char_start_line, char_start_column,
-                            "unterminated character literal at end of input");
+                            char_literal_is_byte
+                                ? "unterminated byte literal at end of input"
+                                : "unterminated character literal at end of input");
         char_buffer.clear();
+        char_literal_is_byte = false;
         BEGIN(INITIAL);
         yyterminate();
     }
@@ -3296,15 +3363,20 @@ r\" {
         BEGIN(INITIAL);
         unsigned int codepoint = 0;
         std::string error;
-        if (!parse_char_literal(char_buffer, codepoint, error)) {
+        bool ok = char_literal_is_byte
+                      ? parse_byte_literal(char_buffer, codepoint, error)
+                      : parse_char_literal(char_buffer, codepoint, error);
+        if (!ok) {
             diag_report_lexical(char_start_line, char_start_column, "%s",
                                 error.c_str());
             yylval.i = 0;
         } else {
             yylval.i = (long long)codepoint;
         }
+        int tok = char_literal_is_byte ? SKI_TOK_BYTE_CHAR : SKI_TOK_CHAR;
         char_buffer.clear();
-        YYRET(SKI_TOK_CHAR);
+        char_literal_is_byte = false;
+        YYRET(tok);
     }
     . {
         char_buffer += yytext;

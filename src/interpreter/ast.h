@@ -794,6 +794,7 @@ struct ast *newvalnode(value_t *value);
 struct ast *newbool(bool b);
 struct ast *newstr(const char *s);
 struct ast *newchar(long long c);
+struct ast *newbyte(long long b);
 struct ast *newbuiltin(int functype);
 struct ast *newnullast();
 struct ast *newflow(int nodetype, struct ast *cond, struct ast *tl, struct ast *tr);
