@@ -400,7 +400,12 @@ package bytecode {
         enc_str(out, field["name"]);
         enc_u8(out, 0);  // field type: any
         enc_u8(out, 0);  // field flags
-        enc_u8(out, 0);  // default function: none
+        let default_payload = field["default"];
+        if (default_payload == null) {
+          enc_u8(out, 0);
+        } else {
+          out.push(default_payload);
+        }
         k += 1;
       }
       i += 1;
@@ -430,7 +435,12 @@ package bytecode {
           enc_str(out, vfields[k]["name"]);
           enc_u8(out, 0);  // field type: any
           enc_u8(out, 0);  // field flags
-          enc_u8(out, 0);  // default function: none
+          let default_payload = vfields[k]["default"];
+          if (default_payload == null) {
+            enc_u8(out, 0);
+          } else {
+            out.push(default_payload);
+          }
           k += 1;
         }
         v += 1;

@@ -485,6 +485,24 @@ println(str(c) + ":" + str(s) + ":" + str(n) + ":" + str(s.value));
         "Color.Red:Option.Some { value: 42 }:Option.None:42\n",
     ),
     (
+        "struct_enum_defaults",
+        '''
+struct Config {
+  host: string = "localhost";
+  port: int = 80;
+}
+enum Mode {
+  Fast;
+  Slow { level: int = 3; }
+}
+let a = Config { };
+let b = Config { port: 90 };
+let m = Mode.Slow { };
+println(str(a.host) + ":" + str(a.port) + ":" + str(b.host) + ":" + str(b.port) + ":" + str(m.level));
+''',
+        "localhost:80:localhost:90:3\n",
+    ),
+    (
         "ternary_bitwise",
         '''
 let a: int = 5;

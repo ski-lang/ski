@@ -223,6 +223,36 @@ package codegen {
     }
   }
 
+  func cg_compile_expr_payload(expr, suffix) {
+    let saved_proto = cg_proto;
+    let saved_scopes = cg_scopes;
+    let saved_loops = cg_loops;
+    let saved_in_function = cg_in_function;
+    let pushed_outer = false;
+    if (cg_in_function || (cg_scopes).length() > 0) {
+      cg_outer_frames.append_in_place({"scopes": cg_scopes});
+      pushed_outer = true;
+    }
+    let base_name = saved_proto["name"];
+    cg_proto = bytecode.new_proto(base_name + suffix, cg_package);
+    cg_scopes = [];
+    cg_loops = [];
+    cg_in_function = true;
+    cg_compile_expr(expr);
+    cg_emit(112, 0, 0, 0);
+    let fn_bytes = bytecode.encode_proto(cg_proto);
+    let fn_slots = cg_proto["upvalue_slots"];
+    let payload = bytecode.encode_function_payload(fn_bytes, fn_slots);
+    cg_proto = saved_proto;
+    cg_scopes = saved_scopes;
+    cg_loops = saved_loops;
+    cg_in_function = saved_in_function;
+    if (pushed_outer) {
+      cg_outer_frames.remove_at_in_place((cg_outer_frames).length() - 1);
+    }
+    return payload;
+  }
+
   func cg_compile_enum_decl(node, exported) {
     let nf = node["fields"];
     let name = nf["name"];
@@ -236,11 +266,15 @@ package codegen {
       let k = 0;
       while (k < (vfields).length()) {
         let field = vfields[k];
+        let default_payload = null;
         if (field["default"] != null) {
-          cg_error("enum field defaults are not supported yet", node);
-          return;
+          default_payload = cg_compile_expr_payload(
+            field["default"], "$enumdefault");
         }
-        decl_fields.append_in_place({"name": field["name"]});
+        decl_fields.append_in_place({
+          "name": field["name"],
+          "default": default_payload
+        });
         k += 1;
       }
       decl_variants.append_in_place({
@@ -301,11 +335,15 @@ package codegen {
     let i = 0;
     while (i < (fields).length()) {
       let field = fields[i];
+      let default_payload = null;
       if (field["default"] != null) {
-        cg_error("struct field defaults are not supported yet", node);
-        return;
+        default_payload = cg_compile_expr_payload(
+          field["default"], "$fielddefault");
       }
-      decl_fields.append_in_place({"name": field["name"]});
+      decl_fields.append_in_place({
+        "name": field["name"],
+        "default": default_payload
+      });
       i += 1;
     }
     cg_proto["struct_decls"].append_in_place({
