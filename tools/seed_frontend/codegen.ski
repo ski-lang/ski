@@ -6,7 +6,7 @@ package codegen {
   //
   // Covered subset:
   //   - top-level and function-local let/const bindings
-  //   - assignments and compound assignments to names
+  //   - assignments, compound assignments and ++/-- on names, fields and indices
   //   - int/float/string/char/bool/null literals
   //   - unary/binary arithmetic, comparisons, logical && / ||
   //   - if/else, while, break, continue, return
@@ -440,6 +440,114 @@ package codegen {
       i -= 1;
     }
     return ordered;
+  }
+
+  func cg_is_enum_variant_member(node) {
+    if (node == null || node["kind"] != "member") { return false; }
+    let target = node["fields"]["target"];
+    if (target == null || target["kind"] != "ident") { return false; }
+    let tname = target["fields"]["value"];
+    let variants = std.dict.get(cg_enum_types, tname, null);
+    if (variants != null &&
+        std.dict.has(variants, node["fields"]["name"]) == 1) {
+      return true;
+    }
+    return false;
+  }
+
+  func cg_place_base_name(node) {
+    let cur = node;
+    while (cur != null &&
+           (cur["kind"] == "index" || cur["kind"] == "member")) {
+      if (cg_is_enum_variant_member(cur)) { return ""; }
+      cur = cur["fields"]["target"];
+    }
+    if (cur != null && cur["kind"] == "ident") {
+      return cur["fields"]["value"];
+    }
+    return "";
+  }
+
+  func cg_collect_place_steps(node) {
+    if (node == null) { return null; }
+    let kind = node["kind"];
+    if (kind != "index" && kind != "member") {
+      if (kind == "ident") { return []; }
+      return null;
+    }
+    if (kind == "member" && cg_is_enum_variant_member(node)) {
+      return null;
+    }
+    let inner = cg_collect_place_steps(node["fields"]["target"]);
+    if (inner == null) { return null; }
+    if (kind == "index") {
+      inner.append_in_place({
+        "field": 0,
+        "expr": node["fields"]["index"],
+        "name": ""
+      });
+    } else {
+      inner.append_in_place({
+        "field": 1,
+        "expr": null,
+        "name": node["fields"]["name"]
+      });
+    }
+    return inner;
+  }
+
+  func cg_place(node) {
+    let base_name = cg_place_base_name(node);
+    if (base_name == "") { return null; }
+    let steps = cg_collect_place_steps(node);
+    if (steps == null || (steps).length() == 0) { return null; }
+    return {"base_name": base_name, "steps": steps};
+  }
+
+  func cg_place_index_desc(place) {
+    let base_name = place["base_name"];
+    let info = cg_base_info(base_name);
+    let steps = place["steps"];
+    let field_flags = [];
+    let slice_flags = [];
+    let i = 0;
+    while (i < (steps).length()) {
+      field_flags.append_in_place(steps[i]["field"]);
+      slice_flags.append_in_place(0);
+      i += 1;
+    }
+    return cg_add_index_desc(
+      info["base_name"], info["base_kind"], info["base_index"],
+      field_flags, slice_flags);
+  }
+
+  func cg_compile_place_keys(place) {
+    let steps = place["steps"];
+    let i = 0;
+    while (i < (steps).length()) {
+      let s = steps[i];
+      if (s["field"] == 1) {
+        let idx = cg_add_const({"kind": 0, "tag": 6, "value": s["name"]});
+        cg_emit(2, 0, 0, idx);
+      } else {
+        cg_compile_expr(s["expr"]);
+      }
+      i += 1;
+    }
+  }
+
+  func cg_compound_flag(op) {
+    if (op == "+=") { return 43; }
+    if (op == "-=") { return 45; }
+    if (op == "*=") { return 42; }
+    if (op == "/=") { return 47; }
+    if (op == "%=") { return 37; }
+    if (op == "&=") { return 38; }
+    if (op == "|=") { return 124; }
+    if (op == "^=") { return 94; }
+    if (op == "<<=") { return 115; }
+    if (op == ">>=") { return 114; }
+    return 0;
   }
 
   func cg_base_info(name) {
@@ -895,8 +1003,25 @@ package codegen {
     let fields = node["fields"];
     let op = fields["op"];
     let target = fields["target"];
+    if (target != null &&
+        (target["kind"] == "index" || target["kind"] == "member")) {
+      let place = cg_place(target);
+      if (place == null) {
+        cg_error("cannot increment/decrement this expression", node);
+        cg_emit(1, 0, 0, 0);
+        return;
+      }
+      let desc_idx = cg_place_index_desc(place);
+      cg_compile_place_keys(place);
+      let pflag = 0;
+      if (fields["prefix"]) { pflag = 1; }
+      let delta = 0;
+      if (op == "++") { delta = 1; }
+      cg_emit(76, pflag, delta, desc_idx);
+      return;
+    }
     if (target == null || target["kind"] != "ident") {
-      cg_error("codegen supports ++/-- only on names", node);
+      cg_error("codegen supports ++/-- only on names, fields and indices", node);
       cg_emit(1, 0, 0, 0);
       return;
     }
@@ -1516,34 +1641,32 @@ package codegen {
     }
   }
 
-  func cg_compile_index_assign(target, value_node, node) {
-    let base_name = cg_chain_base_name(target);
-    if (base_name == "") {
-      cg_error("codegen supports assignment only to names and index chains", node);
+  func cg_compile_place_assign(target, value_node, op, node) {
+    let place = cg_place(target);
+    if (place == null) {
+      cg_error("cannot assign through this expression", node);
       cg_compile_expr(value_node);
       cg_emit(29, 0, 0, 0);
       return;
     }
-    let steps = cg_chain_steps(target);
-    let info = cg_base_info(base_name);
-    let field_flags = [];
-    let slice_flags = [];
-    let i = 0;
-    while (i < (steps).length()) {
-      field_flags.append_in_place(0);
-      slice_flags.append_in_place(0);
-      i += 1;
+    let desc_idx = cg_place_index_desc(place);
+    if (op == "=") {
+      cg_compile_expr(value_node);
+      cg_compile_place_keys(place);
+      cg_emit(74, 0, 0, desc_idx);
+    } else {
+      let cflag = cg_compound_flag(op);
+      if (cflag == 0) {
+        cg_error("unsupported assignment operator '" + op + "'", node);
+        cg_emit(1, 0, 0, 0);
+        cg_emit(29, 0, 0, 0);
+        return;
+      }
+      cg_compile_expr(value_node);
+      cg_compile_place_keys(place);
+      cg_emit(75, cflag, 0, desc_idx);
     }
-    let desc_idx = cg_add_index_desc(
-      info["base_name"], info["base_kind"], info["base_index"],
-      field_flags, slice_flags);
-    cg_compile_expr(value_node);
-    i = 0;
-    while (i < (steps).length()) {
-      cg_compile_expr(steps[i]);
-      i += 1;
-    }
-    cg_emit(74, 0, 0, desc_idx);
+    cg_emit(29, 0, 0, 0);
   }
 
   func cg_compile_assign(target, value_node, op, node) {
@@ -1551,17 +1674,12 @@ package codegen {
       cg_error("invalid assignment target", node);
       return;
     }
-    if (target["kind"] == "index") {
-      if (op != "=") {
-        cg_error("codegen supports only '=' assignment to index targets", node);
-        return;
-      }
-      cg_compile_index_assign(target, value_node, node);
-      cg_emit(29, 0, 0, 0);
+    if (target["kind"] == "index" || target["kind"] == "member") {
+      cg_compile_place_assign(target, value_node, op, node);
       return;
     }
     if (target["kind"] != "ident") {
-      cg_error("codegen supports assignment only to names and index chains", node);
+      cg_error("codegen supports assignment only to names, fields and indices", node);
       cg_compile_expr(value_node);
       cg_emit(29, 0, 0, 0);
       return;

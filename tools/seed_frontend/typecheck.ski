@@ -884,6 +884,7 @@ package typecheck {
       if (op == "=") {
         tc_require_node(expected, actual, fields["value"], "");
       } else if (expected != "any" && actual != "any" &&
+                 !(op == "+=" && expected == "string" && actual == "string") &&
                  !(tc_is_numeric(expected) && tc_is_numeric(actual) &&
                    expected == actual)) {
         tc_add_error("TYP0001",

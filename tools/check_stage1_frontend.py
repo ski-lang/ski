@@ -523,6 +523,97 @@ println(str(andv) + ":" + str(orv) + ":" + str(xorv) + ":" + str(shl) + ":" + st
 ''',
         "1:7:6:20:2:-6:true:yes:2:6:11:10\n",
     ),
+    (
+        "field_assign_compound",
+        '''
+struct Item {
+  n: int;
+  label: string;
+}
+let g = Item { n: 1, label: "g" };
+func bump(it: Item, d: int): int {
+  it.n += d;
+  it.n *= 2;
+  return it.n;
+}
+g.n = 4;
+g.n += 6;
+g.label += "row";
+let local = Item { n: 3, label: "L" };
+local.n -= 1;
+let made = bump(local, 5);
+let local_now = local.n;
+g.n++;
+let old_g = g.n--;
+println(str(g.n) + ":" + g.label + ":" + str(local_now) + ":" + str(made) + ":" + str(old_g));
+''',
+        "10:grow:2:14:11\n",
+    ),
+    (
+        "mixed_index_member_incdec",
+        '''
+struct Cell { v: int; }
+struct Grid { cells: list[Cell]; lookup: dict; }
+let grid = Grid { cells: [Cell { v: 1 }, Cell { v: 2 }], lookup: {"a": [10, 20], "b": [30]} };
+let xs: list[int] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+xs[0] += 2;
+xs[1] -= 1;
+xs[2] *= 3;
+xs[3] /= 2;
+xs[4] %= 5;
+xs[5] &= 14;
+xs[6] |= 4;
+xs[7] ^= 6;
+xs[8] <<= 2;
+xs[9] >>= 2;
+grid.cells[0].v = 11;
+grid.cells[1].v += 8;
+grid.lookup["a"][1] *= 3;
+grid.lookup["b"][0] -= 7;
+grid.cells[0].v++;
+let post1 = grid.cells[1].v++;
+let pre1 = --grid.cells[0].v;
+let post2 = xs[0]--;
+println(str(xs[0]) + "," + str(xs[1]) + "," + str(xs[2]) + "," + str(xs[3]) + "," + str(xs[4]));
+println(str(xs[5]) + "," + str(xs[6]) + "," + str(xs[7]) + "," + str(xs[8]) + "," + str(xs[9]));
+println(str(grid.cells[0].v) + ":" + str(grid.cells[1].v) + ":" + str(grid.lookup["a"][1]) + ":" + str(grid.lookup["b"][0]));
+println(str(post1) + ":" + str(pre1) + ":" + str(post2));
+''',
+        "4,3,15,3,2\n8,13,12,44,3\n11:11:60:23\n10:11:5\n",
+    ),
+    (
+        "place_upvalue_and_index_keys",
+        '''
+struct Acc { total: int; }
+func make_counter(start: int) {
+  let box = Acc { total: start };
+  return func(step: int) {
+    box.total += step;
+    ++box.total;
+    return box.total;
+  };
+}
+func fill(m: dict, keys: list[string], delta: int): int {
+  let i = 0;
+  while (i < keys.length()) {
+    m[keys[i]] += delta;
+    i++;
+  }
+  m[keys[0]] *= 2;
+  return m[keys[0]] * 100 + m[keys[1]];
+}
+let next = make_counter(4);
+let r1 = next(3);
+let r2 = next(5);
+let m = {"a": 1, "b": 10};
+let f1 = fill(m, ["a", "b"], 4);
+let xs: list[int] = [10, 20, 30];
+let idx = 0;
+xs[idx + 1] += xs[idx];
+println(str(r1) + ":" + str(r2) + ":" + str(f1) + ":" + str(m["b"]) + ":" + str(xs[1]));
+''',
+        "8:14:1014:10:30\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -533,8 +624,8 @@ ERROR_CASES = [
         "TYP0001",
     ),
     (
-        "unsupported_compound_index_assign",
-        'let xs: list[int] = [1, 2];\nxs[0] += 1;\n',
+        "unsupported_call_assign",
+        'func make(): list[int] { return [1, 2]; }\nmake()[0] = 2;\n',
         "CG0001",
     ),
     (
