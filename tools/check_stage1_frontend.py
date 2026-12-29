@@ -697,6 +697,240 @@ println(str(c.value()) + ":" + str(c2.value()) + ":" + c2.tag + ":" + str(c2.inc
 ''',
         "0:6:c!:7\n",
     ),
+    (
+        "match_enum_variants_structs",
+        '''
+enum Shape { Circle { r: int; }; Rect { w: int; h: int; }; Empty; }
+struct Point { x: int; y: int; z: int; }
+struct Line { a: Point; b: Point; }
+
+func describe(s: Shape): string {
+  return match (s) {
+    case Shape.Circle { r: r } if r > 10 => "big " + str(r);
+    case Shape.Circle { r: r } => "circle " + str(r);
+    case Shape.Rect { w: w, h: h } => "rect " + str(w * h);
+    case Shape.Empty => "empty";
+  };
+}
+
+let p = Point { x: 1, y: 2, z: 9 };
+let l = Line { a: Point { x: 1, y: 2, z: 3 }, b: Point { x: 4, y: 5, z: 6 } };
+let nested = match (l) {
+  case Line { a: Point { x: ax, ... }, b: Point { y: 5, ... } } => ax + 5;
+  default => 0;
+};
+let partial = match (p) {
+  case Point { x: a, y: 9 } => a;
+  case Point { x: a, ... } => a * 10;
+  default => -1;
+};
+let restp = match (p) {
+  case Point { x: a, ...rest } => a + rest["y"] + rest["z"];
+  default => 0;
+};
+let runnamed = match (p) {
+  case Point { x: a, ... } => a * 100;
+  default => 0;
+};
+println(describe(Shape.Circle { r: 12 }) + "|" + describe(Shape.Circle { r: 3 }) + "|" + describe(Shape.Rect { w: 4, h: 5 }) + "|" + describe(Shape.Empty));
+println(str(nested) + ":" + str(partial) + ":" + str(restp) + ":" + str(runnamed));
+''',
+        "big 12|circle 3|rect 20|empty\n6:10:12:100\n",
+    ),
+    (
+        "match_list_tuple_dict_patterns",
+        '''
+let xs = [1, 2, 3, 4];
+let l1 = match (xs) {
+  case [1, b, ...rest] => b + rest.length() + rest[1];
+  default => 0;
+};
+let l2 = match ([7]) {
+  case [1, b, ...rest] => 1;
+  default => 42;
+};
+let l3 = match (xs) {
+  case [a, ...] => a;
+  default => 0;
+};
+let t = (3, 4);
+let t1 = match (t) {
+  case (a, b) => a * b;
+  default => 0;
+};
+let t2 = match (()) {
+  case () => 5;
+  default => 0;
+};
+let d = {"a": 1, "b": 2, "c": 3};
+let d1 = match (d) {
+  case {a: x, ...rest} => str(x) + ":" + str(rest.length()) + ":" + str(rest["b"]);
+  default => "no";
+};
+let d2 = match (d) {
+  case {"b": v, "a": u, ...} => u + v;
+  default => 0;
+};
+let d3 = match (d) {
+  case {a, b} => a * 10 + b;
+  default => 0;
+};
+let d4 = match ({"a b": 5, "c": 6}) {
+  case {"a b": v, ...rest} => v + rest.length();
+  default => 0;
+};
+println(str(l1) + ":" + str(l2) + ":" + str(l3) + ":" + str(t1) + ":" + str(t2));
+println(d1 + ":" + str(d2) + ":" + str(d3) + ":" + str(d4));
+''',
+        "8:42:1:12:5\n1:2:2:3:12:6\n",
+    ),
+    (
+        "match_type_and_combinators",
+        '''
+struct Point { x: int; }
+enum E { B { x: int; }; C { y: int; }; A; }
+func kind(v: any): string {
+  return match (v) {
+    case is int as n => "int:" + str(n);
+    case is string => "str";
+    case is Point as p => "pt:" + str(p.x);
+    case is float => "float";
+    case is bool => "bool";
+    case is null => "null";
+    case is list => "list";
+    case is dict => "dict";
+    default => "other";
+  };
+}
+let vals = [1, "two", Point { x: 3 }, 4.5, true, null, [1], {"k": 1}];
+let i = 0;
+let parts: string = "";
+while (i < vals.length()) {
+  if (i > 0) { parts += ","; }
+  parts += kind(vals[i]);
+  i += 1;
+}
+println(parts);
+let nope = match (5) {
+  case is Nope => "bad";
+  case _ => "nope";
+};
+let neg = match (-3) {
+  case -5 .. -1 as n => "neg:" + str(n);
+  default => "other";
+};
+let eq = match (4) {
+  case == 1 => "one";
+  case == 4 => "four";
+  case _ => "other";
+};
+let comb = match (E.C { y: 7 }) {
+  case E.B { x: v } | E.C { y: v } => v * 2;
+  case E.A => 0;
+};
+let whole = match ([3, 4]) {
+  case [a, b] as w => a + b + w.length();
+  default => 0;
+};
+let guard_fall = match (5) {
+  case n if n > 10 => 1;
+  case n if n > 3 => n * 2;
+  default => 0;
+};
+println(kind(Point { x: 7 }) + "|" + nope);
+println(neg + "|" + eq + "|" + str(comb) + "|" + str(whole) + "|" + str(guard_fall));
+''',
+        "int:1,str,pt:3,float,bool,null,list,dict\npt:7|nope\nneg:-3|four|14|9|10\n",
+    ),
+    (
+        "let_const_destructuring",
+        '''
+struct P { x: int; y: int; }
+let [a, b, ...tail] = [1, 2, 3, 4];
+println(str(a) + ":" + str(b) + ":" + str(tail.length()) + ":" + str(tail[0]));
+a = 10;
+const [c, d] = [5, 6];
+let P { x: px, y: py } = P { x: 7, y: 8 };
+let {"k": kv, ...restd} = {"k": 11, "j": 12};
+let (p, q) = (13, 14);
+let (u,) = (15,);
+let () = ();
+let nested = [P { x: 1, y: 2 }, P { x: 3, y: 4 }];
+let [P { x: fx, ... }, second] = nested;
+let sc = P { x: 30, y: 40 };
+let P { x: sx, y: sy } = sc;
+let [gx, gy] = [3, 4];
+func read_global(): int { return gx * 10 + gy; }
+func split(pair_val): int {
+  let [m, n] = pair_val;
+  m += 3;
+  n = n * 2;
+  return m + n;
+}
+func loop_destructure(): int {
+  let total = 0;
+  let i = 0;
+  while (i < 3) {
+    let [x, y] = [i, i + 1];
+    total += x + y;
+    i += 1;
+  }
+  return total;
+}
+println(str(a + b) + ":" + str(c * d) + ":" + str(px + py) + ":" + str(kv) + ":" + str(restd["j"]) + ":" + str(p + q) + ":" + str(u) + ":" + str(fx + second.x) + ":" + str(sx + sy));
+println(str(read_global()) + ":" + str(split([1, 2])) + ":" + str(loop_destructure()));
+''',
+        "1:2:2:3\n12:30:15:11:12:27:15:4:70\n34:8:9\n",
+    ),
+    (
+        "match_control_flow_and_lambda",
+        '''
+let x = 100;
+let r = match ([1, 2]) {
+  case [x, y] => {
+    let x = 50;
+    x + y;
+  }
+  default => 0;
+};
+println(x + r);
+let s = 0;
+for (let i = 0; i < 6; i += 1) {
+  match (i) {
+    case 2 => continue;
+    case 4 => break;
+    case n if n > 2 => s += 100;
+    default => s += 0;
+  };
+  s += 1;
+}
+println(s);
+func first_over(xs, lim: int): int {
+  return match (xs) {
+    case [a, b, ...] if a > lim => return a;
+    case [a, ...] => return a;
+    default => -1;
+  };
+}
+let f = func(v) {
+  return match (v) {
+    case [a, b] => a + b;
+    case n if n > 10 => n;
+    default => 0;
+  };
+};
+let nested = match (1) {
+  case 1 => match (2) {
+    case 2 => "yes";
+    default => "no";
+  };
+  default => "no";
+};
+println(str(first_over([9, 8, 7], 5)) + ":" + str(first_over([1, 2], 5)) + ":" + str(first_over([], 5)));
+println(str(f([1, 2])) + ":" + str(f(20)) + ":" + str(f(3)) + ":" + nested);
+''',
+        "152\n103\n9:1:-1\n3:20:0:yes\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -725,6 +959,62 @@ ERROR_CASES = [
         "enum_impl_return_mismatch",
         'enum Flag { On; Off; }\nimpl Flag { func bad(self): int { return "oops"; } }\n',
         "TYP0001",
+    ),
+    (
+        "destructure_redefinition",
+        'let [a, b] = [1, 2];\nlet [a, d] = [3, 4];\n',
+        "TYP0001",
+    ),
+]
+
+# (name, source, expected runtime error message)
+RUNTIME_ERROR_CASES = [
+    (
+        "match_non_exhaustive",
+        'enum E { A; B; }\nlet e = E.A;\n'
+        'let r = match (e) {\n  case E.A => 1;\n};\nprintln(r);\n',
+        "match is not exhaustive: missing E.B",
+    ),
+    (
+        "destructure_list_mismatch",
+        "let [a, b] = [1];\nprintln(a);\n",
+        "destructuring pattern did not match list",
+    ),
+    (
+        "destructure_wrong_type",
+        "struct P { x: int; }\nlet P { x: px } = 123;\nprintln(px);\n",
+        "destructuring pattern did not match int",
+    ),
+    (
+        "match_unknown_field",
+        'struct P { x: int; }\nlet p = P { x: 1 };\n'
+        'let r = match (p) {\n  case P { z: zz } => zz;\n  default => 0;\n};\n'
+        'println(r);\n',
+        "unknown field z in P",
+    ),
+    (
+        "match_unknown_variant",
+        'enum E { A; }\nlet e = E.A;\n'
+        'let r = match (e) {\n  case E.B => 1;\n  default => 0;\n};\n'
+        'println(r);\n',
+        "unknown enum variant E.B",
+    ),
+    (
+        "match_duplicate_binding",
+        'let l = [1, 2];\nlet r = match (l) {\n'
+        '  case [x, x] => x;\n  default => 0;\n};\nprintln(r);\n',
+        "pattern binds x more than once",
+    ),
+    (
+        "match_const_binding_assign",
+        'let x = [1, 2];\nlet r = match (x) {\n'
+        '  case [a, b] => { a = 10; a; }\n  default => 0;\n};\nprintln(r);\n',
+        "cannot assign to constant a",
+    ),
+    (
+        "const_destructure_assign",
+        'const [a, b] = [1, 2];\na = 5;\nprintln(a);\n',
+        "cannot assign to constant a",
     ),
 ]
 
@@ -802,6 +1092,43 @@ def check_error_case(ski: str, name: str, source: str,
     print(f"ok: stage1 error {name}")
 
 
+def check_runtime_error_case(ski: str, name: str, source: str,
+                             expected_message: str) -> None:
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        src = temp / f"{name}.ski"
+        image = temp / f"{name}.skim"
+        src.write_text(source, encoding="utf-8")
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc != 0:
+            raise AssertionError(
+                f"{name}: stage1 compile failed ({rc})\n{out}\n{err}")
+        if out.strip() != "[]":
+            raise AssertionError(
+                f"{name}: unexpected compile diagnostics: {out!r}")
+        rc_img, out_img, err_img = run([ski, image], env=driver_env())
+        if rc_img == 0:
+            raise AssertionError(f"{name}: image unexpectedly succeeded")
+        if expected_message not in err_img:
+            raise AssertionError(
+                f"{name}: image missing runtime error {expected_message!r}\n"
+                f"{err_img}")
+        rc_src, out_src, err_src = run([ski, src], env=driver_env())
+        if rc_src == 0:
+            raise AssertionError(
+                f"{name}: direct source unexpectedly succeeded")
+        if expected_message not in err_src:
+            raise AssertionError(
+                f"{name}: direct source missing runtime error "
+                f"{expected_message!r}\n{err_src}")
+        if out_img != out_src:
+            raise AssertionError(
+                f"{name}: runtime stdout mismatch\n"
+                f"image  ={out_img!r}\nsource ={out_src!r}")
+    print(f"ok: stage1 runtime error {name}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default=str(ROOT / "build-wsl-jit" / "ski"))
@@ -816,8 +1143,13 @@ def main() -> int:
         if selected and name not in selected:
             continue
         check_error_case(args.bin, name, source, code)
-    print(f"stage1 frontend closure: {len(CASES)} programs and "
-          f"{len(ERROR_CASES)} error cases passed")
+    for name, source, message in RUNTIME_ERROR_CASES:
+        if selected and name not in selected:
+            continue
+        check_runtime_error_case(args.bin, name, source, message)
+    print(f"stage1 frontend closure: {len(CASES)} programs, "
+          f"{len(ERROR_CASES)} error and "
+          f"{len(RUNTIME_ERROR_CASES)} runtime-error cases passed")
     return 0
 
 

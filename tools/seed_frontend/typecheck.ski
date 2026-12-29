@@ -7,6 +7,7 @@ package typecheck {
   let tc_structs = {};
   let tc_enums = {};
   let tc_protos = {};
+  let tc_pat_seen = {};
   let tc_return_expect = null;
   let tc_return_inferred = "";
 
@@ -686,24 +687,139 @@ package typecheck {
     return name;
   }
 
-  func tc_bind_match_pattern(pat) {
+  func tc_trim_nullable(ty) {
+    if (std.string.ends_with(ty, "?")) {
+      return std.string.substr(ty, 0, (ty).length() - 1);
+    }
+    return ty;
+  }
+
+  func tc_last_dot(text) {
+    let i = (text).length() - 1;
+    while (i >= 0) {
+      if (std.string.substr(text, i, 1) == ".") { return i; }
+      i -= 1;
+    }
+    return -1;
+  }
+
+  func tc_bind_pattern_name(name, ty, node, annotated) {
+    if (name == "" || name == "_") { return; }
+    if (std.dict.has(tc_pat_seen, name) == 1) { return; }
+    tc_pat_seen[name] = true;
+    tc_define_var(name, ty, node, annotated);
+  }
+
+  func tc_pattern_struct_field_types(name) {
+    let dot = tc_last_dot(name);
+    if (dot < 0) {
+      let info = tc_get_struct(name);
+      if (info != null) { return info["fields"]; }
+      return null;
+    }
+    let ename = std.string.substr(name, 0, dot);
+    let variant = std.string.substr(name, dot + 1);
+    let info = tc_get_enum(ename);
+    if (info != null) {
+      let vfs = info["variant_fields"];
+      if (std.dict.has(vfs, variant) == 1) {
+        return vfs[variant];
+      }
+    }
+    return null;
+  }
+
+  func tc_bind_match_pattern(pat, annotated, value_ty) {
+    if (pat == null) { return; }
     let pk = pat["kind"];
+    let fields = pat["fields"];
+    if (pk == "match_wildcard") { return; }
     if (pk == "match_binding") {
-      tc_define_var(pat["fields"]["name"], "any", pat, false);
+      tc_bind_pattern_name(fields["name"], value_ty, pat, annotated);
+      return;
+    }
+    if (pk == "match_rest") {
+      tc_bind_pattern_name(fields["name"], value_ty, pat, annotated);
       return;
     }
     if (pk == "match_as") {
-      tc_bind_match_pattern(pat["fields"]["pattern"]);
-      tc_define_var(pat["fields"]["name"], "any", pat, false);
+      let inner = fields["pattern"];
+      tc_bind_match_pattern(inner, annotated, value_ty);
+      let aty = value_ty;
+      if (inner != null && inner["kind"] == "match_type") {
+        let ts = inner["fields"]["type"];
+        let parts = std.string.split(ts, "|");
+        if ((parts).length() == 1) {
+          let ts2 = tc_trim_nullable(ts);
+          if (std.string.starts_with(ts2, "ref ")) {
+            ts2 = std.string.substr(ts2, 4);
+          } else if (std.string.starts_with(ts2, "weak ")) {
+            ts2 = std.string.substr(ts2, 5);
+          }
+          if (!std.string.ends_with(ts2, "]")) { aty = ts2; }
+        }
+      }
+      tc_bind_pattern_name(fields["name"], aty, pat, annotated);
       return;
     }
     if (pk == "match_or") {
-      let items = pat["fields"]["items"];
+      let items = fields["items"];
       let i = 0;
       while (i < (items).length()) {
-        tc_bind_match_pattern(items[i]);
+        tc_bind_match_pattern(items[i], annotated, value_ty);
         i += 1;
       }
+      return;
+    }
+    if (pk == "match_list") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        let it = items[i];
+        if (it["kind"] == "match_rest") {
+          tc_bind_pattern_name(it["fields"]["name"], "list[any]", it,
+                               annotated);
+        } else {
+          tc_bind_match_pattern(it, annotated, "any");
+        }
+        i += 1;
+      }
+      return;
+    }
+    if (pk == "match_tuple") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_bind_match_pattern(items[i], annotated, "any");
+        i += 1;
+      }
+      return;
+    }
+    if (pk == "match_struct") {
+      let is_dict = fields["is_dict"];
+      let fmap = null;
+      if (!is_dict) {
+        fmap = tc_pattern_struct_field_types(fields["name"]);
+      }
+      let list = fields["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        let f = list[i];
+        if (f["rest"]) {
+          let rty = "any";
+          if (is_dict) { rty = "dict"; }
+          tc_bind_pattern_name(f["rest_name"], rty, pat, annotated);
+        } else {
+          let fty = "any";
+          if (fmap != null) {
+            let found = std.dict.get(fmap, f["key"], null);
+            if (found != null) { fty = found; }
+          }
+          tc_bind_match_pattern(f["pattern"], annotated, fty);
+        }
+        i += 1;
+      }
+      return;
     }
   }
 
@@ -749,7 +865,7 @@ package typecheck {
 
   func tc_check_match(node) {
     let fields = node["fields"];
-    tc_check_node(fields["expr"]);
+    let subj_ty = tc_check_node(fields["expr"]);
     let arms = fields["arms"];
     let result = "void";
     let seen = false;
@@ -758,7 +874,8 @@ package typecheck {
       let arm = arms[i];
       tc_push_scope();
       let pat = arm["pattern"];
-      tc_bind_match_pattern(pat);
+      tc_pat_seen = {};
+      tc_bind_match_pattern(pat, true, subj_ty);
       if (arm["guard"] != null) { tc_check_node(arm["guard"]); }
       let ty = tc_check_node(arm["body"]);
       tc_pop_scope();
@@ -821,6 +938,15 @@ package typecheck {
     if (kind == "index") { return tc_check_index(node); }
     if (kind == "unary") { return tc_check_unary(node); }
     if (kind == "list") { return tc_check_list_literal(node); }
+    if (kind == "tuple") {
+      let items = node["fields"]["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_check_node(items[i]);
+        i += 1;
+      }
+      return "list";
+    }
     if (kind == "struct_literal") { return tc_check_struct_literal(node); }
     if (kind == "enum_literal") { return tc_check_enum_literal(node); }
     if (kind == "dict") {
@@ -848,6 +974,13 @@ package typecheck {
         ty = declared;
       }
       tc_define_var(name, ty, node, declared != null);
+      return "void";
+    }
+    if (kind == "destructure") {
+      let fields = node["fields"];
+      let actual = tc_check_node(fields["value"]);
+      tc_pat_seen = {};
+      tc_bind_match_pattern(fields["pattern"], fields["is_const"], actual);
       return "void";
     }
     if (kind == "assign") {

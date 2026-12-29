@@ -172,6 +172,29 @@ def check_stage2_error(ski: str, stage2: Path, name: str, source: str,
     print(f"ok: stage2 error {name}")
 
 
+def check_stage2_runtime_error(ski: str, stage2: Path, name: str,
+                               source: str, expected_message: str,
+                               temp: Path) -> None:
+    src = temp / f"rerr_{name}.ski"
+    image = temp / f"rerr_{name}.skim"
+    src.write_text(source, encoding="utf-8")
+    rc, out, err = run(
+        [ski, str(stage2), str(src), str(image)], env=driver_env())
+    if rc != 0 or out.strip() != "[]":
+        raise AssertionError(
+            f"stage2 runtime-error compile {name} failed ({rc}): "
+            f"out={out!r}\n{err}")
+    rc, out, err = run([ski, str(image)], env=driver_env())
+    if rc == 0:
+        raise AssertionError(
+            f"stage2 runtime-error case {name} unexpectedly succeeded")
+    if expected_message not in err:
+        raise AssertionError(
+            f"stage2 runtime-error case {name} missing "
+            f"{expected_message!r}: err={err!r}")
+    print(f"ok: stage2 runtime error {name}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default=default_bin())
@@ -186,8 +209,12 @@ def main() -> int:
             check_stage2_case(args.bin, stage2, name, source, expected, temp)
         for name, source, code in stage1.ERROR_CASES:
             check_stage2_error(args.bin, stage2, name, source, code, temp)
+        for name, source, message in stage1.RUNTIME_ERROR_CASES:
+            check_stage2_runtime_error(
+                args.bin, stage2, name, source, message, temp)
     print(f"stage1 self-host: fixed point + {len(stage1.CASES)} programs + "
-          f"{len(stage1.ERROR_CASES)} error cases passed")
+          f"{len(stage1.ERROR_CASES)} error + "
+          f"{len(stage1.RUNTIME_ERROR_CASES)} runtime-error cases passed")
     return 0
 
 

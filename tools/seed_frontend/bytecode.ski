@@ -5,7 +5,7 @@ package bytecode {
   // The wire layout mirrors src/interpreter/bytecode_ir_codec.cpp and
   // src/interpreter/image_store.cpp for the minimal self-hosted subset.
 
-  export func new_proto(name, package_name) {
+  export func new_ir(name, package_name) {
     return {
       "name": name,
       "package": package_name,
@@ -28,6 +28,8 @@ package bytecode {
       "index_ops": [],
       "store_back_descs": [],
       "field_or_enum": [],
+      "patterns": [],
+      "match_arms": [],
       "uses_names": true,
       "uses_params": false,
       "uses_slots": false,
@@ -37,10 +39,10 @@ package bytecode {
     };
   }
 
-  export func encode_function_payload(proto_bytes, upvalue_slots) {
+  export func encode_function_payload(ir_bytes, upvalue_slots) {
     let out = std.bytes.builder();
     out.push(1);
-    out.push(proto_bytes);
+    out.push(ir_bytes);
     enc_u32(out, 0);  // captures
     enc_u32(out, (upvalue_slots).length());
     let i = 0;
@@ -127,15 +129,136 @@ package bytecode {
     }
   }
 
-  export func encode_proto(p) {
+  func enc_pattern_value(out, tag, value) {
+    enc_u8(out, tag);
+    if (tag == 1) {
+      if (value) { enc_u8(out, 1); } else { enc_u8(out, 0); }
+    } else if (tag == 2) {
+      enc_i64(out, value);
+    } else if (tag == 3) {
+      enc_f64(out, value);
+    } else if (tag == 4) {
+      enc_u32(out, value);
+    } else if (tag == 6) {
+      enc_str(out, value);
+    }
+  }
+
+  func enc_type_node(out, node) {
+    if (node == null) {
+      enc_u8(out, 0);
+      return;
+    }
+    enc_u8(out, 1);
+    enc_u32(out, node["kind"]);
+    enc_str(out, node["name"]);
+    enc_str(out, node["source"]);
+    if (node["nullable"]) {
+      enc_u8(out, 1);
+    } else {
+      enc_u8(out, 0);
+    }
+    enc_u32(out, 0);  // optional params
+    enc_u8(out, 0);   // variadic
+    let args = node["args"];
+    enc_u32(out, (args).length());
+    let i = 0;
+    while (i < (args).length()) {
+      enc_type_node(out, args[i]);
+      i += 1;
+    }
+    enc_u8(out, 0);  // rest
+  }
+
+  func enc_pattern_type(out, pat) {
+    if (pat["has_type"] == 0) {
+      enc_u8(out, 0);
+      return;
+    }
+    enc_u8(out, 1);  // has_type
+    enc_u8(out, 1);  // present type constraint
+    enc_u8(out, pat["type_kind"]);
+    enc_str(out, pat["type_name_meta"]);
+    enc_str(out, pat["type_source"]);
+    if (pat["type_nullable"]) {
+      enc_u8(out, 1);
+    } else {
+      enc_u8(out, 0);
+    }
+    enc_u32(out, pat["type_arity"]);
+    enc_str(out, pat["type_display"]);
+    enc_type_node(out, pat["type_graph"]);
+  }
+
+  func enc_pattern(out, pat) {
+    enc_u8(out, pat["kind"]);
+    enc_str(out, pat["name"]);
+    enc_str(out, pat["source"]);
+    enc_str(out, pat["type_name"]);
+    enc_str(out, pat["variant"]);
+    enc_pattern_type(out, pat);
+    enc_i64(out, pat["range_start"]);
+    enc_i64(out, pat["range_end"]);
+    if (pat["has_literal_value"]) {
+      enc_u8(out, 1);
+      enc_pattern_value(out, pat["literal_tag"], pat["literal_value"]);
+    } else {
+      enc_u8(out, 0);
+    }
+    enc_u8(out, 0);  // literal_expr
+    let items = pat["items"];
+    enc_u32(out, (items).length());
+    let i = 0;
+    while (i < (items).length()) {
+      enc_u32(out, items[i]);
+      i += 1;
+    }
+    enc_u32(out, pat["child"]);
+    let fields = pat["fields"];
+    enc_u32(out, (fields).length());
+    i = 0;
+    while (i < (fields).length()) {
+      let f = fields[i];
+      enc_str(out, f["key"]);
+      enc_str(out, f["rest_name"]);
+      enc_u32(out, f["pattern"]);
+      if (f["rest"]) {
+        enc_u8(out, 1);
+      } else {
+        enc_u8(out, 0);
+      }
+      i += 1;
+    }
+    let bslots = pat["binding_slots"];
+    enc_u32(out, (bslots).length());
+    i = 0;
+    while (i < (bslots).length()) {
+      let b = bslots[i];
+      enc_str(out, b["name"]);
+      enc_u32(out, b["slot"]);
+      i += 1;
+    }
+    if (pat["is_dict"]) {
+      enc_u8(out, 1);
+    } else {
+      enc_u8(out, 0);
+    }
+    if (pat["qualified"]) {
+      enc_u8(out, 1);
+    } else {
+      enc_u8(out, 0);
+    }
+  }
+
+  export func encode_ir(ir) {
     let out = std.bytes.builder();
-    enc_str(out, p["name"]);
-    enc_str(out, p["package"]);
+    enc_str(out, ir["name"]);
+    enc_str(out, ir["package"]);
     enc_u32(out, 0);
     enc_u32(out, 0);
     enc_u32(out, 1);
 
-    let code = p["code"];
+    let code = ir["code"];
     enc_u32(out, (code).length());
     let i = 0;
     while (i < (code).length()) {
@@ -147,7 +270,7 @@ package bytecode {
       i += 1;
     }
 
-    let consts = p["consts"];
+    let consts = ir["consts"];
     enc_u32(out, (consts).length());
     i = 0;
     while (i < (consts).length()) {
@@ -155,7 +278,7 @@ package bytecode {
       i += 1;
     }
 
-    let locs = p["locs"];
+    let locs = ir["locs"];
     enc_u32(out, (locs).length());
     i = 0;
     while (i < (locs).length()) {
@@ -166,7 +289,7 @@ package bytecode {
 
     // Meta section: iters, index ops, store-backs, imports, constructs,
     // field/enum names, call descriptors, patterns, match arms.
-    let iters = p["iters"];
+    let iters = ir["iters"];
     enc_u32(out, (iters).length());
     i = 0;
     while (i < (iters).length()) {
@@ -178,7 +301,7 @@ package bytecode {
       enc_u32(out, iter["value_slot"]);
       i += 1;
     }
-    let index_ops = p["index_ops"];
+    let index_ops = ir["index_ops"];
     enc_u32(out, (index_ops).length());
     i = 0;
     while (i < (index_ops).length()) {
@@ -205,7 +328,7 @@ package bytecode {
       enc_u16(out, 0);  // field_hint
       i += 1;
     }
-    let store_back_descs = p["store_back_descs"];
+    let store_back_descs = ir["store_back_descs"];
     enc_u32(out, (store_back_descs).length());
     i = 0;
     while (i < (store_back_descs).length()) {
@@ -220,7 +343,7 @@ package bytecode {
       }
       i += 1;
     }
-    let imports = p["imports"];
+    let imports = ir["imports"];
     enc_u32(out, (imports).length());
     i = 0;
     while (i < (imports).length()) {
@@ -240,7 +363,7 @@ package bytecode {
       }
       i += 1;
     }
-    let constructs = p["constructs"];
+    let constructs = ir["constructs"];
     enc_u32(out, (constructs).length());
     i = 0;
     while (i < (constructs).length()) {
@@ -266,7 +389,7 @@ package bytecode {
       enc_u32(out, 0);  // type args
       i += 1;
     }
-    let field_or_enum = p["field_or_enum"];
+    let field_or_enum = ir["field_or_enum"];
     enc_u32(out, (field_or_enum).length());
     i = 0;
     while (i < (field_or_enum).length()) {
@@ -277,10 +400,34 @@ package bytecode {
       i += 1;
     }
     enc_u32(out, 0);  // call_descs
-    enc_u32(out, 0);  // patterns
-    enc_u32(out, 0);  // match_arms
+    let patterns = ir["patterns"];
+    enc_u32(out, (patterns).length());
+    i = 0;
+    while (i < (patterns).length()) {
+      enc_pattern(out, patterns[i]);
+      i += 1;
+    }
+    let match_arms = ir["match_arms"];
+    enc_u32(out, (match_arms).length());
+    i = 0;
+    while (i < (match_arms).length()) {
+      let group = match_arms[i];
+      enc_u32(out, (group).length());
+      let k = 0;
+      while (k < (group).length()) {
+        let arm = group[k];
+        enc_u32(out, arm["pattern"]);
+        if (arm["has_guard"]) {
+          enc_u8(out, 1);
+        } else {
+          enc_u8(out, 0);
+        }
+        k += 1;
+      }
+      i += 1;
+    }
     // Packages.
-    let packages = p["packages"];
+    let packages = ir["packages"];
     enc_u32(out, (packages).length());
     i = 0;
     while (i < (packages).length()) {
@@ -292,13 +439,13 @@ package bytecode {
       } else {
         enc_u8(out, 1);
         enc_u8(out, 0);
-        out.push(encode_proto(body));
+        out.push(encode_ir(body));
       }
       i += 1;
     }
 
     // Symbols / declarations.
-    let params = p["params"];
+    let params = ir["params"];
     enc_u32(out, (params).length());
     i = 0;
     while (i < (params).length()) {
@@ -314,7 +461,7 @@ package bytecode {
     enc_u8(out, 0);  // return type
     enc_u32(out, 0);  // generic params
     enc_u32(out, 0);  // generic constraints
-    let upvalues = p["upvalues"];
+    let upvalues = ir["upvalues"];
     enc_u32(out, (upvalues).length());
     i = 0;
     while (i < (upvalues).length()) {
@@ -324,7 +471,7 @@ package bytecode {
     enc_u8(out, 0);  // param_patterns_bound
     enc_u32(out, 0);  // param_patterns
 
-    let slots = p["slots"];
+    let slots = ir["slots"];
     enc_u32(out, (slots).length());
     i = 0;
     while (i < (slots).length()) {
@@ -335,7 +482,7 @@ package bytecode {
       i += 1;
     }
 
-    let decls = p["decls"];
+    let decls = ir["decls"];
     enc_u32(out, (decls).length());
     i = 0;
     while (i < (decls).length()) {
@@ -347,13 +494,13 @@ package bytecode {
       i += 1;
     }
 
-    enc_flag(out, p["uses_names"]);
-    enc_flag(out, p["uses_params"]);
+    enc_flag(out, ir["uses_names"]);
+    enc_flag(out, ir["uses_params"]);
     enc_u8(out, 0);  // uses_defers
-    enc_flag(out, p["uses_slots"]);
-    enc_flag(out, p["slots_direct_safe"]);
-    enc_flag(out, p["params_direct"]);
-    enc_flag(out, p["has_closures"]);
+    enc_flag(out, ir["uses_slots"]);
+    enc_flag(out, ir["slots_direct_safe"]);
+    enc_flag(out, ir["params_direct"]);
+    enc_flag(out, ir["has_closures"]);
     enc_u8(out, 0);  // uses_handlers
     enc_u8(out, 0);  // variadic
     enc_u8(out, 0);  // is_generator
@@ -368,7 +515,7 @@ package bytecode {
     enc_u32(out, (params).length());
     enc_u32(out, (params).length());
     enc_u32(out, (slots).length());
-    enc_u32(out, p["max_stack"]);
+    enc_u32(out, ir["max_stack"]);
     enc_u32(out, 0);  // stack_depth (recomputed by the verifier)
 
     // ScalarPlan: version must be 1 even when not eligible.
@@ -380,7 +527,7 @@ package bytecode {
     enc_u32(out, 0);
 
     // Declaration metadata (struct/enum/protocol/impl) and defers.
-    let struct_decls = p["struct_decls"];
+    let struct_decls = ir["struct_decls"];
     enc_u32(out, (struct_decls).length());
     i = 0;
     while (i < (struct_decls).length()) {
@@ -410,7 +557,7 @@ package bytecode {
       }
       i += 1;
     }
-    let enum_decls = p["enum_decls"];
+    let enum_decls = ir["enum_decls"];
     enc_u32(out, (enum_decls).length());
     i = 0;
     while (i < (enum_decls).length()) {
@@ -448,7 +595,7 @@ package bytecode {
       i += 1;
     }
     enc_u32(out, 0);  // protocol decls
-    let impl_decls = p["impl_decls"];
+    let impl_decls = ir["impl_decls"];
     enc_u32(out, (impl_decls).length());
     i = 0;
     while (i < (impl_decls).length()) {

@@ -58,6 +58,7 @@ package lexer {
   func three_char_kind(c1, c2, c3) {
     if (c1 == 60 && c2 == 60 && c3 == 61) { return "shl_eq"; }
     if (c1 == 62 && c2 == 62 && c3 == 61) { return "shr_eq"; }
+    if (c1 == 46 && c2 == 46 && c3 == 46) { return "ellipsis"; }
     return "";
   }
 
