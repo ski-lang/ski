@@ -119,16 +119,16 @@ def run_cases():
     check(
         "launch rejects statically task-returning callee",
         "import std;\n"
-        "func make_task(): task[null] { return std.task.sleep(1); }\n"
+        "func make_task(): task<null> { return std.task.sleep(1); }\n"
         "launch make_task();\n",
-        stderr="launch cannot start a call that already returns task[null]",
+        stderr="launch cannot start a call that already returns task<null>",
     )
 
     check(
         "launch rejects task builtin",
         "import std;\n"
         "launch std.task.sleep(1);\n",
-        stderr="launch cannot start a call that already returns task[null]",
+        stderr="launch cannot start a call that already returns task<null>",
     )
 
 

@@ -33,10 +33,10 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
 - A1 在类型检查器的作用域中保存当前泛型参数的约束（`GenericConstraintMeta`），使
   `TYPE_VAR` 能解析自身约束；
 - A2 `method_value_type(T, name)` 在具体类型查找失败后，按约束中的协议查找方法；
-  `Indexable[K, V]` → `at(index: K): V`，`Sliceable[S]` → `slice_range(...): S`，
+  `Indexable<K, V>` → `at(index: K): V`，`Sliceable<S>` → `slice_range(...): S`，
   用户 proto 的方法签名同样参与；
-- A3 `x[k]` 对 `T Indexable[K, V]` 返回 `V`；`x[a:b]` 对 `T Sliceable[S]` 返回 `S`；
-- A4 运算符重载在泛型约束下同样解析（`Add[R, O]`、`Incrementable[O]` 等）。
+- A3 `x[k]` 对 `T Indexable<K, V>` 返回 `V`；`x[a:b]` 对 `T Sliceable<S>` 返回 `S`；
+- A4 运算符重载在泛型约束下同样解析（`Add<R, O>`、`Incrementable<O>` 等）。
 
 测试：泛型函数中 `x[0]` 的结果参与需要具体类型的运算（例如返回 `int`），
 错误的索引类型在静态阶段报错。
@@ -58,19 +58,19 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
   `ComplexMatrix.set_at` 标注为 `ComplexVector`。`MatrixLine` / `Matrix`
   右值仍然合法，因为存储边界允许它们转为 `Vector`（运行时校验 shape）。
   同时修正协议参数匹配：约束里写 `any` 时接受更精确的实现类型
-  （反之亦然），因此 `MutableIndexable[T, int, any]` 与
-  `MutableIndexable[T, int, Vector]` 都能正确匹配。
+  （反之亦然），因此 `MutableIndexable<T, int, any>` 与
+  `MutableIndexable<T, int, Vector>` 都能正确匹配。
 
 ## 5. 阶段 C：字面量与上下文类型
 
 状态：已验证，无需代码改动（补充回归测试即可）。
 
-- C1 有目标类型时，空字面量直接按目标类型检查：`let xs: list[int] = []`、
-  `takes([])`（参数 `list[int]`）、`return [];`（返回 `list[int]`）都已通过，
+- C1 有目标类型时，空字面量直接按目标类型检查：`let xs: list<int> = []`、
+  `takes([])`（参数 `list<int>`）、`return [];`（返回 `list<int>`）都已通过，
   且不产生 `implicit any` 警告。
-- C2 无目标类型时保留 `any`：`let empty = [];` 仍是 `list[any]`，符合渐进边界。
+- C2 无目标类型时保留 `any`：`let empty = [];` 仍是 `list<any>`，符合渐进边界。
 - C3 异构字面量继续使用 union：`[1, "a", true]` 推导为
-  `list[int | string | bool]`，不会退化为 `any`。
+  `list<int | string | bool>`，不会退化为 `any`。
 
 ## 阶段 D：严格模式策略（可选）
 
@@ -95,12 +95,12 @@ Ski 是渐进类型系统，`any` 是动态边界的一部分，不可能也不�
 |---|---|---|
 | FFI / native userdata | `std.ffi.*`、`socket` / `process` 等句柄字段 | 宿主对象没有静态 shape |
 | 动态脚本入口 | `std.eval(source)`、`std.eval_file(path)` | 源码在运行时才确定 |
-| 显式 any | `let x: any`、`list[any]`、`dict[string, any]` | 渐进类型的显式出口 |
+| 显式 any | `let x: any`、`list<any>`、`dict<string, any>` | 渐进类型的显式出口 |
 | 动态派发 | 静态类型为 `any` 的接收者 / 参数 | 成员只能运行时解析 |
 | 未标注签名 | `func f(x)`、无返回注解 | 渐进边界；strict 下给出 warning |
-| 无目标类型的空字面量 | `let empty = [];` | 没有可用上下文，保持 `list[any]` |
+| 无目标类型的空字面量 | `let empty = [];` | 没有可用上下文，保持 `list<any>` |
 | 无约束类型变量 | `[T any]` 下的 `x.field` | 没有可查询的成员表 |
-| 泛型反射结果 | `std.meta.*` 返回 `dict[string, any]` / `list[any]` | 反射结果是动态形状 |
+| 泛型反射结果 | `std.meta.*` 返回 `dict<string, any>` / `list<any>` | 反射结果是动态形状 |
 | 部分 builtin 签名 | 变参 / 多态 builtin 退化为 `callable` / `any` | registry 未提供完整签名 |
 
 补充：
@@ -141,5 +141,5 @@ A 与 B 可以并行；C 依赖 A 的 `TYPE_VAR` 解析；D 在 A–C 稳定后�
   `[T any]`（`any` 包含 ref）或 `[T any | ref any]`；
 - `ref T` 参数把 `T` 绑定为内层类型；
 - 显式类型实参与推断使用同一规则；
-- 嵌套容器保持精确匹配（`list[T]` 不会把 `list[ref S]` 解包成 `list[S]`）；
+- 嵌套容器保持精确匹配（`list<T>` 不会把 `list<ref S>` 解包成 `list<S>`）；
 - `is Hashable` 等运行时查询仍按值判断，不受 `T` 的值类型约束影响。

@@ -1,1 +1,1 @@
-let xs: list[int] = [1, "a"];
+let xs: list<int> = [1, "a"];

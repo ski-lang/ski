@@ -55,7 +55,7 @@ line、在 line 上要返回下一层，返回类型只能又是 `any`。单独�
 ### 2.3 为什么 line 不是 `Vector`
 
 `Vector` 是 rank-1 `[n]`。如果 `m[i]` 直接返回 `Vector`，会丢失
-`[1, n]` / `[n, 1]` 的二维 shape，也改变 `Indexable[int, Matrix]` 的既有决定。
+`[1, n]` / `[n, 1]` 的二维 shape，也改变 `Indexable<int, Matrix>` 的既有决定。
 `MatrixLine` 保留 orientation，只有显式转换才变成 `Vector`。
 
 ## 3. 下标状态机
@@ -143,15 +143,15 @@ to_matrix() -> ComplexMatrix
 ## 5. 协议
 
 ```text
-Matrix:                Indexable[int, MatrixLine]
-                       MutableIndexable[Matrix, int, any]
-MatrixLine:            Indexable[int, number]
-                       MutableIndexable[MatrixLine, int, number]
+Matrix:                Indexable<int, MatrixLine>
+                       MutableIndexable<Matrix, int, any>
+MatrixLine:            Indexable<int, number>
+                       MutableIndexable<MatrixLine, int, number>
 
-ComplexMatrix:         Indexable[int, ComplexMatrixLine]
-                       MutableIndexable[ComplexMatrix, int, any]
-ComplexMatrixLine:     Indexable[int, Complex]
-                       MutableIndexable[ComplexMatrixLine, int, Complex]
+ComplexMatrix:         Indexable<int, ComplexMatrixLine>
+                       MutableIndexable<ComplexMatrix, int, any>
+ComplexMatrixLine:     Indexable<int, Complex>
+                       MutableIndexable<ComplexMatrixLine, int, Complex>
 ```
 
 ## 6. 赋值与解包
@@ -259,8 +259,8 @@ B2 验收记录：
   （要求一个元素）；
 - `scalar_implicit_conversion` 同步允许上述静态转换；
 - `resolve_lvalue` 对命名类型的下标使用 `at` 的返回类型；
-- `MatrixLine` 满足 `Indexable[int, number]` /
-  `MutableIndexable[MatrixLine, int, number]`；
+- `MatrixLine` 满足 `Indexable<int, number>` /
+  `MutableIndexable<MatrixLine, int, number>`；
 - `line[k] = v` 写回通过，且不修改来源矩阵（COW）。
 
 ### B3：切换 Matrix 下标（破坏性，已完成）
@@ -280,8 +280,8 @@ B3 验收记录：
   `m[i][a:b] = v`；
 - `_matrix_slice_values` 接受 `MatrixLine`；
 - 迁移 `std.linalg`、`std.grad`、`std.nn` 相关测试与文档；
-- `Indexable[int, Matrix]` 改为 `Indexable[int, MatrixLine]`，`MatrixLine`
-  实现 `Indexable[int, number]`；
+- `Indexable<int, Matrix>` 改为 `Indexable<int, MatrixLine>`，`MatrixLine`
+  实现 `Indexable<int, number>`；
 - `linalg` 62、`generic_protocols` 12、`grad` 41、`nn` 33、
   `ml_conformance` 6、`std_ops` 11、`tensor` 51 用例通过；
   `ski_tests` 与 `ski_vm_tests` 全量通过。
@@ -338,7 +338,7 @@ B5 验收记录：
 | 错误 | `m[a:b][c:d][e]`、`m[i][j][k]`、非 1×1 解包成 number、line 索引越界 |
 | 写回 | 变量、字段、列表下标、ref target；`m[a:b][j][i] = v` 等价于 `m[a+i][j] = v` |
 | 别名 | 绑定 line 后写不修改来源；共享 storage |
-| 协议 | `Indexable[int, MatrixLine]` 泛型调用 |
+| 协议 | `Indexable<int, MatrixLine>` 泛型调用 |
 | 后端 | AST、VM、JIT |
 | 工具 | ASan/UBSan、TSan、docs sync |
 
@@ -348,7 +348,7 @@ B5 验收记录：
 |---|---|
 | 标量代码变啰嗦 | 文档提供 `item()` 与目标类型解包两种写法；评估是否给 line 加算术 |
 | 破坏性变化 | B1/B2 先并行提供新 API，B3 再切换 |
-| 协议自引用 | `Indexable[int, MatrixLine]` 用显式签名，避免 `any` 返回 |
+| 协议自引用 | `Indexable<int, MatrixLine>` 用显式签名，避免 `any` 返回 |
 | `_slice_axis` 状态迁移 | 只删除 `-1`，保留 0/1/2 的运行时越界检查 |
 | `resolve_lvalue` 退化 | B2 先补类型解析，再切换 |
 | 性能 | line 只包装已有 tensor，不复制 |

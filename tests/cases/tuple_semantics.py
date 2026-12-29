@@ -70,22 +70,22 @@ def run_cases():
     check("tuple pattern rejects list literal",
           "let (a, b) = [1, 2];\n"
           "std.console.write(a);\n",
-          stderr="tuple pattern requires a pair or tuple, got list[int]")
+          stderr="tuple pattern requires a pair or tuple, got list<int>")
 
     check("pair type rejects list literal",
-          "let p: pair[int, int] = [1, 2];\n"
+          "let p: pair<int, int> = [1, 2];\n"
           "std.console.write(p);\n",
           stderr="pair expects a tuple literal; use (a, b)")
 
     check("tuple type rejects list literal",
-          "let t: tuple[int, int, int] = [1, 2, 3];\n"
+          "let t: tuple<int, int, int> = [1, 2, 3];\n"
           "std.console.write(t);\n",
           stderr="tuple expects a tuple literal; use (a, b)")
 
     check("tuple parameter rejects list argument",
           "func f((a, b)) { return a + b; }\n"
           "std.console.write(f([1, 2]));\n",
-          stderr="expected pair[any, any], got list[int]")
+          stderr="expected pair<any, any>, got list<int>")
 
     check("tuple pattern arity mismatch",
           "let (a, b, c) = (1, 2);\n"
@@ -146,14 +146,14 @@ def run_cases():
           stderr="cannot assign to constant a")
 
     check("bare tuple assignment static arity mismatch",
-          "func f(): tuple[int, int, int] { return (1, 2, 3); }\n"
+          "func f(): tuple<int, int, int> { return (1, 2, 3); }\n"
           "let a = 0;\n"
           "let b = 0;\n"
           "a, b = f();\n",
           stderr="tuple pattern expects 2 element(s), got 3")
 
     check("bare tuple assignment runtime arity mismatch",
-          "func f(): tuple[int, int, int] { return (1, 2, 3); }\n"
+          "func f(): tuple<int, int, int> { return (1, 2, 3); }\n"
           "let a = 0;\n"
           "let b = 0;\n"
           "a, b = f();\n",
@@ -178,7 +178,7 @@ def run_cases():
     check("tuple pattern rejects list match subject",
           "let m = match [1, 2] { case (x, y) => x * y; };\n"
           "std.console.write(m);\n",
-          stderr="tuple pattern requires a pair or tuple, got list[int]")
+          stderr="tuple pattern requires a pair or tuple, got list<int>")
 
     check("tuple value is immutable",
           "let a = (1, 2);\n"
@@ -186,27 +186,27 @@ def run_cases():
           stderr="cannot modify an immutable tuple")
 
     check("typed pair runtime rejects mutable list",
-          "let p: pair[int, int] = [1, 2];\n"
+          "let p: pair<int, int> = [1, 2];\n"
           "std.console.write(p);\n",
-          stderr="expects pair[int, int], got list",
+          stderr="expects pair<int, int>, got list",
           env=OFF_ENV)
 
     check("typed pair runtime rejects wrong arity",
-          "let p: pair[int, int] = (1, 2, 3);\n"
+          "let p: pair<int, int> = (1, 2, 3);\n"
           "std.console.write(p);\n",
-          stderr="expects pair[int, int], got list",
+          stderr="expects pair<int, int>, got list",
           env=OFF_ENV)
 
     check("typed tuple runtime rejects wrong arity",
-          "let t: tuple[int, int, int] = (1, 2);\n"
+          "let t: tuple<int, int, int> = (1, 2);\n"
           "std.console.write(t);\n",
-          stderr="expects tuple[int, int, int], got list",
+          stderr="expects tuple<int, int, int>, got list",
           env=OFF_ENV)
 
     check("typed pair parameter runtime rejects mutable list",
-          "func f(p: pair[int, int]) { return p[0] + p[1]; }\n"
+          "func f(p: pair<int, int>) { return p[0] + p[1]; }\n"
           "std.console.write(f([1, 2]));\n",
-          stderr="expects pair[int, int], got list",
+          stderr="expects pair<int, int>, got list",
           env=OFF_ENV)
 
     check("tuple pattern runtime rejects mutable list",

@@ -107,7 +107,7 @@ def run_cases():
         "    for (let i in std.utils.range(self.n)) { yield i; }\n"
         "  }\n"
         "}\n"
-        "let g: generator[int] = P { n: 5 }.nums();\n"
+        "let g: generator<int> = P { n: 5 }.nums();\n"
         "std.console.write_line(std.iter.collect(g));\n",
         ["[0, 1]"],
     )
@@ -169,7 +169,7 @@ def run_cases():
         "    yield self.n + 1;\n"
         "  }\n"
         "}\n"
-        "let xs: list[int] = std.iter.collect(P { n: 5 }.nums());\n"
+        "let xs: list<int> = std.iter.collect(P { n: 5 }.nums());\n"
         "std.console.write_line(xs);\n",
         ["enter", "exit", "[5, 6]"],
     )
@@ -211,7 +211,7 @@ def run_cases():
         "  @trace\n"
         "  func nums(self) { yield self.n; yield self.n + 1; }\n"
         "}\n"
-        "let g: generator[int] = P { n: 5 }.nums();\n"
+        "let g: generator<int> = P { n: 5 }.nums();\n"
         "std.console.write_line(std.iter.collect(g));\n",
         stdout_all=["[5, 6]"],
         not_stderr="type warning",
@@ -225,12 +225,12 @@ def run_cases():
         "struct P { n: int; }\n"
         "impl P {\n"
         "  @echo\n"
-        "  func dialog(self): generator[string, string] {\n"
+        "  func dialog(self): generator<string, string> {\n"
         '    let x = yield "a";\n'
         "    yield x;\n"
         "  }\n"
         "}\n"
-        "let g: generator[string, string] = P { n: 0 }.dialog();\n"
+        "let g: generator<string, string> = P { n: 0 }.dialog();\n"
         "std.generator.next(g, 1);\n",
         stderr="expected string, got int",
         env=dict(os.environ, SKI_TYPECHECK="strict"),

@@ -57,7 +57,7 @@ def run_cases():
           "let d = {\"a\": 1, \"b\": 2};\n"
           "d.delete_in_place(\"a\");\n"
           "std.console.write_line(str(d));\n"
-          "struct Holder { items: list[int]; }\n"
+          "struct Holder { items: list<int>; }\n"
           "let h = Holder { items: [1, 2, 3] };\n"
           "h.items.reverse_in_place();\n"
           "std.console.write_line(str(h.items));\n"
@@ -446,7 +446,7 @@ def run_cases():
           stderr="mutually recursive fields require ref B? or weak B?")
     check("for in without let two vars require pair or dict",
           "for k, v in [1, 2] { std.console.write_line(k); }\n",
-          stderr="two-variable for-in over list[int] requires pair/tuple elements")
+          stderr="two-variable for-in over list<int> requires pair/tuple elements")
     check("for in without let rejects three variables over dict",
           'for a, b, c in ({"a": 1}) { std.console.write_line(a); }\n',
           stderr="tuple pattern expects 3 element(s), got 2")
@@ -1041,30 +1041,30 @@ def run_cases():
     check("container literal unwraps ref elements",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
-          "let xs: list[Point] = [r];\n"
+          "let xs: list<Point> = [r];\n"
           "std.console.write_line(str(xs[0].x));\n"
-          "let d: dict[string, Point] = {\"a\": r};\n"
+          "let d: dict<string, Point> = {\"a\": r};\n"
           "std.console.write_line(str(d[\"a\"].x));\n",
           stdout_all=["1", "1"])
 
     check("container of refs keeps handles",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
-          "let xs: list[ref Point] = [r];\n"
+          "let xs: list<ref Point> = [r];\n"
           "std.console.write_line(std.type.kind_of(xs[0]));\n",
           stdout="userdata")
 
     check("whole containers do not unwrap refs",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
-          "let ys: list[ref Point] = [r];\n"
-          "let zs: list[Point] = ys;\n",
-          stderr="type error: expected list[Point], got list[ref Point]")
+          "let ys: list<ref Point> = [r];\n"
+          "let zs: list<Point> = ys;\n",
+          stderr="type error: expected list<Point>, got list<ref Point>")
 
     check("index assignment unwraps refs by element type",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
-          "let xs: list[Point] = [Point { x: 0 }];\n"
+          "let xs: list<Point> = [Point { x: 0 }];\n"
           "xs[0] = r;\n"
           "std.console.write_line(std.type.kind_of(xs[0]));\n"
           "std.console.write_line(str(xs[0].x));\n",
@@ -1099,30 +1099,30 @@ def run_cases():
 
     check("as validates container elements",
           "let raw: any = [1, 2];\n"
-          "let xs = raw as list[int];\n"
+          "let xs = raw as list<int>;\n"
           "std.console.write_line(str(xs));\n",
           stdout="[1, 2]")
 
     check("as rejects mismatched container elements",
           "let raw: any = [1, \"a\"];\n"
-          "let xs = raw as list[int];\n",
+          "let xs = raw as list<int>;\n",
           stderr="cast target expects int, got string")
 
     check("as validates nested container elements",
           "let raw: any = [[1], [2]];\n"
-          "let xs = raw as list[list[int]];\n"
+          "let xs = raw as list<list<int>>;\n"
           "std.console.write_line(str(xs));\n",
           stdout="[[1], [2]]")
 
     check("as validates dict values",
           "let raw: any = {\"a\": 1, \"b\": \"x\"};\n"
-          "let d = raw as dict[string, int];\n",
+          "let d = raw as dict<string, int>;\n",
           stderr="cast target expects int, got string")
 
     check("ref indexes as its target value in a dict",
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
-          "let d: dict[ref Point, int] = {};\n"
+          "let d: dict<ref Point, int> = {};\n"
           "d[r] = 1;\n"
           "std.console.write_line(str(d[Point { x: 1 }]));\n",
           stdout="1")
@@ -1140,7 +1140,7 @@ def run_cases():
           "struct Point { x: int; }\n"
           "let r = ref(Point { x: 1 });\n"
           "let w: weak Point = r;\n"
-          "let d: dict[weak Point, int] = {};\n",
+          "let d: dict<weak Point, int> = {};\n",
           stderr="dict key type weak Point is not hashable")
 
     check("ref read into an enum unwraps",
@@ -1324,5 +1324,5 @@ def run_cases():
 
     check("container elements do not implicitly wrap",
           "struct Point { x: float; }\n"
-          "let points: list[ref Point] = [Point { x: 1.0 }];\n",
+          "let points: list<ref Point> = [Point { x: 1.0 }];\n",
           stderr="expected ref Point, got Point")

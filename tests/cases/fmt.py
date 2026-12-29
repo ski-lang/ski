@@ -12,7 +12,7 @@ MESSY = (
     "import std;\n"
     "func add(a:int,b:int):int{return a+b;}\n"
     'if(true){std.console.write_line("x+y");}else{std.console.write_line("no");}\n'
-    "let xs:list[int]=[1,2,3];// trailing\n"
+    "let xs:list<int>=[1,2,3];// trailing\n"
     "let p:int=2;\n"
     "p**=3;\n"
     "let q:int=2**2;\n"
@@ -25,7 +25,7 @@ EXPECTED = (
     "import std;\n"
     "func add(a: int, b: int): int { return a + b; }\n"
     'if (true) { std.console.write_line("x+y"); } else { std.console.write_line("no"); }\n'
-    "let xs: list[int] = [1, 2, 3];  // trailing\n"
+    "let xs: list<int> = [1, 2, 3];  // trailing\n"
     "let p: int = 2;\n"
     "p **= 3;\n"
     "let q: int = 2 ** 2;\n"
@@ -625,19 +625,19 @@ def run_cases():
         ),
         (
             "macro wrap(T:type,v:expr){let x=#v as #T;return x;}\n"
-            "func f():list[int]{return wrap!(list[int],[1,2]);}\n",
+            "func f():list<int>{return wrap!(list<int>,[1,2]);}\n",
             "macro wrap(T: type, v: expr) { let x = #v as #T; return x; }\n"
-            "func f(): list[int] { return wrap!(list[int], [1, 2]); }\n",
+            "func f(): list<int> { return wrap!(list<int>, [1, 2]); }\n",
             "explicit composite type argument",
         ),
         (
-            "macro make(v:expr){let b=Box[int]{value:#v};return b.value;}\n",
-            "macro make(v: expr) { let b = Box[int] { value: #v}; return b.value; }\n",
+            "macro make(v:expr){let b=Box<int>{value:#v};return b.value;}\n",
+            "macro make(v: expr) { let b = Box<int> { value: #v}; return b.value; }\n",
             "literal generic application in macro template",
         ),
         (
-            "macro make(T:type,v:expr){let b=Box[#T]{value:#v};return b.value;}\n",
-            "macro make(T: type, v: expr) { let b = Box[#T] { value: #v}; return b.value; }\n",
+            "macro make(T:type,v:expr){let b=Box<#T>{value:#v};return b.value;}\n",
+            "macro make(T: type, v: expr) { let b = Box<#T> { value: #v}; return b.value; }\n",
             "type fragment in generic argument",
         ),
     ]
@@ -662,7 +662,7 @@ def run_cases():
         "struct Box<T any>{value:T;}\n"
         "let a:id<list<dict<string,int>>>=id<list<dict<string,int>>>"
         "([{\"k\":1}]);\n"
-        "let old:list[int]=[id<int>(1)];\n"
+        "let old:list<int>=[id<int>(1)];\n"
         "let cmp=1<2;\n"
         "let shift=8>>1;\n"
     )
@@ -671,7 +671,7 @@ def run_cases():
         "struct Box<T any> { value: T; }\n"
         "let a: id<list<dict<string, int>>> = id<list<dict<string, int>>>"
         "([{ \"k\": 1}]);\n"
-        "let old: list[int] = [id<int>(1)];\n"
+        "let old: list<int> = [id<int>(1)];\n"
         "let cmp = 1 < 2;\n"
         "let shift = 8 >> 1;\n"
     )

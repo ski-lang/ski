@@ -27,7 +27,7 @@ RETURN_CASES = [
         '  return "x";\n'
         "}\n"
         "let result = f(true);\n",
-        "union[int, string]",
+        "union<int, string>",
     ),
     (
         "return-ternary-union",
@@ -35,7 +35,7 @@ RETURN_CASES = [
         '  return flag ? 1 : "x";\n'
         "}\n"
         "let result = f(true);\n",
-        "union[int, string]",
+        "union<int, string>",
     ),
     (
         "return-recursive",
@@ -57,7 +57,7 @@ RETURN_CASES = [
         "  return a(n - 1);\n"
         "}\n"
         "let result = a(1);\n",
-        "union[int, string]",
+        "union<int, string>",
     ),
     (
         "return-forward-call",
@@ -70,31 +70,31 @@ RETURN_CASES = [
         "return-list-literal",
         "func f() { return [1, 2, 3]; }\n"
         "let result = f();\n",
-        "list[int]",
+        "list<int>",
     ),
     (
         "return-pair",
         'func f(a: int, b: string) { return (a, b); }\n'
         'let result = f(1, "s");\n',
-        "pair[int, string]",
+        "pair<int, string>",
     ),
     (
         "return-dict-literal",
         'func f() { return {"a": 1, "b": 2}; }\n'
         "let result = f();\n",
-        "dict[string, int]",
+        "dict<string, int>",
     ),
     (
         "return-context-empty-list",
-        "func f(): list[int] { return []; }\n"
+        "func f(): list<int> { return []; }\n"
         "let result = f();\n",
-        "list[int]",
+        "list<int>",
     ),
     (
         "return-generic-wrapper",
-        "func wrap[T any](x: T) { return [x]; }\n"
+        "func wrap<T any>(x: T) { return [x]; }\n"
         "let result = wrap(1);\n",
-        "list[int]",
+        "list<int>",
     ),
     (
         "return-generator-send",
@@ -103,7 +103,7 @@ RETURN_CASES = [
         "  yield 2;\n"
         "}\n"
         "let result = gen();\n",
-        "generator[int, string]",
+        "generator<int, string>",
     ),
     (
         "return-decorated-generator",
@@ -114,7 +114,7 @@ RETURN_CASES = [
         "  yield 2;\n"
         "}\n"
         "let result = gen();\n",
-        "generator[int, string]",
+        "generator<int, string>",
     ),
     (
         "return-implicit-generic-operator",
@@ -161,7 +161,7 @@ PARAM_CASES = [
         "func inc(x) { return x + 1; }\n"
         'inc("s");\n',
         1,
-        "expected Add[int, any], got string",
+        "expected Add<int, any>, got string",
     ),
     (
         "param-indexable-reject",
@@ -169,7 +169,7 @@ PARAM_CASES = [
         "func first(xs) { return xs[0]; }\n"
         "first(1);\n",
         1,
-        "expected Indexable[any, any], got int",
+        "expected Indexable<any, any>, got int",
     ),
     (
         "param-iterable-reject",
@@ -177,7 +177,7 @@ PARAM_CASES = [
         "func f(x) { for v in x { return v; } return null; }\n"
         "f(1);\n",
         1,
-        "expected Iterable[any], got int",
+        "expected Iterable<any>, got int",
     ),
     (
         "param-return-instantiation",
@@ -193,7 +193,7 @@ PARAM_CASES = [
         "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
         "use(1);\n",
         1,
-        "expected Indexable[any, any] & Add[any, any], got int",
+        "expected Indexable<any, any> & Add<any, any>, got int",
     ),
     (
         "param-identity-accept",

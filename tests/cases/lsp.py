@@ -347,7 +347,7 @@ def run_cases():
             messy = (
                 "import std;\n"
                 'std.console.write_line("SKI_LSP_SIDE_EFFECT");\n'
-                'let xs:list[int]=[1,"a"];\n'
+                'let xs:list<int>=[1,"a"];\n'
             )
             session.notify(
                 "textDocument/didOpen",
@@ -371,7 +371,7 @@ def run_cases():
             expected = (
                 "import std;\n"
                 'std.console.write_line("SKI_LSP_SIDE_EFFECT");\n'
-                'let xs: list[int] = [1, "a"];\n'
+                'let xs: list<int> = [1, "a"];\n'
             )
             assert edits[0]["newText"] == expected, repr(edits[0]["newText"])
 
@@ -689,7 +689,7 @@ def run_cases():
                 uri,
                 14,
                 "func echo(fn) { return fn; }\n"
-                "func gen[T any](v: T) {\n"
+                "func gen<T any>(v: T) {\n"
                 "  let x: string = yield v;\n"
                 "  yield v;\n"
                 "}\n"
@@ -722,7 +722,7 @@ def run_cases():
                     "position": {"line": 21, "character": 19},
                 },
             )
-            assert "let generic: generator[int, string]" in (
+            assert "let generic: generator<int, string>" in (
                 generic_hover["contents"]["value"]
             ), generic_hover
             decorated_hover = session.request(
@@ -732,7 +732,7 @@ def run_cases():
                     "position": {"line": 22, "character": 21},
                 },
             )
-            assert "let decorated: generator[int, string]" in (
+            assert "let decorated: generator<int, string>" in (
                 decorated_hover["contents"]["value"]
             ), decorated_hover
             top_decorated_hover = session.request(
@@ -742,7 +742,7 @@ def run_cases():
                     "position": {"line": 23, "character": 18},
                 },
             )
-            assert "let top_decorated: generator[int, string]" in (
+            assert "let top_decorated: generator<int, string>" in (
                 top_decorated_hover["contents"]["value"]
             ), top_decorated_hover
             generic_items = session.request(
@@ -754,7 +754,7 @@ def run_cases():
             )["items"]
             assert any(
                 item["label"] == "generic"
-                and item["detail"] == "generator[int, string]"
+                and item["detail"] == "generator<int, string>"
                 for item in generic_items
             ), generic_items
             decorated_items = session.request(
@@ -766,7 +766,7 @@ def run_cases():
             )["items"]
             assert any(
                 item["label"] == "decorated"
-                and item["detail"] == "generator[int, string]"
+                and item["detail"] == "generator<int, string>"
                 for item in decorated_items
             ), decorated_items
             top_decorated_items = session.request(
@@ -778,7 +778,7 @@ def run_cases():
             )["items"]
             assert any(
                 item["label"] == "top_decorated"
-                and item["detail"] == "generator[int, string]"
+                and item["detail"] == "generator<int, string>"
                 for item in top_decorated_items
             ), top_decorated_items
 
@@ -801,7 +801,7 @@ def run_cases():
                     "position": {"line": 2, "character": 6},
                 },
             )
-            assert "let after: list[any]" in (
+            assert "let after: list<any>" in (
                 after_hover["contents"]["value"]
             ), after_hover
 
@@ -809,10 +809,10 @@ def run_cases():
             # type declarations are visible to hover, completion and
             # signature help.
             rich_source = (
-                "proto Reader[T] { func read(&self): T; }\n"
+                "proto Reader<T> { func read(&self): T; }\n"
                 "func add(a: int, b: int): int { return a + b; }\n"
-                "func identity[T](v: T): T { return v; }\n"
-                "func read_first[T Reader[int]](r: T): int { return r.read(); }\n"
+                "func identity<T>(v: T): T { return v; }\n"
+                "func read_first<T Reader<int>>(r: T): int { return r.read(); }\n"
                 "struct Point { x: int; y: int; "
                 "func norm(self): int { return self.x + self.y; } }\n"
                 "impl Point {\n"
@@ -843,14 +843,14 @@ def run_cases():
 
             assert "func add(a: int, b: int): int" in rich_hover(1, 6)
             assert "func add(a: int, b: int): int" in rich_hover(9, 9)
-            assert "func identity[T](v: T): T" in rich_hover(2, 7)
+            assert "func identity<T>(v: T): T" in rich_hover(2, 7)
             assert (
-                "func read_first[T: Reader[int]](r: T): int"
+                "func read_first<T: Reader<int>>(r: T): int"
                 in rich_hover(3, 6)
             )
             h = rich_hover(0, 7)
             print('HOVER0:', repr(h))
-            assert "proto Reader[T]" in h
+            assert "proto Reader<T>" in h
             assert "struct Point" in rich_hover(4, 8)
             assert "func bump(&self): int" in rich_hover(6, 8)
             assert "func norm(self: Point): int" in rich_hover(10, 14)
@@ -865,7 +865,7 @@ def run_cases():
             )["items"]
             assert any(
                 item["label"] == "identity"
-                and item["detail"] == "func identity[T](v: T): T"
+                and item["detail"] == "func identity<T>(v: T): T"
                 for item in signature_items
             ), signature_items
             assert any(

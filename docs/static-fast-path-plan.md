@@ -148,7 +148,7 @@ bool type_constraint_matches_checked(
 - AST `'D'` / `'='` 与 VM `DefineSlot` / `StoreSlot`；
 - 只优化 union / intersection 的 detail。
 
-验收：`let x: union[...] = <静态匹配值>` 不再调用 matcher；错误值仍被拒绝。
+验收：`let x: union<...> = <静态匹配值>` 不再调用 matcher；错误值仍被拒绝。
 
 F1 实验结果（已回退）：
 

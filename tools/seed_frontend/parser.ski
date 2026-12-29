@@ -57,8 +57,8 @@ package parser {
   }
 
   func skip_optional_generics(toks, i) {
-    if (tok(toks, i)["kind"] == "lbracket") {
-      return skip_balanced(toks, i, "lbracket", "rbracket");
+    if (tok(toks, i)["kind"] == "lt") {
+      return skip_balanced(toks, i, "lt", "gt");
     }
     return i;
   }
@@ -89,11 +89,11 @@ package parser {
       out = out + "?";
       j += 1;
     }
-    if (tok(toks, j)["kind"] == "lbracket") {
-      out = out + "[";
+    if (tok(toks, j)["kind"] == "lt") {
+      out = out + "<";
       j += 1;
       let more = true;
-      while (more && tok(toks, j)["kind"] != "rbracket" &&
+      while (more && tok(toks, j)["kind"] != "gt" &&
              tok(toks, j)["kind"] != "eof") {
         let r = parse_type_name(toks, j);
         out = out + r[0];
@@ -105,8 +105,8 @@ package parser {
           more = false;
         }
       }
-      if (tok(toks, j)["kind"] == "rbracket") {
-        out = out + "]";
+      if (tok(toks, j)["kind"] == "gt") {
+        out = out + ">";
         j += 1;
       }
     }

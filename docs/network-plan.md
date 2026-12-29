@@ -262,8 +262,8 @@ std.server config.tls
   "key_path": string,
   "client_ca_path": string?,
   "client_auth": std.tls.ClientAuth,
-  "alpn": list[string]?,
-  "certs": list[dict]?
+  "alpn": list<string>?,
+  "certs": list<dict>?
 }
 ```
 

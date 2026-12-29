@@ -173,7 +173,7 @@ CASES = [
     case(
         "custom-struct-hash",
         "import std;\nimport std.dict_key;\n"
-        "struct Key { id: int; cache: list[int]; }\n"
+        "struct Key { id: int; cache: list<int>; }\n"
         "impl Key {\n"
         "  func dict_hash(self): int { return self.id; }\n"
         "}\n"
@@ -190,7 +190,7 @@ CASES = [
     case(
         "custom-key-equality",
         "import std;\nimport std.dict_key;\n"
-        "struct Key { id: int; cache: list[int]; }\n"
+        "struct Key { id: int; cache: list<int>; }\n"
         "impl Key {\n"
         "  func dict_hash(self): int { return self.id; }\n"
         "}\n"
@@ -356,10 +356,10 @@ CASES = [
     ),
     case(
         "macro-literal-generic-application",
-        "func id[T any](x: T): T { return x; }\n"
-        "struct Box[T any] { value: T; }\n"
+        "func id<T any>(x: T): T { return x; }\n"
+        "struct Box<T any> { value: T; }\n"
         "macro call(v: expr) {\n"
-        "  let b = Box[int] { value: id[int](#v) };\n"
+        "  let b = Box<int> { value: id<int>(#v) };\n"
         "  return b.value;\n"
         "}\n"
         "func hot(n) {\n"
@@ -373,10 +373,10 @@ CASES = [
     ),
     case(
         "macro-generic-type-fragment-application",
-        "func id[T any](x: T): T { return x; }\n"
-        "struct Box[T any] { value: T; }\n"
+        "func id<T any>(x: T): T { return x; }\n"
+        "struct Box<T any> { value: T; }\n"
         "macro call(T: type, v: expr) {\n"
-        "  let b = Box[#T] { value: id[#T](#v) };\n"
+        "  let b = Box<#T> { value: id<#T>(#v) };\n"
         "  return b.value;\n"
         "}\n"
         "func hot(n) {\n"
@@ -486,7 +486,7 @@ CASES = [
     case(
         "in-place method receivers",
         "import std;\n"
-        "struct Holder { items: list[int]; }\n"
+        "struct Holder { items: list<int>; }\n"
         "func hot(rounds: int): int {\n"
         "  let xs = [1, 2, 3];\n"
         "  let h = Holder { items: [1, 2, 3] };\n"
@@ -574,30 +574,30 @@ CASES = [
     case(
         "generic type arguments in jit frames",
         "import std;\n"
-        "struct Slot[T any] { value: T; }\n"
-        "func assign[T any](slot: Slot[T], raw: any) {\n"
+        "struct Slot<T any> { value: T; }\n"
+        "func assign<T any>(slot: Slot<T>, raw: any) {\n"
         "  let typed: T = raw;\n"
         "  slot.value = typed;\n"
         "}\n"
-        "func hot(slot: Slot[int], rounds: int): int {\n"
+        "func hot(slot: Slot<int>, rounds: int): int {\n"
         "  let i = 0;\n"
-        "  while (i < rounds) { assign[int](slot, i); i = i + 1; }\n"
-        "  let bad = std.result.capture(func() { assign[int](slot, \"x\"); });\n"
+        "  while (i < rounds) { assign<int>(slot, i); i = i + 1; }\n"
+        "  let bad = std.result.capture(func() { assign<int>(slot, \"x\"); });\n"
         "  return std.result.is_err(bad) ? 1 : 0;\n"
         "}\n"
-        "std.console.write_line(str(hot(Slot[int] { value: 0 }, 200)));\n",
+        "std.console.write_line(str(hot(Slot<int> { value: 0 }, 200)));\n",
         expect_debug="[jit] enter hot",
     ),
     case(
         "generic return validation in jit frames",
         "import std;\n"
-        "func bad_return[T any](raw: any): T {\n"
+        "func bad_return<T any>(raw: any): T {\n"
         "  return raw;\n"
         "}\n"
         "func hot(rounds: int): int {\n"
         "  let i = 0;\n"
-        "  while (i < rounds) { bad_return[int](i); i = i + 1; }\n"
-        "  let bad = std.result.capture(func() { bad_return[int](\"x\"); });\n"
+        "  while (i < rounds) { bad_return<int>(i); i = i + 1; }\n"
+        "  let bad = std.result.capture(func() { bad_return<int>(\"x\"); });\n"
         "  return std.result.is_err(bad) ? 1 : 0;\n"
         "}\n"
         "std.console.write_line(str(hot(200)));\n",

@@ -152,7 +152,7 @@
 
 ### 4.1 语言与运行时
 
-- `std.task.wait!(e)` 等价 `e.wait()`，要求 `e: task[T]` 并返回 `T`；`launch` 直接作用于完整调用链，结构化并发边界用 `std.task.scope(fn)`。
+- `std.task.wait!(e)` 等价 `e.wait()`，要求 `e: task<T>` 并返回 `T`；`launch` 直接作用于完整调用链，结构化并发边界用 `std.task.scope(fn)`。
 - `on error` handler 可通过 `return` / `break` / `continue` / `goto` 退出；默认参数值和 `defer` 表达式中的 handler 仍只允许 `recover` / `pass` / `fail`。
 - `goto` / label 只支持行首裸 `NAME:`；label 函数级命名，禁止跨函数、跳入内层/兄弟块、`switch`/`match` arm 或跨越 `let`/`const` 声明；含 `yield` 的函数禁止 `goto`。
 - 对象抽象只保留结构化 `proto`；`impl Type` 是具体类型方法容器；`ref T` 是类型化、受 GC 管理的句柄，`weak T` 不保活并通过 generation 失效。

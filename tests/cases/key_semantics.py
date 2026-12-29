@@ -13,7 +13,7 @@ import tempfile
 USER_KEYEQ = (
     "import std;\n"
     "import std.dict_key;\n"
-    "struct User { id: int; cache: list[int]; }\n"
+    "struct User { id: int; cache: list<int>; }\n"
     "impl User {\n"
     "  func dict_hash(self): int { return self.id; }\n"
     "  func key_eq(self, other): bool { return self.id == other.id; }\n"

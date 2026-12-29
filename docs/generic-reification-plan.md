@@ -4,7 +4,7 @@
 
 ## 1. 泛型实参具体化（方案 1）
 
-目标：`Box[int]` 与 `Box[string]` 在运行时可以区分。
+目标：`Box<int>` 与 `Box<string>` 在运行时可以区分。
 
 - 运行时 intern `type_instance { struct_def *def; vector<type_constraint> args; }`；
 - struct / enum 值携带实例指针；构造点从静态 `TypeNode` 生成；
@@ -14,7 +14,7 @@
 ## 2. 匹配规则
 
 - 泛型实参按**兼容性**匹配（协变）：
-  `Box[int]` 可赋给 `Box[any]`、`Box[number]`、`Box[int | string]`，反向不允许；
+  `Box<int>` 可赋给 `Box<any>`、`Box<number>`、`Box<int | string>`，反向不允许；
 - `any` 是通配实参，裸名在匹配时等价于全 `any`；
 - 赋值保留右值的实例，不按左值重标；
 - 写入通过 COW 分离，原视图不受影响。
@@ -29,7 +29,7 @@
 
 - 元素类型元数据**跟随变量 / 槽位**（`type_constraint`），不挂在共享 payload 上；
 - 字面量构造时按目标元素类型解包（已实现：AST 改写为 `r.*`）；
-- 整体容器赋值不做逐元素转换：`list[ref S]` 不能赋给 `list[S]`；
+- 整体容器赋值不做逐元素转换：`list<ref S>` 不能赋给 `list<S>`；
 - 元素写入（`xs[0] = r`、`append`）按写入方法 / append 的参数类型判断是否解包：
   期望类型接受强 ref 的目标值时，检查器把实参改写为 `r.*`，运行时存入目标快照；
   用户定义 `set_at` 的参数绑定同样按具体化的 `T` 检查；
@@ -64,7 +64,7 @@
 - [x] 相等性（`value_equals` / dict key）先比较实例；
 - [x] 存储边界比较实例：`coerce_store_value` 调用解释器安装的
   `type_detail_instance_matcher`；槽位约束上的运行时 `detail` 已确认可用，
-  `any` 中的 `EqBox[string]` 不再进入 `EqBox[int]` 槽位；
+  `any` 中的 `EqBox<string>` 不再进入 `EqBox<int>` 槽位；
 - [x] 推断字面量的实例填充（`Box { value: 1 }`）：检查器把推断实参写到字面量
   节点上，只在全部实参都具体时附加（部分未知保持擦除），VM / AST 构造共用；
 - [x] 帧级 `TypeEnv` 与 `T` 替换：
@@ -72,7 +72,7 @@
     每次调用压入一个帧（空帧隔离外层参数），随帧弹出；
   - 方法调用从接收者实例填入 struct / enum 的类型参数（AST 调用、VM fast
     frame、tail call、JIT 调用）；
-  - 显式泛型调用（`f[int](...)`）的类型实参由检查器保留在调用节点上，
+  - 显式泛型调用（`f<int>(...)`）的类型实参由检查器保留在调用节点上，
     编译器写入 `CallDesc`，VM fast frame / fallback / spread 与 AST 路径按
     函数 `generic_params` 顺序绑定；函数类型参数名保存在
     `function_code::generic_params`；
@@ -85,7 +85,7 @@
   `parse_type_list_text` 重建 `detail`（union 成员与容器元素不再丢失）；
   struct / enum 值同时传输 `type_instance` 实参并重新 intern；文本随带类型变量
   名集合，嵌套的 `T` 也重建为 `TYPE_VAR`；
-- [x] `is` 严格比较泛型实参：`Box[int]` 同时检查实例实参；裸名 `Box` 只判断
+- [x] `is` 严格比较泛型实参：`Box<int>` 同时检查实例实参；裸名 `Box` 只判断
   基础类型是否满足；
 - [x] `std.meta.type_args` 接受运行时值：返回 intern 实例的实参文本；
 - [x] 元素写入 / `append` 按写入方法的参数类型解包强 ref（检查器改写为
@@ -94,7 +94,7 @@
   （`BytecodeIr::checks_return_type`），嵌套直接调用与顶层桥接行为一致；
 - [x] ref / weak 句柄冗余保存 intern 实例：创建、weak 转换、快照与替换目标时
   同步；目标失效后句柄仍保留，供 `is` 与 `std.meta.type_args` 使用；
-- [x] `launch f[int](...)` 与 raw async 的 AST / VM 入口携带显式类型实参，
+- [x] `launch f<int>(...)` 与 raw async 的 AST / VM 入口携带显式类型实参，
   fiber 创建时把实参交给被调用帧。
 
 已知限制（有意保留，不修复）：
@@ -136,11 +136,11 @@
 6. **跨线程**
    - `thread_transfer_codec`：发送实例的完整类型文本（`display`），接收端重新解析；失败拒绝发送。
 7. **测试**
-   - `Box[int] != Box[string]`（同字段值）；
-   - `Box[int] == Box[int]`（字段相同）；
+   - `Box<int> != Box<string>`（同字段值）；
+   - `Box<int> == Box<int>`（字段相同）；
    - COW 分离后仍相等；
-   - `Box[int]` 可存入 `Box[any]`，反向拒绝；
-   - 跨线程发送 `Box[int]` 后类型仍为 `Box[int]`；
+   - `Box<int>` 可存入 `Box<any>`，反向拒绝；
+   - 跨线程发送 `Box<int>` 后类型仍为 `Box<int>`；
    - VM / AST / JIT 差分。
 
 每步完成后构建并运行 `language_core` / `typecheck`，全部通过后再进入下一步。

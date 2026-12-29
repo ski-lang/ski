@@ -164,13 +164,13 @@ std::string node_display(enum type_constraint_kind kind,
     } else if (kind == TYPE_NAMED) {
         text = name.empty() ? "invalid" : name;
         if (!args.empty()) {
-            text += '[';
+            text += '<';
             for (std::size_t i = 0; i < args.size(); ++i) {
                 if (i != 0)
                     text += ", ";
                 text += function_arg_display(args[i]);
             }
-            text += ']';
+            text += '>';
         }
         if (nullable)
             text += '?';
@@ -234,7 +234,7 @@ std::string node_display(enum type_constraint_kind kind,
         return text;
     } else if (type_container_arity(kind) > 0 && !args.empty()) {
         text = builtin_kind_name(kind);
-        text += '[';
+        text += '<';
         std::size_t count =
             (kind == TYPE_GENERATOR && args.size() == 2 &&
              type_is_any(args[1]))
@@ -244,7 +244,7 @@ std::string node_display(enum type_constraint_kind kind,
             if (i != 0) text += ", ";
             text += args[i] ? args[i]->display : "any";
         }
-        text += ']';
+        text += '>';
     } else {
         text = builtin_kind_name(kind);
     }

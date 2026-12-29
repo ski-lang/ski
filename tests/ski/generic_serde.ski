@@ -19,17 +19,17 @@ enum SerdeOption<T any> {
 }
 
 check.test("generic struct decode descriptor", func() {
-  let a = std.struct.decode({"value": 1}, "SerdeBox[int]");
+  let a = std.struct.decode({"value": 1}, "SerdeBox<int>");
   check.equal(a.value, 1);
-  let b = std.struct.decode({"value": "x"}, "SerdeBox[string]");
+  let b = std.struct.decode({"value": "x"}, "SerdeBox<string>");
   check.equal(b.value, "x");
 });
 
 check.test("generic struct decode nested arguments", func() {
-  let a = std.struct.decode({"value": [1, 2]}, "SerdeBox[list[int]]");
+  let a = std.struct.decode({"value": [1, 2]}, "SerdeBox<list<int>>");
   check.equal(a.value[1], 2);
   let b = std.struct.decode({"value": {"value": 3}},
-                            "SerdeBox[SerdeInner[int]]");
+                            "SerdeBox<SerdeInner<int>>");
   check.equal(b.value.value, 3);
 });
 
@@ -40,27 +40,27 @@ check.test("generic struct decode defaults", func() {
 
 check.test("generic struct decode union argument", func() {
   let a = std.struct.decode({"value": 8},
-                            "SerdeBox[union[int, string]]");
+                            "SerdeBox<union<int, string>>");
   check.equal(a.value, 8);
   let b = std.struct.decode({"value": "x"},
-                            "SerdeBox[union[int, string]]");
+                            "SerdeBox<union<int, string>>");
   check.equal(b.value, "x");
   let c = std.struct.decode(
-    {"value": [1, "x"]}, "SerdeBox[list[union[int, string]]]");
+    {"value": [1, "x"]}, "SerdeBox<list<union<int, string>>>");
   check.equal(c.value[1], "x");
 });
 
 check.test("generic enum decode descriptor", func() {
   let a = std.enum.decode(
     {"$enum": "SerdeOption.Some", "payload": {"value": 5}},
-    "SerdeOption[int]");
+    "SerdeOption<int>");
   check.equal(a.value, 5);
 });
 
 check.test("generic struct envelope", func() {
   let a: SerdeBox<int> = SerdeBox { value: 6 };
-  let env = std.struct.encode(a, "SerdeBox[int]");
-  check.equal(env["$type"], "SerdeBox[int]");
+  let env = std.struct.encode(a, "SerdeBox<int>");
+  check.equal(env["$type"], "SerdeBox<int>");
   let decoded = std.struct.decode(env);
   check.equal(decoded.value, 6);
 
@@ -71,8 +71,8 @@ check.test("generic struct envelope", func() {
 
 check.test("generic enum envelope", func() {
   let a: SerdeOption<int> = SerdeOption.Some { value: 7 };
-  let env = std.enum.encode(a, "SerdeOption[int]");
-  check.equal(env["$type"], "SerdeOption[int]");
+  let env = std.enum.encode(a, "SerdeOption<int>");
+  check.equal(env["$type"], "SerdeOption<int>");
   let decoded = std.enum.decode(env);
   check.equal(decoded.value, 7);
 

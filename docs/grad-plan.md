@@ -32,12 +32,12 @@
 export struct Node {
   value: any;
   grad: any;
-  parents: list[int];
+  parents: list<int>;
   backward: func;
 }
 
 export struct Tape {
-  nodes: dict[int, Node];
+  nodes: dict<int, Node>;
   count: int;
 }
 
@@ -47,7 +47,7 @@ export struct Var {
 }
 ```
 
-- `Tape` 由 `ref` 持有；节点以连续整数 id 存入 `dict[int, Node]`，`count` 是
+- `Tape` 由 `ref` 持有；节点以连续整数 id 存入 `dict<int, Node>`，`count` 是
   已分配节点数；
 - 父节点 id 一定小于子节点 id，因此反向遍历就是简单的 `count-1 .. 0`；
 - `backward` 闭包只捕获父节点 id、保存的输入值和 shape，不捕获 `Var` 或

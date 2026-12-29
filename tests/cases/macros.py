@@ -205,10 +205,10 @@ def run_cases():
     )
     check(
         "user macro preserves generic type arguments in expr fragment",
-        'func identity[T any](x: T): T { return x; }\n'
+        'func identity<T any>(x: T): T { return x; }\n'
         'macro keep(x: expr) { #x; }\n'
         'func test(): int {\n'
-        '  let g = keep!(identity[int]);\n'
+        '  let g = keep!(identity<int>);\n'
         '  return g(7);\n'
         '}\n'
         'std.console.write_line(str(test()));\n',
@@ -386,8 +386,8 @@ def run_cases():
     )
     check(
         "user macro enum variant name fragment",
-        'enum Opt[T any] { Some { value: T; } None; }\n'
-        'macro pick(v: ident) { return Opt[int].#v; }\n'
+        'enum Opt<T any> { Some { value: T; } None; }\n'
+        'macro pick(v: ident) { return Opt<int>.#v; }\n'
         'func run() { return pick!(None); }\n'
         'std.console.write_line(str(run()));\n',
         stdout="None",
@@ -462,7 +462,7 @@ def run_cases():
     check(
         "user macro type constraint accepts generic instance",
         'macro listish(T: type[list]) { 1; }\n'
-        'func test(): int { return listish!(list[int]); }\n'
+        'func test(): int { return listish!(list<int>); }\n'
         'println(str(test()));\n',
         stdout="1",
     )
@@ -817,7 +817,7 @@ def run_cases():
     check(
         "user macro type fragment explicit generic type",
         'macro make(T: type, v: expr) { let x = #v as #T; return x; }\n'
-        'func test(): list[int] { return make!(list[int], [1, 2, 3]); }\n'
+        'func test(): list<int> { return make!(list<int>, [1, 2, 3]); }\n'
         'std.console.write_line(str(test()[1]));\n',
         stdout="2",
     )
@@ -933,9 +933,9 @@ def run_cases():
     )
     check(
         "user macro type fragment can fill generic annotations",
-        'struct Box[T any] { value: T; }\n'
+        'struct Box<T any> { value: T; }\n'
         'macro make(P: type, v: expr) {\n'
-        '  let x: Box[#P] = Box[#P] { value: #v };\n'
+        '  let x: Box<#P> = Box<#P> { value: #v };\n'
         '  return x.value;\n'
         '}\n'
         'func test(): int { return make!(int, 7); }\n'
@@ -966,77 +966,77 @@ def run_cases():
     )
     check(
         "user macro cannot generate generic declarations",
-        'macro bad() { func f[T any]() { return 1; } return 1; }\n'
+        'macro bad() { func f<T any>() { return 1; } return 1; }\n'
         'func test(): int { return bad!(); }\n'
         'std.console.write_line(str(test()));\n',
         stderr="macro template cannot generate generic syntax",
     )
     check(
         "user macro can generate literal generic calls",
-        'func id[T any](x: T) { return x; }\n'
-        'macro call(v: expr) { return id[int](#v); }\n'
+        'func id<T any>(x: T) { return x; }\n'
+        'macro call(v: expr) { return id<int>(#v); }\n'
         'func test(): int { return call!(7); }\n'
         'std.console.write_line(str(test()));\n',
         stdout="7",
     )
     check(
         "user macro can generate generic function values",
-        'func id[T any](x: T) { return x; }\n'
-        'macro get() { let g = id[int]; return g(7); }\n'
+        'func id<T any>(x: T) { return x; }\n'
+        'macro get() { let g = id<int>; return g(7); }\n'
         'func test(): int { return get!(); }\n'
         'std.console.write_line(str(test()));\n',
         stdout="7",
     )
     check(
         "user macro can generate generic calls with type fragments",
-        'func id[T any](x: T) { return x; }\n'
-        'macro call(T: type, v: expr) { return id[#T](#v); }\n'
+        'func id<T any>(x: T) { return x; }\n'
+        'macro call(T: type, v: expr) { return id<#T>(#v); }\n'
         'func test(): int { return call!(int, 7); }\n'
         'println(str(test()));\n',
         stdout="7",
     )
     check(
         "user macro can generate generic function values with type fragments",
-        'func id[T any](x: T) { return x; }\n'
-        'macro get(T: type) { let g = id[#T]; return g(7); }\n'
+        'func id<T any>(x: T) { return x; }\n'
+        'macro get(T: type) { let g = id<#T>; return g(7); }\n'
         'func test(): int { return get!(int); }\n'
         'println(str(test()));\n',
         stdout="7",
     )
     check(
         "user macro literal generic call checks constraint",
-        'func pick[T int | string](x: T): T { return x; }\n'
-        'macro bad(v: expr) { return pick[float](#v); }\n'
+        'func pick<T int | string>(x: T): T { return x; }\n'
+        'macro bad(v: expr) { return pick<float>(#v); }\n'
         'func test(): float { return bad!(1.5); }\n',
         stderr="type error: type argument float does not satisfy generic constraint for pick",
     )
     check(
         "user macro type-fragment generic call checks constraint",
-        'func pick[T int | string](x: T): T { return x; }\n'
-        'macro bad(T: type, v: expr) { return pick[#T](#v); }\n'
+        'func pick<T int | string>(x: T): T { return x; }\n'
+        'macro bad(T: type, v: expr) { return pick<#T>(#v); }\n'
         'func test(): float { return bad!(float, 1.5); }\n',
         stderr="type error: type argument float does not satisfy generic constraint for pick",
     )
     check(
         "user macro generic function value checks constraint",
-        'func pick[T int | string](x: T): T { return x; }\n'
-        'macro bad(v: expr) { let g = pick[float]; return g(#v); }\n'
+        'func pick<T int | string>(x: T): T { return x; }\n'
+        'macro bad(v: expr) { let g = pick<float>; return g(#v); }\n'
         'func test(): float { return bad!(1.5); }\n',
         stderr="type error: type argument float does not satisfy generic constraint for pick",
     )
     check(
         "user macro can generate literal generic struct literals",
-        'struct Box[T any] { value: T; }\n'
-        'macro make(v: expr) { let b = Box[int] { value: #v }; return b.value; }\n'
+        'struct Box<T any> { value: T; }\n'
+        'macro make(v: expr) { let b = Box<int> { value: #v }; return b.value; }\n'
         'func test(): int { return make!(7); }\n'
         'println(str(test()));\n',
         stdout="7",
     )
     check(
         "user macro can generate nested literal generic struct literals",
-        'struct Box[T any] { value: T; }\n'
+        'struct Box<T any> { value: T; }\n'
         'macro make(v: expr) {\n'
-        '  let b = Box[list[int]] { value: [#v] };\n'
+        '  let b = Box<list<int>> { value: [#v] };\n'
         '  return b.value[0];\n'
         '}\n'
         'func test(): int { return make!(7); }\n'
@@ -1053,9 +1053,9 @@ def run_cases():
     )
     check(
         "user macro can generate literal generic enum literals",
-        'enum Option[T any] { None; Some { value: T; } }\n'
+        'enum Option<T any> { None; Some { value: T; } }\n'
         'macro make(v: expr) {\n'
-        '  let o = Option[int].Some { value: #v };\n'
+        '  let o = Option<int>.Some { value: #v };\n'
         '  return o.value;\n'
         '}\n'
         'func test(): int { return make!(7); }\n'
@@ -1064,17 +1064,17 @@ def run_cases():
     )
     check(
         "user macro can generate fieldless literal generic enum literals",
-        'enum Option[T any] { None; Some { value: T; } }\n'
-        'macro none() { let o = Option[int].None; return 1; }\n'
+        'enum Option<T any> { None; Some { value: T; } }\n'
+        'macro none() { let o = Option<int>.None; return 1; }\n'
         'func test(): int { return none!(); }\n'
         'println(str(test()));\n',
         stdout="1",
     )
     check(
         "user macro can generate generic struct literals with type fragments",
-        'struct Box[T any] { value: T; }\n'
+        'struct Box<T any> { value: T; }\n'
         'macro make(T: type, v: expr) {\n'
-        '  let b = Box[#T] { value: #v };\n'
+        '  let b = Box<#T> { value: #v };\n'
         '  return b.value;\n'
         '}\n'
         'func test(): int { return make!(int, 7); }\n'
@@ -1083,9 +1083,9 @@ def run_cases():
     )
     check(
         "user macro can generate generic enum literals with type fragments",
-        'enum Option[T any] { None; Some { value: T; } }\n'
+        'enum Option<T any> { None; Some { value: T; } }\n'
         'macro make(T: type, v: expr) {\n'
-        '  let o = Option[#T].Some { value: #v };\n'
+        '  let o = Option<#T>.Some { value: #v };\n'
         '  return o.value;\n'
         '}\n'
         'func test(): int { return make!(int, 7); }\n'
@@ -1094,9 +1094,9 @@ def run_cases():
     )
     check(
         "user macro can nest type fragments in literal generic arguments",
-        'struct Box[T any] { value: T; }\n'
+        'struct Box<T any> { value: T; }\n'
         'macro make(T: type, v: expr) {\n'
-        '  let b = Box[list[#T]] { value: [#v] };\n'
+        '  let b = Box<list<#T>> { value: [#v] };\n'
         '  return b.value[0];\n'
         '}\n'
         'func test(): int { return make!(int, 7); }\n'
@@ -1105,16 +1105,16 @@ def run_cases():
     )
     check(
         "user macro expr fragment cannot fill generic arguments",
-        'struct Box[T any] { value: T; }\n'
-        'macro bad(T: expr) { let b = Box[#T] { value: 1 }; return 1; }\n'
+        'struct Box<T any> { value: T; }\n'
+        'macro bad(T: expr) { let b = Box<#T> { value: 1 }; return 1; }\n'
         'func test(): int { return bad!(int); }\n'
         'std.console.write_line(str(test()));\n',
         stderr="macro fragment cannot be used here",
     )
     check(
         "user macro unknown placeholder in generic argument is rejected",
-        'struct Box[T any] { value: T; }\n'
-        'macro bad(T: type) { let b = Box[#Z] { value: 1 }; return 1; }\n'
+        'struct Box<T any> { value: T; }\n'
+        'macro bad(T: type) { let b = Box<#Z> { value: 1 }; return 1; }\n'
         'func test(): int { return bad!(int); }\n'
         'std.console.write_line(str(test()));\n',
         stderr="unknown macro placeholder",
@@ -1158,8 +1158,8 @@ def run_cases():
     )
     check(
         "recursive user macro inside struct literal field",
-        'struct Box[T any] { value: T; }\n'
-        'macro bad() { let b = Box[int] { value: bad!() }; return 1; }\n'
+        'struct Box<T any> { value: T; }\n'
+        'macro bad() { let b = Box<int> { value: bad!() }; return 1; }\n'
         'func test(): int { return bad!(); }\n'
         'println(str(test()));\n',
         stderr="recursive user macro calls are not allowed",

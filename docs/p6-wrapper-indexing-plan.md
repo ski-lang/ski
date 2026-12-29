@@ -14,9 +14,9 @@ tensor 的共享 storage view；不给 tensor 增加下标语法。
 
 协议拆分为读与写：
 
-- `Indexable[K, V]`：`at(self, index: K): V` 读取一层下标，`length(self): int`
+- `Indexable<K, V>`：`at(self, index: K): V` 读取一层下标，`length(self): int`
   返回当前第一维大小；
-- `MutableIndexable[C, K, V]`：`set_at(self, index: K, value: V): C` 返回更新后
+- `MutableIndexable<C, K, V>`：`set_at(self, index: K, value: V): C` 返回更新后
   的容器；
 - 协议不用 `get` / `set` 作为方法名，因为 `Matrix` 已有
   `get(i, j)` / `set(i, j, v)`，方法表按名字存储、不支持按元数重载；
@@ -76,7 +76,7 @@ Vector (rank 1) --v[i]--> number
    `m = m.set_at(i, m.at(i).set_at(j, v))`；允许优化为 `set_in_place`，
    但语义不变。
 4. tensor 不加下标语法；rank 0 结果统一是标量，不存在 0 维 tensor 下标结果。
-5. 协议拆分为 `Indexable[K, V]` 与 `MutableIndexable[C, K, V]`，定义在
+5. 协议拆分为 `Indexable<K, V>` 与 `MutableIndexable<C, K, V>`，定义在
    `std.ops`；只读容器只实现读侧。
 6. `Array` / `Vector` / `Matrix` 增加 `length` 方法（保留 `len`）；`Matrix`
    `length` 是行数。
@@ -92,7 +92,7 @@ Vector (rank 1) --v[i]--> number
 
 ### P6.1 只读下标（已完成）
 
-- 在 `std.ops` 定义 `Indexable[K, V]` / `MutableIndexable[C, K, V]`；
+- 在 `std.ops` 定义 `Indexable<K, V>` / `MutableIndexable<C, K, V>`；
 - 为 `Array` / `Vector` 增加 `at` / `set_at` / `length` 方法
   （`get` / `set` / `len` 保留）；
 - 读路径在 `read_member_value` 中按非字符串下标调用 struct/enum 的 `at`
@@ -116,7 +116,7 @@ Vector (rank 1) --v[i]--> number
 - `tensor.set_slice_assign` 的 writable 判断补充 `data.use_count() == 1`，
   避免对共享 storage 的 view 原地写入穿透到父 tensor；
 - 泛型协议约束匹配对绑定类型改用双向 `match_type`，使命名类型（如
-  `Indexable[int, Matrix]`）正确比较；
+  `Indexable<int, Matrix>`）正确比较；
 - 编译器对静态类型为 `any` 的局部变量保留条件 StoreBack，使闭包内经下标
   得到的 wrapper 调用 `&self` 方法正常写回。
 
@@ -163,7 +163,7 @@ Vector (rank 1) --v[i]--> number
 - 不支持逗号多维切片 `m[i:j, k:l]`、负 step / 非单位 step、负整数下标；
   两条轴消费完后再次下标（整数或切片）报
   `matrix slice has no remaining dimension`；
-- `Matrix` 实现 `Indexable[int, Matrix]`：完整 `m[i]` 返回 row Matrix view
+- `Matrix` 实现 `Indexable<int, Matrix>`：完整 `m[i]` 返回 row Matrix view
   （shape `[1, cols]`），`m[i][j]` 在 row view 上取标量；整数下标也遵循
   `_slice_axis`：`m[0:][j]` / `m[1:3][j]` 默认返回第 `j` 列 Matrix view
   （shape `[rows, 1]`），不再隐式转成 `Vector`；`m[i:j][k] = vec` 写回矩阵列；

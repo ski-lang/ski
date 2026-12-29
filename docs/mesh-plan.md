@@ -63,8 +63,8 @@ device backend（未来 GPU）          性能热点加速 kernel
 Mesh {
   positions: tensor         # [V, 3] f32/f64
   indices: tensor           # [T, 3] u32/i32（三角形；或明确 primitive mode）
-  attributes: dict[string, tensor]  # normal/tangent/uv/color/weights/... [V, k]
-  submeshes: list[Submesh]  # 可选：index 区间/分组/材质 tag
+  attributes: dict<string, tensor>  # normal/tangent/uv/color/weights/... [V, k]
+  submeshes: list<Submesh>  # 可选：index 区间/分组/材质 tag
 }
 
 Submesh {

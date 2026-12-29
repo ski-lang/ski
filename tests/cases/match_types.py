@@ -530,7 +530,7 @@ def run_cases():
           "std.console.write_line(std.dict.has(d, k));\n",
           stdout_all=["42", "0"])
     check("dict struct with mutable field rejected",
-          "struct P { xs: list[int]; }\n"
+          "struct P { xs: list<int>; }\n"
           "{P { xs: [1] }: 1}\n",
           stderr="dict key must be int, float (not NaN), bool, string, char, byte, bytes, null, an immutable tuple of these, or a hashable struct/enum")
     check("dict enum key",
@@ -540,7 +540,7 @@ def run_cases():
           "std.console.write_line(d[E.B { id: 1 }]);\n",
           stdout_all=["a", "b"])
     check("dict enum mutable payload rejected",
-          "enum E { A { xs: list[int]; } }\n"
+          "enum E { A { xs: list<int>; } }\n"
           "{E.A { xs: [1] }: 1}\n",
           stderr="dict key must be int, float (not NaN), bool, string, char, byte, bytes, null, an immutable tuple of these, or a hashable struct/enum")
     check("dict tuple keys",

@@ -76,7 +76,7 @@ backend provider                     // 运算实现提供者
 设备与传输：
 
 ```text
-std.tensor.devices()                         -> list[string]
+std.tensor.devices()                         -> list<string>
 std.tensor.device(t)                         -> string
 std.tensor.to_device(t, device)              -> tensor
 std.tensor.cpu(t)                            -> tensor
@@ -94,7 +94,7 @@ tensor.from_list(values, dtype = "f64", device = "cpu")   -> tensor
 后端与查询：
 
 ```text
-std.tensor.backend_providers()                    -> list[dict]
+std.tensor.backend_providers()                    -> list<dict>
 std.tensor.plugin_load(path_or_name)              -> string
 std.tensor.plugin_unload(name)                    -> bool
 
@@ -102,7 +102,7 @@ std.tensor.set_backend(op, impl[, options])       -> string
 std.tensor.clear_backend(op[, options])           -> bool
 std.tensor.backend(op[, options])                 -> string | null
 std.tensor.resolve_backend(op[, options])         -> string | null
-std.tensor.backends()                             -> list[dict]
+std.tensor.backends()                             -> list<dict>
 ```
 
 `options`：
@@ -394,7 +394,7 @@ struct tensor_kernel_call {
 范围：
 
 - 设备操作完成事件接入事件循环；
-- `*_async` 返回 `task[T]`，等待时让出 fiber，不阻塞事件循环线程；
+- `*_async` 返回 `task<T>`，等待时让出 fiber，不阻塞事件循环线程；
 - GPU stream 与线程上下文绑定；跨线程使用 event/显式同步协议；
 - 同步 API 行为不变：返回时数据可用，或按现有语义等待；
 - 异步错误在 await 处按 `tensor.*` 结构化返回；

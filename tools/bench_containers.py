@@ -160,7 +160,7 @@ std.console.write((d).length());
         "expect": "linear",
         "imports": ("std", "std.dict_key"),
         "src": """
-struct Key { id: int; cache: list[int]; }
+struct Key { id: int; cache: list<int>; }
 impl Key {
   func dict_hash(self) { return self.id; }
 }
@@ -188,7 +188,7 @@ std.console.write(std.set.size(s));
         "expect": "linear",
         "imports": ("std", "std.dict_key"),
         "src": """
-struct User { id: int; cache: list[int]; }
+struct User { id: int; cache: list<int>; }
 impl User {
   func dict_hash(self) { return self.id; }
   func key_eq(self, other) { return self.id == other.id; }
@@ -205,7 +205,7 @@ std.console.write((d).length());
         "expect": "linear",
         "imports": ("std", "std.dict_key"),
         "src": """
-struct User { id: int; cache: list[int]; }
+struct User { id: int; cache: list<int>; }
 impl User {
   func dict_hash(self) { return self.id; }
   func key_eq(self, other) { return self.id == other.id; }
@@ -227,7 +227,7 @@ std.console.write(s);
         "expect": "linear",
         "imports": ("std",),
         "src": """
-struct User { id: int; cache: list[int]; }
+struct User { id: int; cache: list<int>; }
 let users = std.list.map(std.utils.range({n}), func(i) {
   return User { id: i, cache: [] };
 });
@@ -241,7 +241,7 @@ std.console.write((d).length());
         "expect": "linear",
         "imports": ("std",),
         "src": """
-struct User { id: int; cache: list[int]; }
+struct User { id: int; cache: list<int>; }
 let users = std.list.map(std.utils.range({n}), func(i) {
   return User { id: i % 1000, cache: [] };
 });
@@ -359,7 +359,7 @@ std.console.write(a == b);
         "expect": "nlog",
         "imports": ("std",),
         "src": """
-let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return (v * 7919) % {n}; });
+let xs: list<int> = std.list.map(std.utils.range(0, {n}), func(v) { return (v * 7919) % {n}; });
 xs.sort_in_place();
 std.console.write((xs).length());
 """,
@@ -370,7 +370,7 @@ std.console.write((xs).length());
         "expect": "nlog",
         "imports": ("std",),
         "src": """
-let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return (v * 7919) % {n}; });
+let xs: list<int> = std.list.map(std.utils.range(0, {n}), func(v) { return (v * 7919) % {n}; });
 xs.sort_in_place(func(a, b) { return a - b; });
 std.console.write((xs).length());
 """,
@@ -381,7 +381,7 @@ std.console.write((xs).length());
         "expect": "linear",
         "imports": ("std",),
         "src": """
-let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return v % ({n} / 2); });
+let xs: list<int> = std.list.map(std.utils.range(0, {n}), func(v) { return v % ({n} / 2); });
 xs.unique_in_place();
 std.console.write((xs).length());
 """,
@@ -392,7 +392,7 @@ std.console.write((xs).length());
         "expect": "linear",
         "imports": ("std",),
         "src": """
-let xs: list[int] = std.list.map(std.utils.range(0, {n}), func(v) { return v % ({n} / 2); });
+let xs: list<int> = std.list.map(std.utils.range(0, {n}), func(v) { return v % ({n} / 2); });
 xs.unique_in_place(func(v) { return v; });
 std.console.write((xs).length());
 """,

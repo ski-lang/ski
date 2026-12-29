@@ -376,9 +376,9 @@ non-null union → take the first member with a default value in declaration ord
 - Ordinary type annotations constrain only the variable binding, not elements inside containers; for example, `let a: list = [0]; a[0] = "x";` is still allowed;
 - The initialization part of `for` also supports type annotations: `for (let i: int = 0; i < 3; i++)`.
 
-`T?` is equivalent to `union[T, null]`: `int?` and `union[int, null]` can be assigned to each other, and their function types are also the same;
-both accept `null`, and default to `null` when the initial value is omitted. `A | B` is syntactic sugar for `union[A, B]` and
-is normalized to the same type internally; `(A | B)?`, `A | B?`, and `union[A, B, null]` are equivalent.
+`T?` is equivalent to `union<T, null>`: `int?` and `union<int, null>` can be assigned to each other, and their function types are also the same;
+both accept `null`, and default to `null` when the initial value is omitted. `A | B` is syntactic sugar for `union<A, B>` and
+is normalized to the same type internally; `(A | B)?`, `A | B?`, and `union<A, B, null>` are equivalent.
 
 ```text
 let a: int? = null;
@@ -390,7 +390,7 @@ let e: int | string? = null;
 
 #### Container Generics
 
-Containers can take generic parameters; the parameters only participate in static checking and are erased at runtime. Generic parameters support C++-style `<...>` and temporarily remain compatible with the legacy `[...]` spelling; both forms can be mixed with identical semantics, and new code should prefer `<...>`:
+Containers can take generic parameters; the parameters only participate in static checking and are erased at runtime. Generic parameters use C++-style `<...>`:
 
 ```text
 let xs: list<int> = [1, 2];
@@ -399,21 +399,19 @@ let s: set<int> = std.set.from_list([1, 2]);
 let q: deque<int> = std.deque.from_list([1, 2]);
 let h: heap<int> = std.heap.from_list([1, 2], less);
 
-let old_xs: list[int] = [1, 2];  // legacy square-bracket spelling remains accepted
-
 let raw = std.json.parse(text);
 let ys = raw as list<int>;          // explicit trust boundary
 let first = (raw as list<int>)[0];  // Parentheses are required when indexing a cast result
 ```
 
-- Supports `list<T>` / `dict<K,V>` / `set<T>` / `deque<T>` / `heap<T>` / `task<T>` / `generator<T>` / `generator<T, S>` / `pair<A, B>` / `tuple<A, B, ...>` / `union<A, B, ...>` (and the equivalent legacy `[...]` forms; `A | B` is syntactic sugar), including nested and nullable forms; nested closings `>>` / `>>>` can be written consecutively without affecting expression operators such as `>`, `>=`, `>>`, and `>>>`;
+- Supports `list<T>` / `dict<K,V>` / `set<T>` / `deque<T>` / `heap<T>` / `task<T>` / `generator<T>` / `generator<T, S>` / `pair<A, B>` / `tuple<A, B, ...>` / `union<A, B, ...>` (`A | B` is syntactic sugar), including nested and nullable forms; nested closings `>>` / `>>>` can be written consecutively without affecting expression operators such as `>`, `>=`, `>>`, and `>>>`;
 - Supports built-in container type arguments as well as user-defined generic `struct` / `enum` / `proto` / functions; see "User-Defined Generics" below;
-- User types can be used as arguments, for example `list[Point]`; `list` still means no element constraint;
+- User types can be used as arguments, for example `list<Point>`; `list` still means no element constraint;
 - Checks initialization (literals, `from_list`, constructed fields, function arguments, default values) and insertion (index assignment, `append`, `+=`, `set.add`, `push`, `merge`);
 - At runtime only the outer container type is checked; elements are not scanned; dynamic paths can still bypass checks via `any`;
 - Modes: `SKI_TYPECHECK=off|loose|warn|strict` or `--typecheck=...`, default `warn`;
   - `loose` reports only definite conflicts;
-  - `warn` additionally emits a warning for implicit `any -> container[T]`;
+  - `warn` additionally emits a warning for implicit `any -> container<T>`;
   - `strict` promotes that warning to an error;
   - For the complete target list of `needs_static_check`, deferred storage boundaries, and the full behavior matrix of the four modes, see [typecheck-modes.md](typecheck-modes.md);
 - std packages embedded in the interpreter are not type-checked at startup (they are covered by the build and tests);
@@ -428,7 +426,7 @@ let first = (raw as list<int>)[0];  // Parentheses are required when indexing a 
 
 #### User-Defined Generics
 
-`struct`, `enum`, `proto`, and free functions can all declare type parameters. Declarations, type annotations, explicit generic calls, generic function values, struct/enum literals, and type descriptor strings support C++-style `<...>` while temporarily remaining compatible with the legacy `[...]` spelling; both forms can be mixed, and new code should prefer `<...>`:
+`struct`, `enum`, `proto`, and free functions can all declare type parameters. Declarations, type annotations, explicit generic calls, generic function values, struct/enum literals, and type descriptor strings use C++-style `<...>`:
 
 ```text
 struct Box<T any> { value: T; }
@@ -443,9 +441,7 @@ func identity<T any>(x: T): T {
 }
 ```
 
-Legacy forms such as `struct Box[T any]`, `Option[T]`, and `identity[T](x)` remain valid.
-
-Constraint syntax (angle and square brackets are equivalent):
+Constraint syntax:
 
 ```text
 <T any>
@@ -458,9 +454,9 @@ Constraint syntax (angle and square brackets are equivalent):
 <T Iterable & Drawable>
 ```
 
-Constraints are written directly as type or protocol names: `[K int | string]` is a concrete type set, `[V Drawable]` matches by protocol, and `[T Hashable & Drawable]` requires satisfying multiple protocols simultaneously. `&` has higher precedence than `|`, and the two kinds of branches can be mixed, for example `[T Drawable & Keyed | int]`. `T` by default represents only value types, and so does `[T]` (equivalent to `[T any]`): when a ref needs to be accepted, write `[T any | ref any]` or, for a concrete protocol, `[T Hashable | ref Hashable]`; writing `ref T` as the parameter type binds `T` to the inner type, and an unannotated parameter is equivalent to `[T any | ref any | weak any]` during implicit generic inference. Type parameters can access members through constraints inside a function body / method body: under `[T Indexable[K, V]]`, `x[k]` yields `V`; under `[T Sliceable[S]]`, slicing yields `S`; under `[T Add[R, O]]`, `x + y` yields `O`. `Hashable`, `Iterable[T]`, and `Callable`
+Constraints are written directly as type or protocol names: `<K int | string>` is a concrete type set, `<V Drawable>` matches by protocol, and `<T Hashable & Drawable>` requires satisfying multiple protocols simultaneously. `&` has higher precedence than `|`, and the two kinds of branches can be mixed, for example `<T Drawable & Keyed | int>`. `T` by default represents only value types, and so does `<T>` (equivalent to `<T any>`): when a ref needs to be accepted, write `<T any | ref any>` or, for a concrete protocol, `<T Hashable | ref Hashable>`; writing `ref T` as the parameter type binds `T` to the inner type, and an unannotated parameter is equivalent to `<T any | ref any | weak any>` during implicit generic inference. Type parameters can access members through constraints inside a function body / method body: under `<T Indexable<K, V>>`, `x[k]` yields `V`; under `<T Sliceable<S>>`, slicing yields `S`; under `<T Add<R, O>>`, `x + y` yields `O`. `Hashable`, `Iterable<T>`, and `Callable`
 are all prelude irs imported by default; built-in containers automatically satisfy `Hashable` / `Iterable`, and user types satisfy them via
-`dict_hash` / `iter(self): generator[T]`.
+`dict_hash` / `iter(self): generator<T>`.
 
 Default type parameters:
 
@@ -470,8 +466,8 @@ struct Num<T int | string = int> { value: T; }
 func make_list<T = int>(): list<T> { return []; }
 ```
 
-- `[T = Default]` has no additional constraint; it only provides a default type;
-- `[T constraint = Default]` declares both a constraint and a default value; `Default` must satisfy the constraint;
+- `<T = Default>` has no additional constraint; it only provides a default type;
+- `<T constraint = Default>` declares both a constraint and a default value; `Default` must satisfy the constraint;
 - Default type parameters must come last; a parameter with a default value cannot be followed by a parameter without one;
 - When using the type, trailing default arguments can be omitted, for example `Box`, `Num`, `make_list()`;
 - A default value is a type expression, not a value expression.
@@ -490,21 +486,19 @@ identity<int>(1);
 let g = identity<int>;
 g(1);
 
-let old_b = Box[int] { value: 2 };  // legacy square-bracket spelling remains accepted
-identity[int](1);
 ```
 
 Explicit type arguments use full type expressions: `identity<int & string>`, `identity<ref T>`,
-and `identity<A | B>` all parse (with the equivalent legacy `[...]` forms also accepted); `&` has higher precedence than `|`.
+and `identity<A | B>` all parse; `&` has higher precedence than `|`.
 `ski fmt` normalizes generic angle brackets to their compact form (for example `Box<int> = ...`).
 
 Rules:
 
 - Generic arguments match by compatibility (covariant); `any` and bare names are wildcards; writes are isolated via COW;
 - Type arguments participate only in static checking and are erased at runtime;
-- `is Box` is valid, `is Box[int]` reports an error;
-- Generic methods, `impl Box[int]` specialization, and generic inheritance are not supported;
-- Generic structs support recursive fields, such as `next: Node[T]?`;
+- `is Box` is valid, `is Box<int>` reports an error;
+- Generic methods, `impl Box<int>` specialization, and generic inheritance are not supported;
+- Generic structs support recursive fields, such as `next: Node<T>?`;
 - Methods in `impl Box` use the struct's type parameters;
 - An unannotated parameter with an unannotated type parameter is inferred as implicit generic from the argument at the call site, and the function body is checked per instantiation at the call site; return branches after instantiation are checked against the expected type, and the result type can be back-propagated to the call expression;
 - Generic lambdas and function values can flow through return values, parameters, assignments, `let` bindings, and unannotated struct fields while preserving their generic signatures; indirect calls infer the return type from the arguments at the call site;
@@ -568,7 +562,7 @@ std.struct.decode({"value": 1}, "Box<int>")
 std.struct.encode(box, "Box<int>")   // envelope, including $type
 ```
 
-Type descriptor and reflection string inputs accept both `Box<int>` and `Box[int]`; current canonical output (such as nested arguments from `std.meta.type_args` and `$type`) still uses `Box[int]`.
+Type descriptors, reflection strings, and envelope `$type` consistently use the `Box<int>` form (including nested types).
 
 Ordinary payloads do not store type arguments; dynamic messages use the envelope's `$type`.
 
@@ -652,7 +646,7 @@ func write_first<T MutableIndexable<T, int, number>>(
 }
 ```
 
-- `Indexable[K, V]` (`at` / `length`) and `MutableIndexable[C, K, V]` (`set_at`) are defined in `std.ops`; the single-index element type of `Array` / `Vector` is `number`; `Matrix` implements `Indexable[int, Matrix]`, where `at(i)` returns a row view with a line marker (shape `[1, cols]`), `m[i][j]` returns a `[1, 1]` view, `.item()` reads the scalar, and `length(m)` is the number of rows;
+- `Indexable<K, V>` (`at` / `length`) and `MutableIndexable<C, K, V>` (`set_at`) are defined in `std.ops`; the single-index element type of `Array` / `Vector` is `number`; `Matrix` implements `Indexable<int, Matrix>`, where `at(i)` returns a row view with a line marker (shape `[1, cols]`), `m[i][j]` returns a `[1, 1]` view, `.item()` reads the scalar, and `length(m)` is the number of rows;
 - `Array` / `Vector` / `Matrix` satisfy both read and write protocols and retain `get` / `set` / `len` value methods (returning a new container); `at` / `set_at` belong to the protocol layer; `set_at` accepts a row/column `Matrix` view, a `Vector`, or the element scalar of a row view;
 - `m[i][j] = v` writes back along the lvalue chain; the target can be a variable, field, index, or ref target; non-place receivers report `cannot assign through this expression`; modifying `row` after `let row = m[0]` does not affect `m`;
 - Index slices `a[i:j]` / `v[i:j]` / `m[i:j]` return a view of the same type sharing storage; `m[1:3][1:4]` yields a submatrix block view; bounds are normalized by Python slicing rules; step supports only `1` (non-1 reports an error);
@@ -690,31 +684,31 @@ struct Handler {
 - `obj.method` produces a function type with `self` removed;
 - `list.map/filter/reduce/sort_by/group_by/unique/unique_by` check callback signatures and infer the return type from the callback result of `map` / `group_by`;
 - `std.iter.map/filter` check callback signatures; `std.fn.compose/pipe` accept only two functions and derive the full composed type; nest compositions for more functions;
-- `task[T]` can be used in variables, parameters, and return types; `launch f()` is inferred as `task[T]`;
-- Task methods have static types: `t.wait() -> T`, `t.try_wait() -> result[T, error]`, `t.detach() -> task[T]`; `task[T]` is invariant;
+- `task<T>` can be used in variables, parameters, and return types; `launch f()` is inferred as `task<T>`;
+- Task methods have static types: `t.wait() -> T`, `t.try_wait() -> result<T, error>`, `t.detach() -> task<T>`; `task<T>` is invariant;
 - Some `std.net` / `std.io` / `std.fs` / `std.http` / `std.websocket` / `std.ffi` interfaces provide `*_async` versions; they are ordinary functions that return the synchronous version's value type and must be called through `launch` / `await`; calling them outside a fiber throws `async.requires_fiber`; the remaining uncovered async builtins may still degrade to `any`;
 - Provides non-constructible static userdata types `socket`, `listener`, `websocket`, `stream`; network, I/O, and file interfaces return these types, and a `socket` can be passed to interfaces that accept `stream`;
-- `std.task.catch` returns `task[result[T, error]]`; `std.task.try_wait` / `std.task.try_wait_all` / `std.task.timeout` return `result[...]`;
-- A generator function has the type `(params) -> generator[T]`, where `T` is obtained by merging the `yield` expressions in the function body; the send value type can be written as `generator[T, S]`;
-- The send type `S` can be specified by the return annotation `generator[T, S]` or inferred from `let x: S = yield ...`; `std.generator.next(g, value)` checks whether `value` matches `S`;
-- The element type of `for ... in generator[T]` is `T`;
-- `std.iter.collect` returns `list[T]` for `generator[T]`, and `std.iter.map` / `std.iter.filter` return a new generator for a generator; the `"value"` field of `std.generator.next(generator[T])` has type `T`;
-- `pair[A, B]` represents a binary heterogeneous structure that can be initialized with `(a, b)`; `p[0]` / `p[1]` yield `A` / `B`, respectively; `zip`, `dict.items`, and `iter.enumerate` use pairs;
-- `tuple[A, B, C, ...]` represents a ternary or larger heterogeneous structure that can be initialized with `(a, b, c, ...)`; indexing and destructuring yield types by position;
-- `union[A, B]` represents one of the members, with `A | B` as its syntactic sugar; multiple members can be flattened, for example `int | string | bool`; heterogeneous list literals are inferred as `list[union[...]]`; assignment and arguments are checked by member; `union[T, null]` is exactly equivalent to `T?`, and `(A | B)?` is equivalent to `union[A, B, null]` (`null` only enters the nullable flag and is not retained as a member);
+- `std.task.catch` returns `task<result<T, error>>`; `std.task.try_wait` / `std.task.try_wait_all` / `std.task.timeout` return `result<...>`;
+- A generator function has the type `(params) -> generator<T>`, where `T` is obtained by merging the `yield` expressions in the function body; the send value type can be written as `generator<T, S>`;
+- The send type `S` can be specified by the return annotation `generator<T, S>` or inferred from `let x: S = yield ...`; `std.generator.next(g, value)` checks whether `value` matches `S`;
+- The element type of `for ... in generator<T>` is `T`;
+- `std.iter.collect` returns `list<T>` for `generator<T>`, and `std.iter.map` / `std.iter.filter` return a new generator for a generator; the `"value"` field of `std.generator.next(generator<T>)` has type `T`;
+- `pair<A, B>` represents a binary heterogeneous structure that can be initialized with `(a, b)`; `p[0]` / `p[1]` yield `A` / `B`, respectively; `zip`, `dict.items`, and `iter.enumerate` use pairs;
+- `tuple<A, B, C, ...>` represents a ternary or larger heterogeneous structure that can be initialized with `(a, b, c, ...)`; indexing and destructuring yield types by position;
+- `union<A, B>` represents one of the members, with `A | B` as its syntactic sugar; multiple members can be flattened, for example `int | string | bool`; heterogeneous list literals are inferred as `list<union<...>>`; assignment and arguments are checked by member; `union<T, null>` is exactly equivalent to `T?`, and `(A | B)?` is equivalent to `union<A, B, null>` (`null` only enters the nullable flag and is not retained as a member);
 - Union supports common control-flow narrowing: the then/else of `if (x is T)`, `!`, `&&`, `case is T` in `match`, and subsequent `default` branches;
 - Supports narrowing of stable field paths, for example `if (b.value is int) { b.value + 1; }`, including nested fields;
 - Writes to fields/variables and receiver method calls invalidate relevant path narrowings; `||` only performs safe negative narrowing;
 - Narrowing bindings revert to the declared type after an assignment to avoid continuing to use stale narrowed types in branches;
-- `A & B` represents an intersection: the value must satisfy all members simultaneously, and it is used to require parameters, fields, or return values to implement multiple irs at once, for example `func render(x: Drawable & Keyed)`; `&` has higher precedence than `|`, `A & B | C` is equivalent to `(A & B) | C`, and an intersection can be a `union` member, such as `union[Drawable & Keyed, int]`;
+- `A & B` represents an intersection: the value must satisfy all members simultaneously, and it is used to require parameters, fields, or return values to implement multiple irs at once, for example `func render(x: Drawable & Keyed)`; `&` has higher precedence than `|`, `A & B | C` is equivalent to `(A & B) | C`, and an intersection can be a `union` member, such as `union<Drawable & Keyed, int>`;
 - `pair` / `tuple` / `union` are static types: pairs/tuples are still lists at runtime, but tuple/pair literals and pairs produced by `zip`, `dict.items`, and `iter.enumerate` are immutable lists that cannot be index-assigned and print as `(a, b)`; union / intersection annotations are checked by member at runtime (generic arguments and ref inner types are still static-only); unions containing `null` normalize to nullable types;
 - Variables, parameters, fields, and return values annotated with `pair` / `tuple` verify at runtime that the value is an immutable tuple and that its element count matches the annotation;
 - Tuples/pairs can be used as `dict` keys or `set` elements provided all elements recursively belong to legal key types (`int/float/bool/string/char/byte/bytes/null`, nested tuple/pair, hashable struct/enum); tuples containing mutable list/dict, NaN, or similar elements cannot be keys;
 - Structs can also be `dict` keys or `set` elements: they can be hashed automatically when all fields recursively belong to legal key types; otherwise they can implement `std.dict_key.DictHashable` and provide a pure function `dict_hash(self) -> int` to customize hashing; if custom key equality is also needed, implement `key_eq(self, other) -> bool` from `std.dict_key.KeyEquatable`, which only affects dict/set key semantics and does not change ordinary `==`; structs containing mutable list/dict, NaN, or similar fields without a custom hash cannot be keys;
-- When key/element types are statically known, the type checker rejects unhashable types early at `dict[K, V]` / `set[T]` annotations, parameters, return values, fields, and `std.dict.*` / `std.set.*` builtin calls; `dict[any, V]` / `set[any]` are still checked at runtime;
+- When key/element types are statically known, the type checker rejects unhashable types early at `dict<K, V>` / `set<T>` annotations, parameters, return values, fields, and `std.dict.*` / `std.set.*` builtin calls; `dict<any, V>` / `set<any>` are still checked at runtime;
 - For the complete key rules, errors, and `std.dict.index_by` usage, see [key-semantics.md](key-semantics.md);
 - The subject of `match (a, b)` is a tuple/pair; the tuple pattern `(x, y)` matches only pair/tuple, while the sequence pattern `[x, y]` matches any two-element sequence; to pass a single tuple argument, use `f((a, b))`;
-- Container builtins such as `std.list.append` / `std.dict.keys` / `std.set.from_list` preserve type variable templates as first-class values: `let f = std.list.append; f([1], 2)` yields `list[int]`, while `f([1], "a")` reports an error; this template behavior is limited to known container builtins; for user-defined generic functions, see "User-Defined Generics";
+- Container builtins such as `std.list.append` / `std.dict.keys` / `std.set.from_list` preserve type variable templates as first-class values: `let f = std.list.append; f([1], 2)` yields `list<int>`, while `f([1], "a")` reports an error; this template behavior is limited to known container builtins; for user-defined generic functions, see "User-Defined Generics";
 - `is` and pattern types do not accept function type signatures.
 
 ### 2.3 Assignment and Data Operations
@@ -841,7 +835,7 @@ let copied_dict = std.dict.new({"a": 1});
 
 Container construction can be written as `list()` / `dict()`, or using the canonical paths `std.list.new()` /
 `std.dict.new()`; the single-argument form constructs from an iterable, and `dict` accepts a dict or an iterable of length-2
-pair/list items. Type annotations `list[T]` / `dict[K, V]` are unaffected.
+pair/list items. Type annotations `list<T>` / `dict<K, V>` are unaffected.
 
 Chained subscript assignment is supported: `a[0][1] = 9`, `d["a"]["b"] = 1`.
 
@@ -996,7 +990,7 @@ which binds the dict's key/value.
 - For explicit lazy iteration, use `std.list.iter(xs)`, `std.dict.iter_keys(d)`, `std.dict.iter_values(d)`, `std.dict.iter_items(d)`, or `std.dict.iter(d)`; these return generators that can be used directly in `for` or `std.iter.*`;
 - When list indices are needed, use `std.utils.range((list).length())` or a C-style `for`;
 - string iterates over UTF-8 characters; bytes iterates over byte values in `0..255`;
-- User types must satisfy `std.traits.Iterable` (`iter(self): generator[T]`) to be traversed by `for`; otherwise a compile-time error is reported; `any` is checked at runtime;
+- User types must satisfy `std.traits.Iterable` (`iter(self): generator<T>`) to be traversed by `for`; otherwise a compile-time error is reported; `any` is checked at runtime;
 - A strong `ref T` can also be traversed by `for` when `T` is iterable; the loop unwraps one ref layer and iterates over the target; `weak T` must be upgraded with `std.ref.upgrade` first;
 - The object being iterated over is evaluated once at the start of the loop; modifying the original object during the loop does not change this traversal;
 - The loop variable is valid only within the loop scope; even when `let` is omitted, it is still a new block-scoped variable that shadows an outer variable of the same name;
@@ -1704,7 +1698,7 @@ Rules:
 - `weak` is a contextual keyword only in the `weak T` type-prefix position; elsewhere it can be used as a variable, field, or macro name;
 - `?.` is general optional field access; when the left side is `null`, the result is `null`; a call immediately following a member is also short-circuited together (`a?.b(args)` does not evaluate the arguments); `?()` and `?[index]` are not supported; nullable functions / lists should first have their type narrowed with `as`;
 - When different types reference each other, `ref T?` can point to a type that has not yet been declared, while `weak T?` is used for a non-owning reverse edge;
-- `?` binds to the whole `ref T`: `ref T?` is a **nullable ref** (equivalent to `(ref T)?`), not "a ref pointing to a nullable value"; for the latter use `ref union[T, null]`; `ref (T?)` is currently unsupported;
+- `?` binds to the whole `ref T`: `ref T?` is a **nullable ref** (equivalent to `(ref T)?`), not "a ref pointing to a nullable value"; for the latter use `ref union<T, null>`; `ref (T?)` is currently unsupported;
 - Strong `ref` cycles are left to the GC; value cycles in ordinary struct / list / dict still report `recursive value would create a cycle`;
 - The ref heap is strictly thread-local. `ref` / `weak` (including nested ones) cannot be channel payloads; before crossing threads, take a plain value snapshot with `std.ref.snapshot(a)`, or use an owner-thread message protocol.
 
@@ -1720,7 +1714,7 @@ let snapshot = xs.*;    // value snapshot; modifying the snapshot does not affec
 std.ref.set(xs, [4, 5]);
 ```
 
-- `ref(expr)` accepts any non-ref/weak/null value; `ref.*` / `std.ref.get` gets a snapshot, and `std.ref.set` replaces the target; container elements are not wrapped automatically, so elements of `list[ref T]` need `ref(...)`;
+- `ref(expr)` accepts any non-ref/weak/null value; `ref.*` / `std.ref.get` gets a snapshot, and `std.ref.set` replaces the target; container elements are not wrapped automatically, so elements of `list<ref T>` need `ref(...)`;
 - When calling container methods through a ref, read-only methods (`length` / `contains` / `get` / `keys`, etc.) return a value, while methods that return a container (`append` / `reverse` / `delete`, etc.) write the result back to the shared target; `pop*` methods that return an envelope do not currently support method write-back and require `std.inplace` or `std.ref.snapshot` followed by replacing the target;
 - Weak references can read the shared target only through `upgrade()`; before writing, similarly upgrade first to obtain a strong ref;
 - The write-back target of an `&self` method is a variable, parameter, global name, field, index, or ref target; a non-place receiver reports `&self method X requires a writable variable, field or index` and suggests `ref(value)` or `std.inplace`; copies captured by closures, stored in containers, or obtained via `ref(self)` are not written back to the caller after the method returns;
@@ -1846,7 +1840,7 @@ match (a) {
 - `match` supports variant patterns, field patterns, and guards;
 - JSON encoding is `{"$enum":"Event.UserMsg","payload":{...}}`;
 - An enum can be used as a `dict` key or `set` element: it is automatically hashed when all payload fields are recursively hashable; it can also implement `std.dict_key.DictHashable` to customize `dict_hash`; an enum containing mutable list/dict, NaN, or similar fields and having no custom hash cannot be used as a key;
-- Values of the same enum type can use `|` to construct an ordered set: `Perm.Read | Perm.Write` yields `set[Perm]`; using `|` between different enum types reports an error;
+- Values of the same enum type can use `|` to construct an ordered set: `Perm.Read | Perm.Write` yields `set<Perm>`; using `|` between different enum types reports an error;
 - For `set`, `|` / `&` compute union / intersection respectively, and `set & value` keeps members equal to that value; `^` still supports only integers;
 - Mutually recursive enums are not yet supported (self-referential enums are supported), nor is automatic JSON decoding for enums.
 
@@ -2689,7 +2683,7 @@ std.regex.split(",", "a,b,c")                  // [a, b, c]
 Rules:
 
 - Uses PCRE2 regex syntax, compatible with common ECMAScript usage; raw strings `r"..."` are recommended for regexes/paths (no escaping; write double quotes as `""`); Unicode code point escapes use `\x{...}` (such as `\x{4f60}`), not `\uXXXX`;
-- `flags` can be the string `"imu"` or typed `std.regex.Flag.Caseless` / `Multiline` / `Unicode`, or a `set[Flag]` combined with `Flag.Caseless | Flag.Multiline`; typed flags map to `i`/`m`/`u`;
+- `flags` can be the string `"imu"` or typed `std.regex.Flag.Caseless` / `Multiline` / `Unicode`, or a `set<Flag>` combined with `Flag.Caseless | Flag.Multiline`; typed flags map to `i`/`m`/`u`;
 - Without `u`, matching is by UTF-8 bytes, and `start` / `end` of `search` / `find_all` are byte offsets;
 - With `u`, matching is by Unicode code points, supporting `\p{...}`, Unicode character classes, and Unicode case folding; `start` / `end` are code point offsets; `u` mode requires the pattern and text to be valid UTF-8;
 - `search` / `find_all` return `{text, start, end, groups}`; when the pattern contains named capture groups `(?<name>...)`, an additional `named` dictionary is included; named groups that did not participate in the match have value `null`; when there are no named groups, the result does not contain a `named` key;
@@ -2850,7 +2844,7 @@ Waiting for a task uses the built-in macro `std.task.wait!` (`std.task.wait!(t)`
 which expands to `t.wait()`); a bare `wait` is just an ordinary identifier. `launch` / `await` are still
 expression-start contextual keywords, not global reserved words.
 
-`launch f()` creates a new task and immediately returns `task[T]`; `std.task.wait!(t)` is equivalent to `t.wait()`;
+`launch f()` creates a new task and immediately returns `task<T>`; `std.task.wait!(t)` is equivalent to `t.wait()`;
 `await f()` is equivalent to `std.task.wait!(launch f())`, starting the call and waiting immediately:
 
 ```ski
@@ -2886,7 +2880,7 @@ Rules:
   and the handler covers failure inside the task; `launch f() on error(...)` still only covers the launch call and emits a warning;
 - `std.task.wait!` does not accept a timeout argument; for a timeout write `t.wait(ms)` or
   `std.task.wait(t, ms)`;
-- `t.try_wait()` returns `result[T, error]`, allowing you to inspect the result without throwing;
+- `t.try_wait()` returns `result<T, error>`, allowing you to inspect the result without throwing;
 - `std.*_async` are ordinary functions that return the sync version's value type; when called directly inside a stackful fiber they can suspend the current fiber at arbitrary call depth; at top level use `await` / `launch` to enter a fiber; calling directly outside a fiber reports `async.requires_fiber`;
 - Embedded hosts and the standard library follow the same async convention: interfaces that need a result or may fail use `*_async`, called via
   `await` / `launch`; one-way fire-and-forget delivery interfaces use `post_*`, which when called directly enqueue immediately
@@ -2946,7 +2940,7 @@ endpoint.stats -> dict
 - `waiters` / `send_waiters` / `recv_waiters` return the current waiter count;
 - `total_sends` / `total_recvs` / `send_timeouts` / `recv_timeouts` are cumulative statistics;
 - `stats` returns a dict containing the above fields;
-- Static types: `Channel` returns `pair[thread_endpoint, thread_endpoint]`, and endpoints can be assigned to
+- Static types: `Channel` returns `pair<thread_endpoint, thread_endpoint>`, and endpoints can be assigned to
   `endpoint`; `pool.submit` returns `thread_future`, assignable to `job`; `Message.from`
   returns `thread_message`, and the spawn family returns `thread`.
 
@@ -3200,16 +3194,16 @@ Rules:
 #### Thread sharing and lock!
 
 ```text
-std.thread.Shared(value) -> Shared[T]
+std.thread.Shared(value) -> Shared<T>
 shared.get() -> T
 shared.load() -> T
 
-std.thread.Locked(value) -> Locked[T]
+std.thread.Locked(value) -> Locked<T>
 locked.lock(fn) -> new value
 locked.lock_timeout(fn, timeout_ms) -> new value
 locked.get() -> value
 locked.set(value)
-locked.acquire([timeout_ms]) -> LockedGuard[T]
+locked.acquire([timeout_ms]) -> LockedGuard<T>
 guard.value / guard.set(v) / guard.release()
 locked.wait(predicate[, timeout_ms]) -> bool
 locked.notify()
@@ -3219,8 +3213,8 @@ lock!(locked) { ... }
 lock_as!(locked, name) { ... }
 ```
 
-`Shared[T]` is an immutable cross-thread shared snapshot capability, lock-free; each `get()` / `load()` yields a new private
-data-only copy. `Locked[T]` is a shared data-only cell protected by an explicit lock, shared across threads in the same process;
+`Shared<T>` is an immutable cross-thread shared snapshot capability, lock-free; each `get()` / `load()` yields a new private
+data-only copy. `Locked<T>` is a shared data-only cell protected by an explicit lock, shared across threads in the same process;
 both can be placed in `std.thread.Message.from(payload, handles)` handles to pass to other threads, or used via
 `spawn_function`'s ctx.handles. Handles keep strong references in handles, and remain valid after the sender drops the original value
 (Channel Endpoint still keeps weak reference/invalidation semantics). Capability handles such as `Shared` / `Locked` / Endpoint cannot be
@@ -3231,7 +3225,7 @@ let shared = std.thread.Shared({"items": [1, 2]});
 let first = shared.get();
 let second = shared.load();
 
-let counter: Locked[int] = std.thread.Locked(0);
+let counter: Locked<int> = std.thread.Locked(0);
 
 lock!(counter) {
   counter = counter + 1;
@@ -3247,9 +3241,9 @@ guard.release();
 
 Rules:
 
-- `Shared[T]` takes an immutable snapshot of the data-only value at construction; `get()` / `load()` return independent copies that do not share
+- `Shared<T>` takes an immutable snapshot of the data-only value at construction; `get()` / `load()` return independent copies that do not share
   values; subsequent modifications to the source value or any copy do not affect the shared snapshot or other copies;
-- `Locked[T]`'s `T` must be a data-only value; construction, `set()`, and `lock(fn)` write-back all validate;
+- `Locked<T>`'s `T` must be a data-only value; construction, `set()`, and `lock(fn)` write-back all validate;
 - `lock(fn)` holds the lock throughout the closure's execution (including suspension inside the closure) and writes `fn`'s return value back to the shared value;
   `lock_timeout(fn, ms)` reports `thread.mutex_timeout` on timeout;
 - `lock!(m) { ... }` binds the value inside the lock to `m`, and writes back the value at block end/return; `lock_as!(m, v) { ... }`
@@ -3264,8 +3258,8 @@ Rules:
 - `set()` does not automatically wake waiters; call `notify()` / `notify_all()` after changing state that the predicate depends on;
 - Destroying a guard without releasing it automatically unlocks; a common pattern is `acquire()` plus `defer guard.release()`;
 - `Lockable` is a default-imported structural prelude proto (any value implementing `lock(self, fn)` satisfies it),
-  and can be used in `[T Lockable]` generic constraints; `Locked[T]` satisfies `Lockable` at runtime;
-- `Locked[T]` is only shared between threads in the same process; cross-process mutual exclusion uses `std.ipc.shared_value` / `std.ipc.lock`.
+  and can be used in `<T Lockable>` generic constraints; `Locked<T>` satisfies `Lockable` at runtime;
+- `Locked<T>` is only shared between threads in the same process; cross-process mutual exclusion uses `std.ipc.shared_value` / `std.ipc.lock`.
 
 #### Cross-process sharing and std.ipc
 
@@ -3277,7 +3271,7 @@ shared.load(slot) -> int
 shared.store(slot, value)
 shared.fetch_add(slot, delta) -> old value
 shared.compare_exchange(slot, expected, desired) -> bool
-shared.slots() -> list[string]
+shared.slots() -> list<string>
 shared.close()
 
 ipc.lock(path[, options]) -> Lock
@@ -3311,7 +3305,7 @@ print(m.get()["hits"]);
 Rules:
 
 - `ipc.shared_state` provides cross-process shared 64-bit integer slots and atomic `load` / `store` / `fetch_add` / `compare_exchange`; POSIX uses mmap/atomic operations, Windows uses CreateFileMapping / MapViewOfFile with Interlocked atomic operations; the file stores and validates magic / version / slot list;
-- `shared_state`'s `options`: `create: bool` (default `false`), `slots: list[string]` (required), `remove_on_close: bool` (default `false`); `close()` is idempotent, and continued use after closing reports an error;
+- `shared_state`'s `options`: `create: bool` (default `false`), `slots: list<string>` (required), `remove_on_close: bool` (default `false`); `close()` is idempotent, and continued use after closing reports an error;
 - `ipc.lock` takes an OS-level advisory exclusive lock on a normal file: POSIX `flock`, Windows `LockFileEx`; the kernel automatically releases the lock when the process exits; `options.timeout_ms` defaults to `0` (wait indefinitely), timeout reports `ipc.lock`; fiber waiting yields scheduling; lock file permissions `0600`;
 - `ipc.shared_value` is a cross-process locked value: the file lock provides mutual exclusion, and the value is stored in a data file at the same path in the binary format of `std.entry.encode_value`; initialization is done inside the lock, writing `initial` only on first creation; any data-only value is supported, including int/float/bool/string/null, bytes, struct, enum, list/dict, and nested combinations, with types restored along with the value;
 - `ipc.shared_value(path, initial, options)`'s `options` are passed through to the file lock (`timeout_ms`, `create`); `shared_value.lock(fn)` executes exclusively and writes back the return value, while `get()` / `set(v)` read and write inside the lock; if the closure fails, the old value remains unchanged and the lock is released; multiple handles to the same path share the same value, and subsequent `initial` values are ignored;
@@ -3430,7 +3424,7 @@ For thread-local env/cwd, owner-thread constraints for FFI callbacks, and enviro
 `std.sys` exposes script invocation information:
 
 ```text
-std.sys.args()        → list[string]  // arguments after the script path
+std.sys.args()        → list<string>  // arguments after the script path
 std.sys.script()      → string        // script path; empty for stdin/REPL
 std.sys.executable()  → string        // interpreter executable
 std.sys.exit([code])                  // stop the script and exit with code (0–255)
@@ -3618,7 +3612,7 @@ std.process.kill(process[, signal])
 std.process.close(process)
 std.process.pid(process)
 std.process.rss(process_or_pid) → int (bytes)
-std.process.children(process_or_pid) → list[int]
+std.process.children(process_or_pid) → list<int>
 std.process.tree_rss(process_or_pid) → int (bytes)
 ```
 
@@ -3631,8 +3625,8 @@ The old name `std.process.spawn` has been removed; use `spawn_command`.
 `options`:
 
 ```text
-args   list[string], excluding argv[0]; the program path is provided by file
-env    dict[string, string]; inherits the parent process environment when omitted
+args   list<string>, excluding argv[0]; the program path is provided by file
+env    dict<string, string>; inherits the parent process environment when omitted
 cwd    string
 stderr std.process.StderrMode.Pipe (default) or std.process.StderrMode.Inherit
 ```

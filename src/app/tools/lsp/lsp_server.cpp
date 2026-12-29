@@ -711,6 +711,9 @@ std::string receiver_type_base(const std::string &type_text) {
         text.find(" & ") != std::string::npos ||
         text.find("->") != std::string::npos)
         return std::string();
+    const std::size_t angle = text.find('<');
+    if (angle != std::string::npos)
+        text.resize(angle);
     const std::size_t bracket = text.find('[');
     if (bracket != std::string::npos)
         text.resize(bracket);

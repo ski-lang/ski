@@ -99,7 +99,7 @@ println(str(fact(6)));
     (
         "collections",
         '''
-let xs: list[int] = [3, 1, 2];
+let xs: list<int> = [3, 1, 2];
 let m: dict = {"a": 1, "b": 2};
 xs[1] = 7;
 m["c"] = 5;
@@ -154,7 +154,7 @@ std.console.write_line("total=" + str(total(4)));
     (
         "for_in_loops",
         '''
-func sum_pos(xs: list[int]): int {
+func sum_pos(xs: list<int>): int {
   let total: int = 0;
   for (let x in xs) {
     if (x < 0) { continue; }
@@ -164,7 +164,7 @@ func sum_pos(xs: list[int]): int {
   return total;
 }
 
-let xs: list[int] = [3, -1, 4, 12, 5];
+let xs: list<int> = [3, -1, 4, 12, 5];
 let total: int = 0;
 for x in xs {
   total += x;
@@ -553,9 +553,9 @@ println(str(g.n) + ":" + g.label + ":" + str(local_now) + ":" + str(made) + ":" 
         "mixed_index_member_incdec",
         '''
 struct Cell { v: int; }
-struct Grid { cells: list[Cell]; lookup: dict; }
+struct Grid { cells: list<Cell>; lookup: dict; }
 let grid = Grid { cells: [Cell { v: 1 }, Cell { v: 2 }], lookup: {"a": [10, 20], "b": [30]} };
-let xs: list[int] = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+let xs: list<int> = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 xs[0] += 2;
 xs[1] -= 1;
 xs[2] *= 3;
@@ -593,7 +593,7 @@ func make_counter(start: int) {
     return box.total;
   };
 }
-func fill(m: dict, keys: list[string], delta: int): int {
+func fill(m: dict, keys: list<string>, delta: int): int {
   let i = 0;
   while (i < keys.length()) {
     m[keys[i]] += delta;
@@ -607,7 +607,7 @@ let r1 = next(3);
 let r2 = next(5);
 let m = {"a": 1, "b": 10};
 let f1 = fill(m, ["a", "b"], 4);
-let xs: list[int] = [10, 20, 30];
+let xs: list<int> = [10, 20, 30];
 let idx = 0;
 xs[idx + 1] += xs[idx];
 println(str(r1) + ":" + str(r2) + ":" + str(f1) + ":" + str(m["b"]) + ":" + str(xs[1]));
@@ -942,7 +942,7 @@ ERROR_CASES = [
     ),
     (
         "unsupported_call_assign",
-        'func make(): list[int] { return [1, 2]; }\nmake()[0] = 2;\n',
+        'func make(): list<int> { return [1, 2]; }\nmake()[0] = 2;\n',
         "CG0001",
     ),
     (

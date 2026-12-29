@@ -160,7 +160,7 @@ shared.close()
 
 ```text
 create: bool
-slots: list[string]
+slots: list<string>
 remove_on_close: bool
 ```
 

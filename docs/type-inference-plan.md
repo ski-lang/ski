@@ -14,13 +14,11 @@
 
 ### 隐式泛型
 
-泛型声明和类型标注同时支持 C++ 风格 `<...>` 与暂时兼容的 `[...]` 写法；本文示例沿用 `[...]` 形式，两种语法语义相同。
-
 `func`、方法和 lambda 的未标注参数（无默认值、非 `self`、非可变参数、非模式绑定）等价于隐式泛型参数：
 
-- 扫描函数体得到闭集协议约束后，参数类型是隐式类型变量 `T`，约束例如 `T: Indexable[K, V]`、`T: Add[R, O]` 或 `T: Iterable[E]`；没有约束时为无约束 `T`；
+- 扫描函数体得到闭集协议约束后，参数类型是隐式类型变量 `T`，约束例如 `T: Indexable<K, V>`、`T: Add<R, O>` 或 `T: Iterable<E>`；没有约束时为无约束 `T`；
 - 函数体和返回值都按类型变量检查，调用时用实参类型实例化 `T`，并从协议匹配绑定 `K` / `V` / `R` / `O` 等辅助变量；
-- 调用点验证泛型约束，失败时报告协议期望与实际类型（例如 `expected Indexable[any, any], got int`）；
+- 调用点验证泛型约束，失败时报告协议期望与实际类型（例如 `expected Indexable<any, any>, got int`）；
 - 因此参数与返回类型直接相关的函数（恒等、包装容器、取下标、算术运算等）保持这种类型关系，而不是在 `return` 处按运算符或使用点把类型展开成 union；同一参数同时有运算符使用和其他普通使用时仍保留该协议约束，多个不同返回分支再按分支类型 join（调用实例化后最小化）；
 - 上下文提供的期望函数签名优先，此时不创建隐式泛型参数；默认值参数仍使用默认值推导。
 
@@ -51,9 +49,9 @@
 ## 3. 返回值推导
 
 - 收集所有 `return` 表达式的静态类型，用 `join_types` 合并；
-- 合并结果可以包含隐式泛型类型变量（例如 `T`、`list[T]` 或协议结果参数 `O`），写入 `function_code::inferred_ret_type`；
+- 合并结果可以包含隐式泛型类型变量（例如 `T`、`list<T>` 或协议结果参数 `O`），写入 `function_code::inferred_ret_type`；
 - 调用时在完整类型绑定（实参绑定的 `T` 与协议约束绑定的辅助变量）下实例化，实例化后的 union 会做最小化，相同分支不产生重复 union；
-- 调用点提供的期望类型会细化开放返回类型（例如 `func f() { return []; }` 在 `let xs: list[int] = f();` 的 `return []` 处得到 `list[int]`），各 `return` 分支分别细化后再 join；确定不匹配的分支仍报静态错误；
+- 调用点提供的期望类型会细化开放返回类型（例如 `func f() { return []; }` 在 `let xs: list<int> = f();` 的 `return []` 处得到 `list<int>`），各 `return` 分支分别细化后再 join；确定不匹配的分支仍报静态错误；
 - 推不出、没有 return 或全为 `any` 时返回 `any`；
 - 显式 `ret_type` 优先，运行时仍按它做返回路径的强制转换。
 
@@ -123,9 +121,9 @@ strict 模式在 `let` / `const` 声明处报告
   （字段 / 方法）、下标、迭代以及协议求交（union 的泛型协议绑定按成员
   合并后再最小化）；
 - `finish_union_constraint`（`static_type.cpp`）在注解层仍只去掉完全
-  重复的成员（`union[int, int]` → `int`），**不**做包含关系化简
+  重复的成员（`union<int, int>` → `int`），**不**做包含关系化简
   （`int | number` 保持原样）。运行时用成员列表做 ref 解包：
-  `union[int, number]` 接受 `ref int`，而等价的 `number` 拒绝。这是
+  `union<int, number>` 接受 `ref int`，而等价的 `number` 拒绝。这是
   已记录、暂不修复的语义不一致，详见 `docs/ref-semantics.md` 第 7 节。
 
 **8.1.3 变量标注作为存储约束。** **已实现**：`let` / `const` 的
@@ -134,8 +132,8 @@ strict 模式在 `let` / `const` 声明处报告
 `VarInfo::type` 保存实际存储值的推导类型。例如
 `let x: int | string = 1;` 中 `x` 的约束为 `int | string`，当前存储
 类型是 `int`；重新赋值 `x = "s";` 后存储类型随右值更新为 `string`。
-空容器字面量等开放槽（如 `[]`）由约束补全（`list[any]` → 约束中的
-`list[int]`），构造器/标量转换写入的值仍取转换后的目标类型，显式
+空容器字面量等开放槽（如 `[]`）由约束补全（`list<any>` → 约束中的
+`list<int>`），构造器/标量转换写入的值仍取转换后的目标类型，显式
 `: any` 保持为动态 `any`。字段/下标写入沿用变量的约束，分支赋值按
 流敏状态合并。
 
@@ -150,8 +148,8 @@ strict 模式在 `let` / `const` 声明处报告
 | 前向 / 相互递归调用 | **已实现**：lint / LSP 在整份文件解析完后再检查（`enable_deferred_checks`），函数声明解析时已登记；未标注顶层 `let` 在检查前做有限轮初始值类型预推断；未注解返回值顶层函数（含泛型 / generator / 方法 / 顶层装饰器与方法装饰器）先做依赖图/SCC 汇总预推断（DAG 按拓扑顺序，互递归分量先取非环返回/`yield` 分支种子再做有限轮不动点迭代） | 生成器函数、方法与装饰器方法/顶层装饰器函数的未注解元素与 send 类型已纳入预推断，LSP hover / completion 可见 |
 | 未标注参数的 `func` / 方法 / lambda | **已实现**：无默认值的未标注参数是隐式泛型类型变量；闭集操作协议作为约束，调用时实例化并验证 | 无约束时仍接受任意实参；默认值参数继续按默认值推导 |
 | `let f = n -> ... f(n - 1);` | **已实现**：先预绑定参数签名；无返回注解时遍历不调用自身的 `return` 分支得到结果种子，再正常检查函数体；多返回分支 lambda 使用已收集的返回类型。无注解参数仍按隐式泛型规则处理 | 参数无注解且无约束时按无约束类型变量处理 |
-| `for v in (list[int] \| list[string])` | **已实现**：`iterable_element` 按 union 成员分发 | `int \| string` |
-| `let Box { value } = b;`（`b: Box[int]`） | **已实现**：用 subject 的实例参数实例化模式字段类型 | `int` |
+| `for v in (list<int> \| list<string>)` | **已实现**：`iterable_element` 按 union 成员分发 | `int \| string` |
+| `let Box { value } = b;`（`b: Box<int>`） | **已实现**：用 subject 的实例参数实例化模式字段类型 | `int` |
 | `expr on error (e) { ... }` | **已实现**：`e` 为 `error`，handler 体总会被检查，结果 join handler 尾部类型 | 未知 handler 结果仍回退 `any` |
 | 内层作用域赋值 | **已实现**：`if` / `else`、`switch`、`match` 分支结束后合并状态（终止分支不流入；无 `else` / `default` 保留原路径；循环体与进入前状态 join），不再直接降为 `any` | 分支合并已完成；流敏感分支分析覆盖赋值与路径 facts |
 
@@ -169,7 +167,7 @@ strict 模式在 `let` / `const` 声明处报告
 `**` 的内置窄化都已接入。例如 `(int | string) + int` 得到
 `int | string`，`(int | number) + int` 最小化为 `number`；
 无法成立或含开放成员时保持 `any`。`Pow` 对数值 union 不再误报
-`expected number, got union[int, float]`，非数值成员仍报
+`expected number, got union<int, float>`，非数值成员仍报
 `expected number, got string`。
 
 **8.3.2 `match` 表达式的结果。** **已实现**：`NODE_MATCH` 在 `infer` 中
@@ -179,9 +177,9 @@ subject 收窄与语句 match 共用 `prepare_match_arm`。
 **8.3.3 union 上的成员 / 下标 / 方法 / 可选链。**
 
 - **已实现**：下标、字段、方法、迭代都按 union 成员分发：
-  `list[int] | dict[int, string]` 的 `x[0]` 得到 `int | string`，
+  `list<int> | dict<int, string>` 的 `x[0]` 得到 `int | string`，
   `A | B` 的 `x.f` / `x.m` 得到成员结果的合并，
-  `for v in (list[int] | list[string])` 的元素是 `int | string`；
+  `for v in (list<int> | list<string>)` 的元素是 `int | string`；
 - null 成员在成员访问与下标时被跳过（它是错误路径），因此 `A?` 的
   `x.f` 与 `x[0]` 得到非 null 成员的结果，`x?.f` 再叠加可空；
 - 交集类型 `A & B` 的字段与方法、以及实现了 `at` 的下标都按成员解析；
@@ -191,7 +189,7 @@ subject 收窄与语句 match 共用 `prepare_match_arm`。
 **8.3.4 空容器。** **不做**：写入是否执行由运行时 / 控制流决定，
 `let xs = []; xs.append(1); xs[0]` 的元素保持 `any`，与既有
 `unannotated container mutation stays dynamic` 策略一致。需要元素
-类型时请显式注解（`let xs: list[int] = [];`）。
+类型时请显式注解（`let xs: list<int> = [];`）。
 
 **8.3.5 `on error` 表达式。** **已实现**：结果取成功类型与 handler
 尾部表达式类型的最小 union；handler 前面的语句正常检查，尾部表达式只
@@ -252,10 +250,10 @@ yield 的元素类型仍由全部 yield 值 join。
   `inferred_ret_type`，前向调用者可见；预推断抑制诊断，实际声明仍按源码
   顺序检查并报告错误；
 - 预推断现在也包含未注解的 generator 函数及 generator 方法：`inferred_ret_type`
-  保存完整 `generator[element, send]` 摘要，前向调用、依赖图和自递归分量都能
+  保存完整 `generator<element, send>` 摘要，前向调用、依赖图和自递归分量都能
   看到推断出的 yield 元素类型与稳定 send 轴的闭集约束；装饰器方法会把隐藏
   generator body 的摘要同步到 wrapper 的方法签名；推断结果也会进入持久绑定，
-  LSP hover / completion 展示 `generator[element, send]`。无法从当前摘要确定
+  LSP hover / completion 展示 `generator<element, send>`。无法从当前摘要确定
   的类型仍保持 `any`，由运行时检查兜底。
 - 裸 `callable` 标注只作为存储约束，不再抹掉已推断的函数签名；因此顶层
   装饰器 lowering 链能保留被装饰函数的参数与返回类型，并在按序检查前发布
@@ -266,7 +264,7 @@ yield 的元素类型仍由全部 yield 值 join。
   推断类型只作为读取提示，下标 / 字段写入、容器修改方法（如 `append` /
   `insert` / `merge` / `add` / `push`）、对应内建函数以及 `&self` 方法在写入
   不匹配时把受影响的推断类型参数开放为 `any`（容器保留形状，如
-  `list[any]`、`dict[any, any]`；其他推断类型保守退化为 `any`），并同步更新
+  `list<any>`、`dict<any, any>`；其他推断类型保守退化为 `any`），并同步更新
   持久绑定供后续检查与 LSP 使用。显式类型注解、字段声明和已标注签名仍保持
   严格约束，不匹配照常报错。
 

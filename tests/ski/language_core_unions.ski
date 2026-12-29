@@ -42,10 +42,10 @@ check.test("union annotation rejects null without null member", func() {
   check.error(func() {
     let x: union<int, string> = v;
     return x;
-  }, "expects union[int, string], got null");
+  }, "expects union<int, string>, got null");
   check.error(func() {
     return union_takes(v);
-  }, "expects union[int, string], got null");
+  }, "expects union<int, string>, got null");
   let ok: union<int, string, null> = v;
   check.equal(ok, null);
   let param: union<int, string>? = v;
@@ -60,7 +60,7 @@ check.test("union annotations check members at runtime", func() {
   check.error(func() {
     let x: union<int, string> = rejected;
     return x;
-  }, "expects union[int, string], got float");
+  }, "expects union<int, string>, got float");
 });
 
 check.test("intersection annotations check members at runtime", func() {
@@ -89,7 +89,7 @@ check.test("union kind prefilter keeps named members", func() {
   check.error(func() {
     let x: union<UnionMaskStruct, int> = bad;
     return x;
-  }, "expects union[UnionMaskStruct, int], got float");
+  }, "expects union<UnionMaskStruct, int>, got float");
   let list_value: any = [1, 2];
   let c: union<list<int>, dict<string, int>> = list_value;
   check.equal(c, [1, 2]);

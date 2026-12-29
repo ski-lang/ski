@@ -41,7 +41,7 @@ examples/      模型与数据集示例
 ### 3.1 数据集协议
 
 ```ski
-proto Dataset[T any] {
+proto Dataset<T any> {
   func length(self): int;
   func get(self, index: int): T;
 }
@@ -55,13 +55,13 @@ struct TensorDataset {
 }
 ```
 
-- `values` 可以是 `list[tensor]`、`list[dict]` 或 `dict[string, tensor]`；
+- `values` 可以是 `list<tensor>`、`list<dict>` 或 `dict<string, tensor>`；
 - `get(i)` 返回第 i 个样本（tensor / dict / list）。
 
 ### 3.2 组合函数
 
 ```text
-train.batch(iterable, batch_size, drop_last = false) -> generator[list]
+train.batch(iterable, batch_size, drop_last = false) -> generator<list>
 train.shuffle(iterable, seed = 0) -> generator
 train.map(iterable, fn) -> generator
 train.collate(samples) -> any        // 递归拼接 list/dict 中的 tensor
@@ -94,7 +94,7 @@ struct DataLoader {
 for (let batch in loader) { ... }
 ```
 
-- 默认产出 `list[T]`；提供 `collate` 时产出其返回值；
+- 默认产出 `list<T>`；提供 `collate` 时产出其返回值；
 - `shuffle` 每个 epoch 用 `seed + epoch` 重新排列；
 - 不在 loader 内默认开线程。
 
@@ -158,7 +158,7 @@ train.evaluate(loader, parameters, loss_fn) -> dict
 - `batch` / `shuffle` / `map` / `collate` / `stack`；
 - 单元测试：空数据集、不完整 batch、dict/list 样本、seed 可复现。
 
-验收：能把 `list[tensor]` 或 `list[dict]` 稳定地喂给训练循环。
+验收：能把 `list<tensor>` 或 `list<dict>` 稳定地喂给训练循环。
 
 D1 验收记录：
 
@@ -259,7 +259,7 @@ GC 缺陷，需要单独的排查任务，暂不阻塞本示例。
 
 ## 9. 验收标准
 
-- `list[tensor]` / `list[dict]` 数据集可稳定分 batch；
+- `list<tensor>` / `list<dict>` 数据集可稳定分 batch；
 - shuffle 可复现；
 - `train.epoch` 能配合 `std.grad` 优化器完成训练；
 - checkpoint 保存-恢复后训练可继续；

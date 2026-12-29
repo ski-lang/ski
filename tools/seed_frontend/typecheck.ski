@@ -147,7 +147,7 @@ package typecheck {
   }
 
   func tc_require_node(expected, actual, node, what) {
-    if (std.string.starts_with(expected, "list[") &&
+    if (std.string.starts_with(expected, "list<") &&
         node["kind"] == "list") {
       let inner = std.string.substr(expected, 5, (expected).length() - 6);
       let items = node["fields"]["items"];
@@ -360,7 +360,7 @@ package typecheck {
 
   func tc_check_list_literal(node) {
     let items = node["fields"]["items"];
-    if ((items).length() == 0) { return "list[any]"; }
+    if ((items).length() == 0) { return "list<any>"; }
     let elem = tc_check_node(items[0]);
     let homogeneous = elem != "any";
     let i = 1;
@@ -372,8 +372,8 @@ package typecheck {
       }
       i += 1;
     }
-    if (!homogeneous) { return "list[any]"; }
-    return "list[" + elem + "]";
+    if (!homogeneous) { return "list<any>"; }
+    return "list<" + elem + ">";
   }
 
   func tc_check_unary(node) {
@@ -485,7 +485,7 @@ package typecheck {
     let args = fields["args"];
     let arg_types = tc_check_expr_list(args);
     if (target_ty == "any") { return "any"; }
-    if (std.string.starts_with(target_ty, "list[") ||
+    if (std.string.starts_with(target_ty, "list<") ||
         target_ty == "string" || target_ty == "bytes" ||
         target_ty == "dict") {
       if (mname == "length") {
@@ -639,7 +639,7 @@ package typecheck {
     let target_ty = tc_check_node(fields["target"]);
     let index_ty = tc_check_node(fields["index"]);
     if (target_ty == "any") { return "any"; }
-    if (std.string.starts_with(target_ty, "list[")) {
+    if (std.string.starts_with(target_ty, "list<")) {
       tc_require("int", index_ty, fields["index"], "index");
       return std.string.substr(target_ty, 5, (target_ty).length() - 6);
     }
@@ -777,7 +777,7 @@ package typecheck {
       while (i < (items).length()) {
         let it = items[i];
         if (it["kind"] == "match_rest") {
-          tc_bind_pattern_name(it["fields"]["name"], "list[any]", it,
+          tc_bind_pattern_name(it["fields"]["name"], "list<any>", it,
                                annotated);
         } else {
           tc_bind_match_pattern(it, annotated, "any");

@@ -119,7 +119,7 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 `ComplexVector`：
 
-- 实现 `Indexable[int, Complex]` 与 `MutableIndexable[ComplexVector, int, Complex]`；
+- 实现 `Indexable<int, Complex>` 与 `MutableIndexable<ComplexVector, int, Complex>`；
 - `at(i)` 返回 `Complex`，越界报 `tensor.index`（`complex vector index out of range`）；
 - `set_at(i, z)` 返回更新后的 `ComplexVector`；
 - `length()` 返回长度，保留 `len()`；
@@ -127,9 +127,9 @@ cm.to_tensor() / to_tensors() / real() / imag()
 
 `ComplexMatrix`：
 
-- 实现 `Indexable[int, ComplexMatrixLine]` 与
-  `MutableIndexable[ComplexMatrix, int, any]`；`ComplexMatrixLine` 实现
-  `Indexable[int, Complex]`；
+- 实现 `Indexable<int, ComplexMatrixLine>` 与
+  `MutableIndexable<ComplexMatrix, int, any>`；`ComplexMatrixLine` 实现
+  `Indexable<int, Complex>`；
 - `length()` 返回行数；line 的 `length()` 返回元素个数；
 - `cm[i]` 返回 `ComplexMatrixLine`（shape `[1, cols]`）；
 - line 的元素下标 `cm[i][j]` 返回 `Complex` 标量；
@@ -276,8 +276,8 @@ C3 验收记录：
 - `coerce_store_value` 增加 `ComplexMatrix` 退化 view 到
   `ComplexVector` 的目标驱动转换；
 - `linalg.ski` 与 `generic_protocols.ski` 覆盖下标读写、切片赋值、行列 view、
-  `to_vector`、协议泛型（`Indexable[int, Complex]` /
-  `Indexable[int, ComplexMatrix]` / `MutableIndexable`）与别名隔离；
+  `to_vector`、协议泛型（`Indexable<int, Complex>` /
+  `Indexable<int, ComplexMatrix>` / `MutableIndexable`）与别名隔离；
   AST / VM / JIT 通过。
 
 ### C4：类型检查与运算符统一（已完成）
@@ -296,7 +296,7 @@ C4 验收记录：
   `ComplexVector` / `ComplexMatrix` 的情况（如 `z + cv`、`z * cm`、
   `2.0 / z`、`z / cv`）；
 - 实/复容器之间仍无隐式转换；
-- 协议泛型测试覆盖 `Indexable[int, Complex]`、`Indexable[int, ComplexMatrix]`
+- 协议泛型测试覆盖 `Indexable<int, Complex>`、`Indexable<int, ComplexMatrix>`
   与 `MutableIndexable`。
 
 ### C5：测试、文档与迁移收尾（已完成）
@@ -313,8 +313,8 @@ C5 验收记录：
   - `tests/ski/tensor.ski`：complex 视图、算术、批量写入、COW、原地更新；
   - `tests/ski/linalg.ski`：复数下标/切片/切片赋值/行列 view/`to_vector`/
     目标驱动转换/别名隔离/标量与容器运算；
-  - `tests/ski/generic_protocols.ski`：`Indexable[int, Complex]`、
-    `Indexable[int, ComplexMatrix]`、`MutableIndexable`；
+  - `tests/ski/generic_protocols.ski`：`Indexable<int, Complex>`、
+    `Indexable<int, ComplexMatrix>`、`MutableIndexable`；
   - `tests/cases/typecheck.py` 与 `tests/cases/runtime.py`：实/复容器混用
     必须显式转换；
 - 性能（RelWithDebInfo，2000 行矩阵，200000 次访问）：
@@ -340,7 +340,7 @@ C5 验收记录：
 | 转换 | `cm.to_vector()`、`let v: ComplexVector = cm[0:2]`、未标注目标保持 `ComplexMatrix` |
 | 别名 / COW | 绑定 view 后写不修改来源；两侧共享 storage 的分离 |
 | 运算符 | 标量/容器组合表、左标量、右标量、反向 `-` / `/`、不支持组合的报错 |
-| 协议 | `Indexable[int, Complex]`、`Indexable[int, ComplexMatrix]` 泛型调用 |
+| 协议 | `Indexable<int, Complex>`、`Indexable<int, ComplexMatrix>` 泛型调用 |
 | 后端 | AST、VM、JIT |
 | 工具 | ASan/UBSan、TSan |
 

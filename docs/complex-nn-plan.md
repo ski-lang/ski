@@ -19,9 +19,9 @@
 
 | 类型 | 协议 |
 |---|---|
-| `ComplexVector` | `Indexable[int, Complex]`、`MutableIndexable`、`Equatable`（`op_eq`）、`Iterable`（`iter`） |
-| `ComplexMatrix` | `Indexable[int, ComplexMatrixLine]`、`MutableIndexable`、`Equatable` |
-| `ComplexMatrixLine` | `Indexable[int, Complex]`、`MutableIndexable`、`Equatable` |
+| `ComplexVector` | `Indexable<int, Complex>`、`MutableIndexable`、`Equatable`（`op_eq`）、`Iterable`（`iter`） |
+| `ComplexMatrix` | `Indexable<int, ComplexMatrixLine>`、`MutableIndexable`、`Equatable` |
+| `ComplexMatrixLine` | `Indexable<int, Complex>`、`MutableIndexable`、`Equatable` |
 | `Complex` | 已有 `op_eq` 与算术方法 |
 
 ### 非目标
@@ -94,7 +94,7 @@ g_x = g_c - (1/n) · Σ_cols g_c
 
 不采用 `std.ops.Arithmetic` 约束复数容器，原因：
 
-- `Arithmetic[R, O]` 要求 `op_add` / `op_sub` / `op_mul` / `op_div` 都接受同一
+- `Arithmetic<R, O>` 要求 `op_add` / `op_sub` / `op_mul` / `op_div` 都接受同一
   个 `R`；
 - 容器当前的 `op_mul` 是“乘以复数标量”，逐元素容器乘法是 `hadamard`；
 - 语言不支持按参数类型重载同名方法，无法同时保留两种 `op_mul`。
@@ -107,7 +107,7 @@ g_x = g_c - (1/n) · Σ_cols g_c
 - `grad.mod_relu`：实/虚部分解，内部 f64 计算，输出保持输入的 complex dtype；
 - `grad.complex_layer_norm`：同上，支持可选复数 `weight` / `bias`；
 - `ComplexVector.op_eq`、`ComplexMatrix.op_eq`、`ComplexMatrixLine.op_eq`；
-- `ComplexVector.iter(): generator[Complex]`；
+- `ComplexVector.iter(): generator<Complex>`；
 - 测试：
   - `mod_relu` 与 `complex_layer_norm`（对 x、γ、β）均通过实部/虚部有限差分；
   - 容器 `==` / `!=` 与 `for` 迭代；

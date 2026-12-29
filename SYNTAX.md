@@ -110,7 +110,7 @@ contextual keyword，不是全局保留字：`launch f()` 启动 task，`await f
 裸 `list(x)` / `dict(x)` / `tuple(x)` 等价于 `std.list.new(x)` /
 `std.dict.new(x)` / `std.tuple.new(x)`；`pair(a, b)` / `pair([a, b])` 等价于
 `std.pair.new(...)`，要求恰好两个元素；
-类型注解里的 `list[T]` / `dict[K, V]` 始终按独立的类型命名空间解析。
+类型注解里的 `list<T>` / `dict<K, V>` 始终按独立的类型命名空间解析。
 `int` / `float` / `bool` / `str` / `char` / `byte`
 目前仍由类型命名空间处理。`str` 在类型位置是 `string` 的短别名，两者是同一个
 类型；规范类型名与诊断、反射输出统一为 `string`。值位置只有转换函数 `str(x)`，
@@ -592,8 +592,8 @@ obj?.field
 - bytes 下标是字节下标，返回 `byte`，负下标从末尾计数，索引赋值接受 `byte` 或 `0..255` 的 `int`；
 - `Array` / `Vector` / `Matrix` 支持整数下标：`v[j]` / `a[j]` 得到 `number`；
   完整 `Matrix` 上 `m[i]` 得到 `MatrixLine`（shape `[1, cols]`），
-  `m[i][j]` 在 line 上得到标量；`Matrix` 实现 `Indexable[int, MatrixLine]`，
-  `MatrixLine` 实现 `Indexable[int, number]`；
+  `m[i][j]` 在 line 上得到标量；`Matrix` 实现 `Indexable<int, MatrixLine>`，
+  `MatrixLine` 实现 `Indexable<int, number>`；
   `Matrix` view 记录下一次下标作用的轴，整数下标也逐维推进：`m[0:][j]` /
   `m[1:3][j]` 得到第 `j` 列的 `MatrixLine`（shape `[rows, 1]`）；
   两条轴都消费后继续下标报 `matrix slice has no remaining dimension`；
@@ -611,15 +611,15 @@ obj?.field
   `v[i:j] = w` / `a[i:j] = arr` / `m[i:j] = block` / `m[i:j][k:l] = block`；
   退化的 1 维矩阵 slice 目标（shape `[1, n]` 或 `[n, 1]`）接受 `Vector` 右值，
   一般 2D 目标需 `Matrix` 或显式转换；`string` 不可变，切片赋值被拒绝；
-- `Array` / `Vector` / `Matrix` 通过 `std.ops` 的 `Indexable[K, V]` /
-  `MutableIndexable[C, K, V]` 提供 `at` / `set_at` / `length`；用户 struct 定义
+- `Array` / `Vector` / `Matrix` 通过 `std.ops` 的 `Indexable<K, V>` /
+  `MutableIndexable<C, K, V>` 提供 `at` / `set_at` / `length`；用户 struct 定义
   匹配方法后也可被下标访问；`m[i]` 物化为普通 COW 值，`let row = m[i]` 后续写入
   不修改 `m`，只有左值链 `m[i][j] = v` 写回；完整语义见
   [docs/wrapper-indexing.md](docs/wrapper-indexing.md)；
 - `ComplexVector` / `ComplexMatrix` 使用同一套下标规则：`ComplexVector`
-  实现 `Indexable[int, Complex]`，`ComplexMatrix` 实现
-  `Indexable[int, ComplexMatrixLine]`，`ComplexMatrixLine` 实现
-  `Indexable[int, Complex]`；`cm[i]` 是 line，`cm[i][j]` 返回
+  实现 `Indexable<int, Complex>`，`ComplexMatrix` 实现
+  `Indexable<int, ComplexMatrixLine>`，`ComplexMatrixLine` 实现
+  `Indexable<int, Complex>`；`cm[i]` 是 line，`cm[i][j]` 返回
   `Complex` 标量，`cm[a:b][j]` 是列 line；显式转换用
   `line.to_vector()`，目标类型为 `ComplexVector` / `ComplexMatrix` /
   `Complex` 时才自动转换；
@@ -655,7 +655,7 @@ a[4:0:-2]     // 反向且步长为 -2
 - 越界下标会被截断到合法范围，不会报错；
 - 切片表达式返回新值，不修改原值；
 - `list` / `bytes` 支持切片赋值：`step == 1` 时可改变长度，`step != 1` 时要求右值长度与目标位置数一致；`string` 不可变，拒绝切片赋值；wrapper 切片赋值见 4.6；
-- 用户类型可定义 `slice_range` / `set_slice_range`（并提供 `length()`）满足 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]`，切片参数统一为 `start: int?`、`stop: int?`、`step: int?`；
+- 用户类型可定义 `slice_range` / `set_slice_range`（并提供 `length()`）满足 `std.ops.Sliceable<S>` / `MutableSliceable<C, R>`，切片参数统一为 `start: int?`、`stop: int?`、`step: int?`；
 - 省略 `stop` 时可直接写 `a[start::step]`，例如 `a[i::j]`、`a[2::2]`。
 
 ```text
@@ -771,7 +771,7 @@ func first([head, ...tail]) { return head; }
 
 - `[a, b]` 是序列模式，接受 list、pair 和 tuple；
 - `(a, b)` 是 tuple 模式，只接受 pair/tuple；
-- 无类型标注的 tuple 参数会推导为 `pair[any, any]` / `tuple[any, ...]`，
+- 无类型标注的 tuple 参数会推导为 `pair<any, any>` / `tuple<any, ...>`，
   调用时传 list 会被拒绝。
 
 匿名函数体使用 `{ ... }` 语句列表，支持多语句和显式 `return`。
@@ -1107,7 +1107,7 @@ list dict deque heap set function builtin null userdata result error task genera
 `std.traits.Callable` 是独立的 proto，不是内置类型名。
 
 任意类型可以加 `?` 变成可空类型，例如 `int?`、`char?`、`Node?`。`T?` 是
-`union[T, null]` 的简写，两者在类型检查、赋值、函数类型和默认值上完全等价：
+`union<T, null>` 的简写，两者在类型检查、赋值、函数类型和默认值上完全等价：
 
 ```text
 let a: int? = null;
@@ -1133,7 +1133,7 @@ let d: char?;                  // 默认 null
 | `list` | `[]` |
 | `dict` | `{}` |
 | `deque` / `set` / `heap` | 空容器（默认 heap 无比较器，排序操作会报错） |
-| `pair[A, B]` / `tuple[...]` | 递归使用各元素类型的默认值 |
+| `pair<A, B>` / `tuple<...>` | 递归使用各元素类型的默认值 |
 | `struct` | 递归使用字段的显式默认值或字段类型的默认值；任一必需字段无默认值则整个类型无默认值 |
 | `enum` | 递归使用第一个声明变体的字段默认值；第一个变体不可默认则无默认值 |
 | `any` / `null` | `null` |
@@ -1171,7 +1171,7 @@ a[0] = "x";         // 允许
 
 #### 5.1.1 容器泛型约束
 
-内建容器可以写类型参数，泛型参数只用于静态检查，运行时会擦除。泛型参数列表支持 C++ 风格 `<...>`，并暂时兼容旧 `[...]` 写法；两种写法可以混用，语义相同，新代码推荐使用 `<...>`：
+内建容器可以写类型参数，泛型参数只用于静态检查，运行时会擦除。泛型参数列表使用 C++ 风格 `<...>`：
 
 ```text
 import std;
@@ -1181,13 +1181,11 @@ let s: set<int> = std.set.from_list([1, 2]);
 let q: deque<int> = std.deque.from_list([1, 2]);
 let h: heap<int> = std.heap.from_list([1, 2], less);
 
-let old_xs: list[int] = [1, 2];       // 兼容旧写法
-let old_d: dict[string, list[int]] = {"a": [1]};
 ```
 
-- 支持 `list<T>`、`dict<K, V>`、`set<T>`、`deque<T>`、`heap<T>`、`task<T>`、`generator<T>`、`generator<T, S>`、`pair<A, B>`、`tuple<A, B, ...>`、`union<A, B, ...>`（以及对应的 `[...]` 兼容写法；`A | B` 是语法糖），包括嵌套和可空形式，例如 `list<int?>`、`dict<int, list<int>>`、`list<int>?`、`union<int, string>?`、`(int | string)?`；嵌套闭合的 `>>` / `>>>` 可连续书写，不影响 `>`、`>=`、`>>`、`>>>` 等表达式运算符；
+- 支持 `list<T>`、`dict<K, V>`、`set<T>`、`deque<T>`、`heap<T>`、`task<T>`、`generator<T>`、`generator<T, S>`、`pair<A, B>`、`tuple<A, B, ...>`、`union<A, B, ...>`（`A | B` 是语法糖），包括嵌套和可空形式，例如 `list<int?>`、`dict<int, list<int>>`、`list<int>?`、`union<int, string>?`、`(int | string)?`；嵌套闭合的 `>>` / `>>>` 可连续书写，不影响 `>`、`>=`、`>>`、`>>>` 等表达式运算符；
 - 支持内建容器类型参数，也支持用户自定义泛型 `struct` / `enum` / `proto` / 函数，见下文“用户自定义泛型”；
-- 用户类型可以作为参数，例如 `list[Point]`、`dict[string, Point]`；
+- 用户类型可以作为参数，例如 `list<Point>`、`dict<string, Point>`；
 - 不带参数的 `list` / `dict` / `set` / `deque` / `heap` 仍然表示无元素约束。
 
 静态检查覆盖初始化与插入操作：
@@ -1211,12 +1209,12 @@ let h: heap<int> = std.heap.from_list([1, "a"], less); // 错误
 h = std.heap.push(h, "a");                            // 错误
 ```
 
-运行时只检查外层容器类型，不扫描元素：`list[int]` 在运行时就是 `list`。
+运行时只检查外层容器类型，不扫描元素：`list<int>` 在运行时就是 `list`。
 因此通过未注解代码、`any`、FFI 或 JSON 解码进入的元素不会被运行时检查。
 
 #### 5.1.2 用户自定义泛型
 
-`struct`、`enum`、`proto` 和自由函数都可以声明类型参数。声明、类型标注、显式泛型调用、泛型函数值、struct/enum 字面量以及类型描述符字符串都支持 C++ 风格 `<...>`，同时暂时兼容旧 `[...]` 写法；两种语法可混用，推荐新代码使用 `<...>`：
+`struct`、`enum`、`proto` 和自由函数都可以声明类型参数。声明、类型标注、显式泛型调用、泛型函数值、struct/enum 字面量以及类型描述符字符串都使用 C++ 风格 `<...>`：
 
 ```text
 struct Box<T any> { value: T; }
@@ -1231,12 +1229,10 @@ func identity<T any>(x: T): T {
 }
 ```
 
-旧写法 `struct Box[T any]`、`Option[T]`、`identity[T](x)` 等仍然可用。
-
-类型参数写法（尖括号和方括号等价）：
+类型参数写法：
 
 ```text
-<T any>                   // 等价于 [T any]
+<T any>                   // 约束为 any
 <T = any>                 // 默认类型实参
 <K int | string>          // 具体类型集合
 <V Drawable>              // proto 组
@@ -1246,14 +1242,14 @@ func identity<T any>(x: T): T {
 <T Iterable & Drawable>
 ```
 
-- `[T]` 不合法；约束必须给出类型或协议名，`type` / `proto` 不再是约束标记；
+- `<T>` 不合法；约束必须给出类型或协议名，`type` / `proto` 不再是约束标记；
 - `&` 的每个操作数必须是协议（包括 `Hashable` / `Iterable` / `Callable` 等 prelude proto）；具体类型只能出现在 `|` 分支；
-- `&` 优先级高于 `|`：`[T A & B | C]` 等价于 `[T (A & B) | C]`；`|` 的每个分支可以是具体类型或 `&` 协议组，例如 `[T Drawable & Keyed | int]`；
+- `&` 优先级高于 `|`：`<T A & B | C>` 等价于 `<T (A & B) | C>`；`|` 的每个分支可以是具体类型或 `&` 协议组，例如 `<T Drawable & Keyed | int>`；
 - `any` 只能单独使用，不能与 `&` 或 `|` 组合；
 - 参数的实际类型必须满足至少一个 `|` 分支；`&` 组要求同时满足组内所有协议；
-- `T` 默认只表示值类型，`[T]` 等价于 `[T any]`，也只接受值类型：`ref` / `weak` 作为类型实参需要约束显式接受，例如 `[T any | ref any]`，或对具体协议写 `[T Hashable | ref Hashable]`，否则报 `type argument ref S does not satisfy generic constraint`。参数类型写成 `ref T` / `weak T` 时，`T` 绑定为内层类型，且 `T` 本身必须是值类型（约束允许 ref 时报错）；未标注类型的参数在隐式泛型推导时等价于 `[T any | ref any | weak any]`，保留实参的 `ref` / `weak` 类型；
-- 类型参数在函数体 / 方法体内可通过约束访问成员：`[T Indexable[K, V]]` 下 `x[k]` 得到 `V`，`[T Sliceable[S]]` 下切片得到 `S`，`[T Add[R, O]]` 下 `x + y` 得到 `O`；`&` / `|` 约束树按分支解析；
-- proto 不是类型实参：`Box[Keyed]` 非法。
+- `T` 默认只表示值类型，`<T>` 等价于 `<T any>`，也只接受值类型：`ref` / `weak` 作为类型实参需要约束显式接受，例如 `<T any | ref any>`，或对具体协议写 `<T Hashable | ref Hashable>`，否则报 `type argument ref S does not satisfy generic constraint`。参数类型写成 `ref T` / `weak T` 时，`T` 绑定为内层类型，且 `T` 本身必须是值类型（约束允许 ref 时报错）；未标注类型的参数在隐式泛型推导时等价于 `<T any | ref any | weak any>`，保留实参的 `ref` / `weak` 类型；
+- 类型参数在函数体 / 方法体内可通过约束访问成员：`<T Indexable<K, V>>` 下 `x[k]` 得到 `V`，`<T Sliceable<S>>` 下切片得到 `S`，`<T Add<R, O>>` 下 `x + y` 得到 `O`；`&` / `|` 约束树按分支解析；
+- proto 不是类型实参：`Box<Keyed>` 非法。
 
 默认类型参数：
 
@@ -1263,13 +1259,13 @@ struct Num<T int | string = int> { value: T; }
 func make_list<T = int>(): list<T> { return []; }
 ```
 
-- `[T = Default]` 表示无额外约束的默认类型实参；
-- `[T constraint = Default]` 表示同时声明约束和默认值，`Default` 必须满足该约束；
+- `<T = Default>` 表示无额外约束的默认类型实参；
+- `<T constraint = Default>` 表示同时声明约束和默认值，`Default` 必须满足该约束；
 - 默认类型参数必须位于参数列表末尾；一个有默认值的参数之后不能再出现无默认值的参数；
-- 实例化时可以省略尾部默认实参：`Box` 使用默认值，`Box[string]` 覆盖对应位置；
-- 没有默认值的裸泛型名作为类型标注时表示任意实例化（通配），与 `list` / `dict` 一致：`func f(b: Box)` 接受 `Box[int]`、`Box[string]`；`Box[int]` 仍然精确匹配；`ref Box` 同理接受 `ref Box[int]`；
+- 实例化时可以省略尾部默认实参：`Box` 使用默认值，`Box<string>` 覆盖对应位置；
+- 没有默认值的裸泛型名作为类型标注时表示任意实例化（通配），与 `list` / `dict` 一致：`func f(b: Box)` 接受 `Box<int>`、`Box<string>`；`Box<int>` 仍然精确匹配；`ref Box` 同理接受 `ref Box<int>`；
 - 泛型函数也可使用默认类型参数，调用时无法推断或未显式提供时使用默认值；
-- 默认值是类型表达式，不是值表达式；`[T = any]` 仍表示默认类型为 `any`。
+- 默认值是类型表达式，不是值表达式；`<T = any>` 仍表示默认类型为 `any`。
 
 实例化和推断：
 
@@ -1285,19 +1281,17 @@ identity<int>(1);
 let g = identity<int>;
 g(1);
 
-let old_b = Box[int] { value: 2 };  // 旧方括号写法继续兼容
-identity[int](1);
 ```
 
 显式类型实参使用完整类型表达式：`identity<int & string>`、`identity<ref T>`、
-`identity<A | B>` 都可以解析（也兼容对应的 `[...]` 写法）；`&` 的优先级高于 `|`。
+`identity<A | B>` 都可以解析；`&` 的优先级高于 `|`。
 `ski fmt` 会把泛型角度括号规范化为紧凑形式（例如 `Box<int> = ...`）。
 
-- 泛型实参按兼容性匹配（协变）：`Box[int]` 可赋给 `Box[any]`、`Box[number]`、`Box[int|string]`，反向不允许；裸名在匹配时等价于全 `any`；写入通过 COW 分离，不会破坏原值；
-- 运行时擦除类型实参，`Box[int]` 和 `Box[string]` 共享同一运行时形状；
-- `is Box` 合法，`is Box[int]` 报错；
-- 不支持泛型方法、`impl Box[int]` 特化或泛型继承；
-- 泛型 struct 支持递归字段，例如 `next: Node[T]?`。
+- 泛型实参按兼容性匹配（协变）：`Box<int>` 可赋给 `Box<any>`、`Box<number>`、`Box<int|string>`，反向不允许；裸名在匹配时等价于全 `any`；写入通过 COW 分离，不会破坏原值；
+- 运行时擦除类型实参，`Box<int>` 和 `Box<string>` 共享同一运行时形状；
+- `is Box` 合法，`is Box<int>` 报错；
+- 不支持泛型方法、`impl Box<int>` 特化或泛型继承；
+- 泛型 struct 支持递归字段，例如 `next: Node<T>?`。
 
 `impl Box` 中的方法使用 struct 的类型参数：
 
@@ -1309,9 +1303,9 @@ impl Box {
 }
 ```
 
-泛型 proto 按结构式方法签名匹配，`[T Keyed]`、`[T Keyed[int]]` 和引用当前类型
-参数的 `[T Keyed[T]]` 都可用于约束；约束里的类型参数在调用或实例化时按实际类型
-实参替换。`x is Keyed` 只检查结构，`x is Keyed[int]` 非法。
+泛型 proto 按结构式方法签名匹配，`<T Keyed>`、`<T Keyed<int>>` 和引用当前类型
+参数的 `<T Keyed<T>>` 都可用于约束；约束里的类型参数在调用或实例化时按实际类型
+实参替换。`x is Keyed` 只检查结构，`x is Keyed<int>` 非法。
 
 元数据和序列化：
 
@@ -1322,11 +1316,10 @@ std.meta.type_args("Box<int>")       // ["int"]
 std.meta.type_params("Box<int>")     // ["T"]
 
 std.struct.decode({"value": 1}, "Box<int>")
-std.struct.encode(box, "Box<int>")   // {"$version": 1, "$type": "Box[int]", ...}
+std.struct.encode(box, "Box<int>")   // {"$version": 1, "$type": "Box<int>", ...}
 ```
 
-类型描述符和反射字符串的输入同时接受 `Box<int>` 与 `Box[int]`；当前规范化输出
-（例如 `std.meta.type_args` 的嵌套实参和 `$type`）仍使用 `Box[int]` 形式。
+类型描述符、反射字符串和 envelope `$type` 统一使用 `Box<int>` 形式（嵌套类型同理）。
 
 类型实参只在类型描述符或 envelope 中出现；普通 payload 不保存类型实参。
 
@@ -1339,8 +1332,8 @@ SKI_TYPECHECK=off|loose|warn|strict
 
 - `off`：关闭静态检查，只保留运行时外层检查；
 - `loose`：确定冲突报错，不产生 `any` 警告；
-- `warn`（默认）：确定冲突报错，隐式 `any -> 容器[T]` 发 warning；
-- `strict`：隐式 `any -> 容器[T]` 也报错；此外对当前源文件中 `export func` 的未标注参数 / 返回类型发出 warning（本地辅助函数、导入的包和 lambda 不检查）。
+- `warn`（默认）：确定冲突报错，隐式 `any -> 容器<T>` 发 warning；
+- `strict`：隐式 `any -> 容器<T>` 也报错；此外对当前源文件中 `export func` 的未标注参数 / 返回类型发出 warning（本地辅助函数、导入的包和 lambda 不检查）。
 
 日志级别（只影响默认 logger 的初始级别，脚本内 `std.log.set_level` 可覆盖）：
 
@@ -1360,9 +1353,9 @@ let xs = raw as list<int>;            // 显式信任边界
 let ys: list<int> = raw as list<int>;
 ```
 
-- `as` 只影响静态类型，运行时不做类型转换；但 `as` 到带具体实参的容器类型（`list[int]`、`dict[K, V]`、`set[T]`）时会做一次性元素校验，元素不匹配立即报 `cast target expects ...`；strong ref 元素按目标值检查，不做改写；
-- `as` 不会掩盖确定冲突：`[1, "a"] as list[int]` 仍然报错；
-- 对 `as` 结果取下标或字段需要加括号：`(raw as list[int])[0]`、`(raw as Point).x`；
+- `as` 只影响静态类型，运行时不做类型转换；但 `as` 到带具体实参的容器类型（`list<int>`、`dict<K, V>`、`set<T>`）时会做一次性元素校验，元素不匹配立即报 `cast target expects ...`；strong ref 元素按目标值检查，不做改写；
+- `as` 不会掩盖确定冲突：`[1, "a"] as list<int>` 仍然报错；
+- 对 `as` 结果取下标或字段需要加括号：`(raw as list<int>)[0]`、`(raw as Point).x`；
 - `as` 不能作为赋值目标。
 
 静态检查还覆盖：
@@ -1460,7 +1453,7 @@ struct Handler {
 
 - 参数列表可以为空：`() -> int`；
 - 支持嵌套函数类型：`((int) -> int) -> int`；
-- 函数类型可以作为容器参数，例如 `list[(int) -> int]`；
+- 函数类型可以作为容器参数，例如 `list<(int) -> int>`；
 - 运行时只检查值是否可调用（`function` / `builtin` / `method` / `native`），不检查参数和返回值；
 - 静态检查会校验函数值赋值、参数/返回类型和通过函数类型发起的调用：
 
@@ -1501,12 +1494,12 @@ import std;
 - `obj.method` 会生成去掉 `self` 的函数类型；
 - `list.map/filter/reduce/sort_by/group_by/unique/unique_by` 会检查回调签名，并从 `map` / `group_by` 的回调结果推断返回类型；
 - `std.iter.map/filter` 会检查回调签名；`std.fn.compose/pipe` 只接受两个函数并推导完整组合类型，更多函数请嵌套组合；
-- `task[T]` 可用于变量、参数和返回类型；task 方法有静态类型：
-  `t.wait() -> T`、`t.try_wait() -> result[T, error]`、`t.detach() -> task[T]`；
+- `task<T>` 可用于变量、参数和返回类型；task 方法有静态类型：
+  `t.wait() -> T`、`t.try_wait() -> result<T, error>`、`t.detach() -> task<T>`；
 - `std.task.wait` / `std.task.wait_all` 会保留任务结果类型；
-- `task[T]` 采用 invariant：`task[Dog]` 不能赋给 `task[Animal]`；
-- `func f(): void` 的 `launch f()` 推导为 `task[void]`，表示只有完成状态、没有成功值；
-- 未知结果类型为 `task[any]`；
+- `task<T>` 采用 invariant：`task<Dog>` 不能赋给 `task<Animal>`；
+- `func f(): void` 的 `launch f()` 推导为 `task<void>`，表示只有完成状态、没有成功值；
+- 未知结果类型为 `task<any>`；
 - `launch` 在当前 runtime 内启动新 fiber，返回 task：
 
   ```text
@@ -1514,7 +1507,7 @@ import std;
   func work(n) { return n + 1; }
   let t = launch work(41);
   t.wait()        // 42
-  t.try_wait()    // result[int]
+  t.try_wait()    // result<int>
   t.cancel()
   t.done()
   t.detach()      // 不再由父作用域等待/取消
@@ -1524,11 +1517,11 @@ import std;
 
   `launch` 默认 structured：当前 task/fiber 退出时等待未 detach 的子任务；
   子任务失败会取消同作用域其他子任务并向上传播。顶层 `launch` 默认 detached。
-  `launch` 推导为 `task[T]`；静态已知 callee 返回 `task[...]` 时直接报错，
+  `launch` 推导为 `task<T>`；静态已知 callee 返回 `task<...>` 时直接报错，
   应改为直接调用并 `.wait()`；只有 `any`/未知 callee 才允许运行时 adopt/proxy。
   `launch` 是表达式起始 contextual keyword，不是全局保留字。
 - `std.task.wait! e` 是 `e.wait()` 的内置宏糖，要求
-  `e: task[T]`，结果为 `T`；`await f()` 是 `std.task.wait!(launch f())` 的
+  `e: task<T>`，结果为 `T`；`await f()` 是 `std.task.wait!(launch f())` 的
   contextual 简写，启动调用并立即等待，结果同样是 `T`：
 
   ```text
@@ -1561,11 +1554,11 @@ import std;
   `await (f().xxx)`；先 await 再取字段写 `(await f()).xxx`。
   `await f() on error(e) { ... }` 与 `std.task.wait!(launch f()) on error(...)` 等价，
   handler 覆盖 task 内失败；`launch f() on error(...)` 仍只覆盖启动调用并告警。
-- `std.net` / `std.io` / `std.fs` / `std.http` / `std.websocket` / `std.ffi` 的部分接口提供 `*_async` 版本；它们是普通函数，直接返回同步版本的值类型（例如 `std.http.get_async` 返回 `dict[string, any]`），必须通过 `launch` / `await` 调用并在 fiber 内挂起当前 fiber，在 fiber 外调用抛 `async.requires_fiber`；旧 `*_task` 名称已删除；其余未覆盖的异步 builtin 仍可能退化为 `any`；
+- `std.net` / `std.io` / `std.fs` / `std.http` / `std.websocket` / `std.ffi` 的部分接口提供 `*_async` 版本；它们是普通函数，直接返回同步版本的值类型（例如 `std.http.get_async` 返回 `dict<string, any>`），必须通过 `launch` / `await` 调用并在 fiber 内挂起当前 fiber，在 fiber 外调用抛 `async.requires_fiber`；旧 `*_task` 名称已删除；其余未覆盖的异步 builtin 仍可能退化为 `any`；
 - 提供不可构造的静态 userdata 类型 `socket`、`listener`、`websocket`、`stream`；网络、I/O 和文件接口会返回这些类型，`socket` 可传给接受 `stream` 的接口；
 - `file` 是 `std.fs.open` 返回的具体文件句柄类型，可赋给 `stream`，但 `stream` 不可赋给 `file`；
-- `std.task.catch` 返回 `task[result[T, error]]`；`std.task.try_wait` / `std.task.try_wait_all` / `std.task.timeout` 返回 `result[...]`；`std.task.retry` 返回 task，回调结果类型暂不精化；
-- generator 函数的类型为 `(参数) -> generator[T]`，`T` 由函数体中的 `yield` 表达式合并得到：
+- `std.task.catch` 返回 `task<result<T, error>>`；`std.task.try_wait` / `std.task.try_wait_all` / `std.task.timeout` 返回 `result<...>`；`std.task.retry` 返回 task，回调结果类型暂不精化；
+- generator 函数的类型为 `(参数) -> generator<T>`，`T` 由函数体中的 `yield` 表达式合并得到：
 
   ```text
 import std;
@@ -1573,14 +1566,14 @@ import std;
     yield "hello";
     yield "world";
   }
-  // parts: () -> generator[string]
+  // parts: () -> generator<string>
 
-  let g: generator[string] = parts();
-  let xs: list[string] = std.iter.collect(g);
+  let g: generator<string> = parts();
+  let xs: list<string> = std.iter.collect(g);
   ```
 
-  `for ... in generator[T]` 的元素类型为 `T`；`std.generator.next(generator[T])` 的 `"value"` 字段类型为 `T`；
-  发送值类型可以写成 `generator[T, S]`，也可以由函数返回注解或 `let x: S = yield ...` 推断：
+  `for ... in generator<T>` 的元素类型为 `T`；`std.generator.next(generator<T>)` 的 `"value"` 字段类型为 `T`；
+  发送值类型可以写成 `generator<T, S>`，也可以由函数返回注解或 `let x: S = yield ...` 推断：
 
   ```text
 import std;
@@ -1588,16 +1581,16 @@ import std;
     let x: string = yield "a";
     yield x + "!";
   }
-  // echo: () -> generator[string, string]
+  // echo: () -> generator<string, string>
 
   std.generator.next(echo(), "hi");
   std.generator.next(echo(), 1);   // 错误：期望 string
   ```
 
-- `pair[A, B]` 表示二元异构结构，值语法为 `(a, b)`：
+- `pair<A, B>` 表示二元异构结构，值语法为 `(a, b)`：
 
   ```text
-  let p = (1, "a");              // pair[int, string]
+  let p = (1, "a");              // pair<int, string>
   let n: int = p[0];
   let s: string = p[1];
   let [n2, s2] = p;
@@ -1607,47 +1600,47 @@ import std;
 
   ```text
 import std;
-  let pairs: list[pair[int, string]] = std.list.zip([1], ["a"]);
-  let items: list[pair[string, int]] = std.dict.items({"a": 1});
-  let e: generator[pair[int, int]] = std.iter.enumerate([10]);
+  let pairs: list<pair<int, string>> = std.list.zip([1], ["a"]);
+  let items: list<pair<string, int>> = std.dict.items({"a": 1});
+  let e: generator<pair<int, int>> = std.iter.enumerate([10]);
   ```
 
-- `union[A, B]` 表示成员之一，支持两个以上平铺成员：
+- `union<A, B>` 表示成员之一，支持两个以上平铺成员：
 
   ```text
-  let x: union[int, string, bool] = 1;
+  let x: union<int, string, bool> = 1;
   x = "a";
   x = true;
 
-  let xs = [1, "a", true];   // list[union[int, string, bool]]
-  let ys: list[union[int, string, bool]] = xs;
+  let xs = [1, "a", true];   // list<union<int, string, bool>>
+  let ys: list<union<int, string, bool>> = xs;
   ```
 
-  `A | B` 是 `union[A, B]` 的语法糖，内部归一化为同一个类型；支持三个及以上
+  `A | B` 是 `union<A, B>` 的语法糖，内部归一化为同一个类型；支持三个及以上
   成员平铺（`A | B | C`），也支持括号分组：
 
   ```text
   let x: int | string = 1;
   let y: (int | string)? = null;   // 等价于 int | string | null
-  let z: list[int | string] = [1, "a"];
+  let z: list<int | string> = [1, "a"];
   ```
 
   `?` 的优先级高于 `|`，所以 `A | B?` 表示 `A | (B?)`；顶层展开后仍是
-  `A | B | null`。容器里的区别仍然明显：`list[A | B]?` 是整个 list 可空，
-  `list[A | B?]` 是元素可空。括号只包含一个类型时可以作为分组；多类型括号
+  `A | B | null`。容器里的区别仍然明显：`list<A | B>?` 是整个 list 可空，
+  `list<A | B?>` 是元素可空。括号只包含一个类型时可以作为分组；多类型括号
   只有后接 `->` 才是函数类型参数列表。反射/序列化使用的类型描述字符串仍写
-  规范形式 `union[A, B]`。
+  规范形式 `union<A, B>`。
 
-  union 按成员进行赋值/参数检查，并支持常见控制流收窄。`union[A, B, null]`
-  与 `union[A, B]?` 等价，默认为 `null`；`union[T, null]` 与 `T?` 完全等价，
-  `union[T, S, null]` 与 `(T | S)?` 等价（内部表示中 `null` 不作为成员保留，
+  union 按成员进行赋值/参数检查，并支持常见控制流收窄。`union<A, B, null>`
+  与 `union<A, B>?` 等价，默认为 `null`；`union<T, null>` 与 `T?` 完全等价，
+  `union<T, S, null>` 与 `(T | S)?` 等价（内部表示中 `null` 不作为成员保留，
   只设置可空标志）；把 `any` 赋给 `union` / `intersection` 注解时，`warn`
-  模式给警告，`strict` 模式报错，需要显式写 `value as union[...]` 收窄，
+  模式给警告，`strict` 模式报错，需要显式写 `value as union<...>` 收窄，
   包括运行时参数检查：
 
   ```text
 import std;
-  func f(x: union[int, string]) {
+  func f(x: union<int, string>) {
     if (x is int) {
       x + 1;          // x: int
     } else {
@@ -1659,7 +1652,7 @@ import std;
   支持 `if (x is T)`、`!`、`&&`、`match` 的 `case is T` 和后续 `default` 分支；也支持稳定字段路径：
 
   ```text
-  struct Box { value: union[int, string]; }
+  struct Box { value: union<int, string>; }
 
   if (b.value is int) {
     b.value + 1;   // b.value: int
@@ -1678,15 +1671,15 @@ import std;
     x.key();
   }
 
-  let v: union[Drawable & Keyed, int] = 1;
+  let v: union<Drawable & Keyed, int> = 1;
   ```
 
   `&` 的优先级高于 `|`：`A & B | C` 等价于 `(A & B) | C`。交集成员通常是 proto，也可以是具体类型；具体类型交集必须完全一致，否则报类型不匹配。交集与 `union` 一样主要由静态检查器保证：运行时类型标注不逐成员检查，`is` / 模式仍不接受带类型参数的复合类型。
-- `tuple[A, B, C, ...]` 表示异构结构，值语法为 `(a, b, c, ...)`；现在支持 0、1、2 个及以上类型实参：`tuple[]`、`tuple[int]`、`tuple[int, string]`；索引和解构按位置得到类型；
+- `tuple<A, B, C, ...>` 表示异构结构，值语法为 `(a, b, c, ...)`；现在支持 0、1、2 个及以上类型实参：`tuple<>`、`tuple<int>`、`tuple<int, string>`；索引和解构按位置得到类型；
 - tuple 字面量也支持单元素和空 tuple：`(a,)`、`()`；单元素必须保留尾逗号，`(a)` 只是括号表达式；
-- `pair[A, B]` / `tuple[...]` 的初始化只接受 tuple 字面量 `(a, b, ...)`；`[a, b]` 是 list 字面量，不是 pair/tuple：
-  - `let p: pair[int, int] = (1, 2);` 合法；
-  - `let p: pair[int, int] = [1, 2];` 报 `pair expects a tuple literal; use (a, b)`；
+- `pair<A, B>` / `tuple<...>` 的初始化只接受 tuple 字面量 `(a, b, ...)`；`[a, b]` 是 list 字面量，不是 pair/tuple：
+  - `let p: pair<int, int> = (1, 2);` 合法；
+  - `let p: pair<int, int> = [1, 2];` 报 `pair expects a tuple literal; use (a, b)`；
   - 函数参数同理：`f((1, 2))` 合法，`f([1, 2])` 在参数类型为 pair/tuple 时被拒绝；
 - tuple 解构模式 `(a, b, ...)` 要求 subject 的静态类型是 `pair` / `tuple`，元素个数必须一致；
   `[a, b]` 仍是宽松序列模式，可以匹配 list、pair 和 tuple；
@@ -1697,7 +1690,7 @@ import std;
   ```text
 import std;
   let f = std.list.append;
-  f([1], 2);        // list[int]
+  f([1], 2);        // list<int>
   f([1], "a");      // 错误
   ```
 
@@ -1893,7 +1886,7 @@ func maybe(): int? {
 
 - `: type` 是可选的静态返回类型；运行时不做转换或逐元素检查；
 - 检查器会检查每个 `return` 表达式；`return;` 对非可空返回类型报错；
-- 返回类型会传播到调用方，例如 `let xs: list[int] = numbers();` 后 `xs[0] = "a";` 会报错；
+- 返回类型会传播到调用方，例如 `let xs: list<int> = numbers();` 后 `xs[0] = "a";` 会报错；
 - 表达式体函数把 `-> exp` 当作隐式 `return exp` 检查；
 - 方法也支持返回类型标注；
 - 匿名函数也支持返回类型标注，例如 `func(x: int): int -> x * 2`；短 lambda 不支持，需要时请使用 `func`；
@@ -2100,7 +2093,7 @@ let d = Point { ...p, x: 9 };
 - 字段顺序不影响构造；
 - 支持 copy-with：`Point { ...p, x: 9 }`，`...` 必须放在最前，后面的显式字段覆盖原字段；
 - 默认值在定义包作用域中求值，每次构造重新求值且可变默认值（list/dict/struct 等）每次独立；不能引用 `self` 或其他字段；
-- 泛型字段的默认值在实例化后判断：例如 `Box[int] {}` 可用 `value: T` 的 `int` 默认值，`Box[tensor] {}` 报字段必需；
+- 泛型字段的默认值在实例化后判断：例如 `Box<int> {}` 可用 `value: T` 的 `int` 默认值，`Box<tensor> {}` 报字段必需；
 - `std.struct.decode` 默认不填充默认值，缺失字段报错；传 `{"defaults": true}` 时对可省略字段求值默认值，无自然默认值的字段仍报错；
 - `struct` 可直接声明方法，也可以只声明字段；inline 方法使用与 `impl Type`
   方法相同的 `func` 语法；
@@ -2271,7 +2264,7 @@ let result = c.get("/api");
 - `self` 是接收者副本；字段中的 userdata 等共享句柄正常共享，普通字段修改不会自动回写调用方；
 - enum 方法和 proto 默认方法同样适用，所有方法语义一致；
 - 需要显式 task 句柄时使用 `launch c.get("/api")`，再 `task.wait()`；
-- generator 方法可以挂起后 `yield`，类型仍为 `generator[T]`。
+- generator 方法可以挂起后 `yield`，类型仍为 `generator<T>`。
 
 结构体类型可用于类型标注：
 
@@ -2402,9 +2395,9 @@ std.console.write(b.prev?.value);       // 1
 
 规则：
 
-- `ref T` 是类型化、受 GC 管理的安全句柄；不支持地址运算、手动释放或裸指针；`T` 可以是泛型实例，例如 `ref Box[int]`、`weak Box[int]?`；泛型实参只做静态检查，运行时仍只校验外层类型；
+- `ref T` 是类型化、受 GC 管理的安全句柄；不支持地址运算、手动释放或裸指针；`T` 可以是泛型实例，例如 `ref Box<int>`、`weak Box<int>?`；泛型实参只做静态检查，运行时仍只校验外层类型；
 - `weak(x)` 从 `ref T` 或 `weak T` 构造 `weak T`（`weak` 在表达式里是普通标识符，
-  同名值绑定时优先；`weak(1)` 报类型错误）；`?` 作用于整个 `ref T` / `weak T`：`ref T?` 等价于 `(ref T)?`，表示**可空 ref**（默认 `null`），不是“指向可空值的 ref”；后者写成 `ref union[T, null]`，此时 ref 句柄本身非空、目标值可为 `null`；目前不支持 `ref (T?)` 写法；
+  同名值绑定时优先；`weak(1)` 报类型错误）；`?` 作用于整个 `ref T` / `weak T`：`ref T?` 等价于 `(ref T)?`，表示**可空 ref**（默认 `null`），不是“指向可空值的 ref”；后者写成 `ref union<T, null>`，此时 ref 句柄本身非空、目标值可为 `null`；目前不支持 `ref (T?)` 写法；
 - `T { ... }` 仍是普通值；只有 `ref T { ... }` 创建引用对象；
 - 目标类型为 `ref T` 时，值可以隐式包装为引用（复制字段内容，原值不受后续修改影响）；反向 `ref T` → `T` 在目标是显式具体类型时自动解包为目标快照，无标注的 `let x = r` 保持 `ref T`，union（有显式 ref 成员时保持 ref；否则解包，最具体的具体成员唯一时解包）/ 协议 / `any` 目标保持 ref；需要明确取得快照时写 `r.*` / `std.ref.get(r)`；
 - `value as ref T` 是静态断言：要求 `value` 已经是 `ref T`；它不会包装值，包装请用 `ref(value)`；
@@ -2414,13 +2407,13 @@ std.console.write(b.prev?.value);       // 1
   （`append` / `reverse` / `delete` 等）会把结果写回 ref 目标；`pop`
   返回 envelope，暂不支持；`ref.*` / `std.ref.get`
   返回快照，`std.ref.set` 替换目标；容器元素不做自动包装，
-  `list[ref T]` 的元素需要写成 `ref(T { ... })`；
+  `list<ref T>` 的元素需要写成 `ref(T { ... })`；
 - 复制 `ref` 只复制句柄：`let c = a` 与原值指向同一对象；`a = b` 只重新绑定
   `a`；替换整个目标内容用 `a.* = T { ... }` 或 `std.ref.set(a, T { ... })`；
 - 通过 `ref` 调用方法时 `self` 是句柄，方法内修改会持久化；普通值接收者仍是
   副本语义；
 - 方法接收者默认是只读 `self`；`&self` 表示 inout 接收者，可以修改成员，正常返回后写回接收者；
-- 当前写回支持变量 / 参数 / 全局名，以及静态类型已知的字段和下标（如 `obj.field`、`list[T][i]`、`dict[K, V][k]`）；非位置接收者会报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；
+- 当前写回支持变量 / 参数 / 全局名，以及静态类型已知的字段和下标（如 `obj.field`、`list<T>[i]`、`dict<K, V>[k]`）；非位置接收者会报 `&self method X requires a writable variable, field or index`，并提示 `ref(value)` 或 `std.inplace`；
 - 只在正常返回时写回；抛错或控制流退出不写回；嵌套 `&self` 调用逐层写回；
 - `&self` 方法返回后，闭包中捕获的 self、存入容器的 self、`ref(self)` 得到的副本后续修改都不会写回调用者；需要共享请显式使用 `ref`；
 - 只读检查是规则集合：直接赋值 `self` / 成员、对 `self` 调用 `&self` 方法会被拒绝；不做别名或生命周期分析；
@@ -2753,7 +2746,7 @@ expr name!(args) { ... }         // 后缀调用，expr 是隐式接收者
 在实参绑定时检查；受约束片段仍可拼接和字符串化。`expr[lvalue]`、`expr[const]`、
 `expr[literal]` 分别要求实参是左值、常量表达式或字面量；`type[...]` 的每一项是普通
 类型表达式，类型实参必须匹配其中至少一项（逗号表示任一）：`type[int, float]`、
-`type[int | string]`、`type[A & B]`、`type[list]` 都可用。这些约束都在宏展开前检查。
+`type[int | string]`、`type<A & B>`、`type[list]` 都可用。这些约束都在宏展开前检查。
 
 `#t#?` 给类型片段加可空后缀：`t` 必须绑定到 `type` 片段，展开为 `t?`；
 绑定到其他片段时报错。模板中的裸 `?` 始终按三元运算符解析，因此
@@ -2802,8 +2795,8 @@ try! { statements } catch!(e) { statements }
 `std.error.try!` / `std.error.catch!`，可显式写出。
 
 宏在 typecheck 前展开成普通 AST，不提供类型内省、编译期执行、递归展开或专用
-opcode。用户宏另有受限 `type` 片段，把调用点的类型放进类型位置；类型实参按参数声明的片段类别直接解析，简单类型名和复合类型（如 `list[int]`、`(int) -> int`）都直接写，`type[...]`
-可以在实参绑定阶段用类型表达式限制实参（`type[list]`、`type[A & B]`、
+opcode。用户宏另有受限 `type` 片段，把调用点的类型放进类型位置；类型实参按参数声明的片段类别直接解析，简单类型名和复合类型（如 `list<int>`、`(int) -> int`）都直接写，`type[...]`
+可以在实参绑定阶段用类型表达式限制实参（`type[list]`、`type<A & B>`、
 `type[int | string]`；逗号表示任一）；
 详细规则见本文“宏”章节。
 
@@ -3035,7 +3028,7 @@ for a, b, c in triples() {
 - dict 单变量遍历 entry pair，双变量得到 `key, value`；遍历 key 使用 `dict.keys()` 或 `dict.iter_keys(d)`；非 dict 的双变量按 tuple 解构；静态类型是 `any` 的双变量保留运行时 dict key/value 行为；
 - string 单变量遍历 UTF-8 字符，元素是 `char`；
 - bytes 单变量遍历 `0..255` 的字节值；
-- 用户类型必须满足 `std.traits.Iterable`（`iter(self): generator[T]`）才能被 `for` 遍历；不满足时编译期报错；静态类型是 `any` 时运行时检查；
+- 用户类型必须满足 `std.traits.Iterable`（`iter(self): generator<T>`）才能被 `for` 遍历；不满足时编译期报错；静态类型是 `any` 时运行时检查；
 - 强 `ref T` 在 `T` 可迭代时也可被 `for` 遍历，循环会解包一层 ref 并迭代目标；`weak T` 需要先 `std.ref.upgrade`；
 - 可以配合 `std.utils.range()` 做计数循环；
 - 被遍历对象在循环开始时求值一次；
@@ -3575,7 +3568,7 @@ let db = b.wait();
 规则：
 
 - 普通函数可以直接调用会挂起的 API，并在当前 fiber 上隐式挂起；
-- `launch` 创建新 task 并立即返回 `task[T]`，不阻塞、不自动 `.wait()`；
+- `launch` 创建新 task 并立即返回 `task<T>`，不阻塞、不自动 `.wait()`；
 - `launch` 作用于其后的完整调用链：`launch make().get()` 启动的是
   `make().get()`；`launch f().wait()` 解析为 `launch (f().wait())`，
   不会先 launch 再 wait。需要“启动后等待”请写 `await f()` 或
@@ -3586,7 +3579,7 @@ let db = b.wait();
   `std.task.wait!(launch f())`，即启动调用并立即等待；
 - 多个 task 可以先 `launch`，再分别 `wait()`，从而并发执行；
 - task 内部错误会变成 task 失败，在 `wait()` 处抛出；
-- `t.try_wait()` 返回 `result[T]`，可在不抛出的情况下检查结果；
+- `t.try_wait()` 返回 `result<T>`，可在不抛出的情况下检查结果；
 - `yield` 不用于 task；主动让出使用 `std.task.yield()`；
 - 使用 Boost.Context 提供有栈协程。
 

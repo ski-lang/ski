@@ -287,19 +287,16 @@ private:
             out = new_named_type_constraint(name.c_str(), source_);
 
         skip_space();
-        const char open = peek();
-        if (open != '[' && open != '<')
+        if (peek() != '<')
             return true;
-        const char close = open == '<' ? '>' : ']';
 
         ++pos_;
         std::vector<struct type_constraint *> args;
         skip_space();
-        if (consume(close)) {
+        if (consume('>')) {
             free_type_constraint(out);
             out = NULL;
-            return fail(open == '<' ? "expected type argument after '<'"
-                                    : "expected type argument after '['");
+            return fail("expected type argument after '<'");
         }
         while (true) {
             struct type_constraint *arg = NULL;
@@ -310,14 +307,12 @@ private:
             }
             args.push_back(arg);
             skip_space();
-            if (consume(close))
+            if (consume('>'))
                 break;
             if (!consume(',')) {
                 free_type_constraint(out);
                 free_types(args);
-                return fail(open == '<'
-                                ? "expected ',' or '>' in type arguments"
-                                : "expected ',' or ']' in type arguments");
+                return fail("expected ',' or '>' in type arguments");
             }
         }
         if (allow_named_generic_ && out->kind == TYPE_NAMED)

@@ -82,7 +82,7 @@ std::string format_generic_params(
     const std::vector<std::string> &constraints) {
     if (params.empty())
         return std::string();
-    std::string text = "[";
+    std::string text = "<";
     for (std::size_t i = 0; i < params.size(); ++i) {
         if (i != 0)
             text += ", ";
@@ -98,7 +98,7 @@ std::string format_generic_params(
         text += ": ";
         text += constraint;
     }
-    text += "]";
+    text += ">";
     return text;
 }
 
@@ -186,7 +186,7 @@ std::string function_signature(const std::string &name,
     else if (code->inferred_ret_type)
         result = format_constraint_type(code->inferred_ret_type.get());
     else if (code->is_generator)
-        result = "generator[any]";
+        result = "generator<any>";
     else
         result = "any";
     out += ": ";

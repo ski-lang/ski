@@ -35,7 +35,7 @@ export func add(a: int, b: int): int {
 let p: Point = Point { x: 1, y: 2 };
 let v: int = add(p.x, p.y);
 let s: int = p.sum(3);
-let xs: list[int] = [1, 2];
+let xs: list<int> = [1, 2];
 let first: int = xs[0];
 let t: bool = !false || (v > 0);
 while (v > 0) {

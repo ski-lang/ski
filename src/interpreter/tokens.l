@@ -73,7 +73,6 @@ static bool lambda_brace_pending = false;
 extern bool ski_parser_is_generic_decl_name(const char *name);
 extern bool ski_parser_is_generic_function_name(const char *name);
 static int generic_angle_depth = 0;
-static bool token_was_generic_angle_close = false;
 static std::string last_name_text;
 /* Declaration names observed while scanning the current source.  The parser
  * reports completed declarations only after their whole body is parsed, which
@@ -291,6 +290,7 @@ static bool expression_start_token(int tok) {
         case ',':
         case '(':
         case '[':
+        case SKI_TOK_GENERIC_OPEN:
         case '{':
         case SKI_TOK_HEADER_LPAREN:
         case SKI_TOK_DO_WHILE_LPAREN:
@@ -435,10 +435,8 @@ void ski_lexer_abort_pending_construct() {
      * the angle depth on every such token would break valid `<...>` syntax on
      * the next REPL line after a syntax error.  The depth is cleared again at
      * the recovery EOL below. */
-    if (!already_recovering) {
+    if (!already_recovering)
         generic_angle_depth = 0;
-        token_was_generic_angle_close = false;
-    }
 }
 
 /* How a `while` token relates to a preceding `do`. */
@@ -618,7 +616,6 @@ struct lexer_state_snapshot {
     int token_line;
     int token_column;
     int generic_angle_depth;
-    bool token_was_generic_angle_close;
     std::string last_name_text;
 };
 
@@ -683,7 +680,6 @@ static lexer_state_snapshot capture_lexer_state() {
     s.token_line = g_token_line;
     s.token_column = g_token_column;
     s.generic_angle_depth = generic_angle_depth;
-    s.token_was_generic_angle_close = token_was_generic_angle_close;
     s.last_name_text = last_name_text;
     return s;
 }
@@ -747,7 +743,6 @@ static void restore_lexer_state(const lexer_state_snapshot &s) {
     g_token_line = s.token_line;
     g_token_column = s.token_column;
     generic_angle_depth = s.generic_angle_depth;
-    token_was_generic_angle_close = s.token_was_generic_angle_close;
     last_name_text = s.last_name_text;
     BEGIN(s.condition);
 }
@@ -958,6 +953,139 @@ static void append_question_gap(std::string &text, int from_line,
     text.append((size_t)spaces, ' ');
 }
 
+/* Look one token ahead after a generic angle opens.  Unknown/imported generic
+ * type names are allowed in type-like positions and before a recognizable
+ * continuation token; ordinary comparisons (`a < b > c`) are rejected. */
+static bool angle_lookahead_is_generic() {
+    YYSTYPE saved_val = yylval;
+    YYLTYPE saved_loc = yylloc;
+    lexer_state_snapshot before = capture_lexer_state();
+
+    int previous_line = yylloc.last_line;
+    int previous_column = yylloc.last_column;
+    const char *previous_ptr = yytext + yyleng;
+    std::string text;
+    int depth = 1;
+    bool closed = false;
+
+    auto raw_allowed = [](const std::string &raw) {
+        if (raw == "->" || raw == ".")
+            return true;
+        if (raw.empty() || raw == "&&" || raw == "||" || raw == "==" ||
+            raw == "!=" || raw == "<>" || raw == "?.")
+            return false;
+        for (char ch : raw) {
+            unsigned char c = (unsigned char)ch;
+            if (std::isalnum(c) || c == '_' || c >= 0x80 ||
+                c == '.' || c == ',' || c == '|' || c == '&' ||
+                c == '?' || c == '(' || c == ')' || c == '#' ||
+                c == '[' || c == ']' || c == ':')
+                continue;
+            if (c == '=' && raw == "=")
+                continue;
+            return false;
+        }
+        return true;
+    };
+
+    token_lookahead = true;
+    for (;;) {
+        int tok = ski_yylex_raw();
+        if (tok == 0)
+            break;
+        append_question_gap(text, previous_line, previous_column,
+                            previous_ptr, yylloc.first_line,
+                            yylloc.first_column, yytext);
+        text.append(yytext, (size_t)yyleng);
+        previous_line = yylloc.last_line;
+        previous_column = yylloc.last_column;
+        previous_ptr = yytext + yyleng;
+        std::string raw(yytext, (size_t)yyleng);
+        if (token_has_string_value(tok) && yylval.str) {
+            std::free(yylval.str);
+            yylval.str = nullptr;
+        }
+        if (tok == SKI_TOK_EOL)
+            continue;
+        if (raw == "<" &&
+            (tok == SKI_TOK_CMP || tok == SKI_TOK_GENERIC_OPEN)) {
+            ++depth;
+            continue;
+        }
+        int closes = 0;
+        while (closes < (int)raw.size() && raw[(size_t)closes] == '>')
+            ++closes;
+        if (closes > 0) {
+            bool valid = true;
+            for (int i = closes; i < (int)raw.size(); ++i) {
+                if (raw[(size_t)i] != '=' || i != (int)raw.size() - 1)
+                    valid = false;
+            }
+            if (!valid)
+                break;
+            depth -= closes;
+            if (depth <= 0) {
+                if (depth < 0) {
+                    depth = 1;
+                    break;
+                }
+                closed = true;
+                const bool trailing_eq =
+                    closes < (int)raw.size() && raw.back() == '=';
+                if (!trailing_eq) {
+                    int next_tok = ski_yylex_raw();
+                    if (next_tok != 0) {
+                        append_question_gap(text, previous_line,
+                                            previous_column, previous_ptr,
+                                            yylloc.first_line,
+                                            yylloc.first_column, yytext);
+                        text.append(yytext, (size_t)yyleng);
+                        std::string next_raw(yytext, (size_t)yyleng);
+                        if (token_has_string_value(next_tok) &&
+                            yylval.str) {
+                            std::free(yylval.str);
+                            yylval.str = nullptr;
+                        }
+                        if (next_tok != SKI_TOK_EOL) {
+                            bool cont = next_raw == "(" || next_raw == "{" ||
+                                        next_raw == "[" || next_raw == "." ||
+                                        next_raw == ")" || next_raw == "]" ||
+                                        next_raw == "}" || next_raw == "," ||
+                                        next_raw == ";" || next_raw == "=" ||
+                                        next_raw == ":" || next_raw == "?" ||
+                                        next_raw == "->" || next_raw == "|" ||
+                                        next_raw == "&" ||
+                                        next_tok == SKI_TOK_CMP;
+                            if (!cont)
+                                closed = false;
+                        }
+                    }
+                }
+                break;
+            }
+            continue;
+        }
+        if (tok == SKI_TOK_INT || tok == SKI_TOK_FLOAT ||
+            tok == SKI_TOK_XSTRING || tok == SKI_TOK_CHAR ||
+            tok == SKI_TOK_TRUE || tok == SKI_TOK_FALSE ||
+            tok == SKI_TOK_NULLVAL || !raw_allowed(raw)) {
+            depth = 1;
+            break;
+        }
+        if (text.size() > 1024) {
+            depth = 1;
+            break;
+        }
+    }
+    token_lookahead = false;
+    restore_lexer_state(before);
+    if (!text.empty())
+        push_back_lookahead_text(text.c_str(), (int)text.size());
+    yylval = saved_val;
+    yylloc = saved_loc;
+    return closed;
+}
+
 static bool question_starts_ternary(void) {
     constexpr std::size_t kMaxQuestionLookahead = 1024;
     YYSTYPE saved_val = yylval;
@@ -1041,25 +1169,17 @@ bool ski_consume_generic_payload(void) {
             restore_lexer_state(before);
             return false;
         }
-        if (tok == '[') {
+        if (tok == '[' || tok == SKI_TOK_GENERIC_OPEN) {
             ++depth;
-        } else if (tok == ']') {
+        } else if (tok == ']' || tok == SKI_TOK_GENERIC_CLOSE) {
             if (depth == 0) {
-                const bool angle_close = token_was_generic_angle_close;
-                lexer_state_snapshot after;
-                if (angle_close)
-                    after = capture_lexer_state();
+                std::string close_text =
+                    tok == SKI_TOK_GENERIC_CLOSE
+                        ? std::string(yytext, (size_t)yyleng)
+                        : std::string("]");
                 restore_lexer_state(before);
-                if (angle_close) {
-                    generic_angle_depth = after.generic_angle_depth;
-                    /* The virtual '[' returned for '<' did not bump
-                     * indent_count, but the pushed-back ']' is rescanned by
-                     * the normal ']' rule, which decrements it.  Compensate so
-                     * indentation tracking inside blocks stays balanced. */
-                    if (indent_count > 0)
-                        ++indent_count;
-                }
-                push_back_lookahead_text("]", 1);
+                push_back_lookahead_text(close_text.c_str(),
+                                         (int)close_text.size());
                 token_lookahead = false;
                 return true;
             }
@@ -1136,7 +1256,7 @@ bool ski_capture_macro_arg(std::string &text, bool &template_syntax) {
 /* Flex generates the raw scanner; yylex() above wraps it. */
 #define yylex ski_yylex_raw
 
-#define YYRET(tok) do { int yyret_tok = (tok); if (yyret_tok == SKI_TOK_EOL) { if (lexer_recovering_from_error) { generic_angle_depth = 0; token_was_generic_angle_close = false; } lexer_recovering_from_error = false; } else if (lexer_recovering_from_error) ski_lexer_abort_pending_construct(); if (yyret_tok != ')') { just_closed_macro_call_args = false; just_closed_on_error_args = false; } if (yyret_tok != SKI_TOK_ON && yyret_tok != SKI_TOK_ERROR && yyret_tok != '(') pending_on_error_args = false; if (yyret_tok != SKI_TOK_EOL && yyret_tok != ')' && yyret_tok != '}' && yyret_tok != SKI_TOK_EMPTY_BLOCK_CLOSE && yyret_tok != SKI_TOK_ELSE) pending_body = pending_body_state::None; note_for_header_token(yyret_tok); note_header_context_token(yyret_tok); note_function_signature_token(yyret_tok); note_token(yyret_tok); if (yyret_tok != SKI_TOK_EOL) { prev_token_line = last_token_line; last_token_line = g_token_line; last_token_end_column = yylloc.last_column; } prev_token = last_token; last_token = yyret_tok; line_has_token = (yyret_tok != SKI_TOK_EOL); if (yyret_tok == SKI_TOK_RARROW) lambda_brace_pending = true; else if (yyret_tok != SKI_TOK_EOL && yyret_tok != '{' && yyret_tok != SKI_TOK_BODY_LBRACE) lambda_brace_pending = false; prev_token_package_name = last_token_package_name; last_token_package_name = contextual_package_name; contextual_package_name = false; contextual_in_separator = false; if (yyret_tok == SKI_TOK_NAME && yylval.str) last_name_text = yylval.str; return yyret_tok; } while (0)
+#define YYRET(tok) do { int yyret_tok = (tok); if (yyret_tok == SKI_TOK_EOL) { if (lexer_recovering_from_error) { generic_angle_depth = 0; } lexer_recovering_from_error = false; } else if (lexer_recovering_from_error) ski_lexer_abort_pending_construct(); if (yyret_tok != ')') { just_closed_macro_call_args = false; just_closed_on_error_args = false; } if (yyret_tok != SKI_TOK_ON && yyret_tok != SKI_TOK_ERROR && yyret_tok != '(') pending_on_error_args = false; if (yyret_tok != SKI_TOK_EOL && yyret_tok != ')' && yyret_tok != '}' && yyret_tok != SKI_TOK_EMPTY_BLOCK_CLOSE && yyret_tok != SKI_TOK_ELSE) pending_body = pending_body_state::None; note_for_header_token(yyret_tok); note_header_context_token(yyret_tok); note_function_signature_token(yyret_tok); note_token(yyret_tok); if (yyret_tok != SKI_TOK_EOL) { prev_token_line = last_token_line; last_token_line = g_token_line; last_token_end_column = yylloc.last_column; } prev_token = last_token; last_token = yyret_tok; line_has_token = (yyret_tok != SKI_TOK_EOL); if (yyret_tok == SKI_TOK_RARROW) lambda_brace_pending = true; else if (yyret_tok != SKI_TOK_EOL && yyret_tok != '{' && yyret_tok != SKI_TOK_BODY_LBRACE) lambda_brace_pending = false; prev_token_package_name = last_token_package_name; last_token_package_name = contextual_package_name; contextual_package_name = false; contextual_in_separator = false; if (yyret_tok == SKI_TOK_NAME && yylval.str) last_name_text = yylval.str; return yyret_tok; } while (0)
 
 
 static bool generic_angle_open_here() {
@@ -1226,7 +1346,8 @@ static int contextual_ref_token() {
     if (expression_start_token(last_token) || last_token == SKI_TOK_REF ||
         last_token == SKI_TOK_WEAK ||
         (last_token == SKI_TOK_NAME &&
-         (prev_token == '[' || prev_token == ',')))
+         (prev_token == '[' || prev_token == SKI_TOK_GENERIC_OPEN ||
+          prev_token == ',')))
         return SKI_TOK_REF;
     return contextual_name_token();
 }
@@ -1236,7 +1357,8 @@ static int contextual_weak_token() {
     if (expression_start_token(last_token) || last_token == SKI_TOK_REF ||
         last_token == SKI_TOK_WEAK ||
         (last_token == SKI_TOK_NAME &&
-         (prev_token == '[' || prev_token == ',')))
+         (prev_token == '[' || prev_token == SKI_TOK_GENERIC_OPEN ||
+          prev_token == ',')))
         return SKI_TOK_WEAK;
     return contextual_name_token();
 }
@@ -1272,7 +1394,6 @@ static int contextual_is_token() {
 }
 
 #define YY_USER_ACTION do {                                              \
-    token_was_generic_angle_close = false;                               \
     diag_scan_token(yytext, yyleng);                                     \
     yylloc.first_line = g_token_line;                                    \
     yylloc.first_column = g_token_column;                                \
@@ -2101,8 +2222,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         yyless(1);
         yylloc.last_column = yylloc.first_column + 1;
         --generic_angle_depth;
-        token_was_generic_angle_close = true;
-        YYRET(']');
+        YYRET(SKI_TOK_GENERIC_CLOSE);
     }
     YYRET(SKI_TOK_SHR_ASSIGN);
   }
@@ -2112,8 +2232,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         yyless(1);
         yylloc.last_column = yylloc.first_column + 1;
         --generic_angle_depth;
-        token_was_generic_angle_close = true;
-        YYRET(']');
+        YYRET(SKI_TOK_GENERIC_CLOSE);
     }
     YYRET(SKI_TOK_USHR_ASSIGN);
   }
@@ -2284,8 +2403,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         yyless(1);
         yylloc.last_column = yylloc.first_column + 1;
         --generic_angle_depth;
-        token_was_generic_angle_close = true;
-        YYRET(']');
+        YYRET(SKI_TOK_GENERIC_CLOSE);
     }
     YYRET(SKI_TOK_SHR);
   }
@@ -2295,8 +2413,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         yyless(1);
         yylloc.last_column = yylloc.first_column + 1;
         --generic_angle_depth;
-        token_was_generic_angle_close = true;
-        YYRET(']');
+        YYRET(SKI_TOK_GENERIC_CLOSE);
     }
     YYRET(SKI_TOK_USHR);
   }
@@ -2489,8 +2606,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
 ">" {
     if (generic_angle_depth > 0) {
         --generic_angle_depth;
-        token_was_generic_angle_close = true;
-        YYRET(']');
+        YYRET(SKI_TOK_GENERIC_CLOSE);
     }
     yylval.fn = 1;
     YYRET(SKI_TOK_CMP);
@@ -2498,12 +2614,20 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
 "<" {
     if (generic_angle_depth > 0) {
         ++generic_angle_depth;
-        YYRET('[');
+        YYRET(SKI_TOK_GENERIC_OPEN);
     }
-    if (generic_angle_open_here()) {
+    bool known_open = generic_angle_open_here();
+    if (!known_open && !token_lookahead && last_token == SKI_TOK_NAME &&
+        !last_name_text.empty()) {
+        bool adjacent = yylloc.first_column == last_token_end_column;
+        bool upper = !last_name_text.empty() &&
+                     std::isupper((unsigned char)last_name_text[0]);
+        known_open = (adjacent || upper) && angle_lookahead_is_generic();
+    }
+    if (known_open) {
         lexer_generic_decl_names.insert(last_name_text);
         generic_angle_depth = 1;
-        YYRET('[');
+        YYRET(SKI_TOK_GENERIC_OPEN);
     }
     yylval.fn = 2;
     YYRET(SKI_TOK_CMP);
@@ -2514,7 +2638,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         yyless(1);
         yylloc.last_column = yylloc.first_column + 1;
         generic_angle_depth = 1;
-        YYRET('[');
+        YYRET(SKI_TOK_GENERIC_OPEN);
     }
     yylval.fn = 3;
     YYRET(SKI_TOK_CMP);
@@ -2527,8 +2651,7 @@ MINUS_NOT_DEC_OR_ARROW "-"[^>-]
         yyless(1);
         yylloc.last_column = yylloc.first_column + 1;
         --generic_angle_depth;
-        token_was_generic_angle_close = true;
-        YYRET(']');
+        YYRET(SKI_TOK_GENERIC_CLOSE);
     }
     yylval.fn = 5;
     YYRET(SKI_TOK_CMP);
@@ -3273,7 +3396,6 @@ static void reset_scanner_common() {
     last_token_line = 0;
     prev_token_line = 0;
     generic_angle_depth = 0;
-    token_was_generic_angle_close = false;
     last_name_text.clear();
     lexer_generic_decl_names.clear();
     declaration_header = false;

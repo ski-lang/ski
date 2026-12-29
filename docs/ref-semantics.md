@@ -22,21 +22,21 @@
 | 方向 | 规则 |
 |---|---|
 | `T` → `ref T` | 隐式包装，复制内容；`as ref T` 除外，它只是断言 |
-| `ref T` → `T` | 显式具体 `T` 目标自动解包为目标快照；`T?`（包括 `int?`、`list[int]?` 等可空值类型）同样解包；无标注保持 `ref T` |
+| `ref T` → `T` | 显式具体 `T` 目标自动解包为目标快照；`T?`（包括 `int?`、`list<int>?` 等可空值类型）同样解包；无标注保持 `ref T` |
 
 ref 存入 union 目标时：若 union 有成员直接接受句柄（例如 `ref T`，或右值本身就是 `ref P` 时的协议成员 `P`），保持 ref；仅“结构上满足协议”不会优先于具体成员。否则解包，并在多个具体成员匹配时选择最具体的那个（可赋给其余所有匹配成员），只有最具体成员不唯一时才报错。
 | `ref T` → `ref U` | 内层类型匹配 |
 | `ref T` → `weak U` | 允许 |
 | `weak T` → `ref T` | 只能 `std.ref.upgrade` |
 | `ref T` → 协议 `P` | 目标满足 `P` 时允许 |
-| `ref T` → `union[...]` | 只匹配显式的 `ref T` 成员 |
+| `ref T` → `union<...>` | 只匹配显式的 `ref T` 成员 |
 
 运行时 store coercion 与静态检查一致：把 ref 存入具体 struct / enum 槽位会解包为目标快照（显式具体类型，含 `T?`）。
 
 容器规则：
 
-- 容器**字面量构造**按目标元素类型解包：`let xs: list[S] = [r];`、`let d: dict[string, S] = {"a": r};`；
-- 整体容器赋值不做逐元素转换：`list[ref S]` 不能赋给 `list[S]`；
+- 容器**字面量构造**按目标元素类型解包：`let xs: list<S> = [r];`、`let d: dict<string, S> = {"a": r};`；
+- 整体容器赋值不做逐元素转换：`list<ref S>` 不能赋给 `list<S>`；
 - 元素写入不解包：`xs[0] = r`、`xs.append(r)` 仍要求 `ref S` 元素类型或显式 `r.*`。
 
 ## 3. 协议分类
@@ -86,22 +86,22 @@ ref 存入 union 目标时：若 union 有成员直接接受句柄（例如 `ref
   消息协议。
 - `ref T` 没有默认值，必须初始化；`ref T?` 默认为 `null`。
 - `?` 绑定整个 `ref T`：`ref T? == (ref T)?`，即**可空 ref**，不是“ref 指向可空值”。
-  指向可空值的非空 ref 写成 `ref union[T, null]`（或 `ref Box[T?]`）；
+  指向可空值的非空 ref 写成 `ref union<T, null>`（或 `ref Box<T?>`）；
   `ref (T?)` 目前不支持。
 
 ## 7. union / intersection / 泛型
 
-- `ref T` 是 union 的普通成员：`union[ref T, int]`。
-- 已知不一致（暂不修复）：`union[int, number]` 与 `number` 在静态上互相可
+- `ref T` 是 union 的普通成员：`union<ref T, int>`。
+- 已知不一致（暂不修复）：`union<int, number>` 与 `number` 在静态上互相可
   赋值，但运行时对强 ref 的处理不同。前者按 union 成员选择最具体成员，
   `ref int` 可以解包存储；后者是非 named 标量目标，不解包，会报
   `expects number, got ref`。因此注解层不做包含关系化简
   （`docs/type-inference-plan.md` 8.1.2）；需要这种存储时保留显式 union，
   或先写 `r.*` 读取目标。
-- `union[T, int]` 不再隐式接受 `ref T`；先显式读取或使用
-  `union[ref T, int]`。
+- `union<T, int>` 不再隐式接受 `ref T`；先显式读取或使用
+  `union<ref T, int>`。
 - `A & B` 中 ref 只作为协议成员匹配，例如 `ref A & B`。
-- `Box[ref S]` 是合法类型实参，泛型实例保持 invariant。
+- `Box<ref S>` 是合法类型实参，泛型实例保持 invariant。
 - `ref T` 作为泛型实参时，协议约束按第 3 节规则判断。
 
 ## 8. 方法分派与写回

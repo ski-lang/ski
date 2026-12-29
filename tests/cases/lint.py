@@ -46,7 +46,7 @@ def run_cases():
     assert clean.stderr == "", "lint clean should be silent"
 
     type_error = run_lint(
-        'let xs: list[int] = [1, "a"];\n', "--typecheck=strict"
+        'let xs: list<int> = [1, "a"];\n', "--typecheck=strict"
     )
     assert type_error.returncode == 1, (
         f"lint type error: expected exit 1, got {type_error.returncode}"
@@ -55,7 +55,7 @@ def run_cases():
     assert type_error.stdout == "", "lint text mode must not write stdout"
 
     nested_ref = run_lint(
-        "func f[T any | ref any](x: ref T) { }\n", "--typecheck=strict"
+        "func f<T any | ref any>(x: ref T) { }\n", "--typecheck=strict"
     )
     assert nested_ref.returncode == 1, nested_ref.stderr
     assert "requires T to be a value type" in nested_ref.stderr, (
@@ -63,7 +63,7 @@ def run_cases():
     )
 
     json_result = run_lint(
-        'let xs: list[int] = [1, "a"];\n',
+        'let xs: list<int> = [1, "a"];\n',
         "--typecheck=strict",
         "--format=json",
     )
@@ -80,7 +80,7 @@ def run_cases():
     warn_env = dict(os.environ, SKI_TYPECHECK="warn")
     warning_source = (
         "let raw: any = [1];\n"
-        "let xs: list[int] = raw;\n"
+        "let xs: list<int> = raw;\n"
     )
     warning = run_lint(warning_source, env=warn_env)
     assert warning.returncode == 0, warning.stderr
@@ -134,8 +134,8 @@ def run_cases():
     assert "syntax error" in syntax_error.stderr, syntax_error.stderr
 
     multiple = run_lint(
-        'let xs: list[int] = [1, "x"];\n'
-        'let ys: list[int] = [1, "y"];\n',
+        'let xs: list<int> = [1, "x"];\n'
+        'let ys: list<int> = [1, "y"];\n',
         "--typecheck=strict",
     )
     assert multiple.returncode == 1, multiple.stderr
@@ -272,8 +272,8 @@ def run_cases():
             "macro fragment cannot be used here",
         ),
         (
-            "struct Box[T any] { value: T; }\n"
-            "macro bad(P: expr) { let x: Box[#P] = 1; return 1; }\n",
+            "struct Box<T any> { value: T; }\n"
+            "macro bad(P: expr) { let x: Box<#P> = 1; return 1; }\n",
             "macro fragment cannot be used here",
         ),
     ]
@@ -286,9 +286,9 @@ def run_cases():
         ), payload
 
     type_generic_usage = run_lint(
-        "struct Box[T any] { value: T; }\n"
+        "struct Box<T any> { value: T; }\n"
         "macro make(P: type, v: expr) {\n"
-        "  let x: Box[#P] = Box[#P] { value: #v };\n"
+        "  let x: Box<#P> = Box<#P> { value: #v };\n"
         "  return x.value;\n"
         "}\n",
         "--typecheck=strict",
@@ -415,7 +415,7 @@ def run_cases():
     assert mutual_unannotated_functions.returncode == 1, (
         mutual_unannotated_functions.stderr
     )
-    assert "expected bool, got union[int, string]" in (
+    assert "expected bool, got union<int, string>" in (
         mutual_unannotated_functions.stderr
     ), mutual_unannotated_functions.stderr
 
@@ -444,14 +444,14 @@ def run_cases():
     assert forward_unannotated_generator.returncode == 1, (
         forward_unannotated_generator.stderr
     )
-    assert "expected string, got generator[int]" in (
+    assert "expected string, got generator<int>" in (
         forward_unannotated_generator.stderr
     ), forward_unannotated_generator.stderr
 
     forward_generator_collect = run_lint(
         "import std;\n"
         "func caller() {\n"
-        "  let xs: list[string] = std.iter.collect(gen());\n"
+        "  let xs: list<string> = std.iter.collect(gen());\n"
         "}\n"
         "func gen() { yield 1; }\n",
         "--typecheck=strict",
@@ -459,13 +459,13 @@ def run_cases():
     assert forward_generator_collect.returncode == 1, (
         forward_generator_collect.stderr
     )
-    assert "expected list[string], got list[int]" in (
+    assert "expected list<string>, got list<int>" in (
         forward_generator_collect.stderr
     ), forward_generator_collect.stderr
 
     forward_generator_send = run_lint(
         "import std;\n"
-        "func takes_generator(g: generator[int, int]) {}\n"
+        "func takes_generator(g: generator<int, int>) {}\n"
         "func caller() { takes_generator(gen()); }\n"
         "func gen() {\n"
         "  let x: string = yield 1;\n"
@@ -478,13 +478,13 @@ def run_cases():
     assert forward_generator_send.returncode == 1, (
         forward_generator_send.stderr
     )
-    assert "expected generator[int, int], got generator[int, string]" in (
+    assert "expected generator<int, int>, got generator<int, string>" in (
         forward_generator_send.stderr
     ), forward_generator_send.stderr
 
     forward_generator_send_valid = run_lint(
         "import std;\n"
-        "func takes_generator(g: generator[int, string]) {}\n"
+        "func takes_generator(g: generator<int, string>) {}\n"
         "func caller() { takes_generator(gen()); }\n"
         "func gen() {\n"
         "  let x: string = yield 1;\n"
@@ -501,7 +501,7 @@ def run_cases():
     self_recursive_generator_summary = run_lint(
         "import std;\n"
         "func caller() {\n"
-        "  let xs: list[string] = std.iter.collect(countdown(2));\n"
+        "  let xs: list<string> = std.iter.collect(countdown(2));\n"
         "}\n"
         "func countdown(n: int) {\n"
         "  yield n;\n"
@@ -514,14 +514,14 @@ def run_cases():
     assert self_recursive_generator_summary.returncode == 1, (
         self_recursive_generator_summary.stderr
     )
-    assert "expected list[string], got list[int]" in (
+    assert "expected list<string>, got list<int>" in (
         self_recursive_generator_summary.stderr
     ), self_recursive_generator_summary.stderr
 
     forward_generic_generator = run_lint(
-        "func takes(g: generator[string]) {}\n"
+        "func takes(g: generator<string>) {}\n"
         "func caller() { takes(gen(\"hi\")); }\n"
-        "func gen[T any](x: T) {\n"
+        "func gen<T any>(x: T) {\n"
         "  yield x;\n"
         "}\n",
         "--typecheck=strict",
@@ -531,9 +531,9 @@ def run_cases():
     )
 
     forward_generic_generator_wrong = run_lint(
-        "func takes(g: generator[string]) {}\n"
+        "func takes(g: generator<string>) {}\n"
         "func caller() { takes(gen(1)); }\n"
-        "func gen[T any](x: T) {\n"
+        "func gen<T any>(x: T) {\n"
         "  yield x;\n"
         "}\n",
         "--typecheck=strict",
@@ -541,14 +541,14 @@ def run_cases():
     assert forward_generic_generator_wrong.returncode == 1, (
         forward_generic_generator_wrong.stderr
     )
-    assert "expected generator[string], got generator[int]" in (
+    assert "expected generator<string>, got generator<int>" in (
         forward_generic_generator_wrong.stderr
     ), forward_generic_generator_wrong.stderr
 
     forward_generic_generator_send = run_lint(
-        "func takes(g: generator[int, string]) {}\n"
+        "func takes(g: generator<int, string>) {}\n"
         "func caller() { takes(gen(1)); }\n"
-        "func gen[T any](x: T) {\n"
+        "func gen<T any>(x: T) {\n"
         "  let s: string = yield x;\n"
         "  yield x;\n"
         "}\n",
@@ -561,7 +561,7 @@ def run_cases():
     forward_generator_method_collect = run_lint(
         "import std;\n"
         "func caller() {\n"
-        "  let xs: list[string] = std.iter.collect(P { n: 5 }.nums());\n"
+        "  let xs: list<string> = std.iter.collect(P { n: 5 }.nums());\n"
         "}\n"
         "struct P { n: int; }\n"
         "impl P {\n"
@@ -574,12 +574,12 @@ def run_cases():
     assert forward_generator_method_collect.returncode == 1, (
         forward_generator_method_collect.stderr
     )
-    assert "expected list[string], got list[int]" in (
+    assert "expected list<string>, got list<int>" in (
         forward_generator_method_collect.stderr
     ), forward_generator_method_collect.stderr
 
     forward_generator_method_send = run_lint(
-        "func takes(g: generator[int, string]) {}\n"
+        "func takes(g: generator<int, string>) {}\n"
         "func caller() { takes(P { n: 5 }.nums()); }\n"
         "struct P { n: int; }\n"
         "impl P {\n"
@@ -596,7 +596,7 @@ def run_cases():
 
     forward_decorated_generator_method = run_lint(
         "func echo(fn) { return fn; }\n"
-        "func takes(g: generator[int, string]) {}\n"
+        "func takes(g: generator<int, string>) {}\n"
         "func caller() { takes(P { n: 5 }.nums()); }\n"
         "struct P { n: int; }\n"
         "impl P {\n"
@@ -614,7 +614,7 @@ def run_cases():
 
     forward_decorated_generator_method_wrong = run_lint(
         "func echo(fn) { return fn; }\n"
-        "func takes(g: generator[int, int]) {}\n"
+        "func takes(g: generator<int, int>) {}\n"
         "func caller() { takes(P { n: 5 }.nums()); }\n"
         "struct P { n: int; }\n"
         "impl P {\n"
@@ -629,13 +629,13 @@ def run_cases():
     assert forward_decorated_generator_method_wrong.returncode == 1, (
         forward_decorated_generator_method_wrong.stderr
     )
-    assert "expected generator[int, int], got generator[int, string]" in (
+    assert "expected generator<int, int>, got generator<int, string>" in (
         forward_decorated_generator_method_wrong.stderr
     ), forward_decorated_generator_method_wrong.stderr
 
     forward_decorated_generator_function = run_lint(
         "func echo(fn) { return fn; }\n"
-        "func takes(g: generator[int, string]) {}\n"
+        "func takes(g: generator<int, string>) {}\n"
         "func caller() { takes(gen()); }\n"
         "@echo\n"
         "func gen() {\n"
@@ -650,7 +650,7 @@ def run_cases():
 
     forward_decorated_generator_function_wrong = run_lint(
         "func echo(fn) { return fn; }\n"
-        "func takes(g: generator[int, int]) {}\n"
+        "func takes(g: generator<int, int>) {}\n"
         "func caller() { takes(gen()); }\n"
         "@echo\n"
         "func gen() {\n"
@@ -662,13 +662,13 @@ def run_cases():
     assert forward_decorated_generator_function_wrong.returncode == 1, (
         forward_decorated_generator_function_wrong.stderr
     )
-    assert "expected generator[int, int], got generator[int, string]" in (
+    assert "expected generator<int, int>, got generator<int, string>" in (
         forward_decorated_generator_function_wrong.stderr
     ), forward_decorated_generator_function_wrong.stderr
 
     inline_decorated_generator_method = run_lint(
         "func echo(fn) { return fn; }\n"
-        "func takes(g: generator[int, string]) {}\n"
+        "func takes(g: generator<int, string>) {}\n"
         "func caller() { takes(P { n: 5 }.nums()); }\n"
         "struct P {\n"
         "  n: int;\n"
@@ -686,7 +686,7 @@ def run_cases():
 
     inline_decorated_generator_method_wrong = run_lint(
         "func echo(fn) { return fn; }\n"
-        "func takes(g: generator[int, int]) {}\n"
+        "func takes(g: generator<int, int>) {}\n"
         "func caller() { takes(P { n: 5 }.nums()); }\n"
         "struct P {\n"
         "  n: int;\n"
@@ -701,7 +701,7 @@ def run_cases():
     assert inline_decorated_generator_method_wrong.returncode == 1, (
         inline_decorated_generator_method_wrong.stderr
     )
-    assert "expected generator[int, int], got generator[int, string]" in (
+    assert "expected generator<int, int>, got generator<int, string>" in (
         inline_decorated_generator_method_wrong.stderr
     ), inline_decorated_generator_method_wrong.stderr
 

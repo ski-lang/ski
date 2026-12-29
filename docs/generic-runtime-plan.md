@@ -39,7 +39,7 @@ BytecodeIr（跨线程）           完整类型文本、类型变量名、泛�
 ### 仍然丢弃
 
 ```text
-非 struct 目标的 ref      ref(list[int]) 句柄没有泛型类型表示
+非 struct 目标的 ref      ref(list<int>) 句柄没有泛型类型表示
 默认类型实参              运行时不可见
 泛型约束的非确定场景    无法判定时保持擦除（保守放行）
 JIT raw async helper      不读调用描述符（有意保留）
@@ -69,11 +69,11 @@ JIT raw async helper      不读调用描述符（有意保留）
 ### G1：函数值携带类型实参
 
 - `func_value_t`（以及 `method_value_t`）增加可选的实例实参；
-- `f[int]` 求值后保留实参，调用点优先使用值上的实参；
+- `f<int>` 求值后保留实参，调用点优先使用值上的实参；
 - dup / free / 相等性 / 传输同步；
-- 验收：`let g = f[int]; g(1);` 与 `f[int](1);` 行为一致，且 `std.meta` 可读取。
+- 验收：`let g = f<int>; g(1);` 与 `f<int>(1);` 行为一致，且 `std.meta` 可读取。
 
-**已完成**：`func_value_t` / `method_value_t` 携带 `type_args`；`f[int]` 在 AST
+**已完成**：`func_value_t` / `method_value_t` 携带 `type_args`；`f<int>` 在 AST
 与 VM 中通过 `BIND_TYPE_ARGS`（复用 CallDesc）保留实参；调用点（AST 与
 `ski_vm_try_jit_call_impl`）在无显式实参时使用 callee 上的实参；
 dup / 相等性 / JIT 两后端同步；`std.meta.type_args` 可读取。线程传输方面
@@ -105,14 +105,14 @@ dup / 相等性 / JIT 两后端同步；`std.meta.type_args` 可读取。线程�
 
 - 把 `generic_constraints` 从字符串升级为可匹配的运行时表示（`type_constraint` 叶子 + and/or 结构）；
 - 绑定 `T`（接收者实例、显式实参、函数值实参）时校验；
-- 自引用约束（`T: Add[int, T]`）通过当前帧的 `TypeEnv` 解析；
+- 自引用约束（`T: Add<int, T>`）通过当前帧的 `TypeEnv` 解析；
 - 失败给出明确错误，而不是静默擦除；
-- 验收：`f[string]` 在运行时被约束拒绝（若静态检查未能前置）。
+- 验收：`f<string>` 在运行时被约束拒绝（若静态检查未能前置）。
 
 **已完成**：绑定（接收者实例、显式实参、函数值实参）时，约束文本经
 `type_text_parser` 解析为 interned `TypeNode`（按文本 + 声明处 source + 变量集
 缓存），并用 `resolve_type_node` 在已推入的帧里解析类型变量（自引用约束
-`T: Add[int, T]` 可直接解析）；匹配复用运行时的 `match_type`，对具名用户类型
+`T: Add<int, T>` 可直接解析）；匹配复用运行时的 `match_type`，对具名用户类型
 再做结构协议复核（`structtype_satisfies_protocol`，避免内建协议在静态层的宽松
 判定），只拒绝**确定**不满足的实例化，`Unknown` 一律放行。绑定时还会先把形如
 `need_hash[U]` 的类型变量实参在外层环境中解析。验收见
@@ -136,8 +136,8 @@ VM / AST / JIT 下都被 `Hashable` 约束拒绝，`forward[string]` / `forward[
 `TypeEnv` 解析（`resolve_runtime_constraint` / `resolve_runtime_type_args`；
 `TYPE_VAR` 与文本解析产生的同名 `TYPE_NAMED` 都按绑定解析，并保留可空性），
 再用于匹配或附加 `type_instance`；VM、AST、JIT 共用同一实现。验收见
-`tests/ski/generic_meta.ski`（泛型函数与闭包内的 `is T`、`Box[U]` /
-`list[U]` / 枚举构造在调用帧中的实参解析）。
+`tests/ski/generic_meta.ski`（泛型函数与闭包内的 `is T`、`Box<U>` /
+`list<U>` / 枚举构造在调用帧中的实参解析）。
 
 ### G5：传输完整性
 
@@ -174,7 +174,7 @@ VM / AST / JIT 下都被 `Hashable` 约束拒绝，`forward[string]` / `forward[
 
 ## 5. 验收标准
 
-- `f[int]` 作为值可以往返并保持类型；
+- `f<int>` 作为值可以往返并保持类型；
 - 闭包内可以解析外层 `T`；
 - 运行时约束校验在错误实例化时给出清晰错误；
 - 线程传输后上述信息仍完整；

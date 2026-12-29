@@ -178,8 +178,8 @@ out_token { value_t **slot; bool alive; int fills; }
 
 设计已定稿：完整规范见 [`wrapper-indexing.md`](wrapper-indexing.md)。
 
-- 协议拆分为 `Indexable[K, V]`（`at`、`length`）与
-  `MutableIndexable[C, K, V]`（`set_at`），定义在 `std.ops`；
+- 协议拆分为 `Indexable<K, V>`（`at`、`length`）与
+  `MutableIndexable<C, K, V>`（`set_at`），定义在 `std.ops`；
   不使用 `get` / `set` 作为协议名，避免与 `Matrix.get(i, j)` /
   `set(i, j, v)` 同名冲突；
 - 下标语义是降维：每个整数下标去掉一个轴，`length` 取当前第一维；

@@ -238,7 +238,7 @@ func render(x: Drawable) {
 
 ### 4.5 Union / Intersection / Nullable and Flow-Sensitive Narrowing
 
-- `A | B` denotes a union, `A & B` denotes an intersection, and `T?` is equivalent to `union[T, null]`;
+- `A | B` denotes a union, `A & B` denotes an intersection, and `T?` is equivalent to `union<T, null>`;
 - `is`, `match`, `?.`, and control-flow analysis provide type narrowing;
 - Unions/intersections are validated by member at runtime; container/field path narrowing safely falls back after assignment;
 - The type system rejects calls and assignments that clearly violate constraints ahead of time through static checking, but does not prevent gradual scripts from running.
@@ -262,7 +262,7 @@ func render(x: Drawable) {
 - Structural typing brings more flexible composition, but error messages need dedicated design to remain readable;
 - Gradual typing is not zero-cost: `any` and unannotated boundaries still require runtime checks;
 - Call-site generic instantiation improves expressiveness but increases type checker complexity (recursive re-entry needs protection);
-- Features such as generic methods, `impl Box[int]` specialization, and generic inheritance are not supported, keeping the type model understandable;
+- Features such as generic methods, `impl Box<int>` specialization, and generic inheritance are not supported, keeping the type model understandable;
 - Function types are not supported as targets of `is`/pattern matching, avoiding complex runtime function type identity issues.
 
 ---

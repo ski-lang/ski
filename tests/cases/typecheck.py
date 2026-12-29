@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static container generics: list[int], dict[K,V], set[T], deque[T], heap[T]."""
+"""Static container generics: list<int>, dict<K,V>, set<T>, deque<T>, heap<T>."""
 
 import os
 import tempfile
@@ -15,18 +15,18 @@ OFF_ENV = dict(os.environ, SKI_TYPECHECK="off")
 
 def run_cases():
     check("generic list initialization and insert",
-          "let xs: list[int] = [1, 2];\n"
+          "let xs: list<int> = [1, 2];\n"
           "xs[0] = 3;\n"
           "xs += [4];\n"
           "std.console.write_line(xs);\n",
           stdout_all=["[3, 2, 4]"])
 
     check("generic list literal element error",
-          'let xs: list[int] = [1, "a"];\n',
+          'let xs: list<int> = [1, "a"];\n',
           stderr="type error: expected int, got string")
 
     check("generic list index insert error",
-          'let xs: list[int] = [1];\n'
+          'let xs: list<int> = [1];\n'
           'xs[0] = "a";\n',
           stderr="type error: expected int, got string")
 
@@ -41,12 +41,12 @@ def run_cases():
 
     check("generic list append error",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           'xs = std.list.append(xs, "a");\n',
           stderr="type error: expected int, got string")
 
     check("generic list concat error",
-          'let xs: list[int] = [1];\n'
+          'let xs: list<int> = [1];\n'
           'xs = xs + ["a"];\n',
           stderr="type error: expected int, got string")
 
@@ -57,7 +57,7 @@ def run_cases():
           stdout_all=["3.5"])
 
     check("compound list accepts tuple",
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           "xs += (2, 3);\n"
           "std.console.write_line(xs);\n",
           stdout_all=["[1, 2, 3]"])
@@ -96,15 +96,15 @@ def run_cases():
           stderr="type error: cannot use * on string and int")
 
     check("compound list rejects subtraction",
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           "xs -= [1];\n",
-          stderr="type error: cannot use - on list[int] and list[int]")
+          stderr="type error: cannot use - on list<int> and list<int>")
 
     check("compound pair result arity",
-          "let p: pair[int, int] = (1, 2);\n"
+          "let p: pair<int, int> = (1, 2);\n"
           "p += (3, 4);\n",
-          stderr="type error: expected pair[int, int], "
-                 "got tuple[int, int, int, int]")
+          stderr="type error: expected pair<int, int>, "
+                 "got tuple<int, int, int, int>")
 
     check("typed let constructs from another type",
           "struct Tag {\n"
@@ -131,7 +131,7 @@ def run_cases():
     check("annotated assignment still enforces the constraint",
           "let x: int | string = 1;\n"
           "x = true;\n",
-          stderr="type error: expected union[int, string], got bool")
+          stderr="type error: expected union<int, string>, got bool")
 
     check("annotated assignment updates branch state",
           "func takes_bool(v: bool) {}\n"
@@ -140,10 +140,10 @@ def run_cases():
           '  if c { x = "s"; }\n'
           "  takes_bool(x);\n"
           "}\n",
-          stderr="type error: expected bool, got union[int, string]")
+          stderr="type error: expected bool, got union<int, string>")
 
     check("annotated container mutation uses the constraint",
-          "let xs: list[int | string] = [1];\n"
+          "let xs: list<int | string> = [1];\n"
           'xs[0] = "a";\n'
           "std.console.write_line(xs);\n",
           stdout="[a]")
@@ -156,13 +156,13 @@ def run_cases():
 
     check("annotated variable accepts open function return",
           "func f() { return []; }\n"
-          "let xs: list[int] = f();\n"
+          "let xs: list<int> = f();\n"
           "std.console.write_line(xs);\n",
           stdout="[]", not_stderr="implicit")
 
     check("annotated variable accepts strict open function return",
           "func f() { return []; }\n"
-          "let xs: list[int] = f();\n",
+          "let xs: list<int> = f();\n",
           env=STRICT_ENV)
 
     check("open return branch mismatch is a type error",
@@ -170,12 +170,12 @@ def run_cases():
           "  if c { return []; }\n"
           '  return ["s"];\n'
           "}\n"
-          "let xs: list[int] = f(true);\n",
-          stderr="type error: expected list[int], got list[union[int, string]]")
+          "let xs: list<int> = f(true);\n",
+          stderr="type error: expected list<int>, got list<union<int, string>>")
 
     check("lambda variable accepts open function return",
           "let f = func() { return []; };\n"
-          "let xs: list[int] = f();\n",
+          "let xs: list<int> = f();\n",
           not_stderr="implicit")
 
     check("untyped let infers rhs type without construction",
@@ -237,75 +237,75 @@ def run_cases():
           stdout="2")
 
     check("compound tuple result arity",
-          "let t: tuple[int, int, int] = (1, 2, 3);\n"
+          "let t: tuple<int, int, int> = (1, 2, 3);\n"
           "t += (4, 5);\n",
-          stderr="type error: expected tuple[int, int, int], "
-                 "got tuple[int, int, int, int, int]")
+          stderr="type error: expected tuple<int, int, int>, "
+                 "got tuple<int, int, int, int, int>")
 
     check("generic dict initialization and insert",
-          "let d: dict[int, int] = {1: 2};\n"
+          "let d: dict<int, int> = {1: 2};\n"
           "d[3] = 4;\n"
           "std.console.write_line(d);\n",
           stdout_all=["{1: 2, 3: 4}"])
 
     check("generic dict float keys",
-          "let d: dict[float, int] = {1.5: 1};\n"
+          "let d: dict<float, int> = {1.5: 1};\n"
           "d[2.5] = 2;\n"
           "std.console.write_line(d[1.5]);\nstd.console.write_line(d[2.5]);\n",
           stdout_all=["1", "2"])
 
     check("generic dict key error",
-          'let d: dict[int, int] = {1: 2};\n'
+          'let d: dict<int, int> = {1: 2};\n'
           'd["a"] = 3;\n',
           stderr="type error: expected int, got string")
 
     check("generic dict value error",
-          'let d: dict[int, int] = {1: 2};\n'
+          'let d: dict<int, int> = {1: 2};\n'
           'd[1] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("generic set initialization error",
           "import std;\n"
-          'let s: set[int] = std.set.from_list([1, "a"]);\n',
+          'let s: set<int> = std.set.from_list([1, "a"]);\n',
           stderr="type error: expected int, got string")
 
     check("generic set add error",
           "import std;\n"
-          "let s: set[int] = std.set.from_list([1]);\n"
+          "let s: set<int> = std.set.from_list([1]);\n"
           's = std.set.add(s, "a");\n',
           stderr="type error: expected int, got string")
 
     check("dict key contract mutable struct",
-          "struct Bad { xs: list[int]; }\n"
-          "let d: dict[Bad, int] = {};\n",
+          "struct Bad { xs: list<int>; }\n"
+          "let d: dict<Bad, int> = {};\n",
           stderr="type error: dict key type Bad is not hashable")
 
     check("set element contract mutable struct",
           "import std;\n"
-          "struct Bad { xs: list[int]; }\n"
-          "let s: set[Bad] = std.set.new();\n",
+          "struct Bad { xs: list<int>; }\n"
+          "let s: set<Bad> = std.set.new();\n",
           stderr="type error: set element type Bad is not hashable")
 
     check("nested dict key contract",
-          "struct Bad { xs: list[int]; }\n"
-          "let xs: list[dict[Bad, int]] = [];\n",
+          "struct Bad { xs: list<int>; }\n"
+          "let xs: list<dict<Bad, int>> = [];\n",
           stderr="type error: dict key type Bad is not hashable")
 
     check("dict key contract custom hash",
           "import std;\n"
           "import std.dict_key;\n"
-          "struct User { id: int; cache: list[int]; }\n"
+          "struct User { id: int; cache: list<int>; }\n"
           "impl User { func dict_hash(self): int { return self.id; } }\n"
-          "let d: dict[User, int] = {};\n"
+          "let d: dict<User, int> = {};\n"
           "std.console.write_line((d).length());\n",
           stdout="0", not_stderr="type warning")
 
     check("set element contract custom hash",
           "import std;\n"
           "import std.dict_key;\n"
-          "struct User { id: int; cache: list[int]; }\n"
+          "struct User { id: int; cache: list<int>; }\n"
           "impl User { func dict_hash(self): int { return self.id; } }\n"
-          "let s: set[User] = std.set.from_list([]);\n"
+          "let s: set<User> = std.set.from_list([]);\n"
           "std.console.write_line(std.set.size(s));\n",
           stdout="0", not_stderr="type warning")
 
@@ -314,13 +314,13 @@ def run_cases():
           "struct User { id: int; }\n"
           "impl User { func key_eq(self, other): bool "
           "{ return self.id == other.id; } }\n"
-          "let d: dict[User, int] = {};\n"
+          "let d: dict<User, int> = {};\n"
           "std.console.write_line((d).length());\n",
           stdout="0", not_stderr="type warning")
 
     check("dict hash impl must precede use",
-          "struct User { xs: list[int]; }\n"
-          "let d: dict[User, int] = {};\n"
+          "struct User { xs: list<int>; }\n"
+          "let d: dict<User, int> = {};\n"
           "impl User { func dict_hash(self): int { return 1; } }\n",
           stderr="type error: dict key type User is not hashable")
 
@@ -328,7 +328,7 @@ def run_cases():
           "import std;\n"
           "struct User { id: int; }\n"
           "impl User { func dict_hash(self) { return \"x\"; } }\n"
-          "let d: dict[User, int] = {};\n",
+          "let d: dict<User, int> = {};\n",
           stderr="type error: dict key type User is not hashable")
 
     check("dict key contract invalid key_eq return",
@@ -336,7 +336,7 @@ def run_cases():
           "struct User { id: int; }\n"
           "impl User { func dict_hash(self): int { return self.id; } }\n"
           "impl User { func key_eq(self, other) { return 1; } }\n"
-          "let d: dict[User, int] = {};\n",
+          "let d: dict<User, int> = {};\n",
           stderr="type error: dict key type User is not hashable")
 
     check("type name is not a value",
@@ -425,26 +425,26 @@ def run_cases():
 
     check("any to union warns by default",
           "let v: any = 1.5;\n"
-          "let x: union[int, string] = v;\n",
-          stderr="type warning: implicit any assigned to union[int, string]")
+          "let x: union<int, string> = v;\n",
+          stderr="type warning: implicit any assigned to union<int, string>")
 
     check("any to union requires explicit as in strict mode",
           "let v: any = 1.5;\n"
-          "let x: union[int, string] = v;\n",
-          stderr="type error: implicit any assigned to union[int, string]",
+          "let x: union<int, string> = v;\n",
+          stderr="type error: implicit any assigned to union<int, string>",
           env=STRICT_ENV)
 
     check("any to union with as passes in strict mode",
           'let v: any = "x";\n'
-          "let x: union[int, string] = v as union[int, string];\n"
+          "let x: union<int, string> = v as union<int, string>;\n"
           "std.console.write_line(x);\n",
           stdout_all=["x"],
           env=STRICT_ENV)
 
     check("as does not bypass the runtime union check",
           "let v: any = 1.5;\n"
-          "let x: union[int, string] = v as union[int, string];\n",
-          stderr="expects union[int, string], got float",
+          "let x: union<int, string> = v as union<int, string>;\n",
+          stderr="expects union<int, string>, got float",
           env=STRICT_ENV)
 
     check("any to intersection requires explicit as in strict mode",
@@ -456,74 +456,74 @@ def run_cases():
           env=STRICT_ENV)
 
     check("generic struct union constraint",
-          "struct Box[T int | string] { value: T; }\n"
-          "let b = Box[bool] { value: true };\n",
+          "struct Box<T int | string> { value: T; }\n"
+          "let b = Box<bool> { value: true };\n",
           stderr="type error: type argument bool does not satisfy generic constraint for Box")
 
     check("generic struct hashable constraint",
-          "struct Box[T Hashable] { value: T; }\n"
-          "let b = Box[list[int]] { value: [1] };\n",
-          stderr="type error: type argument list[int] does not satisfy generic constraint for Box")
+          "struct Box<T Hashable> { value: T; }\n"
+          "let b = Box<list<int>> { value: [1] };\n",
+          stderr="type error: type argument list<int> does not satisfy generic constraint for Box")
 
     check("generic struct protocol constraint",
           "proto Drawable { func draw(self); }\n"
           "struct D { func draw(self) { } }\n"
-          "struct Box[T Drawable] { value: T; }\n"
-          "let b = Box[int] { value: 1 };\n",
+          "struct Box<T Drawable> { value: T; }\n"
+          "let b = Box<int> { value: 1 };\n",
           stderr="type error: type argument int does not satisfy generic constraint for Box")
 
     check("generic function union constraint",
-          "func pick[T int | string](x: T): T { return x; }\n"
+          "func pick<T int | string>(x: T): T { return x; }\n"
           "let b = pick(true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic function explicit constraint",
-          "func pick[T int | string](x: T): T { return x; }\n"
-          "let b = pick[bool](true);\n",
+          "func pick<T int | string>(x: T): T { return x; }\n"
+          "let b = pick<bool>(true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic function Indexable constraint",
           "import std;\nimport {Indexable} from std.ops;\n"
-          "func first[T Indexable[int, int]](x: T): int {\n"
+          "func first<T Indexable<int, int>>(x: T): int {\n"
           "  return x[0];\n}\n"
           "let b = first(1);\n",
           stderr="type error: type argument int does not satisfy generic constraint for first")
 
     check("generic value parameter rejects ref",
           "struct S { v: int; }\n"
-          "func need[T Hashable](x: T): T { return x; }\n"
+          "func need<T Hashable>(x: T): T { return x; }\n"
           "need(ref(S { v: 1 }));\n",
           stderr="type argument ref S does not satisfy generic constraint for need")
 
     check("bare generic parameter means any",
-          "func keep[T](x: T): T { return x; }\n"
+          "func keep<T>(x: T): T { return x; }\n"
           "std.console.write_line(str(keep(1)));\n",
           stdout="1")
 
     check("bare generic parameter rejects ref",
-          "func keep[T](x: T): T { return x; }\n"
+          "func keep<T>(x: T): T { return x; }\n"
           "keep(ref(1));\n",
           stderr="type argument ref int does not satisfy generic constraint")
 
     check("generic any parameter rejects ref",
           "struct S { v: int; }\n"
-          "func keep[T any](x: T): T { return x; }\n"
+          "func keep<T any>(x: T): T { return x; }\n"
           "let r = ref(S { v: 1 });\n"
           "let kept = keep(r);\n",
           stderr="type argument ref S does not satisfy generic constraint")
 
     check("ref parameter rejects a ref-typed generic parameter",
-          "func f[T any | ref any](x: ref T) { }\n",
+          "func f<T any | ref any>(x: ref T) { }\n",
           stderr="requires T to be a value type")
 
     check("ref parameter accepts a value generic parameter",
-          "func f[T](x: ref T): T { return x.*; }\n"
+          "func f<T>(x: ref T): T { return x.*; }\n"
           "std.console.write_line(str(f(ref(1))));\n",
           stdout="1")
 
     check("generic ref parameter accepts ref",
           "struct S { v: int; }\n"
-          "func keep[T any](x: ref T): T { return x.*; }\n"
+          "func keep<T any>(x: ref T): T { return x.*; }\n"
           "let r = ref(S { v: 1 });\n"
           "let kept = keep(r);\n"
           "std.console.write_line(str(kept.v));\n",
@@ -531,31 +531,31 @@ def run_cases():
 
     check("ref constraint checks the target protocol",
           "struct S { v: int; }\n"
-          "func need[T Hashable | ref Hashable](x: T): T { return x; }\n"
+          "func need<T Hashable | ref Hashable>(x: T): T { return x; }\n"
           "let good = ref(S { v: 1 });\n"
           "need(good);\n"
           "let bad = ref([1, 2]);\n"
           "need(bad);\n",
-          stderr="type argument ref list[int] does not satisfy generic constraint for need")
+          stderr="type argument ref list<int> does not satisfy generic constraint for need")
 
     check("explicit ref type argument needs a ref-capable constraint",
-          "struct Box[T any | ref any] { value: T; }\n"
-          "struct Plain[T any] { value: T; }\n"
-          "struct Strict[T Hashable] { value: T; }\n"
+          "struct Box<T any | ref any> { value: T; }\n"
+          "struct Plain<T any> { value: T; }\n"
+          "struct Strict<T Hashable> { value: T; }\n"
           "let r = ref(1);\n"
-          "let a: Box[ref int] = Box { value: r };\n"
-          "let b: Plain[ref int] = Plain { value: r };\n"
-          "let c: Strict[ref int] = Strict { value: r };\n",
+          "let a: Box<ref int> = Box { value: r };\n"
+          "let b: Plain<ref int> = Plain { value: r };\n"
+          "let c: Strict<ref int> = Strict { value: r };\n",
           stderr="type argument ref int does not satisfy generic constraint for Strict")
 
     check("generic constrained index result is checked",
           "import {Indexable} from std.ops;\n"
           "struct Box {\n"
-          "  items: list[int];\n"
+          "  items: list<int>;\n"
           "  func at(self, i: int): int { return self.items[i]; }\n"
           "  func length(self): int { return (self.items).length(); }\n"
           "}\n"
-          "func first_bool[T Indexable[int, bool]](x: T): int {\n"
+          "func first_bool<T Indexable<int, bool>>(x: T): int {\n"
           "  return x[0];\n"
           "}\n"
           "first_bool(Box { items: [1] });\n",
@@ -590,25 +590,25 @@ def run_cases():
           stderr="type error: slice start must be an integer or null, got string")
 
     check("list slice assignment checks the value type",
-          "let xs: list[int] = [1, 2];\n"
+          "let xs: list<int> = [1, 2];\n"
           "xs[0:1] = [\"a\"];\n",
           stderr="type error: expected int, got string")
 
     check("empty container literal takes the target type",
-          "let xs: list[int] = [];\n"
-          "let d: dict[string, int] = {};\n"
-          "func takes(x: list[int]) { }\n"
+          "let xs: list<int> = [];\n"
+          "let d: dict<string, int> = {};\n"
+          "func takes(x: list<int>) { }\n"
           "takes([]);\n"
-          "func gives(): list[int] { return []; }\n"
+          "func gives(): list<int> { return []; }\n"
           "gives();\n",
           not_stderr="implicit any")
 
     check("heterogeneous literal infers a union",
-          "let xs: list[int | string] = [1, \"a\"];\n",
+          "let xs: list<int | string> = [1, \"a\"];\n",
           not_stderr="type error")
 
     check("heterogeneous literal rejects a wrong target",
-          "let xs: list[bool] = [1, \"a\"];\n",
+          "let xs: list<bool> = [1, \"a\"];\n",
           stderr="type error")
 
     check("intersection parameter rejects missing proto",
@@ -627,7 +627,7 @@ def run_cases():
           "proto A { func a(self); }\n"
           "proto B { func b(self); }\n"
           "struct Both { func a(self) { } func b(self) { } }\n"
-          "func take(x: union[A & B, int]) { }\n"
+          "func take(x: union<A & B, int>) { }\n"
           "take(1);\n"
           "take(Both {});\n")
 
@@ -644,100 +644,100 @@ def run_cases():
           "func make(): A & B { return Both {}; }\n"
           "let v = make();\n")
 
-    check("explicit generic parse error keeps bracket position",
-           "func identity[T any](x: T): T { return x; }\n"
-           "let y = identity[int + string](1);\n",
+    check("explicit generic parse error keeps angle position",
+           "func identity<T any>(x: T): T { return x; }\n"
+           "let y = identity<int + string>(1);\n",
            stderr="2:17: type error: expected ',' or end of type list")
 
     check("explicit generic call with pipe union argument",
-           "func identity[T any](x: T): T { return x; }\n"
-           "let y = identity[int | string](1);\n"
+           "func identity<T any>(x: T): T { return x; }\n"
+           "let y = identity<int | string>(1);\n"
            "std.console.write_line(str(y));\n",
            stdout="1", not_stderr="type warning")
 
     check("explicit generic call with intersection argument",
-          "func identity[T any](x: T): T { return x; }\n"
-          "std.console.write_line(str(identity[int & int](1)));\n",
+          "func identity<T any>(x: T): T { return x; }\n"
+          "std.console.write_line(str(identity<int & int>(1)));\n",
           stdout="1")
 
     check("callable constraint rejects ref to non-callable",
-          "func need[T Callable](x: T): T { return x; }\n"
+          "func need<T Callable>(x: T): T { return x; }\n"
           "let r = ref(1);\n"
           "need(r);\n",
           stderr="type argument ref int does not satisfy generic constraint")
 
     check("multiline explicit generic call",
-           "func identity[T any](x: T): T { return x; }\n"
-           "let y = identity[\n"
+           "func identity<T any>(x: T): T { return x; }\n"
+           "let y = identity<\n"
            "  int\n"
-           "](3);\n"
+           ">(3);\n"
            "std.console.write_line(str(y));\n",
            stdout="3")
 
     check("multiline explicit generic function value",
-           "func identity[T any](x: T): T { return x; }\n"
-           "let g = identity[\n"
+           "func identity<T any>(x: T): T { return x; }\n"
+           "let g = identity<\n"
            "  int\n"
-           "];\n"
+           ">;\n"
            "std.console.write_line(str(g(4)));\n",
            stdout="4")
 
     check("multiline explicit generic struct literal",
-           "struct Box[T any] { value: T; }\n"
-           "let b = Box[\n"
+           "struct Box<T any> { value: T; }\n"
+           "let b = Box<\n"
            "  int\n"
-           "] { value: 5 };\n"
+           "> { value: 5 };\n"
            "std.console.write_line(str(b.value));\n",
            stdout="5")
 
     check("generic mixed proto and type constraint",
           "proto Drawable { func draw(self); }\n"
-          "struct Box[T int | Drawable] { value: T; }\n"
-          "let b = Box[bool] { value: true };\n",
+          "struct Box<T int | Drawable> { value: T; }\n"
+          "let b = Box<bool> { value: true };\n",
           stderr="type error: type argument bool does not satisfy generic constraint for Box")
 
     check("generic union type argument constraint",
-          "struct Box[T int | string] { value: T; }\n"
-          "let b = Box[union[int, bool]] { value: true };\n",
-          stderr="type error: type argument union[int, bool] does not satisfy generic constraint for Box")
+          "struct Box<T int | string> { value: T; }\n"
+          "let b = Box<union<int, bool>> { value: true };\n",
+          stderr="type error: type argument union<int, bool> does not satisfy generic constraint for Box")
 
     check("generic any argument is a wildcard",
-          "struct Box[T any] { value: T; }\n"
-          "let a: Box[int] = Box { value: 1 };\n"
-          "let b: Box[any] = a;\n"
+          "struct Box<T any> { value: T; }\n"
+          "let a: Box<int> = Box { value: 1 };\n"
+          "let b: Box<any> = a;\n"
           "std.console.write_line(str(b.value));\n",
           stdout="1")
 
     check("generic arguments follow compatibility",
-          "struct Box[T any] { value: T; }\n"
-          "let a: Box[int] = Box { value: 1 };\n"
-          "let b: Box[union[int, string]] = a;\n"
+          "struct Box<T any> { value: T; }\n"
+          "let a: Box<int> = Box { value: 1 };\n"
+          "let b: Box<union<int, string>> = a;\n"
           "std.console.write_line(str(b.value));\n",
           stdout="1")
 
     check("function type argument parses",
-          "func id[T any](x: T) { return x; }\n"
-          "let f = id[(int) -> int](func(x: int): int { return x; });\n"
+          "func id<T any>(x: T) { return x; }\n"
+          "let f = id<(int) -> int>(func(x: int): int { return x; });\n"
           "std.console.write_line(str(f(1)));\n",
           stdout="1")
 
     check("protocol is a static type argument",
           "proto Drawable { func draw(self); }\n"
           "struct Circle { func draw(self) { } }\n"
-          "struct Box[T any] { value: T; }\n"
-          "let b: Box[Drawable] = Box[Drawable] { value: Circle {} };\n"
+          "struct Box<T any> { value: T; }\n"
+          "let b: Box<Drawable> = Box<Drawable> { value: Circle {} };\n"
           "std.console.write_line(str(b.value is Drawable));\n",
           stdout="true")
 
     check("generic protocol constraint",
-          "proto Keyed[K any] { func key(self): K; }\n"
+          "proto Keyed<K any> { func key(self): K; }\n"
           "struct NoKey { }\n"
-          "func need[T Keyed](x: T): T { return x; }\n"
+          "func need<T Keyed>(x: T): T { return x; }\n"
           "let a = need(NoKey {});\n",
           stderr="type error: type argument NoKey does not satisfy generic constraint for need")
 
     check("generic protocol type parameter consistency",
-          "proto PairKeyed[K any] {\n"
+          "proto PairKeyed<K any> {\n"
           "  func first(self): K;\n"
           "  func second(self): K;\n"
           "}\n"
@@ -745,69 +745,69 @@ def run_cases():
           "  func first(self): int { return 1; }\n"
           "  func second(self): string { return \"x\"; }\n"
           "}\n"
-          "func need[T PairKeyed](x: T): T { return x; }\n"
+          "func need<T PairKeyed>(x: T): T { return x; }\n"
           "let a = need(Bad {});\n",
           stderr="type error: type argument Bad does not satisfy generic constraint for need")
 
     check("generic protocol explicit type argument",
-          "proto Keyed[K any] { func key(self): K; }\n"
+          "proto Keyed<K any> { func key(self): K; }\n"
           "struct StringKey { func key(self): string { return \"a\"; } }\n"
-          "func need[T Keyed[int]](x: T): T { return x; }\n"
+          "func need<T Keyed<int>>(x: T): T { return x; }\n"
           "let a = need(StringKey {});\n",
           stderr="type error: type argument StringKey does not satisfy generic constraint for need")
 
     check("generic protocol self-referential rhs mismatch",
-          "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
+          "proto Add<R any, O any> { func op_add(self, rhs: R): O; }\n"
           "struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }\n"
-          "func add[T Add[T, T]](x: T, y: T): T { return x.op_add(y); }\n"
+          "func add<T Add<T, T>>(x: T, y: T): T { return x.op_add(y); }\n"
           "add(BadRhs {}, BadRhs {});\n",
           stderr="type error: type argument BadRhs does not satisfy generic constraint for add")
 
     check("generic protocol self-referential result mismatch",
-          "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
+          "proto Add<R any, O any> { func op_add(self, rhs: R): O; }\n"
           "struct BadOut { func op_add(self, rhs: BadOut): int { return 1; } }\n"
-          "func add[T Add[T, T]](x: T, y: T): T { return x.op_add(y); }\n"
+          "func add<T Add<T, T>>(x: T, y: T): T { return x.op_add(y); }\n"
           "add(BadOut {}, BadOut {});\n",
           stderr="type error: type argument BadOut does not satisfy generic constraint for add")
 
     check("generic struct self-referential constraint mismatch",
-          "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
+          "proto Add<R any, O any> { func op_add(self, rhs: R): O; }\n"
           "struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }\n"
-          "struct AddBox[T Add[T, T]] { value: T; }\n"
-          "let b = AddBox[BadRhs] { value: BadRhs {} };\n",
+          "struct AddBox<T Add<T, T>> { value: T; }\n"
+          "let b = AddBox<BadRhs> { value: BadRhs {} };\n",
           stderr="type error: type argument BadRhs does not satisfy generic constraint for AddBox")
 
     check("generic default self-referential constraint mismatch",
-          "proto Add[R any, O any] { func op_add(self, rhs: R): O; }\n"
+          "proto Add<R any, O any> { func op_add(self, rhs: R): O; }\n"
           "struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }\n"
-          "func add[T Add[T, T] = BadRhs](x: T): T { return x.op_add(x); }\n",
+          "func add<T Add<T, T> = BadRhs>(x: T): T { return x.op_add(x); }\n",
           stderr="type error: default type BadRhs does not satisfy the constraint for T")
 
     check("std.ops equatable constraint mismatch",
           "import {Equatable} from std.ops;\n"
           "struct NoEq { }\n"
-          "func equal[T Equatable[T]](a: T, b: T): bool { return a.op_eq(b); }\n"
+          "func equal<T Equatable<T>>(a: T, b: T): bool { return a.op_eq(b); }\n"
           "equal(NoEq {}, NoEq {});\n",
           stderr="type error: type argument NoEq does not satisfy generic constraint for equal")
 
     check("std.ops comparable constraint mismatch",
           "import {Comparable} from std.ops;\n"
           "struct NoCmp { }\n"
-          "func compare[T Comparable[T]](a: T, b: T): int { return a.op_cmp(b); }\n"
+          "func compare<T Comparable<T>>(a: T, b: T): int { return a.op_cmp(b); }\n"
           "compare(NoCmp {}, NoCmp {});\n",
           stderr="type error: type argument NoCmp does not satisfy generic constraint for compare")
 
     check("std.ops arithmetic bundle constraint mismatch",
           "import {Arithmetic} from std.ops;\n"
           "struct PartialArith { func op_add(self, rhs: PartialArith): PartialArith { return self; } }\n"
-          "func arithmetic[T Arithmetic[T, T]](a: T, b: T): T { return a.op_add(b); }\n"
+          "func arithmetic<T Arithmetic<T, T>>(a: T, b: T): T { return a.op_add(b); }\n"
           "arithmetic(PartialArith {}, PartialArith {});\n",
           stderr="type error: type argument PartialArith does not satisfy generic constraint for arithmetic")
 
     check("std.ops ordered bundle constraint mismatch",
           "import {Ordered} from std.ops;\n"
           "struct PartialOrdered { func op_eq(self, rhs: PartialOrdered): bool { return true; } }\n"
-          "func ordered[T Ordered[T]](a: T, b: T): bool { return a.op_eq(b); }\n"
+          "func ordered<T Ordered<T>>(a: T, b: T): bool { return a.op_eq(b); }\n"
           "ordered(PartialOrdered {}, PartialOrdered {});\n",
           stderr="type error: type argument PartialOrdered does not satisfy generic constraint for ordered")
 
@@ -857,187 +857,187 @@ def run_cases():
           stderr="min comparator must return int, got bool")
 
     check("generic default type must be trailing",
-          "struct Bad[T = int, U any] { }\n",
+          "struct Bad<T = int, U any> { }\n",
           stderr="type error: default type parameters must be trailing")
 
     check("generic default type must satisfy constraint",
-          "struct Bad[T int | string = bool] { }\n",
+          "struct Bad<T int | string = bool> { }\n",
           stderr="type error: default type bool does not satisfy the constraint for T")
 
     check("generic constrained default type",
-          "struct Box[K int | string = int] { value: K; }\n"
+          "struct Box<K int | string = int> { value: K; }\n"
           "let b: Box = Box { value: 1 };\n",
           not_stderr="type error")
 
     check("generic constraint rejects concrete type in and-group",
-          "struct Bad[T int & Hashable] { }\n",
+          "struct Bad<T int & Hashable> { }\n",
           stderr="type error: concrete type int cannot be used with '&' in the constraint for T")
 
     check("generic mixed constraint accepts type and proto branches",
-          "struct Box[T Hashable | int] { value: T; }\n"
-          "let a = Box[int] { value: 1 };\n"
-          "let b = Box[string] { value: \"x\" };\n"
+          "struct Box<T Hashable | int> { value: T; }\n"
+          "let a = Box<int> { value: 1 };\n"
+          "let b = Box<string> { value: \"x\" };\n"
           "std.console.write_line(str(a.value) + b.value);\n",
           stdout="1x")
 
     check("generic mixed constraint rejects unmatched type",
-          "struct Bad { xs: list[int]; }\n"
-          "struct Box[T Hashable | int] { value: T; }\n"
-          "let c = Box[Bad] { value: Bad { xs: [] } };\n",
+          "struct Bad { xs: list<int>; }\n"
+          "struct Box<T Hashable | int> { value: T; }\n"
+          "let c = Box<Bad> { value: Bad { xs: [] } };\n",
           stderr="type error: type argument Bad does not satisfy generic constraint for Box")
 
     check("bare generic type accepts any argument",
-          "struct Box[T = any] { value: T; }\n"
-          "let a: Box = Box[int] { value: 1 };\n"
+          "struct Box<T = any> { value: T; }\n"
+          "let a: Box = Box<int> { value: 1 };\n"
           "std.console.write_line(str(a.value));\n",
           stdout="1")
 
     check("generic proto constraint",
           "proto Drawable { func draw(self); }\n"
-          "struct Box[T Drawable] { value: T; }\n"
-          "let b = Box[int] { value: 1 };\n",
+          "struct Box<T Drawable> { value: T; }\n"
+          "let b = Box<int> { value: 1 };\n",
           stderr="type error: type argument int does not satisfy generic constraint for Box")
 
     check("generic constraint and binds tighter than or",
           "proto Drawable { func draw(self); }\n"
           "proto Keyed { func key(self): int; }\n"
           "struct DK { func draw(self) { } func key(self): int { return 1; } }\n"
-          "func take[T int | Drawable & Keyed](x: T): T { return x; }\n"
+          "func take<T int | Drawable & Keyed>(x: T): T { return x; }\n"
           "let a = take(1);\n"
           "let b = take(DK {});\n"
           "std.console.write_line(str(a) + str(b.key()));\n",
           stdout="11")
 
     check("generic constraint and group rejects concrete type",
-          "struct Bad[T int | Hashable & string] { }\n",
+          "struct Bad<T int | Hashable & string> { }\n",
           stderr="type error: concrete type string cannot be used with '&' in the constraint for T")
 
     check("generic constraint rejects any in or",
-          "struct Bad[T any | int] { }\n",
+          "struct Bad<T any | int> { }\n",
           stderr="type error: 'any' cannot be used with '|'")
 
     check("generic constraint rejects any in and",
-          "struct Bad[T any & Hashable] { }\n",
+          "struct Bad<T any & Hashable> { }\n",
           stderr="type error: 'any' cannot be used with '&'")
 
     check("generic function type marker constraint",
-          "func pick[T int | string](x: T): T { return x; }\n"
+          "func pick<T int | string>(x: T): T { return x; }\n"
           "let b = pick(true);\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic function value constraint",
-          "func pick[T int | string](x: T): T { return x; }\n"
-          "let g = pick[bool];\n",
+          "func pick<T int | string>(x: T): T { return x; }\n"
+          "let g = pick<bool>;\n",
           stderr="type error: type argument bool does not satisfy generic constraint for pick")
 
     check("generic enum explicit literal field type",
-          "enum Option[T any] { None; Some { value: T; } }\n"
-          "let a = Option[string].Some { value: 1 };\n",
+          "enum Option<T any> { None; Some { value: T; } }\n"
+          "let a = Option<string>.Some { value: 1 };\n",
           stderr="type error: expected string, got int")
 
     check("dict builtin key contract",
           "import std;\n"
-          "struct Bad { xs: list[int]; }\n"
+          "struct Bad { xs: list<int>; }\n"
           "let d = std.dict.index_by([1], "
           "func(x) { return Bad { xs: [] }; });\n",
           stderr="type error: dict key type Bad is not hashable")
 
     check("set builtin key contract",
           "import std;\n"
-          "struct Bad { xs: list[int]; }\n"
+          "struct Bad { xs: list<int>; }\n"
           "let s = std.set.from_list([Bad { xs: [] }]);\n",
           stderr="type error: set element type Bad is not hashable")
 
     check("dict any key keeps runtime fallback",
           "import std;\n"
-          "struct Bad { xs: list[int]; }\n"
-          "let d: dict[any, int] = {};\n"
+          "struct Bad { xs: list<int>; }\n"
+          "let d: dict<any, int> = {};\n"
           "d[Bad { xs: [] }] = 1;\n",
           stderr="runtime error: dict key must be")
 
     check("generic deque initialization error",
           "import std;\n"
-          'let q: deque[int] = std.deque.from_list([1, "a"]);\n',
+          'let q: deque<int> = std.deque.from_list([1, "a"]);\n',
           stderr="type error: expected int, got string")
 
     check("generic deque push error",
           "import std;\n"
-          "let q: deque[int] = std.deque.from_list([1]);\n"
+          "let q: deque<int> = std.deque.from_list([1]);\n"
           'q = std.deque.push_back(q, "a");\n',
           stderr="type error: expected int, got string")
 
     check("generic heap initialization error",
           "import std;\n"
           "func less(a, b) { return a < b; }\n"
-          'let h: heap[int] = std.heap.from_list([1, "a"], less);\n',
+          'let h: heap<int> = std.heap.from_list([1, "a"], less);\n',
           stderr="type error: expected int, got string")
 
     check("generic heap push error",
           "import std;\n"
           "func less(a, b) { return a < b; }\n"
-          "let h: heap[int] = std.heap.from_list([1, 2], less);\n"
+          "let h: heap<int> = std.heap.from_list([1, 2], less);\n"
           'h = std.heap.push(h, "a");\n',
           stderr="type error: expected int, got string")
 
     check("generic function parameter error",
-          "func f(xs: list[int]) { std.console.write_line(xs); }\n"
+          "func f(xs: list<int>) { std.console.write_line(xs); }\n"
           'f([1, "a"]);\n',
           stderr="type error: expected int, got string")
 
     check("generic struct field construction error",
-          "struct S { xs: list[int]; }\n"
+          "struct S { xs: list<int>; }\n"
           'let s = S { xs: [1, "a"] };\n',
           stderr="type error: expected int, got string")
 
     check("generic struct field default error",
-          "struct S { xs: list[int] = [1, \"a\"]; }\n",
+          "struct S { xs: list<int> = [1, \"a\"]; }\n",
           stderr="type error: expected int, got string")
 
     check("generic struct field insert error",
-          "struct S { xs: list[int]; }\n"
+          "struct S { xs: list<int>; }\n"
           "let s: S = S { xs: [1] };\n"
           's.xs[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("nested generic error",
-          'let d: dict[int, list[int]] = {1: [2, "a"]};\n',
+          'let d: dict<int, list<int>> = {1: [2, "a"]};\n',
           stderr="type error: expected int, got string")
 
     check("nullable generic element",
-          "let xs: list[int?] = [1, null];\n"
+          "let xs: list<int?> = [1, null];\n"
           "std.console.write_line(xs);\n",
           stdout_all=["[1, null]"])
 
     check("generic implicit any warning",
           "let raw: any = [1];\n"
-          "let xs: list[int] = raw;\n"
+          "let xs: list<int> = raw;\n"
           "std.console.write_line(xs);\n",
-          stderr="type warning: implicit any assigned to list[int]",
+          stderr="type warning: implicit any assigned to list<int>",
           env=WARN_ENV)
 
     check("generic as suppresses warning",
           "func raw() { return [1]; }\n"
-          "let xs: list[int] = raw() as list[int];\n"
+          "let xs: list<int> = raw() as list<int>;\n"
           "std.console.write_line(xs);\n",
           not_stderr="type warning",
           env=WARN_ENV)
 
     check("generic strict rejects implicit any",
           "let raw: any = [1];\n"
-          "let xs: list[int] = raw;\n",
-          stderr="type error: implicit any assigned to list[int]",
+          "let xs: list<int> = raw;\n",
+          stderr="type error: implicit any assigned to list<int>",
           env=STRICT_ENV)
 
     check("generic loose suppresses any warning",
           "let raw: any = [1];\n"
-          "let xs: list[int] = raw;\n"
+          "let xs: list<int> = raw;\n"
           "std.console.write_line(xs);\n",
           not_stderr="type warning",
           env=LOOSE_ENV)
 
     check("unannotated let infers container type",
           "let raw = [1, 2];\n"
-          "let xs: list[int] = raw;\n"
+          "let xs: list<int> = raw;\n"
           "std.console.write_line(xs);\n",
           not_stderr="type warning")
 
@@ -1054,7 +1054,7 @@ def run_cases():
           not_stderr="type error")
 
     check("annotated container method mutation stays checked",
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           'xs.append("a");\n'
           "std.console.write_line(xs);\n",
           stderr="expected int, got string")
@@ -1072,7 +1072,7 @@ def run_cases():
           not_stderr="type error")
 
     check("unannotated generic struct field mutation stays dynamic",
-          "struct Box[T any] { v: T; }\n"
+          "struct Box<T any> { v: T; }\n"
           "let b = Box { v: 1 };\n"
           'b.v = "a";\n'
           "std.console.write_line(b.v);\n",
@@ -1080,8 +1080,8 @@ def run_cases():
           not_stderr="type error")
 
     check("annotated generic struct field mutation stays checked",
-          "struct Box[T any] { v: T; }\n"
-          "let b: Box[int] = Box { v: 1 };\n"
+          "struct Box<T any> { v: T; }\n"
+          "let b: Box<int> = Box { v: 1 };\n"
           'b.v = "a";\n',
           stderr="expected int, got string")
 
@@ -1091,7 +1091,7 @@ def run_cases():
           env=WARN_ENV)
 
     check("possibly null index warns",
-          "func probe(xs: list[int]?) { let y = xs[0]; }\n",
+          "func probe(xs: list<int>?) { let y = xs[0]; }\n",
           stderr="type warning: possibly null value used as an index base",
           env=WARN_ENV)
 
@@ -1116,35 +1116,35 @@ def run_cases():
           env=WARN_ENV)
 
     check("unannotated method receiver is checked",
-          "struct Box { xs: list[int]; }\n"
+          "struct Box { xs: list<int>; }\n"
           "impl Box {\n"
-          "  func add(self, x: int): list[int] { return self.xs + [x]; }\n"
+          "  func add(self, x: int): list<int> { return self.xs + [x]; }\n"
           "}\n"
           "let b = Box { xs: [1] };\n"
           'b.add("a");\n',
           stderr="type error: expected int, got string")
 
     check("anonymous function return annotation",
-          "let make = func(x: int): list[int] -> [x];\n"
-          "let xs: list[int] = make(2);\n"
+          "let make = func(x: int): list<int> -> [x];\n"
+          "let xs: list<int> = make(2);\n"
           'xs[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("map infers single-return block lambda",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
-          "let ys: list[int] = std.list.map(xs, func(x) { return x * 2; });\n"
+          "let xs: list<int> = [1];\n"
+          "let ys: list<int> = std.list.map(xs, func(x) { return x * 2; });\n"
           'ys[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("generic loose still reports concrete errors",
-          'let xs: list[int] = [1, "a"];\n',
+          'let xs: list<int> = [1, "a"];\n',
           stderr="type error: expected int, got string",
           env=LOOSE_ENV)
 
     check("generic strict accepts explicit as",
           "let raw = [1];\n"
-          "let xs: list[int] = raw as list[int];\n"
+          "let xs: list<int> = raw as list<int>;\n"
           "std.console.write_line(xs);\n",
           not_stderr="type error",
           env=STRICT_ENV)
@@ -1184,34 +1184,34 @@ def run_cases():
           not_stderr="has no type annotation")
 
     check("generic off keeps runtime check",
-          "let xs: list[int] = 5;\n",
-          stderr="variable xs expects list[int], got int",
+          "let xs: list<int> = 5;\n",
+          stderr="variable xs expects list<int>, got int",
           env=OFF_ENV)
 
     check("generic type arguments in is check the outer shape",
           "let xs = [1];\n"
-          "std.console.write_line(xs is list[int]);\n"
-          "std.console.write_line(xs is list[string]);\n"
-          "std.console.write_line(1 is list[int]);\n",
+          "std.console.write_line(xs is list<int>);\n"
+          "std.console.write_line(xs is list<string>);\n"
+          "std.console.write_line(1 is list<int>);\n",
           stdout_all=["true", "true", "false"])
 
     check("generic arity error",
-          "let xs: list[int, int] = [1, 2];\n",
+          "let xs: list<int, int> = [1, 2];\n",
           stderr="type list expects 1 type argument(s)")
 
     check("generic user type rejects type args",
           "struct S { x: int; }\n"
-          "let s: S[int] = S { x: 1 };\n",
+          "let s: S<int> = S { x: 1 };\n",
           stderr="type S does not accept type arguments")
 
     check("generic cast result indexing",
           "let raw = [1];\n"
-          "std.console.write_line((raw as list[int])[0]);\n",
+          "std.console.write_line((raw as list<int>)[0]);\n",
           stdout_all=["1"])
 
     check("generic as is not an lvalue",
           "let raw = [1];\n"
-          "(raw as list[int])[0] = 2;\n",
+          "(raw as list<int>)[0] = 2;\n",
           stderr="cannot assign through 'as'")
 
     check("plain annotations reject impossible stores",
@@ -1219,19 +1219,19 @@ def run_cases():
           stderr="type error: expected int, got string")
 
     check("return annotation propagates container type",
-          "func numbers(): list[int] { return [1, 2]; }\n"
-          "let xs: list[int] = numbers();\n"
+          "func numbers(): list<int> { return [1, 2]; }\n"
+          "let xs: list<int> = numbers();\n"
           "xs[0] = 3;\n"
           "std.console.write_line(xs);\n",
           stdout_all=["[3, 2]"])
 
     check("return annotation checks container literal",
-          'func numbers(): list[int] { return [1, "a"]; }\n',
+          'func numbers(): list<int> { return [1, "a"]; }\n',
           stderr="type error: expected int, got string")
 
     check("return annotation propagates insert checks",
-          "func numbers(): list[int] { return [1, 2]; }\n"
-          "let xs: list[int] = numbers();\n"
+          "func numbers(): list<int> { return [1, 2]; }\n"
+          "let xs: list<int> = numbers();\n"
           'xs[0] = "a";\n',
           stderr="type error: expected int, got string")
 
@@ -1249,8 +1249,8 @@ def run_cases():
           stdout_all=["null"])
 
     check("expression body return annotation",
-          "func numbers(): list[int] -> [1, 2];\n"
-          "let xs: list[int] = numbers();\n"
+          "func numbers(): list<int> -> [1, 2];\n"
+          "let xs: list<int> = numbers();\n"
           "std.console.write_line(xs);\n",
           stdout_all=["[1, 2]"])
 
@@ -1260,18 +1260,18 @@ def run_cases():
           stderr="type error: expected int, got string")
 
     check("return annotation any warning",
-          "func numbers(): list[int] {\n"
+          "func numbers(): list<int> {\n"
           "  let raw: any = [1];\n"
           "  return raw;\n"
           "}\n"
           "std.console.write_line(numbers());\n",
-          stderr="type warning: implicit any assigned to list[int]",
+          stderr="type warning: implicit any assigned to list<int>",
           env=WARN_ENV)
 
     check("return annotation as suppresses warning",
-          "func numbers(): list[int] {\n"
+          "func numbers(): list<int> {\n"
           "  let raw: any = [1];\n"
-          "  return raw as list[int];\n"
+          "  return raw as list<int>;\n"
           "}\n"
           "std.console.write_line(numbers());\n",
           not_stderr="type warning",
@@ -1279,7 +1279,7 @@ def run_cases():
 
     check("function without return annotation infers the result",
           "func numbers() { return [1, 2]; }\n"
-          "let xs: list[int] = numbers();\n"
+          "let xs: list<int> = numbers();\n"
           "std.console.write_line(xs);\n",
           not_stderr="type warning",
           env=WARN_ENV)
@@ -1334,13 +1334,13 @@ def run_cases():
           stderr="type error: expected int, got float")
 
     check("lambda return inherits the expected result type",
-          "let f: () -> list[int] = () -> [];\n"
+          "let f: () -> list<int> = () -> [];\n"
           "std.console.write_line(str((f()).length()));\n",
           not_stderr="type warning",
           stdout_all=["0"])
 
     check("lambda return context checks container elements",
-          "let f: () -> list[int] = () -> [\"a\"];\n",
+          "let f: () -> list<int> = () -> [\"a\"];\n",
           stderr="type error: expected int, got string")
 
     check("lambda parameter infers Iterable from a for loop",
@@ -1351,23 +1351,23 @@ def run_cases():
     check("lambda Iterable inference rejects a non-iterable",
           "let f = x -> { for y in x { std.console.write_line(str(y)); }; };\n"
           "f(1);\n",
-          stderr="type error: expected Iterable[any], got int")
+          stderr="type error: expected Iterable<any>, got int")
 
     check("mixed uses keep the lambda parameter unconstrained",
           "let f = x -> { for y in x { std.console.write(str(y)); }; x + 1; };\n")
 
     check("protocol parameters accept builtin conformance",
           "import {Pow} from std.ops;\n"
-          "func sq(x: Pow[int, number]): number { return std.math.sqrt(x as number); }\n"
+          "func sq(x: Pow<int, number>): number { return std.math.sqrt(x as number); }\n"
           "std.console.write_line(str(sq(9)));\n",
           stdout_all=["3"])
 
     check("protocol parameters reject non conforming types",
           "import {Pow} from std.ops;\n"
           "struct NoPow { v: int; }\n"
-          "func sq(x: Pow[int, number]): number { return 0; }\n"
+          "func sq(x: Pow<int, number>): number { return 0; }\n"
           "sq(NoPow { v: 1 });\n",
-          stderr="type error: expected Pow[int, number], got NoPow")
+          stderr="type error: expected Pow<int, number>, got NoPow")
 
     check("lambda parameter infers an operator protocol",
           "import std.ops;\n"
@@ -1379,7 +1379,7 @@ def run_cases():
           "import std.ops;\n"
           "let f = x -> x**2;\n"
           "f(\"a\");\n",
-          stderr="type error: expected Pow[any, any], got string")
+          stderr="type error: expected Pow<any, any>, got string")
 
     check("operator protocol inference dispatches user overloads",
           "import std.ops;\n"
@@ -1402,7 +1402,7 @@ def run_cases():
           "import std.ops;\n"
           "let f = x -> x[0];\n"
           "f(1);\n",
-          stderr="type error: expected Indexable[any, any], got int")
+          stderr="type error: expected Indexable<any, any>, got int")
 
     check("lambda parameter infers MutableIndexable from a write",
           "import std.ops;\n"
@@ -1420,7 +1420,7 @@ def run_cases():
           "import std.ops;\n"
           "let f = x -> x & 1;\n"
           "f(\"a\");\n",
-          stderr="type error: expected BitAnd[int, any], got string")
+          stderr="type error: expected BitAnd<int, any>, got string")
 
     check("lambda parameter infers Shl from a shift",
           "import std.ops;\n"
@@ -1431,7 +1431,7 @@ def run_cases():
     check("lambda parameter infers a protocol from a method call",
           "import std.ops;\n"
           "struct B2 {\n"
-          "  items: list[int];\n"
+          "  items: list<int>;\n"
           "  func at(self, i: int): int { return self.items[i]; }\n"
           "  func length(self): int { return (self.items).length(); }\n"
           "}\n"
@@ -1443,15 +1443,15 @@ def run_cases():
           "import std.ops;\n"
           "let f = x -> x.at(0);\n"
           "f(1);\n",
-          stderr="type error: expected Indexable[any, any], got int")
+          stderr="type error: expected Indexable<any, any>, got int")
 
     check("pow resolves a generic type constraint",
-          "func f[T number](x: T): T { return x ** 2; }\n"
+          "func f<T number>(x: T): T { return x ** 2; }\n"
           "std.console.write_line(str(f(3)));\n",
           stdout_all=["9"])
 
     check("pow rejects an unconstrained type variable",
-          "func f[T any](x: T): T { return x ** 2; }\n",
+          "func f<T any>(x: T): T { return x ** 2; }\n",
           stderr="type error: expected number, got T")
 
     check("lambda pow defers implicit generic parameter checking",
@@ -1503,14 +1503,14 @@ def run_cases():
           "}\n")
 
     check("index distributes over a union",
-          "func f(x: list[int] | dict[int, string]) {\n"
+          "func f(x: list<int> | dict<int, string>) {\n"
           "  let y = x[0];\n"
-          "  let z: list[int] = y;\n"
+          "  let z: list<int> = y;\n"
           "}\n",
-          stderr="type error: expected list[int], got union[int, string]")
+          stderr="type error: expected list<int>, got union<int, string>")
 
     check("index distributes over a nullable union",
-          "func f(x: list[int]?): string {\n"
+          "func f(x: list<int>?): string {\n"
           "  return x[0];\n"
           "}\n",
           stderr="type error: expected string, got int")
@@ -1537,29 +1537,29 @@ def run_cases():
           not_stderr="type error")
 
     check("generic protocol constraint joins union bindings",
-          "proto Keyed[K any] { func key(self): K; }\n"
+          "proto Keyed<K any> { func key(self): K; }\n"
           "struct KInt { func key(self): int { return 1; } }\n"
           "struct KInt2 { func key(self): int { return 2; } }\n"
-          "struct KeyedBox[T Keyed[int]] { value: T; }\n"
-          "func ok(x: KeyedBox[union[KInt, KInt2]]) { }\n")
+          "struct KeyedBox<T Keyed<int>> { value: T; }\n"
+          "func ok(x: KeyedBox<union<KInt, KInt2>>) { }\n")
 
     check("generic protocol constraint rejects a non-conforming union member",
-          "proto Keyed[K any] { func key(self): K; }\n"
+          "proto Keyed<K any> { func key(self): K; }\n"
           "struct KInt { func key(self): int { return 1; } }\n"
           "struct KStr { func key(self): string { return \"s\"; } }\n"
-          "struct KeyedBox[T Keyed[int]] { value: T; }\n"
-          "func bad(x: KeyedBox[union[KInt, KStr]]) { }\n",
-          stderr="type error: type argument union[KInt, KStr] does not satisfy generic constraint for KeyedBox")
+          "struct KeyedBox<T Keyed<int>> { value: T; }\n"
+          "func bad(x: KeyedBox<union<KInt, KStr>>) { }\n",
+          stderr="type error: type argument union<KInt, KStr> does not satisfy generic constraint for KeyedBox")
 
     check("generic protocol constraint binds through an intersection",
-          "proto Keyed[K any] { func key(self): K; }\n"
+          "proto Keyed<K any> { func key(self): K; }\n"
           "proto Tagged { func tag(self): int; }\n"
           "struct Both {\n"
           "  func key(self): int { return 1; }\n"
           "  func tag(self): int { return 2; }\n"
           "}\n"
-          "struct KeyedBox[T Keyed[int]] { value: T; }\n"
-          "func ok(x: KeyedBox[Both & Tagged]) { }\n")
+          "struct KeyedBox<T Keyed<int>> { value: T; }\n"
+          "func ok(x: KeyedBox<Both & Tagged>) { }\n")
 
     check("null comparison narrows the value",
           "func takes_int(v: int) {}\n"
@@ -1590,26 +1590,26 @@ def run_cases():
           stderr="type error: expected string, got int")
 
     check("iteration distributes over a union",
-          "func f(x: list[int] | list[string]) {\n"
-          "  for v in x { let z: list[int] = v; }\n"
+          "func f(x: list<int> | list<string>) {\n"
+          "  for v in x { let z: list<int> = v; }\n"
           "}\n",
-          stderr="type error: expected list[int], got union[int, string]")
+          stderr="type error: expected list<int>, got union<int, string>")
 
     check("match expression joins arm results",
           "enum E { A; B; }\n"
-          "func f(e: E): list[int] {\n"
+          "func f(e: E): list<int> {\n"
           "  let x = match (e) {\n"
           "    case E.A => [1];\n"
           "    case E.B => [\"s\"];\n"
           "  };\n"
           "  return x;\n"
           "}\n",
-          stderr="type error: expected list[int], got list[union[int, string]]")
+          stderr="type error: expected list<int>, got list<union<int, string>>")
 
     check("pattern bindings use the subject's generic arguments",
-          "struct Box[T any] { value: T; }\n"
+          "struct Box<T any> { value: T; }\n"
           "func takes_string(v: string) {}\n"
-          "func f(b: Box[int]) {\n"
+          "func f(b: Box<int>) {\n"
           "  let Box { value } = b;\n"
           "  takes_string(value);\n"
           "}\n",
@@ -1639,20 +1639,20 @@ def run_cases():
           stderr="type error: expected bool, got int")
     check("implicit generic wraps the argument element",
           "func wrap(x) { return [x]; }\n"
-          "let xs: list[string] = wrap(1);\n",
-          stderr="type error: expected list[string], got list[int]")
+          "let xs: list<string> = wrap(1);\n",
+          stderr="type error: expected list<string>, got list<int>")
     check("lambda implicit generic preserves the container element",
           "let wrap = x -> [x];\n"
-          "let xs: list[string] = wrap(1);\n",
-          stderr="type error: expected list[string], got list[int]")
+          "let xs: list<string> = wrap(1);\n",
+          stderr="type error: expected list<string>, got list<int>")
     check("implicit generic preserves pair field types",
           "func pair_of(x, y) { return (x, y); }\n"
-          "let p: pair[int, int] = pair_of(1, \"s\");\n",
-          stderr="type error: expected pair[int, int], got pair[int, string]")
+          "let p: pair<int, int> = pair_of(1, \"s\");\n",
+          stderr="type error: expected pair<int, int>, got pair<int, string>")
     check("implicit generic preserves dict value type",
           "func wrap(x) { return {\"value\": x}; }\n"
-          "let d: dict[string, string] = wrap(1);\n",
-          stderr="type error: expected dict[string, string], got dict[string, int]")
+          "let d: dict<string, string> = wrap(1);\n",
+          stderr="type error: expected dict<string, string>, got dict<string, int>")
     check("implicit generic infers string concatenation operands",
           "func concat(x) { return x + \"!\"; }\n"
           "std.console.write_line(concat(\"a\"));\n"
@@ -1661,7 +1661,7 @@ def run_cases():
     check("implicit generic rejects non-string concatenation",
           "func concat(x) { return x + \"!\"; }\n"
           "concat(1);\n",
-          stderr="expected union[string, char")
+          stderr="expected union<string, char")
     check("implicit generic derives the indexed element",
           "import std.ops;\n"
           "func first(xs) { return xs[0]; }\n"
@@ -1671,7 +1671,7 @@ def run_cases():
           "import std.ops;\n"
           "func first(xs) { return xs[0]; }\n"
           "first(1);\n",
-          stderr="type error: expected Indexable[any, any], got int")
+          stderr="type error: expected Indexable<any, any>, got int")
     check("lambda implicit generic derives the indexed element",
           "import std.ops;\n"
           "let first = xs -> xs[0];\n"
@@ -1723,11 +1723,11 @@ def run_cases():
           "  return y;\n"
           "}\n"
           'let value: bool = pick(true, 1, "s");\n',
-          stderr="type error: expected bool, got union[int, string]")
+          stderr="type error: expected bool, got union<int, string>")
     check("inferred return union partially fits the target",
           'func f(c: bool) { if c { return 1; } return "s"; }\n'
           "let v: int = f(true);\n",
-          stderr="type warning: implicit union[int, string] assigned to int")
+          stderr="type warning: implicit union<int, string> assigned to int")
     check("inferred return union partial fit can be asserted",
           'func f(c: bool) { if c { return 1; } return "s"; }\n'
           "let v: int = f(true) as int;\n",
@@ -1735,10 +1735,10 @@ def run_cases():
     check("inferred return union rejects a target no branch fits",
           'func f(c: bool) { if c { return 1; } return "s"; }\n'
           "let v: bool = f(true);\n",
-          stderr="type error: expected bool, got union[int, string]")
+          stderr="type error: expected bool, got union<int, string>")
     check("declared return type is authoritative over a branch union",
           'func f(c: bool): int { return c ? 1 : "s"; }\n',
-          stderr="type error: expected int, got union[int, string]")
+          stderr="type error: expected int, got union<int, string>")
     check("declared return type rejects an incompatible branch",
           'func f(c: bool): int { if c { return 1; } return "s"; }\n',
           stderr="type error: expected int, got string")
@@ -1746,7 +1746,7 @@ def run_cases():
           "import std.ops;\n"
           "func inc(x) { return x + 1; }\n"
           "inc(true);\n",
-          stderr="type error: expected Add[int, any], got bool")
+          stderr="type error: expected Add<int, any>, got bool")
     check("implicit generic keeps every protocol use",
           "import std.ops;\n"
           "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
@@ -1756,17 +1756,17 @@ def run_cases():
           "import std.ops;\n"
           "func use(x) { let a = x + x; let b = x[0]; return b; }\n"
           "use(1);\n",
-          stderr="type error: expected Indexable[any, any] & Add[any, any], got int")
+          stderr="type error: expected Indexable<any, any> & Add<any, any>, got int")
     check("implicit generic reports incompatible operand uses",
           "import std.ops;\n"
           "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
           "f(1);\n",
-          stderr="type error: expected Add[union[int, list[int]], any], got int")
+          stderr="type error: expected Add<union<int, list<int>>, any>, got int")
     check("implicit generic text and numeric operand uses conflict",
           "import std.ops;\n"
           'func f(x) { let a = x + 1; let b = x + "s"; return a; }\n'
           'f("a");\n',
-          stderr="type error: expected Add[union[int, string], any], got string")
+          stderr="type error: expected Add<union<int, string>, any>, got string")
     check("implicit generic numeric operand uses stay compatible",
           "import std.ops;\n"
           "func f(x) { let a = x + 1; let b = x + 2.5; return a; }\n"
@@ -1778,7 +1778,7 @@ def run_cases():
           "let s: S = f(S {});\n")
     check("implicit generic operator requirement admits a matching overload",
           "import std.ops;\n"
-          "struct S { func op_add(self, rhs: int | list[int]): S { return self; } }\n"
+          "struct S { func op_add(self, rhs: int | list<int>): S { return self; } }\n"
           "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
           "f(S {});\n")
     check("implicit generic operator requirement rejects a narrow overload",
@@ -1786,12 +1786,12 @@ def run_cases():
           "struct S { func op_add(self, rhs: int): S { return self; } }\n"
           "func f(x) { let a = x + 1; let b = x + [1]; return a; }\n"
           "f(S {});\n",
-          stderr="type error: expected Add[union[int, list[int]], any], got S")
+          stderr="type error: expected Add<union<int, list<int>>, any>, got S")
     check("implicit generic argument must satisfy the inferred operand",
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"
           'f("s");\n',
-          stderr="type error: expected Add[int, any], got string")
+          stderr="type error: expected Add<int, any>, got string")
     check("implicit generic argument accepted for the inferred operand",
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"
@@ -1799,7 +1799,7 @@ def run_cases():
     check("constrained parameter argument respects the declared type",
           "func takes_int(v: int) {}\n"
           'func f(x) { let s = x + "s"; takes_int(x); return s; }\n',
-          stderr="type error: expected int, got union[string, char, Add[string, any]]")
+          stderr="type error: expected int, got union<string, char, Add<string, any>>")
     check("constrained parameter argument stays open for a compatible protocol",
           "import std.ops;\n"
           "func takes_int(v: int) {}\n"
@@ -1807,7 +1807,7 @@ def run_cases():
     check("constrained parameter field initialization respects the declared type",
           "struct Box { value: int; }\n"
           'func f(x) { let s = x + "s"; let b = Box { value: x }; return s; }\n',
-          stderr="implicit union[string, char, Add[string, any]] assigned to int")
+          stderr="implicit union<string, char, Add<string, any>> assigned to int")
     check("assignment replaces an implicit generic parameter's local type",
           "import std.ops;\n"
           "func takes_int(v: int) {}\n"
@@ -1817,7 +1817,7 @@ def run_cases():
           "import std.ops;\n"
           "func f(x) { let s: string = x + 1; return s; }\n"
           "f(2);\n",
-          stderr="type error: expected Add[int, string], got int")
+          stderr="type error: expected Add<int, string>, got int")
     check("lvalue context accepts a matching operator result",
           "import std.ops;\n"
           'struct S { func op_add(self, rhs: int): string { return "s"; } }\n'
@@ -1827,7 +1827,7 @@ def run_cases():
           "import std.ops;\n"
           'func f(x) { let a = x + 1; let b = x + "s"; return a; }\n'
           "f(1);\n",
-          stderr="type error: expected Add[union[int, string], any], got int")
+          stderr="type error: expected Add<union<int, string>, any>, got int")
     check("union constraint resolves a protocol member",
           "import std.ops;\n"
           'func f(x) { return x + "!"; }\n'
@@ -1837,7 +1837,7 @@ def run_cases():
           "import std.ops;\n"
           'func f(x) { return x + "!"; }\n'
           "f(1);\n",
-          stderr="type error: expected union[string, char, Add[string, any]], got int")
+          stderr="type error: expected union<string, char, Add<string, any>>, got int")
     check("branches collect constraints independently",
           "import std.ops;\n"
           "func f(c: bool, x) {\n"
@@ -1846,12 +1846,12 @@ def run_cases():
           "}\n",
           not_stderr="type error")
     check("cyclic type binding is rejected",
-          "func f[T any](y: T) { }\n"
-          "func g[T any](x: T) { f[T]([x]); }\n",
-          stderr="type error: expected T, got list[T]")
+          "func f<T any>(y: T) { }\n"
+          "func g<T any>(x: T) { f<T>([x]); }\n",
+          stderr="type error: expected T, got list<T>")
     check("self type binding stays valid",
-          "func f[T any](y: T) { }\n"
-          "func g[T any](x: T) { f[T](x); }\n")
+          "func f<T any>(y: T) { }\n"
+          "func g<T any>(x: T) { f<T>(x); }\n")
     check("implicit generic constraint unwraps a strong ref argument",
           "import std.ops;\n"
           "func f(x) { return x + 1; }\n"
@@ -1862,7 +1862,7 @@ def run_cases():
           "func f(x) { return x + 1; }\n"
           'let r = ref("s");\n'
           "f(r);\n",
-          stderr="type error: expected Add[int, any], got ref string")
+          stderr="type error: expected Add<int, any>, got ref string")
     check("ref argument unwraps at a declared value parameter",
           "func takes_int(v: int) {}\n"
           "func f(x) { takes_int(x); }\n"
@@ -1913,7 +1913,7 @@ def run_cases():
           "  return \"s\";\n"
           "};\n"
           "let x: bool = f(1);\n",
-          stderr="type error: expected bool, got union[int, string]")
+          stderr="type error: expected bool, got union<int, string>")
 
     check("default parameter value infers the parameter type",
           "func takes_string(v: string) {}\n"
@@ -1927,7 +1927,7 @@ def run_cases():
           "  if true { x = \"s\"; }\n"
           "  takes_string(x);\n"
           "}\n",
-          stderr="type error: expected string, got union[int, string]")
+          stderr="type error: expected string, got union<int, string>")
 
     check("if else merges branch assignment types",
           "func takes_bool(v: bool) {}\n"
@@ -1936,7 +1936,7 @@ def run_cases():
           "  if c { x = \"s\"; } else { x = 2.5; }\n"
           "  takes_bool(x);\n"
           "}\n",
-          stderr="type error: expected bool, got union[string, float]")
+          stderr="type error: expected bool, got union<string, float>")
 
     check("if else both assigning the same type drops the old type",
           "func takes_bool(v: bool) {}\n"
@@ -1966,7 +1966,7 @@ def run_cases():
           "  }\n"
           "  takes_bool(x);\n"
           "}\n",
-          stderr="type error: expected bool, got union[string, float]")
+          stderr="type error: expected bool, got union<string, float>")
 
     check("switch without default keeps the unmatched type",
           "func takes_bool(v: bool) {}\n"
@@ -1978,7 +1978,7 @@ def run_cases():
           "  }\n"
           "  takes_bool(x);\n"
           "}\n",
-          stderr="type error: expected bool, got union[int, string, float]")
+          stderr="type error: expected bool, got union<int, string, float>")
 
     check("match statement merges branch assignment types",
           "func takes_bool(v: bool) {}\n"
@@ -1990,7 +1990,7 @@ def run_cases():
           "  };\n"
           "  takes_bool(x);\n"
           "}\n",
-          stderr="type error: expected bool, got union[string, float]")
+          stderr="type error: expected bool, got union<string, float>")
 
     check("loop body assignment is joined with the pre-loop type",
           "func takes_bool(v: bool) {}\n"
@@ -1999,7 +1999,7 @@ def run_cases():
           "  while c { x = \"s\"; break; }\n"
           "  takes_bool(x);\n"
           "}\n",
-          stderr="type error: expected bool, got union[int, string]")
+          stderr="type error: expected bool, got union<int, string>")
 
     check("switch narrows the subject in a case",
           "func takes_string(v: string) {}\n"
@@ -2026,7 +2026,7 @@ def run_cases():
           "  };\n"
           "  takes_string(y);\n"
           "}\n",
-          stderr="type error: expected string, got union[int, string]")
+          stderr="type error: expected string, got union<int, string>")
 
     check("on error handler receives an error",
           "func takes_string(v: string) {}\n"
@@ -2038,7 +2038,7 @@ def run_cases():
           "func f(x: int | string) {\n"
           "  takes_string(x + 1);\n"
           "}\n",
-          stderr="type error: expected string, got union[int, string]")
+          stderr="type error: expected string, got union<int, string>")
 
     check("distributed union results are minimized",
           "func takes_string(v: string) {}\n"
@@ -2049,14 +2049,14 @@ def run_cases():
 
     check("union annotations drop duplicate members",
           "func takes_string(v: string) {}\n"
-          "func f(x: union[int, int]) { takes_string(x); }\n",
+          "func f(x: union<int, int>) { takes_string(x); }\n",
           stderr="type error: expected string, got int")
 
     check("on error joins the handler result",
           "func risky(): int { return 1; }\n"
           "func takes_string(v: string) {}\n"
           "func f() { takes_string(risky() on error (e) { \"s\"; }); }\n",
-          stderr="type error: expected string, got union[int, string]")
+          stderr="type error: expected string, got union<int, string>")
 
     check("bitwise union does not claim an int result",
           "func takes_int(v: int) {}\n"
@@ -2074,7 +2074,7 @@ def run_cases():
           stdout_all=["6", "((int) -> int) -> int"])
 
     check("function type in container and parameter",
-          "let fs: list[(int) -> int] = [func(x: int): int -> x];\n"
+          "let fs: list<(int) -> int> = [func(x: int): int -> x];\n"
           "func apply(f: (int) -> int, x: int): int { return f(x); }\n"
           "std.console.write_line(fs[0](4));\n"
           "std.console.write_line(apply(func(x: int): int -> x + 1, 4));\n",
@@ -2141,7 +2141,7 @@ def run_cases():
     check("function type field and container calls",
           "struct S { cb: (int) -> int; }\n"
           "let s: S = S { cb: func(x: int): int -> x + 1 };\n"
-          "let fs: list[(int) -> int] = [func(x: int): int -> x];\n"
+          "let fs: list<(int) -> int> = [func(x: int): int -> x];\n"
           "std.console.write_line(s.cb(2));\n"
           "std.console.write_line(fs[0](2));\n"
           'fs[0]("a");\n',
@@ -2178,9 +2178,9 @@ def run_cases():
           stderr="type error: expected int, got string")
 
     check("method call argument check",
-          "struct Box { xs: list[int]; }\n"
+          "struct Box { xs: list<int>; }\n"
           "impl Box {\n"
-          "  func add(self, x: int): list[int] {\n"
+          "  func add(self, x: int): list<int> {\n"
           "    return self.xs + [x];\n"
           "  }\n"
           "}\n"
@@ -2189,69 +2189,69 @@ def run_cases():
           stderr="type error: expected int, got string")
 
     check("method return type propagates",
-          "struct Box { xs: list[int]; }\n"
+          "struct Box { xs: list<int>; }\n"
           "impl Box {\n"
-          "  func add(self, x: int): list[int] {\n"
+          "  func add(self, x: int): list<int> {\n"
           "    return self.xs + [x];\n"
           "  }\n"
           "}\n"
           "let b: Box = Box { xs: [1] };\n"
-          "let ys: list[int] = b.add(2);\n"
+          "let ys: list<int> = b.add(2);\n"
           'ys[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("destructure list element inference",
-          "let xs: list[list[int]] = [[1], [2]];\n"
+          "let xs: list<list<int>> = [[1], [2]];\n"
           "let [a, b] = xs;\n"
           'a[0] = "x";\n',
           stderr="type error: expected int, got string")
 
     check("destructure struct pattern inference",
-          "struct P { xs: list[int]; }\n"
+          "struct P { xs: list<int>; }\n"
           "let p: P = P { xs: [1] };\n"
           "let P { xs } = p;\n"
           'xs[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("destructure dict pattern inference",
-          'let d: dict[string, list[int]] = {"a": [1]};\n'
+          'let d: dict<string, list<int>> = {"a": [1]};\n'
           "let {a: xs} = d;\n"
           'xs[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("match pattern inference",
-          "let xs: list[list[int]] = [[1]];\n"
+          "let xs: list<list<int>> = [[1]];\n"
           'match (xs) { case [a] => { a[0] = "x"; } }\n',
           stderr="type error: expected int, got string")
 
     check("for binding inference",
-          "let xs: list[list[int]] = [[1]];\n"
+          "let xs: list<list<int>> = [[1]];\n"
           'for (let a in xs) { a[0] = "x"; }\n',
           stderr="type error: expected int, got string")
 
     check("method value function type",
-          "struct Box { xs: list[int]; }\n"
+          "struct Box { xs: list<int>; }\n"
           "impl Box {\n"
-          "  func add(self, x: int): list[int] { return self.xs + [x]; }\n"
+          "  func add(self, x: int): list<int> { return self.xs + [x]; }\n"
           "}\n"
           "let b: Box = Box { xs: [1] };\n"
           "let f = b.add;\n"
-          "let ys: list[int] = f(2);\n"
+          "let ys: list<int> = f(2);\n"
           'f("a");\n',
           stderr="type error: expected int, got string")
 
     check("higher-order builtin callbacks",
           "import std;\n"
-          "let xs: list[int] = [1, 2, 3];\n"
-          "let ys: list[string] = std.list.map(\n"
+          "let xs: list<int> = [1, 2, 3];\n"
+          "let ys: list<string> = std.list.map(\n"
           "  xs, func(x: int): string -> str(x));\n"
-          "let zs: list[int] = std.list.filter(\n"
+          "let zs: list<int> = std.list.filter(\n"
           "  xs, func(x: int): bool -> x > 1);\n"
           "let total: int = std.list.reduce(\n"
           "  xs, func(a: int, b: int): int -> a + b, 0);\n"
-          "let groups: dict[int, list[int]] = std.list.group_by(\n"
+          "let groups: dict<int, list<int>> = std.list.group_by(\n"
           "  xs, func(x: int): int -> x % 2);\n"
-          "let sorted: list[int] = std.list.sort_by(\n"
+          "let sorted: list<int> = std.list.sort_by(\n"
           "  xs, func(x: int): int -> 0 - x);\n"
           "std.console.write_line(ys); std.console.write_line(zs); std.console.write_line(total);\n"
           "std.console.write_line(groups); std.console.write_line(sorted);\n",
@@ -2260,20 +2260,20 @@ def run_cases():
 
     check("filter callback return check",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           "std.list.filter(xs, func(x: int): int -> x);\n",
           stderr="type error: expected (int) -> bool, got (int) -> int")
 
     check("map callback parameter check",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           "std.list.map(xs, func(x: string): int -> 1);\n",
           stderr="type error: expected (int) -> any, got (string) -> int")
 
     check("polymorphic builtin value append",
           "import std;\n"
           "let f = std.list.append;\n"
-          "let ys: list[int] = f([1], 2);\n"
+          "let ys: list<int> = f([1], 2);\n"
           "std.console.write_line(ys);\n",
           stdout="[1, 2]", not_stderr="type warning")
 
@@ -2285,21 +2285,21 @@ def run_cases():
 
     check("polymorphic builtin value assignment",
           "import std;\n"
-          "let f: (list[int], int) -> list[int] = std.list.append;\n"
-          "let ys: list[int] = f([2], 3);\n"
+          "let f: (list<int>, int) -> list<int> = std.list.append;\n"
+          "let ys: list<int> = f([2], 3);\n"
           "std.console.write_line(ys);\n",
           stdout="[2, 3]", not_stderr="type warning")
 
     check("polymorphic builtin value bad signature",
           "import std;\n"
-          "let f: (list[int], int) -> list[string] = std.list.append;\n",
-          stderr="expected (list[int], int) -> list[string], "
-                 "got (list[int], int) -> list[int]")
+          "let f: (list<int>, int) -> list<string> = std.list.append;\n",
+          stderr="expected (list<int>, int) -> list<string>, "
+                 "got (list<int>, int) -> list<int>")
 
     check("polymorphic map value",
           "import std;\n"
           "let f = std.list.map;\n"
-          "let ys: list[int] = f([1, 2], x -> x * 2);\n"
+          "let ys: list<int> = f([1, 2], x -> x * 2);\n"
           "std.console.write_line(ys);\n",
           stdout="[2, 4]", not_stderr="type warning")
 
@@ -2312,14 +2312,14 @@ def run_cases():
     check("polymorphic dict keys value",
           "import std;\n"
           "let f = std.dict.keys;\n"
-          'let ks: list[string] = f({"a": 1});\n'
+          'let ks: list<string> = f({"a": 1});\n'
           "std.console.write_line(ks);\n",
           stdout="[a]", not_stderr="type warning")
 
     check("polymorphic set from_list value",
           "import std;\n"
           "let f = std.set.from_list;\n"
-          "let s: set[int] = f([1, 2]);\n"
+          "let s: set<int> = f([1, 2]);\n"
           "std.console.write_line(std.set.values(s));\n",
           stdout="[1, 2]", not_stderr="type warning")
 
@@ -2335,10 +2335,10 @@ def run_cases():
 
     check("optional builtin parameter type",
           "import std;\n"
-          "let s: (list[int]) -> list[int] = std.list.sort;\n"
-          "let xs: list[int] = s([2, 1]);\n"
+          "let s: (list<int>) -> list<int> = std.list.sort;\n"
+          "let xs: list<int> = s([2, 1]);\n"
           "let f = std.list.sort;\n"
-          "let ys: list[int] = f([2, 1], "
+          "let ys: list<int> = f([2, 1], "
           "func(a: int, b: int): int -> a - b);\n"
           "std.console.write_line(xs); std.console.write_line(ys);\n",
           stdout_all=["[1, 2]", "[1, 2]"])
@@ -2385,7 +2385,7 @@ def run_cases():
           "import std;\n"
           "let m = std.iter.map;\n"
           "let g = m([1, 2], func(x: int): string -> str(x));\n"
-          "let xs: list[string] = std.iter.collect(g);\n"
+          "let xs: list<string> = std.iter.collect(g);\n"
           "std.console.write_line(xs);\n",
           stdout="[1, 2]", not_stderr="type warning")
 
@@ -2398,8 +2398,8 @@ def run_cases():
     check("iter collect value infers elements",
           "import std;\n"
           "let collect = std.iter.collect;\n"
-          "let xs: list[int] = collect([1, 2]);\n"
-          "let ys: list[pair[string, int]] = collect({\"a\": 1});\n"
+          "let xs: list<int> = collect([1, 2]);\n"
+          "let ys: list<pair<string, int>> = collect({\"a\": 1});\n"
           "std.console.write_line(xs); std.console.write_line(ys);\n",
           stdout_all=["[1, 2]", "[(a, 1)]"], not_stderr="type warning")
 
@@ -2407,8 +2407,8 @@ def run_cases():
           "import std;\n"
           "let take = std.iter.take;\n"
           "let enumerate = std.iter.enumerate;\n"
-          "let ys: list[int] = std.iter.collect(take([1, 2, 3], 2));\n"
-          "let ps: list[pair[int, string]] = "
+          "let ys: list<int> = std.iter.collect(take([1, 2, 3], 2));\n"
+          "let ps: list<pair<int, string>> = "
           "std.iter.collect(enumerate([\"a\"]));\n"
           "std.console.write_line(ys); std.console.write_line(ps);\n",
           stdout_all=["[1, 2]", "[(0, a)]"], not_stderr="type warning")
@@ -2418,37 +2418,37 @@ def run_cases():
           "struct Range {\n"
           "  start: int;\n"
           "  end: int;\n"
-          "  func iter(self): generator[int] {\n"
+          "  func iter(self): generator<int> {\n"
           "    for let i = self.start; i < self.end; i = i + 1 { yield i; }\n"
           "  }\n"
           "}\n"
           "let collect = std.iter.collect;\n"
-          "let xs: list[string] = collect(Range { start: 1, end: 3 });\n",
-          stderr="type error: expected list[string], got list[int]")
+          "let xs: list<string> = collect(Range { start: 1, end: 3 });\n",
+          stderr="type error: expected list<string>, got list<int>")
 
     check("iter custom iterable annotation and transforms",
           "import std;\n"
           "struct Range {\n"
           "  start: int;\n"
           "  end: int;\n"
-          "  func iter(self): generator[int] {\n"
+          "  func iter(self): generator<int> {\n"
           "    for let i = self.start; i < self.end; i = i + 1 { yield i; }\n"
           "  }\n"
           "}\n"
-          "let it: Iterable[int] = Range { start: 1, end: 4 };\n"
-          "let xs: list[int] = std.iter.collect(\n"
+          "let it: Iterable<int> = Range { start: 1, end: 4 };\n"
+          "let xs: list<int> = std.iter.collect(\n"
           "  std.iter.map(it, func(x: int): int -> x * 2));\n"
-          "let ys: list[int] = std.iter.collect(\n"
+          "let ys: list<int> = std.iter.collect(\n"
           "  std.iter.filter(it, func(x: int): bool -> x % 2 == 0));\n"
           "std.console.write_line(xs); std.console.write_line(ys);\n",
           stdout_all=["[2, 4, 6]", "[2]"], not_stderr="type warning")
 
     check("iterable annotation rejects list-returning iter",
           "struct Bad {\n"
-          "  func iter(self): list[int] { return [1]; }\n"
+          "  func iter(self): list<int> { return [1]; }\n"
           "}\n"
-          "let it: Iterable[int] = Bad {};\n",
-          stderr="expected Iterable[int], got Bad")
+          "let it: Iterable<int> = Bad {};\n",
+          stderr="expected Iterable<int>, got Bad")
 
     check("size aliases stay warning-free",
           "import std;\n"
@@ -2470,7 +2470,7 @@ def run_cases():
     check("iter keys/values/items require dict statically",
           "import std;\n"
           "std.iter.keys([1, 2]);\n",
-          stderr="type error: expected dict, got list[int]")
+          stderr="type error: expected dict, got list<int>")
 
     check("iter keys rejects non dict at runtime",
           "import std;\n"
@@ -2487,14 +2487,14 @@ def run_cases():
 
     check("tuple iter element type",
           "import std;\n"
-          "let xs: list[int] = std.iter.collect((1, 2).iter());\n"
+          "let xs: list<int> = std.iter.collect((1, 2).iter());\n"
           "std.console.write_line(xs);\n",
           stdout="[1, 2]", not_stderr="type warning")
 
     check("deque pop returns dict",
           "import std;\n"
           "let q = std.deque.from_list([1, 2]);\n"
-          "let r: dict[string, any] = std.deque.pop_front(q);\n"
+          "let r: dict<string, any> = std.deque.pop_front(q);\n"
           "std.console.write_line(r[\"ok\"]);\n",
           stdout="true", not_stderr="type warning")
 
@@ -2502,7 +2502,7 @@ def run_cases():
           "import std;\n"
           "let h = std.heap.from_list([1, 2], "
           "func(a: int, b: int): bool -> a < b);\n"
-          "let r: dict[string, any] = std.heap.pop(h);\n"
+          "let r: dict<string, any> = std.heap.pop(h);\n"
           "std.console.write_line(r[\"ok\"]);\n",
           stdout="true", not_stderr="type warning")
 
@@ -2549,12 +2549,12 @@ def run_cases():
     check("generator next rejects non generator",
           "import std;\n"
           "std.generator.next([1]);\n",
-          stderr="type error: expected generator, got list[int]")
+          stderr="type error: expected generator, got list<int>")
 
     check("generator done rejects non generator",
           "import std;\n"
           "std.generator.done([1]);\n",
-          stderr="type error: expected generator, got list[int]")
+          stderr="type error: expected generator, got list<int>")
 
     check("generator close rejects non generator",
           "import std;\n"
@@ -2635,13 +2635,13 @@ def run_cases():
 
     check("launch task void",
           "func noop(): void { let x = 1; }\n"
-          "let t: task[void] = launch noop();\n"
+          "let t: task<void> = launch noop();\n"
           "std.console.write_line(str(t.wait()));\n",
           stdout="null", not_stderr="type warning")
 
     check("launch task any",
           "func work(n) { return n + 1; }\n"
-          "let t: task[any] = launch work(41);\n"
+          "let t: task<any> = launch work(41);\n"
           "std.console.write_line(t.wait());\n",
           stdout="42", not_stderr="type warning")
 
@@ -2649,14 +2649,14 @@ def run_cases():
           "struct Dog { name: string; }\n"
           "struct Animal { name: string; }\n"
           "func make_dog(): Dog { return Dog { name: \"d\" }; }\n"
-          "let t: task[Animal] = launch make_dog();\n",
-          stderr="expected task[Animal], got task[Dog]")
+          "let t: task<Animal> = launch make_dog();\n",
+          stderr="expected task<Animal>, got task<Dog>")
 
     check("launch lambda task type",
           "let add = func(a: int, b: int): int {\n"
           "  return a + b;\n"
           "};\n"
-          "let t: task[int] = launch add(1, 2);\n"
+          "let t: task<int> = launch add(1, 2);\n"
           "std.console.write_line(t.wait());\n",
           stdout="3", not_stderr="type warning")
 
@@ -2675,8 +2675,8 @@ def run_cases():
     check("task wait builtins",
           "import std;\n"
           "func fetch(x: int): string { return \"ok\"; }\n"
-          "let ts: list[task[string]] = [launch fetch(1), launch fetch(2)];\n"
-          "let rs: list[string] = std.task.wait_all(ts);\n"
+          "let ts: list<task<string>> = [launch fetch(1), launch fetch(2)];\n"
+          "let rs: list<string> = std.task.wait_all(ts);\n"
           "let s: string = std.task.wait(launch fetch(3));\n"
           "std.console.write_line(rs); std.console.write_line(s);\n",
           stdout_all=["[ok, ok]", "ok"], not_stderr="type warning")
@@ -2684,7 +2684,7 @@ def run_cases():
     check("task detach builtin type",
           "import std;\n"
           "func fetch(): string { return \"ok\"; }\n"
-          "let d: task[string] = std.task.detach(launch fetch());\n"
+          "let d: task<string> = std.task.detach(launch fetch());\n"
           "let s: string = d.wait();\n"
           "std.console.write_line(s);\n",
           stdout="ok", not_stderr="type warning")
@@ -2692,21 +2692,21 @@ def run_cases():
     check("generator element type",
           "import std;\n"
           "func parts() { yield \"hello\"; yield \"world\"; }\n"
-          "let g: generator[string] = parts();\n"
-          "let xs: list[string] = std.iter.collect(g);\n"
+          "let g: generator<string> = parts();\n"
+          "let xs: list<string> = std.iter.collect(g);\n"
           "std.console.write_line(xs);\n",
           stdout="[hello, world]", not_stderr="type warning")
 
     check("generator element mismatch",
           "import std;\n"
           "func nums() { yield 1; yield 2; }\n"
-          "let xs: list[string] = std.iter.collect(nums());\n",
-          stderr="type error: expected list[string], got list[int]")
+          "let xs: list<string> = std.iter.collect(nums());\n",
+          stderr="type error: expected list<string>, got list<int>")
 
     check("generator for element type",
           "func parts() { yield \"a\"; }\n"
           "for (let x in parts()) {\n"
-          "  let xs: list[int] = [x];\n"
+          "  let xs: list<int> = [x];\n"
           "}\n",
           stderr="type error: expected int, got string")
 
@@ -2714,37 +2714,37 @@ def run_cases():
           "import std;\n"
           "func parts() { yield \"a\"; }\n"
           "let r = std.generator.next(parts());\n"
-          "let xs: list[int] = [r[\"value\"]];\n",
+          "let xs: list<int> = [r[\"value\"]];\n",
           stderr="type error: expected int, got string")
 
     check("generator lambda and method",
           "import std;\n"
           "let make = func() { yield 1; yield 2; };\n"
-          "let g: generator[int] = make();\n"
+          "let g: generator<int> = make();\n"
           "std.console.write_line(std.iter.collect(g));\n"
           "struct Box { n: int; }\n"
           "impl Box {\n"
           "  func nums(self) { yield self.n; yield self.n + 1; }\n"
           "}\n"
           "let b: Box = Box { n: 5 };\n"
-          "let h: generator[int] = b.nums();\n"
+          "let h: generator<int> = b.nums();\n"
           "std.console.write_line(std.iter.collect(h));\n",
           stdout_all=["[1, 2]", "[5, 6]"], not_stderr="type warning")
 
     check("iter generators",
           "import std;\n"
           "func nums() { yield 1; yield 2; yield 3; }\n"
-          "let mapped: list[string] = std.iter.collect(\n"
+          "let mapped: list<string> = std.iter.collect(\n"
           "  std.iter.map(nums(), func(x: int): string -> str(x)));\n"
-          "let filtered: list[int] = std.iter.collect(\n"
+          "let filtered: list<int> = std.iter.collect(\n"
           "  std.iter.filter(nums(), func(x: int): bool -> x > 1));\n"
           "std.console.write_line(mapped); std.console.write_line(filtered);\n",
           stdout_all=["[1, 2, 3]", "[2, 3]"], not_stderr="type warning")
 
     check("generator annotation mismatch",
           "func parts() { yield \"a\"; }\n"
-          "let g: generator[int] = parts();\n",
-          stderr="type error: expected generator[int], got generator[string]")
+          "let g: generator<int> = parts();\n",
+          stderr="type error: expected generator<int>, got generator<string>")
 
     check("generator suspension",
           "import std;\n"
@@ -2753,8 +2753,8 @@ def run_cases():
           "  yield 1;\n"
           "  yield 2;\n"
           "}\n"
-          "let g: generator[int] = gen();\n"
-          "let xs: list[int] = std.iter.collect(g);\n"
+          "let g: generator<int> = gen();\n"
+          "let xs: list<int> = std.iter.collect(g);\n"
           "std.console.write_line(xs);\n",
           stdout="[1, 2]", not_stderr="type warning")
 
@@ -2765,7 +2765,7 @@ def run_cases():
           "  yield 1;\n"
           "  yield fetch(3);\n"
           "}\n"
-          "let xs: list[int] = std.iter.collect(gen());\n"
+          "let xs: list<int> = std.iter.collect(gen());\n"
           "std.console.write_line(xs);\n",
           stdout="[1, 6]", not_stderr="type warning")
 
@@ -2775,7 +2775,7 @@ def run_cases():
           "  let x: string = yield \"a\";\n"
           "  yield x + \"!\";\n"
           "}\n"
-          "let g: generator[string, string] = echo();\n"
+          "let g: generator<string, string> = echo();\n"
           "std.console.write_line(std.generator.next(g, \"hi\"));\n"
           "std.console.write_line(std.generator.next(g, \"!\"));\n",
           stdout_all=["a", "!!"], not_stderr="type warning")
@@ -2795,8 +2795,8 @@ def run_cases():
           "  let x = yield 1;\n"
           "  takes_string(x);\n"
           "}\n"
-          "let gen: generator[int, int] = g();\n",
-          stderr="type error: expected generator[int, int], got generator[int, string]")
+          "let gen: generator<int, int> = g();\n",
+          stderr="type error: expected generator<int, int>, got generator<int, string>")
 
     check("generator send type from indexing",
           "import std;\n"
@@ -2806,7 +2806,7 @@ def run_cases():
           "  yield x[0];\n"
           "}\n"
           "std.generator.next(g(), 1);\n",
-          stderr="type error: expected Indexable[any, any], got int")
+          stderr="type error: expected Indexable<any, any>, got int")
 
     check("generator send type accepts an indexable value",
           "import std;\n"
@@ -2825,7 +2825,7 @@ def run_cases():
           "  yield x & 1;\n"
           "}\n"
           "std.generator.next(g(), \"s\");\n",
-          stderr="type error: expected BitAnd[any, any], got string")
+          stderr="type error: expected BitAnd<any, any>, got string")
 
     check("generator send type leaves ambiguous member access open",
           "import std;\n"
@@ -2838,55 +2838,55 @@ def run_cases():
 
     check("generator declared yield and send",
           "import std;\n"
-          "func typed(): generator[int, string] {\n"
+          "func typed(): generator<int, string> {\n"
           "  yield 1;\n"
           "  let x = yield 2;\n"
           "  yield (x).length();\n"
           "}\n"
-          "let g: generator[int, string] = typed();\n"
+          "let g: generator<int, string> = typed();\n"
           "std.console.write_line(std.generator.next(g, \"ok\"));\n",
           stdout="1", not_stderr="type warning")
 
     check("generator declared yield mismatch",
-          "func g(): generator[int, string] {\n"
+          "func g(): generator<int, string> {\n"
           "  yield \"a\";\n"
           "}\n",
           stderr="type error: expected int, got string")
 
     check("pair indexing and destructuring",
           "import std;\n"
-          "let p: pair[int, string] = (1, \"a\");\n"
-          "let xs: list[int] = [p[0]];\n"
-          "let ys: list[string] = [p[1]];\n"
+          "let p: pair<int, string> = (1, \"a\");\n"
+          "let xs: list<int> = [p[0]];\n"
+          "let ys: list<string> = [p[1]];\n"
           "let [n, s] = p;\n"
-          "let zs: list[int] = [n];\n"
-          "let ws: list[string] = [s];\n"
+          "let zs: list<int> = [n];\n"
+          "let ws: list<string> = [s];\n"
           "std.console.write_line(xs); std.console.write_line(ys); std.console.write_line(zs); std.console.write_line(ws);\n",
           stdout_all=["[1]", "[a]", "[1]", "[a]"], not_stderr="type warning")
 
     check("pair literal mismatch",
-          "let p: pair[int, string] = (\"a\", 1);\n",
+          "let p: pair<int, string> = (\"a\", 1);\n",
           stderr="type error: expected int, got string")
 
     check("pair length mismatch",
-          "let p: pair[int, string] = (1, \"a\", true);\n",
+          "let p: pair<int, string> = (1, \"a\", true);\n",
           stderr="type error: pair expects 2 element(s), got 3")
 
     check("zip pair type",
           "import std;\n"
-          "let pairs: list[pair[int, string]] = "
+          "let pairs: list<pair<int, string>> = "
           "std.list.zip([1, 2], [\"a\", \"b\"]);\n"
           "let first = pairs[0];\n"
-          "let xs: list[int] = [first[0]];\n"
-          "let ys: list[string] = [first[1]];\n"
+          "let xs: list<int> = [first[0]];\n"
+          "let ys: list<string> = [first[1]];\n"
           "std.console.write_line(xs); std.console.write_line(ys);\n",
           stdout_all=["[1]", "[a]"], not_stderr="type warning")
 
     check("items and enumerate pair types",
           "import std;\n"
-          "let items: list[pair[string, int]] = "
+          "let items: list<pair<string, int>> = "
           "std.dict.items({\"a\": 1});\n"
-          "let e: generator[pair[int, int]] = "
+          "let e: generator<pair<int, int>> = "
           "std.iter.enumerate([10, 20]);\n"
           "std.console.write_line(items); std.console.write_line(std.iter.collect(e));\n",
           stdout_all=["[(a, 1)]", "[(0, 10), (1, 20)]"],
@@ -2894,54 +2894,54 @@ def run_cases():
 
     check("union values",
           "import std;\n"
-          "let x: union[int, string] = 1;\n"
+          "let x: union<int, string> = 1;\n"
           "x = \"a\";\n"
           "let xs = [1, \"a\"];\n"
-          "let ys: list[union[int, string]] = xs;\n"
+          "let ys: list<union<int, string>> = xs;\n"
           "std.console.write_line(ys);\n",
           stdout="[1, a]", not_stderr="type warning")
 
     check("union mismatch",
           "import std;\n"
-          "let x: union[int, string] = true;\n",
-          stderr="type error: expected union[int, string], got bool")
+          "let x: union<int, string> = true;\n",
+          stderr="type error: expected union<int, string>, got bool")
 
     check("union function parameter",
-          "func f(x: union[int, string]) { }\n"
+          "func f(x: union<int, string>) { }\n"
           "f(1);\n"
           "f(\"a\");\n"
           "f(true);\n",
-          stderr="type error: expected union[int, string], got bool")
+          stderr="type error: expected union<int, string>, got bool")
 
     check("nullable union matches optional",
           "let a: int? = null;\n"
-          "let b: union[int, null] = a;\n"
+          "let b: union<int, null> = a;\n"
           "let c: int? = b;\n"
-          "let d: union[int, null];\n"
-          "let e: union[int, string, null];\n"
+          "let d: union<int, null>;\n"
+          "let e: union<int, string, null>;\n"
           "std.console.write_line(a); std.console.write_line(b); std.console.write_line(c); std.console.write_line(d); std.console.write_line(e);\n",
           stdout_all=["null", "null", "null", "null", "null"],
           not_stderr="type warning")
 
     check("nullable union function type",
           "func f(x: int?): int? -> x;\n"
-          "let g: (union[int, null]) -> union[int, null] = f;\n"
+          "let g: (union<int, null>) -> union<int, null> = f;\n"
           "std.console.write_line(g(1));\n",
           stdout="1", not_stderr="type warning")
 
     check("nullable union runtime check",
-          "func f(x: union[int, null]) { std.console.write_line(x); }\n"
+          "func f(x: union<int, null>) { std.console.write_line(x); }\n"
           "let a: any = true;\n"
           "f(a);\n",
           stderr="runtime error: function f argument 1 (x) expects int?, got bool")
 
     check("nullable union suffix accepts null",
-          "func f(x: union[int, string]?) {\n"
+          "func f(x: union<int, string>?) {\n"
           "  if (x == null) { std.console.write_line(\"null\"); }\n"
           "  else if (x is int) { std.console.write_line(\"int\"); }\n"
           "  else { std.console.write_line(\"string\"); }\n"
           "}\n"
-          "let y: union[int, string]?;\n"
+          "let y: union<int, string>?;\n"
           "f(null); f(1); f(\"s\");\n"
           "std.console.write_line(y);\n",
           stdout_all=["null", "int", "string", "null"],
@@ -2950,7 +2950,7 @@ def run_cases():
     check("union is narrowing",
           "func use_int(v: int) { }\n"
           "func use_string(v: string) { }\n"
-          "func f(x: union[int, string]) {\n"
+          "func f(x: union<int, string>) {\n"
           "  if (x is int) { use_int(x); }\n"
           "  else { use_string(x); }\n"
           "}\n",
@@ -2958,7 +2958,7 @@ def run_cases():
 
     check("union is narrowing mismatch",
           "func use_string(v: string) { }\n"
-          "func f(x: union[int, string]) {\n"
+          "func f(x: union<int, string>) {\n"
           "  if (x is int) { use_string(x); }\n"
           "}\n",
           stderr="type error: expected string, got int")
@@ -2966,7 +2966,7 @@ def run_cases():
     check("union negation and and narrowing",
           "func use_int(v: int) { }\n"
           "func use_string(v: string) { }\n"
-          "func f(x: union[int, string]) {\n"
+          "func f(x: union<int, string>) {\n"
           "  if (!(x is int)) { use_string(x); }\n"
           "  else { use_int(x); }\n"
           "  if (x is int && x > 0) { use_int(x); }\n"
@@ -2976,7 +2976,7 @@ def run_cases():
     check("union match narrowing",
           "func use_int(v: int) { }\n"
           "func use_string(v: string) { }\n"
-          "func f(x: union[int, string]) {\n"
+          "func f(x: union<int, string>) {\n"
           "  match (x) {\n"
           "    case is int => use_int(x);\n"
           "    case is string => use_string(x);\n"
@@ -2990,7 +2990,7 @@ def run_cases():
 
     check("union match narrowing mismatch",
           "func use_string(v: string) { }\n"
-          "func f(x: union[int, string]) {\n"
+          "func f(x: union<int, string>) {\n"
           "  match (x) {\n"
           "    case is int => use_string(x);\n"
           "    default => 0;\n"
@@ -3001,7 +3001,7 @@ def run_cases():
     check("field path narrowing",
           "func use_int(v: int) { }\n"
           "func use_string(v: string) { }\n"
-          "struct Box { value: union[int, string]; }\n"
+          "struct Box { value: union<int, string>; }\n"
           "struct Outer { box: Box; }\n"
           "func f(b: Box) {\n"
           "  if (b.value is int) { use_int(b.value); }\n"
@@ -3018,7 +3018,7 @@ def run_cases():
 
     check("field path narrowing mismatch",
           "func use_string(v: string) { }\n"
-          "struct Box { value: union[int, string]; }\n"
+          "struct Box { value: union<int, string>; }\n"
           "func f(b: Box) {\n"
           "  if (b.value is int) { use_string(b.value); }\n"
           "}\n",
@@ -3026,7 +3026,7 @@ def run_cases():
 
     check("field path invalidation",
           "func use_int(v: int) { }\n"
-          "struct Box { value: union[int, string]; }\n"
+          "struct Box { value: union<int, string>; }\n"
           "impl Box { func clear(self) { } }\n"
           "func f(b: Box) {\n"
           "  if (b.value is int) {\n"
@@ -3034,11 +3034,11 @@ def run_cases():
           "    use_int(b.value);\n"
           "  }\n"
           "}\n",
-          stderr="type error: expected int, got union[int, string]")
+          stderr="type error: expected int, got union<int, string>")
 
     check("union or negative narrowing",
           "func use_string(v: string) { }\n"
-          "func f(x: union[int, string]) {\n"
+          "func f(x: union<int, string>) {\n"
           "  if (x is int || x is int) { }\n"
           "  else { use_string(x); }\n"
           "}\n",
@@ -3046,18 +3046,18 @@ def run_cases():
 
     check("flat union three members",
           "import std;\n"
-          "let x: union[int, string, bool] = 1;\n"
+          "let x: union<int, string, bool> = 1;\n"
           "x = \"a\";\n"
           "x = true;\n"
           "let xs = [1, \"a\", true];\n"
-          "let ys: list[union[int, string, bool]] = xs;\n"
-          "let z: union[int, string, bool, null] = null;\n"
+          "let ys: list<union<int, string, bool>> = xs;\n"
+          "let z: union<int, string, bool, null> = null;\n"
           "std.console.write_line(ys); std.console.write_line(z);\n",
           stdout_all=["[1, a, true]", "null"], not_stderr="type warning")
 
     check("flat union narrowing",
-          "func use_sb(v: union[string, bool]) { }\n"
-          "func f(x: union[int, string, bool]) {\n"
+          "func use_sb(v: union<string, bool>) { }\n"
+          "func f(x: union<int, string, bool>) {\n"
           "  if (x is int) { }\n"
           "  else { use_sb(x); }\n"
           "  match (x) {\n"
@@ -3071,15 +3071,15 @@ def run_cases():
           "import std;\n"
           "let x: int | string = 1;\n"
           "x = \"a\";\n"
-          "let y: union[int, string] = x;\n"
+          "let y: union<int, string> = x;\n"
           "let z: int | string | bool = true;\n"
-          "let xs: list[int | string] = [1, \"a\"];\n"
+          "let xs: list<int | string> = [1, \"a\"];\n"
           "std.console.write_line(y); std.console.write_line(z); std.console.write_line(xs);\n",
           stdout_all=["a", "true", "[1, a]"], not_stderr="type warning")
 
     check("pipe union type sugar mismatch",
           "let x: int | string = true;\n",
-          stderr="type error: expected union[int, string], got bool")
+          stderr="type error: expected union<int, string>, got bool")
 
     check("pipe union sugar nullable forms",
           "import std;\n"
@@ -3087,9 +3087,9 @@ def run_cases():
           "a = 1;\n"
           "let b: int | string? = null;\n"
           "b = \"a\";\n"
-          "let c: union[int, string, null] = a;\n"
-          "let xs: list[int | string]? = null;\n"
-          "let ys: list[int | string?] = [1, \"a\", null];\n"
+          "let c: union<int, string, null> = a;\n"
+          "let xs: list<int | string>? = null;\n"
+          "let ys: list<int | string?> = [1, \"a\", null];\n"
           "std.console.write_line(a); std.console.write_line(b); std.console.write_line(c);\n"
           "std.console.write_line(xs); std.console.write_line(ys);\n",
           stdout_all=["1", "a", "1", "null", "[1, a, null]"],
@@ -3097,10 +3097,10 @@ def run_cases():
 
     check("pipe union sugar keeps generic constraint or",
           "import std;\n"
-          "struct Box[T int | string] { value: T; }\n"
-          "let a = Box[int] { value: 1 };\n"
-          "let b = Box[string] { value: \"x\" };\n"
-          "let c = Box[int | string] { value: \"y\" };\n"
+          "struct Box<T int | string> { value: T; }\n"
+          "let a = Box<int> { value: 1 };\n"
+          "let b = Box<string> { value: \"x\" };\n"
+          "let c = Box<int | string> { value: \"y\" };\n"
           "std.console.write_line(a.value); std.console.write_line(b.value);\n"
           "std.console.write_line(c.value);\n",
           stdout_all=["1", "x", "y"], not_stderr="type warning")
@@ -3124,15 +3124,15 @@ def run_cases():
           stdout="null", not_stderr="type error")
 
     check("flat pair arity rejected",
-          "let p: pair[int, string, bool] = (1, \"a\", true);\n",
+          "let p: pair<int, string, bool> = (1, \"a\", true);\n",
           stderr="type error: type pair expects 2 type argument(s)")
 
     check("tuple literal inference",
           "let p = (1, \"a\");\n"
           "let t = (1, \"a\", true);\n"
-          "let xs: list[int] = [p[0]];\n"
-          "let ys: list[string] = [p[1]];\n"
-          "let zs: list[bool] = [t[2]];\n"
+          "let xs: list<int> = [p[0]];\n"
+          "let ys: list<string> = [p[1]];\n"
+          "let zs: list<bool> = [t[2]];\n"
           "let [a, b] = p;\n"
           "let [c, d, e] = t;\n"
           "std.console.write_line(xs); std.console.write_line(ys); std.console.write_line(zs); std.console.write_line(a); std.console.write_line(e);\n",
@@ -3140,26 +3140,26 @@ def run_cases():
           not_stderr="type warning")
 
     check("tuple type annotations",
-          "let p: pair[int, string] = (1, \"a\");\n"
-          "let t: tuple[int, string, bool] = (1, \"a\", true);\n"
+          "let p: pair<int, string> = (1, \"a\");\n"
+          "let t: tuple<int, string, bool> = (1, \"a\", true);\n"
           "std.console.write_line(p); std.console.write_line(t);\n",
           stdout_all=["(1, a)", "(1, a, true)"], not_stderr="type warning")
 
     check("tuple length mismatch",
-          "let t: tuple[int, string] = (1, \"a\", true);\n",
+          "let t: tuple<int, string> = (1, \"a\", true);\n",
           stderr="type error: tuple expects 2 element(s), got 3")
 
     check("tuple function argument",
-          "func use(p: pair[int, string]) { }\n"
+          "func use(p: pair<int, string>) { }\n"
           "use((1, \"a\"));\n"
           "use((1, 2));\n",
           stderr="type error: expected string, got int")
 
     check("tuple call boundary",
-          "func id(v: pair[int, string]): pair[int, string] {\n"
+          "func id(v: pair<int, string>): pair<int, string> {\n"
           "  return v;\n"
           "}\n"
-          "let p: pair[int, string] = id((1, \"a\"));\n"
+          "let p: pair<int, string> = id((1, \"a\"));\n"
           "std.console.write_line(p);\n",
           stdout="(1, a)", not_stderr="type warning")
 
@@ -3175,7 +3175,7 @@ def run_cases():
           "func check() {\n"
           "  let l: tcp_listener = std.net.tcp_listen(\"127.0.0.1\", 0);\n"
           "  let cl: listener = l;\n"
-          "  let addr: dict[string, any] = std.net.local_addr(l);\n"
+          "  let addr: dict<string, any> = std.net.local_addr(l);\n"
           "  let s: tcp_socket = std.net.tcp_connect(\n"
           "    \"127.0.0.1\", addr[\"port\"]);\n"
           "  let cs: socket = s;\n"
@@ -3266,8 +3266,8 @@ def run_cases():
           "func check() {\n"
           "  let w: watcher = std.fs.watch(\"/tmp\", {});\n"
           "  let one_arg: watcher = std.fs.watch(\"/tmp\");\n"
-          "  let e: list[dict[string, any]] = w.events(10);\n"
-          "  let t: list[dict[string, any]] = w.events_async(10);\n"
+          "  let e: list<dict<string, any>> = w.events(10);\n"
+          "  let t: list<dict<string, any>> = w.events_async(10);\n"
           "  let c: bool = w.close();\n"
           "}\n",
           not_stderr="type warning")
@@ -3293,9 +3293,9 @@ def run_cases():
           "import std;\n"
           "func check() {\n"
           "  let w = std.fs.watch(\"/tmp\", {});\n"
-          "  let e: list[int] = w.events(10);\n"
+          "  let e: list<int> = w.events(10);\n"
           "}\n",
-          stderr="type error: expected list[int], got list[dict[string, any]]")
+          stderr="type error: expected list<int>, got list<dict<string, any>>")
 
     check("fs watcher events timeout type mismatch",
           "import std;\n"
@@ -3381,7 +3381,7 @@ def run_cases():
           stderr="cwd is required")
     check("mkdir rejects boolean options",
           'import std;\nstd.fs.mkdir("/tmp/ski-typecheck-fs", true)\n',
-          stderr="type error: expected dict[string, any], got bool")
+          stderr="type error: expected dict<string, any>, got bool")
     check("exists is not an integer",
           'import std;\nstd.fs.exists("/tmp/ski-typecheck-fs") + 1\n',
           stderr="cannot add bool and int")
@@ -3398,8 +3398,8 @@ def run_cases():
     check("thread channel static types",
           "import std;\n"
           "func check() {\n"
-          "  let ends: pair[endpoint, endpoint] = std.thread.Channel(2);\n"
-          "  let unbounded: pair[endpoint, endpoint] =\n"
+          "  let ends: pair<endpoint, endpoint> = std.thread.Channel(2);\n"
+          "  let unbounded: pair<endpoint, endpoint> =\n"
           "    std.thread.Channel.unbounded();\n"
           "  let parent: endpoint = ends[0];\n"
           "  // Both ends are typed endpoint; thread_endpoint is a distinct\n"
@@ -3407,7 +3407,7 @@ def run_cases():
           "  let concrete: endpoint = ends[1];\n"
           "  let msg: thread_message = std.thread.Message.from({\"x\": 1});\n"
           "  let sent: bool = parent.try_send(msg);\n"
-          "  let reply: dict[string, any] = parent.try_recv();\n"
+          "  let reply: dict<string, any> = parent.try_recv();\n"
           "  let any_msg: any = msg;\n"
           "  let gradual: thread_message = any_msg as thread_message;\n"
           "}\n",
@@ -3433,7 +3433,7 @@ def run_cases():
     check("thread select rejects non-endpoint list",
           "import std;\n"
           "func check() {\n"
-          "  let endpoints: list[endpoint] = [1];\n"
+          "  let endpoints: list<endpoint> = [1];\n"
           "}\n",
           stderr="expected endpoint, got int")
 
@@ -3478,7 +3478,7 @@ def run_cases():
           "  let status: int = std.process.wait(handle);\n"
           "  let output: string = std.process.command(\"echo ok\");\n"
           "  let code: int = std.process.command_status(\"true\");\n"
-          "  let piped: dict[string, any] = std.process.spawn_pipe(\"cat\");\n"
+          "  let piped: dict<string, any> = std.process.spawn_pipe(\"cat\");\n"
           "}\n",
           not_stderr="type warning")
 
@@ -3496,7 +3496,7 @@ def run_cases():
     check("process_io is not a stream",
           "import std;\n"
           "func check() {\n"
-          "  let target: dict[string, any] = {};\n"
+          "  let target: dict<string, any> = {};\n"
           "  let io: process_io = std.process.io(target);\n"
           "  let s: stream = io;\n"
           "}\n",
@@ -3521,7 +3521,7 @@ def run_cases():
     check("sys capabilities static type",
           "import std;\n"
           "func check() {\n"
-          "  let caps: dict[string, any] = std.sys.capabilities();\n"
+          "  let caps: dict<string, any> = std.sys.capabilities();\n"
           "  let schema: any = caps[\"schema\"];\n"
           "}\n",
           not_stderr="type warning")
@@ -3534,8 +3534,8 @@ def run_cases():
     check("LockedGuard carries element type",
           "import std;\n"
           "func check() {\n"
-          "  let l: Locked[int] = std.thread.Locked(0);\n"
-          "  let g: LockedGuard[int] = l.acquire();\n"
+          "  let l: Locked<int> = std.thread.Locked(0);\n"
+          "  let g: LockedGuard<int> = l.acquire();\n"
           "  let v: int = g.value;\n"
           "  g.set(v + 1);\n"
           "  let r: bool = g.release();\n"
@@ -3545,7 +3545,7 @@ def run_cases():
     check("LockedGuard rejects wrong set argument",
           "import std;\n"
           "func check() {\n"
-          "  let l: Locked[int] = std.thread.Locked(0);\n"
+          "  let l: Locked<int> = std.thread.Locked(0);\n"
           "  let g = l.acquire();\n"
           "  g.set(\"no\");\n"
           "}\n",
@@ -3609,7 +3609,7 @@ def run_cases():
           "import std;\n"
           "func check() {\n"
           "  let u: udp_socket = std.net.udp_bind(\"127.0.0.1\", 0);\n"
-          "  let addr: dict[string, any] = std.net.local_addr(u);\n"
+          "  let addr: dict<string, any> = std.net.local_addr(u);\n"
           "}\n",
           not_stderr="type warning")
 
@@ -3624,7 +3624,7 @@ def run_cases():
     check("builtin async value types",
           "import std;\n"
           "func check() {\n"
-          "  let d: dict[string, any] = std.http.get_async(\"http://x\");\n"
+          "  let d: dict<string, any> = std.http.get_async(\"http://x\");\n"
           "  let tcp: tcp_socket = std.net.tcp_connect_async(\"127.0.0.1\", 1);\n"
           "  let b: bytes = std.net.tcp_recv_async(tcp, 10);\n"
           "}\n",
@@ -3633,7 +3633,7 @@ def run_cases():
     check("direct async launch and await types",
           "import std;\n"
           "func check() {\n"
-          "  let t: task[string] = launch std.fs.read_text_async(\"/tmp/x\");\n"
+          "  let t: task<string> = launch std.fs.read_text_async(\"/tmp/x\");\n"
           "  let s: string = await std.fs.read_text_async(\"/tmp/x\");\n"
           "}\n",
           not_stderr="type error")
@@ -3644,18 +3644,18 @@ def run_cases():
           "  let t: file = std.http.get_async(\"http://x\");\n"
           "}\n",
           stderr="type error: expected file, "
-                 "got dict[string, any]")
+                 "got dict<string, any>")
 
     check("task control builtins",
           "import std;\n"
           "func check() {\n"
           "  let t = std.task.sleep(1);\n"
           "  let c = std.task.catch(t);\n"
-          "  let r: result[null, error] = c.wait();\n"
-          "  let tw: result[null, error] = std.task.try_wait(t);\n"
-          "  let ta: result[list[null], error] =\n"
+          "  let r: result<null, error> = c.wait();\n"
+          "  let tw: result<null, error> = std.task.try_wait(t);\n"
+          "  let ta: result<list<null>, error> =\n"
           "    std.task.try_wait_all([t]);\n"
-          "  let to: result[null, error] = std.task.timeout(t, 10);\n"
+          "  let to: result<null, error> = std.task.timeout(t, 10);\n"
           "  let rl = std.task.rate_limit(10, 2);\n"
           "  let ok: bool = std.task.acquire(rl);\n"
           "}\n",
@@ -3665,10 +3665,10 @@ def run_cases():
           "import std;\n"
           "func check() {\n"
           "  let t = std.task.sleep(1);\n"
-          "  let r: result[string, error] = std.task.try_wait(t);\n"
+          "  let r: result<string, error> = std.task.try_wait(t);\n"
           "}\n",
-          stderr="type error: expected result[string, error], "
-                 "got result[null, error]")
+          stderr="type error: expected result<string, error>, "
+                 "got result<null, error>")
 
     check("local variable shadows function name",
           "import std;\n"
@@ -3680,8 +3680,8 @@ def run_cases():
           "    path = path + [from];\n"
           "    i = i + 1;\n"
           "  }\n"
-          "  let out: list[int] = std.list.append(\n"
-          "    path as list[int], to);\n"
+          "  let out: list<int> = std.list.append(\n"
+          "    path as list<int>, to);\n"
           "  return out;\n"
           "}\n"
           "std.console.write_line(walk(1, 2));\n",
@@ -3689,20 +3689,20 @@ def run_cases():
 
     check("map infers expression lambda result",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
-          "let ys: list[int] = std.list.map(xs, x -> x * 2);\n"
+          "let xs: list<int> = [1];\n"
+          "let ys: list<int> = std.list.map(xs, x -> x * 2);\n"
           'ys[0] = "a";\n',
           stderr="type error: expected int, got string")
 
     check("map result type mismatch",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
-          'let ys: list[int] = std.list.map(xs, func(x: int) -> "a");\n',
-          stderr="type error: expected list[int], got list[string]")
+          "let xs: list<int> = [1];\n"
+          'let ys: list<int> = std.list.map(xs, func(x: int) -> "a");\n',
+          stderr="type error: expected list<int>, got list<string>")
 
     check("zip second argument must be list",
           "import std;\n"
-          "let xs: list[int] = [1];\n"
+          "let xs: list<int> = [1];\n"
           "let ys = std.list.zip(xs, 1);\n",
           stderr="type error: expected list, got int")
 
@@ -3713,18 +3713,18 @@ def run_cases():
                   encoding="utf-8") as f:
             f.write(
                 "package aa {\n"
-                "  export func make(n: int): list[int] {\n"
+                "  export func make(n: int): list<int> {\n"
                 "    return [n, n + 1];\n"
                 "  }\n"
                 "  export func bad(n: int): int { return n; }\n"
-                "  export struct P { xs: list[int]; }\n"
+                "  export struct P { xs: list<int>; }\n"
                 "  impl P {\n"
-                "    func add(self, x: int): list[int] {\n"
+                "    func add(self, x: int): list<int> {\n"
                 "      return self.xs + [x];\n"
                 "    }\n"
                 "  }\n"
                 "  export func make_p(): P { return P { xs: [1] }; }\n"
-                "  export let nums: list[int] = [1, 2];\n"
+                "  export let nums: list<int> = [1, 2];\n"
                 "  export let nums2 = [3, 4];\n"
                 "  export let changed = [1];\n"
                 "  changed = [\"x\"];\n"
@@ -3733,7 +3733,7 @@ def run_cases():
         with open(main, "w", encoding="utf-8") as f:
             f.write(
                 "import aa;\n"
-                "let xs: list[int] = aa.make(1);\n"
+                "let xs: list<int> = aa.make(1);\n"
                 'xs[0] = "a";\n')
         proc = run_file(main)
         assert proc.returncode == 1, proc.stderr
@@ -3759,7 +3759,7 @@ def run_cases():
         with open(main, "w", encoding="utf-8") as f:
             f.write(
                 "import aa;\n"
-                "let ys: list[int] = aa.nums;\n"
+                "let ys: list<int> = aa.nums;\n"
                 'ys[0] = "a";\n')
         proc = run_file(main)
         assert proc.returncode == 1, proc.stderr
@@ -3768,7 +3768,7 @@ def run_cases():
         with open(main, "w", encoding="utf-8") as f:
             f.write(
                 "import aa;\n"
-                "let ys: list[int] = aa.nums2;\n"
+                "let ys: list<int> = aa.nums2;\n"
                 'ys[0] = "a";\n')
         proc = run_file(main)
         assert proc.returncode == 1, proc.stderr
@@ -3786,7 +3786,7 @@ def run_cases():
         with open(main, "w", encoding="utf-8") as f:
             f.write(
                 "import aa as lib;\n"
-                "let xs: list[int] = lib.make(1);\n"
+                "let xs: list<int> = lib.make(1);\n"
                 'xs[0] = "a";\n')
         proc = run_file(main)
         assert proc.returncode == 1, proc.stderr
@@ -3795,10 +3795,10 @@ def run_cases():
         with open(main, "w", encoding="utf-8") as f:
             f.write(
                 "import aa;\n"
-                "let ys: list[int] = aa.changed;\n")
+                "let ys: list<int> = aa.changed;\n")
         proc = run_file(main)
         assert proc.returncode == 1, proc.stderr
-        assert "expected list[int], got list[string]" in proc.stderr, proc.stderr
+        assert "expected list<int>, got list<string>" in proc.stderr, proc.stderr
 
     check("const ref assignment to mutable variable warns",
           "struct RefTarget { n: int = 0; }\n"
@@ -3825,52 +3825,52 @@ def run_cases():
           not_stderr="type warning")
 
     check("traits hashable constraint rejects list",
-          "func f[T Hashable](x: T): T { return x; }\n"
+          "func f<T Hashable>(x: T): T { return x; }\n"
           "f([1, 2]);\n",
           stderr="does not satisfy generic constraint")
     check("traits iterable constraint rejects int",
-          "func f[T Iterable](x: T): T { return x; }\n"
+          "func f<T Iterable>(x: T): T { return x; }\n"
           "f(1);\n",
           stderr="does not satisfy generic constraint")
     check("hashable can be used with union",
-          "func f[T Hashable | int](x: T): T { return x; }\n"
+          "func f<T Hashable | int>(x: T): T { return x; }\n"
           "std.console.write_line(str(f(1)) + str(f(\"a\")));\n",
           stdout="1a")
     check("hashable union rejects unmatched type",
-          "func f[T Hashable | int](x: T): T { return x; }\n"
+          "func f<T Hashable | int>(x: T): T { return x; }\n"
           "f([1, 2]);\n",
           stderr="does not satisfy generic constraint")
     check("iterable can be used with union",
-          "func f[T Iterable | int](x: T): T { return x; }\n"
+          "func f<T Iterable | int>(x: T): T { return x; }\n"
           "f(1);\n"
           "f([1, 2]);\n")
     check("iterable union rejects unmatched type",
-          "func f[T Iterable | int](x: T): T { return x; }\n"
+          "func f<T Iterable | int>(x: T): T { return x; }\n"
           "f(1.5);\n",
           stderr="does not satisfy generic constraint")
     check("iterable proto rejects list-returning iter",
-          "struct A { func iter(self): list[int] { return [1]; } }\n"
-          "func f[T Iterable](x: T): T { return x; }\n"
+          "struct A { func iter(self): list<int> { return [1]; } }\n"
+          "func f<T Iterable>(x: T): T { return x; }\n"
           "f(A {});\n",
           stderr="does not satisfy generic constraint")
     check("hashable let annotation rejects list",
           "let x: Hashable = [1, 2];\n",
-          stderr="expected Hashable, got list[int]")
+          stderr="expected Hashable, got list<int>")
     check("iterable let annotation rejects int",
           "let x: Iterable = 1;\n",
           stderr="expected Iterable, got int")
     check("for in user iterable requires generator return",
-          "struct B { xs: list[int]; "
-          "func iter(self): list[int] { return self.xs; } }\n"
+          "struct B { xs: list<int>; "
+          "func iter(self): list<int> { return self.xs; } }\n"
           "for x in (B { xs: [1] }) { }\n",
-          stderr="does not implement Iterable; iter must return generator[T]")
+          stderr="does not implement Iterable; iter must return generator<T>")
     check("for in user type without iter",
           "struct N { x: int; }\n"
           "for x in (N { x: 1 }) { }\n",
           stderr="is not iterable")
     check("iterable let annotation checks element type",
-          'let x: Iterable[int] = ["a"];\n',
-          stderr="expected Iterable[int], got list[string]")
+          'let x: Iterable<int> = ["a"];\n',
+          stderr="expected Iterable<int>, got list<string>")
 
     exact_typed_source = (
         "import std;\n"
@@ -4060,13 +4060,13 @@ def run_cases():
           stderr="requires an initializer")
     check("pair and tuple defaults recurse",
           "import std;\n"
-          "let p: pair[int, string];\n"
-          "let t: tuple[int, string];\n"
+          "let p: pair<int, string>;\n"
+          "let t: tuple<int, string>;\n"
           "std.console.write(str(p));\n"
           "std.console.write(str(t));\n",
           stdout_all=["(0, )", "(0, )"])
     check("tuple containing tensor has no default",
-          "import std;\nlet t: tuple[int, tensor];\n",
+          "import std;\nlet t: tuple<int, tensor>;\n",
           stderr="requires an initializer")
     check("struct containing required field has no default",
           "import std;\n"
@@ -4075,30 +4075,30 @@ def run_cases():
           "func f() { let o: Outer; }\n",
           stderr="type error: variable o of type Outer requires an initializer")
     check("generic struct default depends on instantiation",
-          "struct Box[T any] { value: T; }\n"
-          "let ok: Box[int];\n"
+          "struct Box<T any> { value: T; }\n"
+          "let ok: Box<int>;\n"
           "std.console.write(str(ok));\n"
-          "func f() { let bad: Box[tensor]; }\n",
+          "func f() { let bad: Box<tensor>; }\n",
           stderr="requires an initializer")
     check("generic literal required field depends on instantiation",
-          "struct Box[T any] { value: T; }\n"
-          "let ok = Box[int] {};\n"
-          "let bad = Box[tensor] {};\n",
+          "struct Box<T any> { value: T; }\n"
+          "let ok = Box<int> {};\n"
+          "let bad = Box<tensor> {};\n",
           stderr="field value of Box is required")
     check("generic defaults apply without static checker",
-          "struct Box[T = int] { value: T; }\n"
+          "struct Box<T = int> { value: T; }\n"
           "let a: Box;\n"
           "let b = Box {};\n"
           "std.console.write_line(str(a.value) + \":\" + str(b.value));\n",
           stdout="0:0", env=OFF_ENV)
     check("generic default tensor rejected without static checker",
           "import std;\n"
-          "struct Box[T = tensor] { value: T; }\n"
+          "struct Box<T = tensor> { value: T; }\n"
           "let a: Box;\n",
           stderr="requires an initializer", env=OFF_ENV)
     check("dependent generic default type applies at runtime",
-          "struct Holder[A, B = list[A]] { value: B; }\n"
-          "let h: Holder[int];\n"
+          "struct Holder<A, B = list<A>> { value: B; }\n"
+          "let h: Holder<int>;\n"
           "std.console.write_line(str(h.value));\n",
           stdout="[]", env=OFF_ENV)
     check("enum default uses first declared variant",
@@ -4141,19 +4141,32 @@ def run_cases():
           "let bad = identity<int>(\"x\");\n",
           stderr="type error: expected int, got string")
 
-    check("angle and bracket generic syntax stay compatible",
+    check("chained angle generic calls and indexing",
           "import std;\n"
           "func identity<T any>(x: T): T { return x; }\n"
           "struct Box<T any> { value: T; }\n"
           "let a = identity<int>(1);\n"
-          "let b = identity[int](2);\n"
+          "let b = identity<int>(2);\n"
           "let c = Box<int> { value: 3 };\n"
-          "let d = Box[int] { value: 4 };\n"
+          "let d = Box<int> { value: 4 };\n"
           "let e: list<dict<string, int>> = [{\"k\": 5}];\n"
           "let f = identity<list<int>>([6, 7]);\n"
           "std.console.write_line(str(a + b + c.value + d.value + "
           "e[0][\"k\"] + f[1]));\n",
           stdout="22")
+
+    check("bracket generic declaration syntax is removed",
+          "struct Box[T any] { value: T; }\n",
+          stderr="syntax error")
+
+    check("bracket generic type annotation syntax is removed",
+          "let a: list[int] = [1];\n",
+          stderr="syntax error")
+
+    check("bracket generic call syntax is no longer generic",
+          "func identity<T any>(x: T): T { return x; }\n"
+          "let y = identity[int](1);\n",
+          stderr="type int is not a value")
 
     check("angle generics preserve comparison and shift operators",
           "import std;\n"
@@ -4192,7 +4205,7 @@ def run_cases():
           "std.console.write_line(str(direct.value.value) + \":\" + "
           "str(made[0].value) + \":\" + str(type_args[0]) + \":\" + "
           "str(decoded.value.value));\n",
-          stdout="8:9:dict[string, list[int]]:10")
+          stdout="8:9:dict<string, list<int>>:10")
 
     # Embedded std packages skip the checker at startup for speed.  The
     # SKI_TYPECHECK_EMBEDDED override keeps them covered by this suite.

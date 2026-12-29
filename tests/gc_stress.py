@@ -492,7 +492,7 @@ def check_ref_lifetime():
 LIVE_GRAPH_SOURCE = """
 import std;
 import std.dict_key;
-struct User { id: int; cache: list[int]; }
+struct User { id: int; cache: list<int>; }
 impl User {
   func dict_hash(self) { return self.id; }
   func key_eq(self, other) { return self.id == other.id; }

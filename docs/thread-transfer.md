@@ -19,8 +19,8 @@
   保存该快照与线程中立的句柄描述符，每个接收方在自己的线程解码出独立的值图。发送方/接收方
   后续修改互不可见，不需要跨线程可变 COW 或容器缓存标记。
 - handles 中 Channel/Endpoint 仍按弱能力 id 解析，原 endpoint 销毁后可报 `thread.handle_stale`；
-  `Shared[T]` / `Locked[T]` 描述符持有强引用，可独立于发送方存活。
-- `Shared[T].get()` / `load()` 从不可变快照解码新的私有副本，无锁；`Locked[T]` 保存 data-only
+  `Shared<T>` / `Locked<T>` 描述符持有强引用，可独立于发送方存活。
+- `Shared<T>.get()` / `load()` 从不可变快照解码新的私有副本，无锁；`Locked<T>` 保存 data-only
   共享值并提供显式锁、guard、条件等待与 `Lockable`/`lock!` 语义。
 - heap 比较器以编译 BytecodeIr 随 payload 快照传输，解码端重建为接收线程私有函数值，避免共享
   发送线程的作用域。比较器必须是自包含函数：不能捕获闭包、嵌套函数、非 `std.*`

@@ -638,22 +638,22 @@ def run_cases():
     check("for in variable scope", "for (let x in [1]) { }\nx\n",
           stderr="symbol not found x")
     check("for in dict single variable yields entry pair",
-          'let d: dict[string, int] = {"a": 1};\n'
+          'let d: dict<string, int> = {"a": 1};\n'
           'for e in d { std.console.write_line(e[0] + "=" + str(e[1])); }\n',
           stdout="a=1\n")
     check("for in dict keys via keys",
-          'let d: dict[string, int] = {"a": 1};\n'
+          'let d: dict<string, int> = {"a": 1};\n'
           'for k in d.keys() { std.console.write_line(k); }\n',
           stdout="a\n")
     check("std.iter.elements dict yields entries",
           "import std;\n"
-          'let d: dict[string, int] = {"a": 1};\n'
+          'let d: dict<string, int> = {"a": 1};\n'
           'for e in std.iter.elements(d) { std.console.write_line(e[0]); }\n',
           stdout="a\n")
     check(
         "for in two variables requires pair or dict list",
         "for (let i, v in [10, 20]) { std.console.write_line(v); }\n",
-        stderr="two-variable for-in over list[int] requires pair/tuple elements",
+        stderr="two-variable for-in over list<int> requires pair/tuple elements",
     )
     check(
         "for in two variables requires pair or dict string",

@@ -46,7 +46,7 @@ keep-alive / streaming / multiplexing 语义
 proto ServerProtocol {
   func name(self): string;
   func capabilities(self): dict;
-  func alpn(self): list[string];
+  func alpn(self): list<string>;
   func open(self, connection: ServerConnection): ProtocolSession;
 }
 
@@ -260,7 +260,7 @@ process worker 不能共享父进程 closure / struct
 因此统一方案为：
 
 ```text
-协议接口统一为 dict[string, Callable]
+协议接口统一为 dict<string, Callable>
   adapter: name / capabilities / open
   session: next / respond / close
 

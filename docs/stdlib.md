@@ -296,7 +296,7 @@ let v = work_all();   // 显式等待，等价于同步调用
 - 顶层 scope 仍会等待自己的子任务。
 
 `std.task.launch(fn)` 是可调用值形式：`fn` 必须是接收 0 个参数的可调用值，返回
-`task[fn 的返回类型]`。它适合管道组合；需要立即等待时把 task 管道给
+`task<T>`（`T` 为 `fn` 的返回类型）。它适合管道组合；需要立即等待时把 task 管道给
 `std.task.wait`：
 
 ```ski
@@ -381,11 +381,11 @@ t.detached() -> bool
 - `wait` 的规范写法是内置宏 `wait!`（规范路径 `std.task.wait!`，展开为
   `t.wait()`），旧关键字形式暂时兼容；`launch` / `await` 已是表达式起始
   contextual keyword，不再是全局保留字，`await f()` 等价 `std.task.wait!(launch f())`；
-- `launch` 推导为 `task[T]`；`func f(): void` 推导为 `task[void]`；
-- 静态已知返回 `task[...]` 的调用不能 `launch`，会报
-  `launch cannot start a call that already returns task[...]; call it directly and use .wait()`；
-- 只有 `any`/未知 callee 才允许运行时 adopt/proxy，不会产生 `task[task[T]]`；
-- `task[T]` 采用 invariant：`task[Dog]` 不能赋给 `task[Animal]`；
+- `launch` 推导为 `task<T>`；`func f(): void` 推导为 `task<void>`；
+- 静态已知返回 `task<...>` 的调用不能 `launch`，会报
+  `launch cannot start a call that already returns task<...>; call it directly and use .wait()`；
+- 只有 `any`/未知 callee 才允许运行时 adopt/proxy，不会产生 `task<task<T>>`；
+- `task<T>` 采用 invariant：`task<Dog>` 不能赋给 `task<Animal>`；
 - 跨线程不能直接 `wait` task，继续使用 Channel/Message。
 
 ### 2.2 生成器
@@ -1146,7 +1146,7 @@ tensor.resolve_backend(op[, options])     -> string | null
   `I16` 读写按有符号整数转换；字符串别名（`uint8` / `uint16` / `uint32` /
   `int16` / `half` / `bfloat16` 等）通过
   `std.tensor.dtype_from_string(text)` 转换；
-- shape 是 `list[int]`；空列表表示 rank 0，任一维为 0 表示空 tensor；
+- shape 是 `list<int>`；空列表表示 rank 0，任一维为 0 表示空 tensor；
 - 最大 rank 为 8，覆盖主流 ML 推理（标量到 5D 视频 / 3D 卷积并留有余量）；
   更高维数据应 reshape 或拆分为低 rank tensor；shape 乘积溢出报
   `tensor.overflow`；
@@ -1169,18 +1169,18 @@ tensor.resolve_backend(op[, options])     -> string | null
 - `set` 始终返回新的 dense tensor，父 tensor 和别名不会改变；对视图 `set`
   返回该视图 shape 的 dense 新值，不会隐式写回父 tensor；
 - `set_many(t, indices, values)` 在一个 batch 内更新多个 flat index：`indices`
-  可以是 `list[int]` 或 rank-1 整数 tensor，`values` 可以是 `list[number]`
+  可以是 `list<int>` 或 rank-1 整数 tensor，`values` 可以是 `list<number>`
   或 rank-1 实数 tensor；只复制一次目标 tensor，复杂度从 `O(k * numel)`
   降为 `O(numel + k)`；重复索引按顺序写入，后写覆盖先写；
 - `set_slice(t, dim, start, stop, values)` 更新半开区间 `[start, stop)`；
   `values` 可以匹配完整 slice shape；当 slice 长度为 1 时，也可以省略该轴
   （例如矩阵行/列更新）；同样只复制一次目标 tensor；
 - `set_at(t, coordinates, value)` 使用逻辑坐标更新单个元素；`coordinates`
-  是 `list[int]`，长度必须等于 tensor rank；rank 0 tensor 使用空 list；
+  是 `list<int>`，长度必须等于 tensor rank；rank 0 tensor 使用空 list；
 - `set_many_at(t, coordinates, values)` 批量更新逻辑坐标；`coordinates`
-  是 `list[list[int]]`，`values` 规则与 `set_many` 一致；重复坐标后写覆盖
+  是 `list<list<int>>`，`values` 规则与 `set_many` 一致；重复坐标后写覆盖
   先写；只复制一次目标 tensor；
-- 坐标接口统一使用 `list[int]`，不使用 tuple/pair；坐标按 row-major
+- 坐标接口统一使用 `list<int>`，不使用 tuple/pair；坐标按 row-major
   逻辑顺序解释，越界报 `tensor.index`，长度与 rank 不符报 `tensor.rank`；
 - `from_list` 接受矩形嵌套列表，例如 `[[1, 2], [3, 4]]`；
 - `slice` 使用半开区间 `[start, stop)`，不支持负索引；省略 step 或 step 为 1
@@ -1346,7 +1346,7 @@ tensor.resolve_backend(op[, options])     -> string | null
 
 - `tensor.call(name, inputs[, options])` 调用注册表中的 op；`inputs` 可以是单个 tensor 或 tensor 列表；
 - `options` 支持 `deterministic`；`allow_inplace` 为预留选项，第一版不会把输入作为可写别名传给 op；未知 key 报错；
-- 单个输出直接返回 tensor，多输出返回 `list[tensor]`；
+- 单个输出直接返回 tensor，多输出返回 `list<tensor>`；
 - `tensor.has_op(name)` 查询 op，`tensor.ops()` 返回已注册 op 名列表；
 - 第一版内置示例 op 为 `copy`；矩阵算法和后端插件后续通过独立 tensor 插件 ABI 注册；
 - 扩展 op 默认保持值语义：输入只读，输出是新 tensor；原地写需要后续受控 ABI。
@@ -1583,7 +1583,7 @@ v.astype(dtype) / v.astype_in_place(dtype) -> Vector
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 v == w / v != w
-v.iter()                    // generator[Complex]
+v.iter()                    // generator<Complex>
 
 m.rows() / m.cols() / m.length() / m.to_tensor() / m.contiguous()
 m.shape() / m.strides() / m.is_contiguous()
@@ -1691,7 +1691,7 @@ v.dot(w)                    -> Complex
 v.norm()                    -> number
 v.equal(w) / v.all_close(w) -> bool
 v == w / v != w
-v.iter()                    // generator[Complex]
+v.iter()                    // generator<Complex>
 
 m.rows() / m.cols() / m.length() / m.to_tensor() / m.real() / m.imag()
 m.to_tensors() / m.contiguous()
@@ -1772,10 +1772,10 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
 - `set` 返回新的 Matrix / Vector，不隐式修改原值；对非连续视图调用 `set`
   会得到该视图 shape 的 dense 新值；
 - `Vector` / `Matrix` 实现 `std.ops.Indexable` / `MutableIndexable`：`v[i]`
-  读取元素；`Matrix` 实现 `Indexable[int, MatrixLine]`，完整 `m` 上 `m[i]`
+  读取元素；`Matrix` 实现 `Indexable<int, MatrixLine>`，完整 `m` 上 `m[i]`
   得到行 line（shape `[1, cols]`），`m[i][j]` 对 line 取标量；sliced view 的
   `m[0:][j]` 得到列 line（shape `[rows, 1]`）；`MatrixLine` 实现
-  `Indexable[int, number]`；下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x`
+  `Indexable<int, number>`；下标赋值 `v[i] = x`、`m[i] = row`、`m[i][j] = x`
   写回可写接收者（变量、字段、下标或 ref target），别名保持旧值；负下标从
   末尾计数，越界报 `tensor.index`；
 - `v[i:j]` / `m[i:j]` 返回第 0 维的 view（`m[i:j]` 等价 `m.slice(0, i, j)`，
@@ -1825,8 +1825,8 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `m.line(i)` 取第 i 行，`line.at(k)` / `line.get(k)` 返回元素，`line.item()`
   要求恰好一个元素；line 本身不是 number，只有索引才得到 number；
   `line.to_vector()` 去掉长度为 1 的轴，`line.to_matrix()` 回到 `Matrix`；
-- `MatrixLine` 实现 `Indexable[int, number]` 与
-  `MutableIndexable[MatrixLine, int, number]`；存入 `Matrix` 目标时保持 view，
+- `MatrixLine` 实现 `Indexable<int, number>` 与
+  `MutableIndexable<MatrixLine, int, number>`；存入 `Matrix` 目标时保持 view，
   存入 `Vector` 目标时 squeeze 为 rank-1 view，存入 `number` / `float` 目标时
   要求恰好一个元素（运行时检查 shape）；
 - `row` / `col` 的写入不会隐式写回父矩阵；
@@ -1851,16 +1851,16 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   `ComplexVector.new(re, im)` / `ComplexMatrix.new(re, im)`；
   反向取实/虚部使用 `.real()` / `.imag()`；
 - `ComplexVector.set_many` / `ComplexVector.set_slice` /
-  `ComplexMatrix.set_many_at` 的 `values` 是 `list[Complex]`、
-  `list[pair[float, float]]` 或 complex tensor；
+  `ComplexMatrix.set_many_at` 的 `values` 是 `list<Complex>`、
+  `list<pair<float, float>>` 或 complex tensor；
 - `ComplexVector`、`ComplexMatrix`、`ComplexMatrixLine` 实现 `op_eq`
   （`==` / `!=`）；`ComplexVector.iter()` 产出 `Complex`，可用于 `for`；
   复数容器**不实现** `Arithmetic` bundle：`op_mul` 仍是复数标量乘法，
   逐元素容器乘法使用 `hadamard`；
 - 复数下标语义与实数 wrapper 相同：`ComplexVector` 实现
-  `Indexable[int, Complex]`，`ComplexMatrix` 实现
-  `Indexable[int, ComplexMatrixLine]`，`ComplexMatrixLine` 实现
-  `Indexable[int, Complex]`；`cm[i]` 是 line，`cm[i][j]` 是 `Complex` 标量，
+  `Indexable<int, Complex>`，`ComplexMatrix` 实现
+  `Indexable<int, ComplexMatrixLine>`，`ComplexMatrixLine` 实现
+  `Indexable<int, Complex>`；`cm[i]` 是 line，`cm[i][j]` 是 `Complex` 标量，
   `cm[a:b][j]` 是列 line；`_slice_axis` 消费完后报
   `matrix slice has no remaining dimension`；`ComplexMatrixLine.to_vector()`
   把 shape `[1, n]` / `[n, 1]` 的 line 转成 `ComplexVector`，目标类型为
@@ -1869,7 +1869,7 @@ let m = Matrix.new(std.tensor.zeros([2, 2]));
   目标接受 `ComplexVector`；
 - `set_row` / `set_col` 返回新的 `Matrix`，并校验长度、dtype 与索引；
 - `set_many_at(coordinates, values)` 批量更新矩阵坐标；`coordinates` 是
-  `list[list[int]]`，每个坐标长度为 2，`values` 规则与 `tensor.set_many_at`
+  `list<list<int>>`，每个坐标长度为 2，`values` 规则与 `tensor.set_many_at`
   一致；只复制一次底层 tensor；
 - `linalg.dot` 要求两个 rank 1 Vector 长度一致，返回 number；
 - `linalg.matmul` 要求两个 Matrix，委托 `tensor.matmul`，返回新的 Matrix；
@@ -2421,27 +2421,26 @@ import std;
 struct Box<T any> { value: T; }
 let a = std.struct.decode({"value": 1}, "Box<int>");
 let b = std.struct.decode({"value": [1, 2]}, "Box<list<int>>");
-let old = std.struct.decode({"value": 3}, "Box[int]");
 ```
 
-类型描述符复用普通类型语法，输入同时接受 C++ 风格 `<...>` 和旧 `[...]` 写法（规范化输出仍使用 `[...]`）。裸泛型类型在参数都有默认值时使用默认实参；
+类型描述符复用普通类型语法并统一使用 C++ 风格 `<...>`。裸泛型类型在参数都有默认值时使用默认实参；
 没有完整实参时报错。反序列化按实参递归校验字段和容器元素。
 
 `options` 支持 `{"defaults": true}`：缺失且有默认值的字段在声明包作用域中求值。
 `std.enum.decode(value[, type_name][, options])` 同样支持默认值；可选类型名用于
-校验 tag 或消除跨包同名歧义。泛型 enum 同样接受 `"Option[int]"` 描述符。
+校验 tag 或消除跨包同名歧义。泛型 enum 同样接受 `"Option<int>"` 描述符。
 
 动态消息可使用自描述 envelope：
 
 ```text
 import std;
-let env = std.struct.encode(box, "Box[int]");
-// {"$version": 1, "$type": "Box[int]", "payload": {...}}
+let env = std.struct.encode(box, "Box<int>");
+// {"$version": 1, "$type": "Box<int>", "payload": {...}}
 
 let box = std.struct.decode(env);
 let box = std.struct.decode(std.json.parse(std.json.stringify(env)));
 
-let env = std.enum.encode(option, "Option[int]");
+let env = std.enum.encode(option, "Option<int>");
 let option = std.enum.decode(env);
 ```
 
@@ -2509,7 +2508,7 @@ std.console.write(std.meta.has_type("int"));      // true
 
 所有 `std.meta` 入口接受同一类“类型参数”：
 
-- 类型描述符字符串，例如 `"Box[int]"`、`"list[int]"`；
+- 类型描述符字符串，例如 `"Box<int>"`、`"list<int>"`；
 - 类型值或实例，例如 `Point { x: 1 }`、`ref(node)`；
 - 内建类型名，例如 `"int"`、`"list"`。
 
@@ -2520,7 +2519,7 @@ std.console.write(std.meta.has_type("int"));      // true
 `source`、`exported`、`params`、`defaults`、`constraints`、`args`、
 `instantiated`、`defaulted`、`variadic`。`defaults` 与 `constraints` 和
 `params` 等长，缺少默认值/约束的位置是 `null`；`constraints` 是源码风格文本
-（如 `"int"`、`"Indexable[int, number]"`、`"(A & B) | C"`）。
+（如 `"int"`、`"Indexable<int, number>"`、`"(A & B) | C"`）。
 
 方法描述 dict 的字段：
 
@@ -2569,7 +2568,7 @@ std.meta.type_args("Box")           // 有默认实参时返回默认值
 std.meta.type_args(box_value)       // null；运行时值不携带类型实参
 ```
 
-类型描述符复用普通类型语法，例如 `"Box<int>"`、`"Option<list<string>>"`，并兼容旧写法 `"Box[int]"`、`"Option[list[string]]"`。
+类型描述符复用普通类型语法，例如 `"Box<int>"`、`"Option<list<string>>"`。
 泛型信息属于类型层；运行时值仍然完全擦除类型实参，因此不能从值反推类型实参。
 
 内建容器同样参与统一查询：
@@ -2577,10 +2576,10 @@ std.meta.type_args(box_value)       // null；运行时值不携带类型实参
 ```text
 import std;
 std.meta.type_params("list")          // ["T"]
-std.meta.type_args("list[int]")       // ["int"]
-std.meta.type_args("dict[string, list[int]]")
-std.meta.generic_info("generator[int]")  // params T,S; args int,any
-std.meta.type_info("list[int]")       // kind=builtin, name=list
+std.meta.type_args("list<int>")       // ["int"]
+std.meta.type_args("dict<string, list<int>>")
+std.meta.generic_info("generator<int>")  // params T,S; args int,any
+std.meta.type_info("list<int>")       // kind=builtin, name=list
 ```
 
 `type_info` 对泛型描述符只返回外层类型；需要实参时使用 `type_args` 或
@@ -2623,18 +2622,18 @@ struct User {
 ### std.ops
 
 `std.ops` 是内嵌 Ski 源码包（`lib/std/ops.ski`），提供操作符相关 proto：
-`Add[R, O]` / `Sub[R, O]` / `Mul[R, O]` / `Div[R, O]` / `Mod[R, O]` /
-`ReverseSub[R, O]` / `ReverseDiv[R, O]` / `ReversePow[R, O]` /
-`Pow[R, O]` / `BitAnd[R, O]` / `BitOr[R, O]` / `BitXor[R, O]` /
-`Shl[R, O]` / `Shr[R, O]` / `Ushr[R, O]` /
-`Incrementable[O]` / `Decrementable[O]` /
-`Neg[O]`、组合协议 `Arithmetic[R, O]`、`Equatable[R]`、`Comparable[R]` 和组合协议
-`Ordered[R]`、以及索引协议 `Indexable[K, V]`（`at` / `length`）、
-`MutableIndexable[C, K, V]`（`set_at`）、切片协议 `Sliceable[S]`
+`Add<R, O>` / `Sub<R, O>` / `Mul<R, O>` / `Div<R, O>` / `Mod<R, O>` /
+`ReverseSub<R, O>` / `ReverseDiv<R, O>` / `ReversePow<R, O>` /
+`Pow<R, O>` / `BitAnd<R, O>` / `BitOr<R, O>` / `BitXor<R, O>` /
+`Shl<R, O>` / `Shr<R, O>` / `Ushr<R, O>` /
+`Incrementable<O>` / `Decrementable<O>` /
+`Neg<O>`、组合协议 `Arithmetic<R, O>`、`Equatable<R>`、`Comparable<R>` 和组合协议
+`Ordered<R>`、以及索引协议 `Indexable<K, V>`（`at` / `length`）、
+`MutableIndexable<C, K, V>`（`set_at`）、切片协议 `Sliceable<S>`
 （`slice_range(start: int?, stop: int?, step: int?)` 与 `length`）和
-`MutableSliceable[C, R]`（`set_slice_range(start: int?, stop: int?, step: int?, value)`）。它们是普通结构式 proto，可用在泛型约束中；
+`MutableSliceable<C, R>`（`set_slice_range(start: int?, stop: int?, step: int?, value)`）。它们是普通结构式 proto，可用在泛型约束中；
 组合协议只是把已有 `op_*` 方法收在一起，不改变运算符分派、key 相等或 dict/set 语义。
-`Array` / `Vector` 实现 `Indexable[int, number]` 和
+`Array` / `Vector` 实现 `Indexable<int, number>` 和
 `MutableIndexable[Array/Vector, int, number]`；详细下标语义见
 [wrapper-indexing.md](wrapper-indexing.md)。
 对应的 `op_*` 方法也已接入运算符表达式：当左操作数是静态已知的 struct/enum 且
@@ -2736,7 +2735,7 @@ func ordered_eq<T Ordered<T>>(a: T, b: T): bool {
 }
 ```
 
-泛型约束里的 qualified proto 名称需要显式 import；`std.ops.Add[T, T]` 这种写法当前
+泛型约束里的 qualified proto 名称需要显式 import；`std.ops.Add<T, T>` 这种写法当前
 不支持。
 
 `std.ops.Equatable.op_eq` 与 `std.dict_key.KeyEquatable.key_eq` 是两个不同协议；
@@ -2938,7 +2937,7 @@ grad.clip_grad_norm(gradients: dict, max_norm) -> dict
 - `check_gradient(traced, plain, x)` 用中心差分对照解析梯度，返回最大相对
   误差；`traced` 接收 `Var` 返回标量 `Var`，`plain` 接收 tensor 返回 number；
 - `checkpoint(fn, inputs)` 用重计算换内存：前向执行 `fn(inputs)` 后丢弃其中间
-  节点，反向时从保存的输入值在临时 tape 上重算。`fn` 接收 `list[Var]` 并只能
+  节点，反向时从保存的输入值在临时 tape 上重算。`fn` 接收 `list<Var>` 并只能
   依赖这些输入；要求确定性、无原地副作用，否则梯度可能不正确；
 - `fake_quantize(x, bits = 8)` 做对称量化再反量化，反向使用 straight-through
   estimator（梯度恒等传过）；`bits` 必须在 `2..8`，输出 dtype 与输入一致
@@ -3014,7 +3013,7 @@ frozen tuple / pair（元素递归可哈希）
 
 `weak` 句柄两者都不满足：它的相等在目标存活时按值、失效时按身份，没有一致的 hash。
 
-两者都不需要用户写 `impl`。`x is Hashable` / `x is Keyable` 是值级检查：`float("nan") is Hashable` 为 true，`is Keyable` 为 false。`dict[K, V]` 的 key 与 `set` 元素使用 `Keyable` 契约。
+两者都不需要用户写 `impl`。`x is Hashable` / `x is Keyable` 是值级检查：`float("nan") is Hashable` 为 true，`is Keyable` 为 false。`dict<K, V>` 的 key 与 `set` 元素使用 `Keyable` 契约。
 
 `Callable` 是默认导入的 prelude proto，无需 import。用户可见值包括：
 
@@ -3036,7 +3035,7 @@ std.meta.implements("builtin", "Callable"); // true
 `Callable` 不是内置类型名，`callable` 不再作为类型使用。
 
 `Lockable` 是结构式协议：任何提供 `lock(self, fn)` 方法的 struct 都满足它，
-可用于 `lock!` 宏和 `[T Lockable]` 约束；`std.thread.Locked` 通过
+可用于 `lock!` 宏和 `<T Lockable>` 约束；`std.thread.Locked` 通过
 同名方法在运行时可用。
 
 安全规则：持有 mutex（`acquire()` 之后尚未 `release()`）时不允许跨越挂起点
@@ -3072,17 +3071,17 @@ heap.peek(h)         // 1
 `std.set.union` / `std.set.intersect` / `std.set.difference` 或先转成 `set`。
 
 `set` 元素必须是合法 dict key（`int/float/bool/string/char/byte/bytes/null`，或由这些类型递归组成的 tuple/pair，或所有字段递归可哈希的 struct/enum，或实现 `std.dict_key.DictHashable` 的 struct/enum）。`set` / `deque` / `heap` 都是原生值类型：`set` 的 add/remove/has 为 O(log n)、`from_list` 为 O(n log n)，`values` 保持插入顺序；`deque` 的 push/pop/size/peek 为均摊 O(1)、`to_list` 为 O(n)；`heap` 的 push/pop 为 O(log n)、`from_list` 为 O(n log n)。`deque.pop_*` 和 `heap.pop` 返回 dict：成功时为 `{ok: true, deque/heap: 新容器, value: 元素}`，
-空容器时为 `{ok: false, error: 字符串, deque/heap: 原容器}`；静态类型是 `dict[string, any]`。
+空容器时为 `{ok: false, error: 字符串, deque/heap: 原容器}`；静态类型是 `dict<string, any>`。
 `heap.new(less)` / `heap.from_list(xs, less)` 的比较器静态签名是 `(T, T) -> bool`；
 当元素类型未知时参数按 `any` 放行。`any` 值仍按渐进类型处理。
-当 `K` / `T` 静态已知时，`dict[K, V]` / `set[T]` 会在类型检查阶段拒绝不可哈希的类型；`dict[any, V]` / `set[any]` 仍由运行时检查。
+当 `K` / `T` 静态已知时，`dict<K, V>` / `set<T>` 会在类型检查阶段拒绝不可哈希的类型；`dict<any, V>` / `set<any>` 仍由运行时检查。
 
 ### std.list / std.dict / std.tuple / std.pair
 
 `std.list` / `std.dict` 的规范构造器为 `new`：无参数返回空容器，单参数从
 可迭代对象构造（list 复制元素，dict 接受 dict 或由长度 2 的 pair/list 组成的
 可迭代对象）。裸 `list(x)` / `dict(x)` 是默认根绑定，等价于规范路径
-`std.list.new(x)` / `std.dict.new(x)`；类型注解中的 `list[T]` / `dict[K, V]`
+`std.list.new(x)` / `std.dict.new(x)`；类型注解中的 `list<T>` / `dict<K, V>`
 始终按类型命名空间解析。
 
 `std.tuple.new()` 返回空 tuple，`std.tuple.new(x)` 从可迭代对象复制元素并冻结为
@@ -3167,8 +3166,8 @@ a.slice(1, 3);
 a.to_list();
 ```
 
-`Array` 实现 `std.ops.Indexable[int, number]` 与
-`MutableIndexable[Array, int, number]`：`a[i]` 读元素，`a[i] = value` 按值语义
+`Array` 实现 `std.ops.Indexable<int, number>` 与
+`MutableIndexable<Array, int, number>`：`a[i]` 读元素，`a[i] = value` 按值语义
 写回可写接收者（变量、字段、下标或 ref target）；别名保持旧值。`at` / `set_at` /
 `length` 是协议方法，`get` / `set` / `len` 保留；`a[i:j]` 返回第 0 维 view
 （归一化规则同切片，step 必须为 1，内部经 `slice_range(start, stop, step)`）；
@@ -3412,7 +3411,7 @@ std.fn.always("ok")()               // "ok"
 ### std.iter
 
 `std.iter` 提供惰性迭代器，输入可以是 list/dict/string/bytes/deque/heap/set/pair/tuple、
-生成器，或实现了 `Iterable[T]`（`iter(self): generator[T]`）的自定义 struct/enum；
+生成器，或实现了 `Iterable<T>`（`iter(self): generator<T>`）的自定义 struct/enum；
 强 `ref T` 在 `T` 可迭代时也可作为输入（迭代时解包目标，`weak T` 需先升级）。物化与
 `for` 循环共用同一协议入口：先调用 `iter()` 得到生成器，再按需消费：
 
@@ -3451,23 +3450,23 @@ std.iter.collect(Range { start: 1, end: 3 })   // [1, 2]
 
 `map` / `filter` / `take` / `drop` / `enumerate` 返回惰性生成器，可以继续用 `std.generator.*` 操作；`collect` 会立即消费输入并返回 list。`take` 提前结束时会在底层是生成器时调用 `close`。
 
-静态类型：直接调用 `std.iter.map/filter` 时元素类型来自输入迭代器；把这些函数作为一等值使用时，元素类型按 `Iterable[T]` 协议从输入推断，无法判定则按 `any` 渐进处理，映射结果类型来自回调返回值（`map` 返回 `generator[U]`，`filter` 返回 `generator[T]`）。自定义 struct/enum 提供 `iter(self): generator[T]` 即可满足 `Iterable[T]`，并可直接作为 `std.iter.*` 输入；`iter` 返回非 generator 时不满足协议。`for_each` 的回调必须是 callable，且接受 1 或 2 个参数；静态检查会拒绝已知非 callable 的值，`any` 值仍按渐进类型放行。`take/drop` 的第二参数必须是非负整数，`enumerate` 产出 `pair[int, T]`，`collect` 返回 `list[T]`。
+静态类型：直接调用 `std.iter.map/filter` 时元素类型来自输入迭代器；把这些函数作为一等值使用时，元素类型按 `Iterable<T>` 协议从输入推断，无法判定则按 `any` 渐进处理，映射结果类型来自回调返回值（`map` 返回 `generator<U>`，`filter` 返回 `generator<T>`）。自定义 struct/enum 提供 `iter(self): generator<T>` 即可满足 `Iterable<T>`，并可直接作为 `std.iter.*` 输入；`iter` 返回非 generator 时不满足协议。`for_each` 的回调必须是 callable，且接受 1 或 2 个参数；静态检查会拒绝已知非 callable 的值，`any` 值仍按渐进类型放行。`take/drop` 的第二参数必须是非负整数，`enumerate` 产出 `pair<int, T>`，`collect` 返回 `list<T>`。
 
 容器提供显式惰性迭代器；它们返回 generator，不改变原容器的 eager 方法：
 
 ```text
 import std;
-std.list.iter(xs)          // generator[T]
-std.dict.iter(d)           // generator[pair[K, V]]
-std.dict.iter_keys(d)      // generator[K]
-std.dict.iter_values(d)    // generator[V]
-std.dict.iter_items(d)     // generator[pair[K, V]]
+std.list.iter(xs)          // generator<T>
+std.dict.iter(d)           // generator<pair<K, V>>
+std.dict.iter_keys(d)      // generator<K>
+std.dict.iter_values(d)    // generator<V>
+std.dict.iter_items(d)     // generator<pair<K, V>>
 std.set.iter(s)
 std.deque.iter(q)
 std.heap.iter(h)
 std.iter.elements("ab")    // char
 std.iter.elements(bytes)   // byte
-std.iter.elements(d)       // dict: generator[pair[K, V]]
+std.iter.elements(d)       // dict: generator<pair<K, V>>
 
 std.iter.elements(xs)      // 通用元素迭代
 std.iter.keys(d)
@@ -3477,7 +3476,7 @@ std.iter.items(d)
 
 `iter()` 也支持 string、bytes、generator、pair、tuple；dict 的 `iter()` 产出
 entry pair，string/bytes 产出 char/byte，generator 产出自身元素。pair/tuple 的
-静态元素类型由各位置元素合并得到，例如 `(1, 2).iter()` 推断为 `generator[int]`。
+静态元素类型由各位置元素合并得到，例如 `(1, 2).iter()` 推断为 `generator<int>`。
 
 `std.iter.keys` / `std.iter.values` / `std.iter.items` 只接受 dict，非 dict 参数会在
 运行时报错；它们与 `iter_*` 版本一样返回惰性 generator，适合和 `std.iter.take` /
@@ -4844,7 +4843,7 @@ Multipart 请求体：
 ```ski
 let parsed = std.http.multipart(req);
 parsed["fields"];   // dict
-parsed["files"];    // list[{name, filename, content_type, data, size}]
+parsed["files"];    // list<{name, filename, content_type, data, size}>
 ```
 
 ```text
@@ -5262,7 +5261,7 @@ server.process_worker(options) -> int       // worker 脚本入口
 #### 自定义协议（G2 / G4 Threads / G4 Processes）
 
 `std.server` 支持用户协议 adapter。adapter 使用
-`dict[string, Callable]` 形式，便于 Fiber / Threads 复用和 closure 传输：
+`dict<string, Callable>` 形式，便于 Fiber / Threads 复用和 closure 传输：
 
 ```ski
 import std;
@@ -5766,7 +5765,7 @@ TOML 当前是**只读的务实子集**：
 
 错误 `kind` 使用 `config.*` 命名空间，包括 `config.invalid_format`、`config.parse_error`、`config.serialize_error`、`config.merge_conflict`、`config.missing_key`、`config.decode_error`、`config.invalid_path` 和 `config.invalid_option`；文件层错误继续使用 `fs.*`。JSON 与 TOML 已内置；YAML / INI 未来可按需求通过注册式 format handler 接入，YAML 仅支持明确受限子集。XML 单列为独立 `std.xml` / 数据交换能力，不进入 `std.config` 默认格式矩阵。
 
-`Iterable[T]` 是结构化迭代器 proto：
+`Iterable<T>` 是结构化迭代器 proto：
 
 ```text
 proto Iterable<T any> {
@@ -5784,7 +5783,7 @@ string         -> Iterable<char>
 bytes          -> Iterable<byte>
 generator<T>   -> Iterable<T>
 pair / tuple   -> Iterable<any>
-ref T          -> Iterable<E>   // 当 T 满足 Iterable[E]；迭代时解包强 ref
+ref T          -> Iterable<E>   // 当 T 满足 Iterable<E>；迭代时解包强 ref
 ```
 
 `weak T` 不会自动满足 `Iterable`；需要先 `std.ref.upgrade`。
@@ -5804,7 +5803,7 @@ struct Range {
 }
 ```
 
-`Iterable` 使用严格 conformance：用户类型的 `iter` 必须返回 `generator[T]`。返回 `list[int]` 等值的类型不满足该约束；请改为 `return std.list.iter(self.xs);` 或使用 `yield`。
+`Iterable` 使用严格 conformance：用户类型的 `iter` 必须返回 `generator<T>`。返回 `list<int>` 等值的类型不满足该约束；请改为 `return std.list.iter(self.xs);` 或使用 `yield`。
 
 ```text
 import std;
@@ -5828,7 +5827,7 @@ for x in (Range { start: 1, end: 4 }) {
 }
 ```
 
-`Hashable` / `Keyable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable[T]` 不是有效写法。`Hashable` 是纯 hash 能力（含函数身份哈希与 NaN），`Keyable` 是 dict/set key 契约。强 `ref T` 两者都按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
+`Hashable` / `Keyable` / `Iterable` / `Callable` 都是默认导入的 prelude proto。`Hashable` 没有泛型参数；`Hashable<T>` 不是有效写法。`Hashable` 是纯 hash 能力（含函数身份哈希与 NaN），`Keyable` 是 dict/set key 契约。强 `ref T` 两者都按目标判断；ref 作 dict/set key 时按目标值快照，`weak` 需要先升级。
 
 注意事项：
 
@@ -5836,7 +5835,7 @@ for x in (Range { start: 1, end: 4 }) {
 - 裸 `for x in userValue` 要求 `userValue` 满足 `Iterable`；满足时 `for` 会使用其 `iter()`。不满足的用户类型会报错，`(userValue).iter()` 仍可作为显式写法。
 - 强 `ref T` 在 `T` 满足 `Iterable` 时也满足 `Iterable`，`for` / `std.iter.*` 会解包一层 ref 后迭代目标；`weak T` 不自动解包，需要先升级。
 - `std.meta.implements("list", "Iterable")`、`std.meta.protocols("int")` 等反射入口会看到内置 conformance。
-- `std.meta.implements` 的字符串参数目前不接受 `generator[int]` 这类带类型参数的文本，使用 `type_info` 或值本身查询。
+- `std.meta.implements` 的字符串参数目前不接受 `generator<int>` 这类带类型参数的文本，使用 `type_info` 或值本身查询。
 
 
 #### std.syntax
@@ -7057,7 +7056,7 @@ job.wait(5000);      // ok(9)
 job.id();
 job.done();
 
-let results = pool.map("double", [1, 2, 3, 4]);   // list[result]，按 round-robin 派发
+let results = pool.map("double", [1, 2, 3, 4]);   // list<result>，按 round-robin 派发
 let timed = pool.map_timeout("double", [1, 2, 3, 4], 5000);
 
 pool.stats();        // {clients, calls, errors, reconnects, closed, healthy}
@@ -8431,13 +8430,13 @@ std.thread.broadcast
   发送 PING/PONG；`worker_shutdown` 发送 SHUTDOWN/SHUTDOWN_ACK、关闭 stdin 并
   等待子进程退出。`std.process.result` 不适用于常驻 worker。
 
-- `std.thread.Shared(value)` 创建不可变的跨线程共享快照能力（`Shared[T]`）：
+- `std.thread.Shared(value)` 创建不可变的跨线程共享快照能力（`Shared<T>`）：
   `get()` / `load()` 各自解码并返回一份新的私有 data-only 值副本，不做锁；同一快照
   可被多个线程并发读取而互不影响；`value` 必须是 data-only，`Shared` 自身可再包一层
   复用同一状态；句柄通过 `Message.handles` 传递时强引用状态，不依赖发送方存活。
-- `std.thread.Locked(value)` 创建显式带锁的共享 data-only 单元（`Locked[T]`）：
+- `std.thread.Locked(value)` 创建显式带锁的共享 data-only 单元（`Locked<T>`）：
   `lock(fn)` / `lock_timeout(fn, ms)` 独占执行并写回 `fn` 的返回值，`get()` 取副本，
-  `set(v)` 替换，`acquire([timeout_ms])` 返回 `LockedGuard[T]`（`.value` / `.set(v)` /
+  `set(v)` 替换，`acquire([timeout_ms])` 返回 `LockedGuard<T>`（`.value` / `.set(v)` /
   `.release()`），`wait(predicate[, timeout_ms])` / `notify()` / `notify_all()`
   提供条件等待。句柄可通过 `Message.from(payload, handles)` 传给其他线程，接收端
   通过 `ctx.handles` 使用；`Shared`/`Locked` 描述符持有强引用，发送方丢弃原值后

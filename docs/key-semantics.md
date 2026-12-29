@@ -23,25 +23,25 @@ eq(a, b)   -> 确认两个 key 是否为同一个 key
 
 ## 1.1 静态检查
 
-类型已知时，类型检查器会检查 `dict[K, V]` 的 `K` 和 `set[T]` 的 `T`：
+类型已知时，类型检查器会检查 `dict<K, V>` 的 `K` 和 `set<T>` 的 `T`：
 
 ```ski
 struct Bad {
-  xs: list[int];
+  xs: list<int>;
 }
 
-let d: dict[Bad, int] = {};   // 类型错误：Bad 不可哈希
-let s: set[Bad] = ...;        // 类型错误：Bad 不可哈希
+let d: dict<Bad, int> = {};   // 类型错误：Bad 不可哈希
+let s: set<Bad> = ...;        // 类型错误：Bad 不可哈希
 ```
 
-- `dict[K, V]` / `set[T]` 的显式类型注解、函数参数、返回值和 struct/enum 字段都会检查；
+- `dict<K, V>` / `set<T>` 的显式类型注解、函数参数、返回值和 struct/enum 字段都会检查；
 - `std.set.add` / `std.set.from_list` / `std.dict.get` / `std.dict.index_by` 等 builtin 在元素或 key 类型已知时也会检查；
-- `dict[any, V]` / `set[any]` 以及 `any` 参数不会静态拒绝，仍由运行时 `dict_key_allowed()` 检查；
+- `dict<any, V>` / `set<any>` 以及 `any` 参数不会静态拒绝，仍由运行时 `dict_key_allowed()` 检查；
 - 自定义 `dict_hash(self): int` 可以让 struct/enum 跳过字段递归检查；
 - `key_eq(self, other): bool` 只有在同时存在 `dict_hash` 时才参与 key 相等；
 - `dict_hash` / `key_eq` 的 `impl` 必须在类型第一次作为 key/element 使用之前声明；当前不支持后置 `impl`。
 
-静态检查只发生在类型检查阶段，不给 `dict[...]` / `set[...]` 的运行时读写路径增加递归检查。
+静态检查只发生在类型检查阶段，不给 `dict<...>` / `set<...>` 的运行时读写路径增加递归检查。
 
 ## 2. 可自动作为 key 的类型
 
@@ -83,7 +83,7 @@ import std.dict_key;
 
 struct User {
   id: int;
-  cache: list[int];
+  cache: list<int>;
 }
 
 impl User {

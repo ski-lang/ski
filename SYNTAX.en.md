@@ -137,7 +137,7 @@ pair also support `(t).length()` / `std.*.length(t)` and `(t).iter()` /
 `std.*.iter(t)`. Bare `list(x)` / `dict(x)` / `tuple(x)` are equivalent to
 `std.list.new(x)` / `std.dict.new(x)` / `std.tuple.new(x)`; `pair(a, b)` /
 `pair([a, b])` are equivalent to `std.pair.new(...)` and require exactly two
-elements; `list[T]` / `dict[K, V]` in type annotations are always resolved in a
+elements; `list<T>` / `dict<K, V>` in type annotations are always resolved in a
 separate type namespace. `int` / `float` / `bool` / `str` / `char` / `byte` are
 still handled by the type namespace for now. `str` is a short alias for `string`
 in type positions; the two are the same type, with `string` as the canonical type
@@ -731,8 +731,8 @@ obj?.field
 - `Array` / `Vector` / `Matrix` support integer indexing: `v[j]` / `a[j]` yield
   `number`; on a full `Matrix`, `m[i]` yields a `MatrixLine` (shape `[1, cols]`),
   and `m[i][j]` on a line yields a scalar; `Matrix` implements
-  `Indexable[int, MatrixLine]` and `MatrixLine` implements
-  `Indexable[int, number]`; a `Matrix` view records the axis for the next index,
+  `Indexable<int, MatrixLine>` and `MatrixLine` implements
+  `Indexable<int, number>`; a `Matrix` view records the axis for the next index,
   and integer indexing also advances dimension by dimension: `m[0:][j]` /
   `m[1:3][j]` yield the `MatrixLine` of column `j` (shape `[rows, 1]`); indexing
   again after both axes have been consumed raises
@@ -758,15 +758,15 @@ obj?.field
   `Matrix` or explicit conversion; `string` is immutable, and slice assignment is
   rejected;
 - `Array` / `Vector` / `Matrix` provide `at` / `set_at` / `length` through
-  `Indexable[K, V]` / `MutableIndexable[C, K, V]` in `std.ops`; user structs that
+  `Indexable<K, V>` / `MutableIndexable<C, K, V>` in `std.ops`; user structs that
   define matching methods can also be subscripted; `m[i]` materializes an
   ordinary COW value, so subsequent writes to `let row = m[i]` do not modify `m`,
   and only the lvalue chain `m[i][j] = v` writes back; see
   [docs/wrapper-indexing.md](docs/wrapper-indexing.md) for full semantics;
 - `ComplexVector` / `ComplexMatrix` use the same indexing rules: `ComplexVector`
-  implements `Indexable[int, Complex]`, `ComplexMatrix` implements
-  `Indexable[int, ComplexMatrixLine]`, and `ComplexMatrixLine` implements
-  `Indexable[int, Complex]`; `cm[i]` is a line, `cm[i][j]` returns a `Complex`
+  implements `Indexable<int, Complex>`, `ComplexMatrix` implements
+  `Indexable<int, ComplexMatrixLine>`, and `ComplexMatrixLine` implements
+  `Indexable<int, Complex>`; `cm[i]` is a line, `cm[i][j]` returns a `Complex`
   scalar, and `cm[a:b][j]` is a column line; explicit conversion uses
   `line.to_vector()`, and automatic conversion occurs only when the target type
   is `ComplexVector` / `ComplexMatrix` / `Complex`; slice assignment rules are
@@ -815,7 +815,7 @@ a[4:0:-2]     // reversed with step -2
   of target positions; `string` is immutable and rejects slice assignment; see
   4.6 for wrapper slice assignment;
 - User types can define `slice_range` / `set_slice_range` (and provide
-  `length()`) to satisfy `std.ops.Sliceable[S]` / `MutableSliceable[C, R]`,
+  `length()`) to satisfy `std.ops.Sliceable<S>` / `MutableSliceable<C, R>`,
   with slice parameters uniformly `start: int?`, `stop: int?`, `step: int?`;
 - When `stop` is omitted, you can write `a[start::step]` directly, for example
   `a[i::j]` and `a[2::2]`.
@@ -955,7 +955,7 @@ enum variant, and tuple patterns are supported. A destructuring failure reports
 
 - `[a, b]` is a sequence pattern and accepts list, pair, and tuple;
 - `(a, b)` is a tuple pattern and only accepts pair/tuple;
-- An unannotated tuple parameter infers to `pair[any, any]` / `tuple[any, ...]`,
+- An unannotated tuple parameter infers to `pair<any, any>` / `tuple<any, ...>`,
   and passing a list at the call site is rejected.
 
 Anonymous function bodies use a `{ ... }` statement list, supporting multiple
@@ -1340,7 +1340,7 @@ list dict deque heap set function builtin null userdata result error task genera
 `std.traits.Callable` is a separate proto, not a built-in type name.
 
 Any type can have `?` appended to make it nullable, for example `int?`, `char?`, `Node?`. `T?` is shorthand for
-`union[T, null]`; the two are completely equivalent in type checking, assignment, function types, and default values:
+`union<T, null>`; the two are completely equivalent in type checking, assignment, function types, and default values:
 
 ```text
 let a: int? = null;
@@ -1366,7 +1366,7 @@ Default values:
 | `list` | `[]` |
 | `dict` | `{}` |
 | `deque` / `set` / `heap` | empty container (the default heap has no comparator; sorting operations will error) |
-| `pair[A, B]` / `tuple[...]` | recursively uses the default values of each element type |
+| `pair<A, B>` / `tuple<...>` | recursively uses the default values of each element type |
 | `struct` | recursively uses the explicit default value of fields or the default values of their field types; if any required field has no default value, the whole type has no default value |
 | `enum` | recursively uses the field default values of the first declared variant; if the first variant is not defaultable, there is no default value |
 | `any` / `null` | `null` |
@@ -1404,7 +1404,7 @@ a[0] = "x";         // allowed
 
 #### 5.1.1 Container Generic Constraints
 
-Built-in containers can take type parameters; generic parameters are used only for static checking and are erased at runtime. Generic parameter lists support C++-style `<...>` and temporarily remain compatible with the legacy `[...]` spelling; both forms can be mixed with identical semantics, and new code should prefer `<...>`:
+Built-in containers can take type parameters; generic parameters are used only for static checking and are erased at runtime. Generic parameter lists use C++-style `<...>`:
 
 ```text
 import std;
@@ -1414,13 +1414,11 @@ let s: set<int> = std.set.from_list([1, 2]);
 let q: deque<int> = std.deque.from_list([1, 2]);
 let h: heap<int> = std.heap.from_list([1, 2], less);
 
-let old_xs: list[int] = [1, 2];       // legacy spelling remains accepted
-let old_d: dict[string, list[int]] = {"a": [1]};
 ```
 
-- Supports `list<T>`, `dict<K, V>`, `set<T>`, `deque<T>`, `heap<T>`, `task<T>`, `generator<T>`, `generator<T, S>`, `pair<A, B>`, `tuple<A, B, ...>`, `union<A, B, ...>` (and the equivalent legacy `[...]` forms; `A | B` is syntax sugar), including nested and nullable forms such as `list<int?>`, `dict<int, list<int>>`, `list<int>?`, `union<int, string>?`, `(int | string)?`; nested closings `>>` / `>>>` can be written consecutively without affecting expression operators such as `>`, `>=`, `>>`, and `>>>`;
+- Supports `list<T>`, `dict<K, V>`, `set<T>`, `deque<T>`, `heap<T>`, `task<T>`, `generator<T>`, `generator<T, S>`, `pair<A, B>`, `tuple<A, B, ...>`, `union<A, B, ...>` (`A | B` is syntax sugar), including nested and nullable forms such as `list<int?>`, `dict<int, list<int>>`, `list<int>?`, `union<int, string>?`, `(int | string)?`; nested closings `>>` / `>>>` can be written consecutively without affecting expression operators such as `>`, `>=`, `>>`, and `>>>`;
 - Supports type parameters on built-in containers, and also user-defined generic `struct` / `enum` / `proto` / functions; see "User-Defined Generics" below;
-- User types can be used as arguments, for example `list[Point]`, `dict[string, Point]`;
+- User types can be used as arguments, for example `list<Point>`, `dict<string, Point>`;
 - `list` / `dict` / `set` / `deque` / `heap` without parameters still mean no element constraint.
 
 Static checking covers initialization and insertion operations:
@@ -1444,12 +1442,12 @@ let h: heap<int> = std.heap.from_list([1, "a"], less); // error
 h = std.heap.push(h, "a");                            // error
 ```
 
-At runtime only the outer container type is checked, not the elements: `list[int]` is just `list` at runtime.
+At runtime only the outer container type is checked, not the elements: `list<int>` is just `list` at runtime.
 Therefore elements entering through unannotated code, `any`, FFI, or JSON decoding are not checked at runtime.
 
 #### 5.1.2 User-Defined Generics
 
-`struct`, `enum`, `proto`, and free functions can all declare type parameters. Declarations, type annotations, explicit generic calls, generic function values, struct/enum literals, and type descriptor strings all support C++-style `<...>` while temporarily remaining compatible with the legacy `[...]` spelling; both forms can be mixed, and new code should prefer `<...>`:
+`struct`, `enum`, `proto`, and free functions can all declare type parameters. Declarations, type annotations, explicit generic calls, generic function values, struct/enum literals, and type descriptor strings all use C++-style `<...>`:
 
 ```text
 struct Box<T any> { value: T; }
@@ -1464,12 +1462,10 @@ func identity<T any>(x: T): T {
 }
 ```
 
-Legacy forms such as `struct Box[T any]`, `Option[T]`, and `identity[T](x)` remain valid.
-
-Type parameter syntax (angle and square brackets are equivalent):
+Type parameter syntax:
 
 ```text
-<T any>                   // equivalent to [T any]
+<T any>                   // constrained to any
 <T = any>                 // default type argument
 <K int | string>          // set of concrete types
 <V Drawable>              // proto group
@@ -1479,14 +1475,14 @@ Type parameter syntax (angle and square brackets are equivalent):
 <T Iterable & Drawable>
 ```
 
-- `[T]` is invalid; a constraint must give a type or protocol name, and `type` / `proto` are no longer constraint markers;
+- `<T>` is invalid; a constraint must give a type or protocol name, and `type` / `proto` are no longer constraint markers;
 - Each operand of `&` must be a protocol (including prelude protos such as `Hashable` / `Iterable` / `Callable`); concrete types may only appear in `|` branches;
-- `&` has higher precedence than `|`: `[T A & B | C]` is equivalent to `[T (A & B) | C]`; each `|` branch can be a concrete type or an `&` protocol group, for example `[T Drawable & Keyed | int]`;
+- `&` has higher precedence than `|`: `<T A & B | C>` is equivalent to `<T (A & B) | C>`; each `|` branch can be a concrete type or an `&` protocol group, for example `<T Drawable & Keyed | int>`;
 - `any` can only be used alone and cannot be combined with `&` or `|`;
 - The argument's actual type must satisfy at least one `|` branch; an `&` group requires satisfying all protocols in the group simultaneously;
-- By default `T` only represents value types; `[T]` is equivalent to `[T any]` and also only accepts value types: `ref` / `weak` used as type arguments requires a constraint that explicitly allows them, such as `[T any | ref any]`, or for a specific protocol `[T Hashable | ref Hashable]`, otherwise it reports `type argument ref S does not satisfy generic constraint`. When a parameter type is written as `ref T` / `weak T`, `T` binds to the inner type, and `T` itself must be a value type (an error is reported when the constraint allows ref); unannotated parameters in implicit generic inference are equivalent to `[T any | ref any | weak any]`, preserving the `ref` / `weak` type of the argument;
-- Inside a function body / method body, type parameters can access members through their constraints: under `[T Indexable[K, V]]`, `x[k]` yields `V`; under `[T Sliceable[S]]`, slicing yields `S`; under `[T Add[R, O]]`, `x + y` yields `O`; `&` / `|` constraint trees are resolved branch by branch;
-- A proto is not a type argument: `Box[Keyed]` is invalid.
+- By default `T` only represents value types; `<T>` is equivalent to `<T any>` and also only accepts value types: `ref` / `weak` used as type arguments requires a constraint that explicitly allows them, such as `<T any | ref any>`, or for a specific protocol `<T Hashable | ref Hashable>`, otherwise it reports `type argument ref S does not satisfy generic constraint`. When a parameter type is written as `ref T` / `weak T`, `T` binds to the inner type, and `T` itself must be a value type (an error is reported when the constraint allows ref); unannotated parameters in implicit generic inference are equivalent to `<T any | ref any | weak any>`, preserving the `ref` / `weak` type of the argument;
+- Inside a function body / method body, type parameters can access members through their constraints: under `<T Indexable<K, V>>`, `x[k]` yields `V`; under `<T Sliceable<S>>`, slicing yields `S`; under `<T Add<R, O>>`, `x + y` yields `O`; `&` / `|` constraint trees are resolved branch by branch;
+- A proto is not a type argument: `Box<Keyed>` is invalid.
 
 Default type parameters:
 
@@ -1496,13 +1492,13 @@ struct Num<T int | string = int> { value: T; }
 func make_list<T = int>(): list<T> { return []; }
 ```
 
-- `[T = Default]` means a default type argument with no additional constraint;
-- `[T constraint = Default]` declares both a constraint and a default value; `Default` must satisfy the constraint;
+- `<T = Default>` means a default type argument with no additional constraint;
+- `<T constraint = Default>` declares both a constraint and a default value; `Default` must satisfy the constraint;
 - Default type parameters must appear at the end of the parameter list; a parameter without a default cannot appear after a parameter with a default;
-- Trailing default arguments may be omitted during instantiation: `Box` uses the default value, and `Box[string]` overrides the corresponding position;
-- A bare generic name without default arguments used as a type annotation means any instantiation (a wildcard), consistent with `list` / `dict`: `func f(b: Box)` accepts `Box[int]` and `Box[string]`; `Box[int]` still matches exactly; `ref Box` similarly accepts `ref Box[int]`;
+- Trailing default arguments may be omitted during instantiation: `Box` uses the default value, and `Box<string>` overrides the corresponding position;
+- A bare generic name without default arguments used as a type annotation means any instantiation (a wildcard), consistent with `list` / `dict`: `func f(b: Box)` accepts `Box<int>` and `Box<string>`; `Box<int>` still matches exactly; `ref Box` similarly accepts `ref Box<int>`;
 - Generic functions can also use default type parameters; the default is used when type inference fails or no explicit argument is provided at the call site;
-- A default value is a type expression, not a value expression; `[T = any]` still means the default type is `any`.
+- A default value is a type expression, not a value expression; `<T = any>` still means the default type is `any`.
 
 Instantiation and inference:
 
@@ -1518,19 +1514,17 @@ identity<int>(1);
 let g = identity<int>;
 g(1);
 
-let old_b = Box[int] { value: 2 };  // legacy square-bracket spelling remains accepted
-identity[int](1);
 ```
 
 Explicit type arguments use full type expressions: `identity<int & string>`, `identity<ref T>`,
-and `identity<A | B>` all parse (with the equivalent legacy `[...]` forms also accepted); `&` has higher precedence than `|`.
+and `identity<A | B>` all parse; `&` has higher precedence than `|`.
 `ski fmt` normalizes generic angle brackets to their compact form (for example `Box<int> = ...`).
 
-- Generic arguments match by compatibility (covariance): `Box[int]` can be assigned to `Box[any]`, `Box[number]`, `Box[int|string]`, but not the reverse; a bare name is equivalent to all `any` during matching; writes are separated through COW and do not corrupt the original value;
-- Type arguments are erased at runtime; `Box[int]` and `Box[string]` share the same runtime shape;
-- `is Box` is valid; `is Box[int]` reports an error;
-- Generic methods, `impl Box[int]` specializations, and generic inheritance are not supported;
-- Generic structs support recursive fields, such as `next: Node[T]?`.
+- Generic arguments match by compatibility (covariance): `Box<int>` can be assigned to `Box<any>`, `Box<number>`, `Box<int|string>`, but not the reverse; a bare name is equivalent to all `any` during matching; writes are separated through COW and do not corrupt the original value;
+- Type arguments are erased at runtime; `Box<int>` and `Box<string>` share the same runtime shape;
+- `is Box` is valid; `is Box<int>` reports an error;
+- Generic methods, `impl Box<int>` specializations, and generic inheritance are not supported;
+- Generic structs support recursive fields, such as `next: Node<T>?`.
 
 Methods in `impl Box` use the struct's type parameters:
 
@@ -1542,9 +1536,9 @@ impl Box {
 }
 ```
 
-Generic protos match by structural method signatures; `[T Keyed]`, `[T Keyed[int]]`, and `[T Keyed[T]]` referencing the current type
+Generic protos match by structural method signatures; `<T Keyed>`, `<T Keyed<int>>`, and `<T Keyed<T>>` referencing the current type
 parameter can all be used as constraints; type parameters in constraints are replaced by actual type
-arguments at call or instantiation time. `x is Keyed` only checks structure; `x is Keyed[int]` is invalid.
+arguments at call or instantiation time. `x is Keyed` only checks structure; `x is Keyed<int>` is invalid.
 
 Metadata and serialization:
 
@@ -1555,10 +1549,10 @@ std.meta.type_args("Box<int>")       // ["int"]
 std.meta.type_params("Box<int>")     // ["T"]
 
 std.struct.decode({"value": 1}, "Box<int>")
-std.struct.encode(box, "Box<int>")   // {"$version": 1, "$type": "Box[int]", ...}
+std.struct.encode(box, "Box<int>")   // {"$version": 1, "$type": "Box<int>", ...}
 ```
 
-Type descriptor and reflection string inputs accept both `Box<int>` and `Box[int]`; current canonical output (such as nested arguments from `std.meta.type_args` and `$type`) still uses `Box[int]`.
+Type descriptors, reflection strings, and envelope `$type` consistently use the `Box<int>` form (including nested types).
 
 Type arguments appear only in type descriptors or envelopes; ordinary payloads do not store type arguments.
 
@@ -1571,8 +1565,8 @@ SKI_TYPECHECK=off|loose|warn|strict
 
 - `off`: disable static checking, keeping only runtime outer-layer checks;
 - `loose`: report definite conflicts as errors, without producing `any` warnings;
-- `warn` (default): report definite conflicts as errors, and warn on implicit `any -> container[T]`;
-- `strict`: also report implicit `any -> container[T]` as an error; additionally warn about unannotated parameter / return types of `export func` in the current source file (local helper functions, imported packages, and lambdas are not checked).
+- `warn` (default): report definite conflicts as errors, and warn on implicit `any -> container<T>`;
+- `strict`: also report implicit `any -> container<T>` as an error; additionally warn about unannotated parameter / return types of `export func` in the current source file (local helper functions, imported packages, and lambdas are not checked).
 
 Log levels (only affect the initial level of the default logger; `std.log.set_level` in a script can override it):
 
@@ -1592,9 +1586,9 @@ let xs = raw as list<int>;            // explicit trust boundary
 let ys: list<int> = raw as list<int>;
 ```
 
-- `as` affects only the static type and performs no runtime type conversion; however, `as` to a container type with concrete arguments (`list[int]`, `dict[K, V]`, `set[T]`) performs a one-time element check, and a mismatched element immediately reports `cast target expects ...`; strong ref elements are checked against the target value without rewriting;
-- `as` does not mask definite conflicts: `[1, "a"] as list[int]` still errors;
-- Indexing or field access on the result of `as` requires parentheses: `(raw as list[int])[0]`, `(raw as Point).x`;
+- `as` affects only the static type and performs no runtime type conversion; however, `as` to a container type with concrete arguments (`list<int>`, `dict<K, V>`, `set<T>`) performs a one-time element check, and a mismatched element immediately reports `cast target expects ...`; strong ref elements are checked against the target value without rewriting;
+- `as` does not mask definite conflicts: `[1, "a"] as list<int>` still errors;
+- Indexing or field access on the result of `as` requires parentheses: `(raw as list<int>)[0]`, `(raw as Point).x`;
 - `as` cannot be used as an assignment target.
 
 Static checking also covers:
@@ -1692,7 +1686,7 @@ struct Handler {
 
 - The parameter list may be empty: `() -> int`;
 - Nested function types are supported: `((int) -> int) -> int`;
-- Function types can be container parameters, for example `list[(int) -> int]`;
+- Function types can be container parameters, for example `list<(int) -> int>`;
 - At runtime only checks whether the value is callable (`function` / `builtin` / `method` / `native`), not parameters or return values;
 - Static checking validates function value assignments, parameter/return types, and calls made through function types:
 
@@ -1733,12 +1727,12 @@ struct Handler {
 - `obj.method` produces a function type with `self` removed;
 - `list.map/filter/reduce/sort_by/group_by/unique/unique_by` check callback signatures and infer the return type from the callback result of `map` / `group_by`;
 - `std.iter.map/filter` check callback signatures; `std.fn.compose/pipe` accept only two functions and derive the full composed type; nest compositions for more functions;
-- `task[T]` can be used in variables, parameters, and return types; task methods have static types:
-  `t.wait() -> T`, `t.try_wait() -> result[T, error]`, `t.detach() -> task[T]`;
+- `task<T>` can be used in variables, parameters, and return types; task methods have static types:
+  `t.wait() -> T`, `t.try_wait() -> result<T, error>`, `t.detach() -> task<T>`;
 - `std.task.wait` / `std.task.wait_all` preserve the task result type;
-- `task[T]` is invariant: `task[Dog]` cannot be assigned to `task[Animal]`;
-- `launch f()` for `func f(): void` infers as `task[void]`, representing completion status only with no success value;
-- An unknown result type is `task[any]`;
+- `task<T>` is invariant: `task<Dog>` cannot be assigned to `task<Animal>`;
+- `launch f()` for `func f(): void` infers as `task<void>`, representing completion status only with no success value;
+- An unknown result type is `task<any>`;
 - `launch` starts a new fiber in the current runtime and returns a task:
 
   ```text
@@ -1746,7 +1740,7 @@ struct Handler {
   func work(n) { return n + 1; }
   let t = launch work(41);
   t.wait()        // 42
-  t.try_wait()    // result[int]
+  t.try_wait()    // result<int>
   t.cancel()
   t.done()
   t.detach()      // no longer waited on/cancelled by the parent scope
@@ -1756,11 +1750,11 @@ struct Handler {
 
   `launch` is structured by default: when the current task/fiber exits, it waits for non-detached child tasks;
   child task failures cancel other child tasks in the same scope and propagate upward. Top-level `launch` is detached by default.
-  `launch` infers as `task[T]`; if a statically known callee returns `task[...]`, it reports an error directly,
+  `launch` infers as `task<T>`; if a statically known callee returns `task<...>`, it reports an error directly,
   and you should call it directly and use `.wait()`; only `any`/unknown callees allow runtime adopt/proxy.
   `launch` is an expression-start contextual keyword, not a globally reserved word.
 - `std.task.wait! e` is built-in macro sugar for `e.wait()`, requiring
-  `e: task[T]`, with result `T`; `await f()` is contextual shorthand for `std.task.wait!(launch f())`,
+  `e: task<T>`, with result `T`; `await f()` is contextual shorthand for `std.task.wait!(launch f())`,
   launching the call and waiting immediately, with the same result `T`:
 
   ```text
@@ -1793,11 +1787,11 @@ struct Handler {
   `await (f().xxx)`; to await first and then access a field, write `(await f()).xxx`.
   `await f() on error(e) { ... }` is equivalent to `std.task.wait!(launch f()) on error(...)`;
   the handler covers failures inside the task; `launch f() on error(...)` still only covers the launch call and warns.
-- Some interfaces in `std.net` / `std.io` / `std.fs` / `std.http` / `std.websocket` / `std.ffi` provide `*_async` versions; they are ordinary functions that directly return the value type of the synchronous version (for example `std.http.get_async` returns `dict[string, any]`), and must be called through `launch` / `await`, suspending the current fiber inside a fiber; calling them outside a fiber throws `async.requires_fiber`; the old `*_task` names have been removed; other asynchronous builtins not covered may still degrade to `any`;
+- Some interfaces in `std.net` / `std.io` / `std.fs` / `std.http` / `std.websocket` / `std.ffi` provide `*_async` versions; they are ordinary functions that directly return the value type of the synchronous version (for example `std.http.get_async` returns `dict<string, any>`), and must be called through `launch` / `await`, suspending the current fiber inside a fiber; calling them outside a fiber throws `async.requires_fiber`; the old `*_task` names have been removed; other asynchronous builtins not covered may still degrade to `any`;
 - Provides non-constructible static userdata types `socket`, `listener`, `websocket`, `stream`; network, I/O, and file interfaces return these types, and `socket` can be passed to interfaces accepting `stream`;
 - `file` is the concrete file handle type returned by `std.fs.open`, and can be assigned to `stream`, but `stream` cannot be assigned to `file`;
-- `std.task.catch` returns `task[result[T, error]]`; `std.task.try_wait` / `std.task.try_wait_all` / `std.task.timeout` return `result[...]`; `std.task.retry` returns a task, and its callback result type is not refined for now;
-- Generator functions have type `(parameters) -> generator[T]`, where `T` is obtained by joining the `yield` expressions in the function body:
+- `std.task.catch` returns `task<result<T, error>>`; `std.task.try_wait` / `std.task.try_wait_all` / `std.task.timeout` return `result<...>`; `std.task.retry` returns a task, and its callback result type is not refined for now;
+- Generator functions have type `(parameters) -> generator<T>`, where `T` is obtained by joining the `yield` expressions in the function body:
 
   ```text
   import std;
@@ -1805,14 +1799,14 @@ struct Handler {
     yield "hello";
     yield "world";
   }
-  // parts: () -> generator[string]
+  // parts: () -> generator<string>
 
-  let g: generator[string] = parts();
-  let xs: list[string] = std.iter.collect(g);
+  let g: generator<string> = parts();
+  let xs: list<string> = std.iter.collect(g);
   ```
 
-  The element type of `for ... in generator[T]` is `T`; the `"value"` field of `std.generator.next(generator[T])` has type `T`;
-  the sent value type can be written as `generator[T, S]`, or inferred from the function return annotation or `let x: S = yield ...`:
+  The element type of `for ... in generator<T>` is `T`; the `"value"` field of `std.generator.next(generator<T>)` has type `T`;
+  the sent value type can be written as `generator<T, S>`, or inferred from the function return annotation or `let x: S = yield ...`:
 
   ```text
   import std;
@@ -1820,16 +1814,16 @@ struct Handler {
     let x: string = yield "a";
     yield x + "!";
   }
-  // echo: () -> generator[string, string]
+  // echo: () -> generator<string, string>
 
   std.generator.next(echo(), "hi");
   std.generator.next(echo(), 1);   // error: expected string
   ```
 
-- `pair[A, B]` represents a binary heterogeneous structure, with value syntax `(a, b)`:
+- `pair<A, B>` represents a binary heterogeneous structure, with value syntax `(a, b)`:
 
   ```text
-  let p = (1, "a");              // pair[int, string]
+  let p = (1, "a");              // pair<int, string>
   let n: int = p[0];
   let s: string = p[1];
   let [n2, s2] = p;
@@ -1839,47 +1833,47 @@ struct Handler {
 
   ```text
   import std;
-  let pairs: list[pair[int, string]] = std.list.zip([1], ["a"]);
-  let items: list[pair[string, int]] = std.dict.items({"a": 1});
-  let e: generator[pair[int, int]] = std.iter.enumerate([10]);
+  let pairs: list<pair<int, string>> = std.list.zip([1], ["a"]);
+  let items: list<pair<string, int>> = std.dict.items({"a": 1});
+  let e: generator<pair<int, int>> = std.iter.enumerate([10]);
   ```
 
-- `union[A, B]` represents one of the members and supports flattening two or more members:
+- `union<A, B>` represents one of the members and supports flattening two or more members:
 
   ```text
-  let x: union[int, string, bool] = 1;
+  let x: union<int, string, bool> = 1;
   x = "a";
   x = true;
 
-  let xs = [1, "a", true];   // list[union[int, string, bool]]
-  let ys: list[union[int, string, bool]] = xs;
+  let xs = [1, "a", true];   // list<union<int, string, bool>>
+  let ys: list<union<int, string, bool>> = xs;
   ```
 
-  `A | B` is syntax sugar for `union[A, B]` and is normalized internally to the same type; three or more
+  `A | B` is syntax sugar for `union<A, B>` and is normalized internally to the same type; three or more
   flattened members (`A | B | C`) are supported, as is grouping with parentheses:
 
   ```text
   let x: int | string = 1;
   let y: (int | string)? = null;   // equivalent to int | string | null
-  let z: list[int | string] = [1, "a"];
+  let z: list<int | string> = [1, "a"];
   ```
 
   `?` has higher precedence than `|`, so `A | B?` means `A | (B?)`; after top-level expansion it is still
-  `A | B | null`. The difference inside containers remains significant: `list[A | B]?` makes the whole list nullable,
-  while `list[A | B?]` makes the elements nullable. Parentheses containing a single type act as grouping; a parenthesized list of
+  `A | B | null`. The difference inside containers remains significant: `list<A | B>?` makes the whole list nullable,
+  while `list<A | B?>` makes the elements nullable. Parentheses containing a single type act as grouping; a parenthesized list of
   multiple types is a function type parameter list only when followed by `->`. Type description strings used by
-  reflection/serialization still use the canonical form `union[A, B]`.
+  reflection/serialization still use the canonical form `union<A, B>`.
 
-  Unions check assignment/arguments by member and support common control-flow narrowing. `union[A, B, null]`
-  is equivalent to `union[A, B]?` and defaults to `null`; `union[T, null]` is completely equivalent to `T?`;
-  `union[T, S, null]` is equivalent to `(T | S)?` (in the internal representation `null` is not retained as a member,
+  Unions check assignment/arguments by member and support common control-flow narrowing. `union<A, B, null>`
+  is equivalent to `union<A, B>?` and defaults to `null`; `union<T, null>` is completely equivalent to `T?`;
+  `union<T, S, null>` is equivalent to `(T | S)?` (in the internal representation `null` is not retained as a member,
   only a nullable flag is set); when assigning `any` to a `union` / `intersection` annotation, `warn`
-  mode emits a warning and `strict` mode errors, requiring an explicit `value as union[...]` to narrow,
+  mode emits a warning and `strict` mode errors, requiring an explicit `value as union<...>` to narrow,
   including runtime parameter checks:
 
   ```text
   import std;
-  func f(x: union[int, string]) {
+  func f(x: union<int, string>) {
     if (x is int) {
       x + 1;          // x: int
     } else {
@@ -1891,7 +1885,7 @@ struct Handler {
   Supports `if (x is T)`, `!`, `&&`, `match`'s `case is T`, and subsequent `default` branches; stable field paths are also supported:
 
   ```text
-  struct Box { value: union[int, string]; }
+  struct Box { value: union<int, string>; }
 
   if (b.value is int) {
     b.value + 1;   // b.value: int
@@ -1910,15 +1904,15 @@ struct Handler {
     x.key();
   }
 
-  let v: union[Drawable & Keyed, int] = 1;
+  let v: union<Drawable & Keyed, int> = 1;
   ```
 
   `&` has higher precedence than `|`: `A & B | C` is equivalent to `(A & B) | C`. Intersection members are usually protos but may also be concrete types; concrete-type intersections must match exactly, otherwise a type mismatch is reported. Like `union`, intersections are primarily guaranteed by the static checker: runtime type annotations do not check members individually, and `is` / patterns still do not accept compound types with type arguments.
-- `tuple[A, B, C, ...]` represents a heterogeneous structure, with value syntax `(a, b, c, ...)`; it now supports 0, 1, 2, or more type arguments: `tuple[]`, `tuple[int]`, `tuple[int, string]`; indexing and destructuring yield types by position;
+- `tuple<A, B, C, ...>` represents a heterogeneous structure, with value syntax `(a, b, c, ...)`; it now supports 0, 1, 2, or more type arguments: `tuple<>`, `tuple<int>`, `tuple<int, string>`; indexing and destructuring yield types by position;
 - Tuple literals also support single-element and empty tuples: `(a,)`, `()`; a single-element tuple must retain the trailing comma, since `(a)` is just a parenthesized expression;
-- Initialization of `pair[A, B]` / `tuple[...]` accepts only tuple literals `(a, b, ...)`; `[a, b]` is a list literal, not a pair/tuple:
-  - `let p: pair[int, int] = (1, 2);` is valid;
-  - `let p: pair[int, int] = [1, 2];` reports `pair expects a tuple literal; use (a, b)`;
+- Initialization of `pair<A, B>` / `tuple<...>` accepts only tuple literals `(a, b, ...)`; `[a, b]` is a list literal, not a pair/tuple:
+  - `let p: pair<int, int> = (1, 2);` is valid;
+  - `let p: pair<int, int> = [1, 2];` reports `pair expects a tuple literal; use (a, b)`;
   - The same applies to function arguments: `f((1, 2))` is valid, and `f([1, 2])` is rejected when the parameter type is pair/tuple;
 - Tuple destructuring patterns `(a, b, ...)` require the subject's static type to be `pair` / `tuple`, and the element count must match;
   `[a, b]` remains a loose sequence pattern and can match lists, pairs, and tuples;
@@ -1929,7 +1923,7 @@ struct Handler {
   ```text
   import std;
   let f = std.list.append;
-  f([1], 2);        // list[int]
+  f([1], 2);        // list<int>
   f([1], "a");      // error
   ```
 
@@ -2125,7 +2119,7 @@ func maybe(): int? {
 
 - `: type` is an optional static return type; at runtime no conversion or per-element check is performed;
 - The checker checks every `return` expression; `return;` errors for non-nullable return types;
-- Return types propagate to callers, for example after `let xs: list[int] = numbers();`, `xs[0] = "a";` reports an error;
+- Return types propagate to callers, for example after `let xs: list<int> = numbers();`, `xs[0] = "a";` reports an error;
 - Expression-body functions treat `-> exp` as an implicit `return exp` for checking;
 - Methods also support return type annotations;
 - Anonymous functions also support return type annotations, for example `func(x: int): int -> x * 2`; short lambdas do not, so use `func` when needed;
@@ -2332,7 +2326,7 @@ Rules:
 - Field order does not affect construction;
 - copy-with is supported: `Point { ...p, x: 9 }`; `...` must appear first, and subsequent explicit fields override the original fields;
 - Default values are evaluated in the defining package's scope, re-evaluated on every construction, and mutable defaults (list/dict/struct, etc.) are independent on each construction; they cannot reference `self` or other fields;
-- Default values of generic fields are determined after instantiation: for example `Box[int] {}` can use the `int` default value of `value: T`, while `Box[tensor] {}` reports the field as required;
+- Default values of generic fields are determined after instantiation: for example `Box<int> {}` can use the `int` default value of `value: T`, while `Box<tensor> {}` reports the field as required;
 - `std.struct.decode` does not fill default values by default, and missing fields report errors; when passed `{"defaults": true}`, it evaluates default values for omittable fields, while fields without a natural default still report errors;
 - `struct` can declare methods directly or declare only fields; inline methods use the same `func` syntax as `impl Type`
   methods;
@@ -2503,7 +2497,7 @@ Rules:
 - `self` is a copy of the receiver; shared handles such as userdata in fields are shared normally, and ordinary field modifications are not written back to the caller automatically;
 - The same applies to enum methods and proto default methods; all method semantics are consistent;
 - When an explicit task handle is needed, use `launch c.get("/api")`, then `task.wait()`;
-- Generator methods can suspend before `yield`; their type is still `generator[T]`.
+- Generator methods can suspend before `yield`; their type is still `generator<T>`.
 
 Struct types can be used in type annotations:
 
@@ -2634,9 +2628,9 @@ std.console.write(b.prev?.value);       // 1
 
 Rules:
 
-- `ref T` is a typed, GC-managed safe handle; address arithmetic, manual release, and raw pointers are not supported; `T` can be a generic instantiation, such as `ref Box[int]`, `weak Box[int]?`; generic arguments are only statically checked, and runtime still only validates the outer type;
+- `ref T` is a typed, GC-managed safe handle; address arithmetic, manual release, and raw pointers are not supported; `T` can be a generic instantiation, such as `ref Box<int>`, `weak Box<int>?`; generic arguments are only statically checked, and runtime still only validates the outer type;
 - `weak(x)` constructs a `weak T` from a `ref T` or `weak T` (`weak` is an ordinary identifier in expressions,
-  and a same-named value binding takes precedence; `weak(1)` reports a type error); `?` applies to the whole `ref T` / `weak T`: `ref T?` is equivalent to `(ref T)?`, meaning a **nullable ref** (defaults to `null`), not a "ref to a nullable value"; the latter is written `ref union[T, null]`, where the ref handle itself is non-null and the target value may be `null`; `ref (T?)` syntax is not currently supported;
+  and a same-named value binding takes precedence; `weak(1)` reports a type error); `?` applies to the whole `ref T` / `weak T`: `ref T?` is equivalent to `(ref T)?`, meaning a **nullable ref** (defaults to `null`), not a "ref to a nullable value"; the latter is written `ref union<T, null>`, where the ref handle itself is non-null and the target value may be `null`; `ref (T?)` syntax is not currently supported;
 - `T { ... }` is still an ordinary value; only `ref T { ... }` creates a reference object;
 - When the target type is `ref T`, a value can be implicitly wrapped as a reference (copies field contents; later modifications to the original value do not affect it); the reverse `ref T` → `T` automatically unwraps to a target snapshot when the target is an explicit concrete type, an unannotated `let x = r` keeps `ref T`, and union (stays ref when there is an explicit ref member; otherwise unwraps, and unwraps when there is a unique most-specific concrete member) / protocol / `any` targets keep the ref; to explicitly obtain a snapshot write `r.*` / `std.ref.get(r)`;
 - `value as ref T` is a static assertion requiring `value` to already be a `ref T`; it does not wrap values; use `ref(value)` to wrap;
@@ -2646,13 +2640,13 @@ Rules:
   (`append` / `reverse` / `delete`, etc.) write the result back to the ref target; `pop`
   returns an envelope and is not currently supported; `ref.*` / `std.ref.get`
   returns a snapshot, and `std.ref.set` replaces the target; container elements are not automatically wrapped,
-  so elements of `list[ref T]` need to be written as `ref(T { ... })`;
+  so elements of `list<ref T>` need to be written as `ref(T { ... })`;
 - Copying a `ref` copies only the handle: `let c = a` points to the same object as the original value; `a = b` only rebinds
   `a`; to replace the entire target contents use `a.* = T { ... }` or `std.ref.set(a, T { ... })`;
 - When calling a method through a `ref`, `self` is a handle, so modifications inside the method persist; ordinary value receivers still use
   copy semantics;
 - Method receivers are read-only `self` by default; `&self` denotes an inout receiver that can modify members and writes back to the receiver on normal return;
-- Write-back currently supports variables / parameters / global names, and statically known fields and indices (such as `obj.field`, `list[T][i]`, `dict[K, V][k]`); non-place receivers report `&self method X requires a writable variable, field or index`, with hints for `ref(value)` or `std.inplace`;
+- Write-back currently supports variables / parameters / global names, and statically known fields and indices (such as `obj.field`, `list<T>[i]`, `dict<K, V>[k]`); non-place receivers report `&self method X requires a writable variable, field or index`, with hints for `ref(value)` or `std.inplace`;
 - Write-back happens only on normal return; errors or control-flow exit do not write back; nested `&self` calls write back layer by layer;
 - After an `&self` method returns, modifications to a `self` captured in a closure, a `self` stored into a container, or a copy obtained via `ref(self)` are not written back to the caller; use `ref` explicitly when sharing is needed;
 - Read-only checking is a collection of rules: direct assignment to `self` / members and calling `&self` methods on `self` are rejected; no alias or lifetime analysis is performed;
@@ -2980,7 +2974,7 @@ type paths are resolved segment by segment: in `let x: #p.#T = ...;` every segme
 checked during argument binding; constrained fragments can still be concatenated and stringified. `expr[lvalue]`, `expr[const]`,
 and `expr[literal]` require the argument to be an lvalue, a constant expression, or a literal, respectively; each item in `type[...]` is an ordinary
 type expression, and a type argument must match at least one of them (commas mean any one): `type[int, float]`,
-`type[int | string]`, `type[A & B]`, and `type[list]` all work. All of these constraints are checked before macro expansion.
+`type[int | string]`, `type<A & B>`, and `type[list]` all work. All of these constraints are checked before macro expansion.
 
 `#t#?` adds a nullable suffix to a type fragment: `t` must be bound to a `type` fragment, and it expands to `t?`;
 binding to another fragment reports an error. A bare `?` in a template is always parsed as the ternary operator, so
@@ -3028,8 +3022,8 @@ in a `result`; the success value is directly the value of the block expression. 
 `std.error.try!` / `std.error.catch!`, which can be written explicitly.
 
 Macros expand to ordinary AST before typechecking and provide no type introspection, compile-time execution, recursive expansion, or dedicated
-opcode. User macros also have a restricted `type` fragment that places call-site types into type positions; type arguments are resolved directly by the fragment category declared for the parameter, and both simple type names and compound types (such as `list[int]`, `(int) -> int`) are written directly; `type[...]`
-can restrict arguments with type expressions during argument binding (`type[list]`, `type[A & B]`,
+opcode. User macros also have a restricted `type` fragment that places call-site types into type positions; type arguments are resolved directly by the fragment category declared for the parameter, and both simple type names and compound types (such as `list<int>`, `(int) -> int`) are written directly; `type[...]`
+can restrict arguments with type expressions during argument binding (`type[list]`, `type<A & B>`,
 `type[int | string]`; commas mean any one);
 see the "Macros" chapter of this document for detailed rules.
 
@@ -3261,7 +3255,7 @@ This syntax is equivalent to the corresponding `for (let ... in ...)`. Rules:
 - For a dict, single-variable iteration yields entry pairs, and two variables give `key, value`; to iterate keys use `dict.keys()` or `dict.iter_keys(d)`; two variables on a non-dict destructure as a tuple; two variables with static type `any` preserve runtime dict key/value behavior;
 - For a string, single-variable iteration yields UTF-8 characters, with elements of type `char`;
 - For bytes, single-variable iteration yields byte values in `0..255`;
-- User types must satisfy `std.traits.Iterable` (`iter(self): generator[T]`) to be traversed by `for`; otherwise a compile-time error occurs; when the static type is `any`, it is checked at runtime;
+- User types must satisfy `std.traits.Iterable` (`iter(self): generator<T>`) to be traversed by `for`; otherwise a compile-time error occurs; when the static type is `any`, it is checked at runtime;
 - A strong `ref T` can also be traversed by `for` when `T` is iterable; the loop unwraps one layer of ref and iterates the target; `weak T` requires `std.ref.upgrade` first;
 - Can be combined with `std.utils.range()` for counting loops;
 - The iterated object is evaluated once at loop start;
@@ -3802,7 +3796,7 @@ let db = b.wait();
 Rules:
 
 - A normal function can directly call an API that suspends, implicitly suspending on the current fiber;
-- `launch` creates a new task and immediately returns `task[T]`; it does not block and does not automatically `.wait()`;
+- `launch` creates a new task and immediately returns `task<T>`; it does not block and does not automatically `.wait()`;
 - `launch` applies to the complete call chain that follows it: `launch make().get()` starts
   `make().get()`; `launch f().wait()` parses as `launch (f().wait())`,
   so it does not launch first and then wait. For "launch then wait", write `await f()` or
@@ -3813,7 +3807,7 @@ Rules:
   `std.task.wait!(launch f())`, that is, launch the call and wait immediately;
 - Multiple tasks can be `launch`ed first and then `wait()`ed separately, allowing concurrent execution;
 - An error inside a task becomes task failure and is thrown at `wait()`;
-- `t.try_wait()` returns `result[T]`, allowing the result to be inspected without throwing;
+- `t.try_wait()` returns `result<T>`, allowing the result to be inspected without throwing;
 - `yield` is not used for tasks; use `std.task.yield()` for explicit yielding;
 - Boost.Context provides stackful coroutines.
 

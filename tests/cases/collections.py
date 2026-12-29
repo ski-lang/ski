@@ -117,7 +117,7 @@ def run_cases():
 
     check("custom struct dict hash",
           'import std;\nimport std.dict_key;\n'
-          'struct User { id: int; cache: list[int]; }\n'
+          'struct User { id: int; cache: list<int>; }\n'
           'impl User {\n'
           '  func dict_hash(self): int { return self.id; }\n'
           '}\n'
@@ -130,7 +130,7 @@ def run_cases():
           stdout_all=["x", "0", "1"])
     check("custom struct dict hash large",
           'import std;\nimport std.dict_key;\n'
-          'struct User { id: int; cache: list[int]; }\n'
+          'struct User { id: int; cache: list<int>; }\n'
           'impl User {\n'
           '  func dict_hash(self): int { return self.id; }\n'
           '}\n'
@@ -143,7 +143,7 @@ def run_cases():
           stdout_all=["20", "40", "0"])
     check("custom struct key equality",
           'import std;\nimport std.dict_key;\n'
-          'struct User { id: int; cache: list[int]; }\n'
+          'struct User { id: int; cache: list<int>; }\n'
           'impl User {\n'
           '  func dict_hash(self): int { return self.id; }\n'
           '}\n'
@@ -162,7 +162,7 @@ def run_cases():
           stdout_all=["a", "1", "1", "20"])
     check("custom hash keeps structural equality without KeyEquatable",
           'import std;\nimport std.dict_key;\n'
-          'struct User { id: int; cache: list[int]; }\n'
+          'struct User { id: int; cache: list<int>; }\n'
           'impl User {\n'
           '  func dict_hash(self): int { return self.id; }\n'
           '}\n'
@@ -171,7 +171,7 @@ def run_cases():
           stdout_all=["0"])
     check("custom key equality in tuple keys",
           'import std;\nimport std.dict_key;\n'
-          'struct User { id: int; cache: list[int]; }\n'
+          'struct User { id: int; cache: list<int>; }\n'
           'impl User {\n'
           '  func dict_hash(self): int { return self.id; }\n'
           '}\n'
@@ -218,7 +218,7 @@ def run_cases():
           stderr="key_eq must not re-enter dict/set key equality")
     check("custom struct dict hash snapshot",
           'import std;\nimport std.dict_key;\n'
-          'struct User { id: int; cache: list[int]; }\n'
+          'struct User { id: int; cache: list<int>; }\n'
           'impl User {\n'
           '  func dict_hash(self): int { return self.id; }\n'
           '}\n'
@@ -253,7 +253,7 @@ def run_cases():
           stderr="dict_hash must not re-enter dict/set key hashing")
     check("custom enum dict hash",
           'import std;\nimport std.dict_key;\n'
-          'enum E { A { xs: list[int]; }; B { id: int; }; }\n'
+          'enum E { A { xs: list<int>; }; B { id: int; }; }\n'
           'impl E {\n'
           '  func dict_hash(self): int {\n'
           '    return match (self) {\n'

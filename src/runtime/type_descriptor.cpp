@@ -29,16 +29,10 @@ private:
         if (!parse_name(out.name, out.package))
             return false;
         skip_space();
-        char close = ']';
         if (peek() == '<') {
             ++pos_;
-            close = '>';
-        } else if (!consume('[')) {
-            close = '\0';
-        }
-        if (close) {
             skip_space();
-            if (consume(close))
+            if (consume('>'))
                 return fail("empty type argument list");
             for (;;) {
                 type_descriptor_ptr arg = std::make_shared<type_descriptor>();
@@ -46,12 +40,10 @@ private:
                     return false;
                 out.args.push_back(std::move(arg));
                 skip_space();
-                if (consume(close))
+                if (consume('>'))
                     break;
                 if (!consume(','))
-                    return fail(close == '>'
-                                    ? "expected ',' or '>' in type descriptor"
-                                    : "expected ',' or ']' in type descriptor");
+                    return fail("expected ',' or '>' in type descriptor");
             }
         }
         skip_space();
@@ -150,13 +142,13 @@ void append_descriptor(const type_descriptor &desc, std::string &out) {
     }
     out += desc.name;
     if (!desc.args.empty()) {
-        out += '[';
+        out += '<';
         for (std::size_t i = 0; i < desc.args.size(); ++i) {
             if (i != 0)
                 out += ", ";
             append_descriptor(*desc.args[i], out);
         }
-        out += ']';
+        out += '>';
     }
     if (desc.nullable)
         out += '?';

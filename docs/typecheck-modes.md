@@ -44,21 +44,21 @@
 | 目标类型 | 说明 / 示例 |
 | --- | --- |
 | `byte` | 需要用字面量范围检查；`byte` 目标直接进入完整路径（`byte?` 也会通过 union 规则进入） |
-| `union`（所有成员都不是 `any`） | `int \| string`、`int?`（即 `union[int, null]`）等；存在任意成员为 `any` 的开放 union 返回 false |
+| `union`（所有成员都不是 `any`） | `int \| string`、`int?`（即 `union<int, null>`）等；存在任意成员为 `any` 的开放 union 返回 false |
 | `intersection` | 任何交集类型，如 `A & B` |
 | 能力/句柄类原生类型 | `tcp_socket`、`tcp_listener`、`udp_socket`、`websocket`、`socket`、`listener`、`stream`、`worker_pool`、`worker_job`、`thread`、`thread_message`、`thread_endpoint`、`thread_pool`、`thread_future`、`endpoint`、`job`、`process`、`process_io`、`process_pipe`、`process_handle`、`file` |
-| 带类型实参的具名类型 | 如 `Box[int]`、`Result[int, string]`、带泛型参数的协议类型 |
+| 带类型实参的具名类型 | 如 `Box<int>`、`Result[int, string]`、带泛型参数的协议类型 |
 | 任意 enum 类型 | 包括非泛型 enum（运行时需要按 enum 值检查） |
 | 内建协议（`builtin_kind != NONE`） | `Hashable`、`Keyable`、`Iterable`、`Callable`、`rpc_client`、`rpc_job`、`rpc_server`、`lockable`；普通用户协议且无类型实参时为 false |
-| `has_concrete_container_arg(type)` | 容器类型（`list`/`set`/`deque`/`heap`/`task`/`ref`/`weak`/`dict`/`result`/`generator`/`pair`/`union`/`tuple`）至少有一个非 `any` 的“具体”实参；嵌套容器需递归到具体实参才算，如 `list[int]`、`dict[string, any]`、`list[list[int]]`、`ref Point` 为 true；`list`、`list[any]`、`list[list[any]]`、`ref any` 为 false |
+| `has_concrete_container_arg(type)` | 容器类型（`list`/`set`/`deque`/`heap`/`task`/`ref`/`weak`/`dict`/`result`/`generator`/`pair`/`union`/`tuple`）至少有一个非 `any` 的“具体”实参；嵌套容器需递归到具体实参才算，如 `list<int>`、`dict<string, any>`、`list<list<int>>`、`ref Point` 为 true；`list`、`list<any>`、`list<list<any>>`、`ref any` 为 false |
 | 函数签名类型且至少一个参数/返回类型非 `any` | `function` / `builtin` / `callable` 带签名；`() -> any`、`(any) -> any`、裸 `Callable` 为 false |
 
 显式返回 false 的常见类型：
 
 - `any`、`null`、`void`；
 - 标量 `int`、`float`、`number`、`bool`、`string`、`char`、`bytes`；
-- 裸容器或无具体实参的容器（`list`、`list[any]`、`dict[any, any]`、
-  `task[any]`、`result[any, any]`、`generator[any, any]` 等）；
+- 裸容器或无具体实参的容器（`list`、`list<any>`、`dict<any, any>`、
+  `task<any>`、`result<any, any>`、`generator<any, any>` 等）；
 - 无类型实参的普通具名 struct（如 `Point`）；dispatch 由运行时完成；
 - 无类型实参的普通用户协议（如 `Drawable`）。
 
@@ -91,7 +91,7 @@ strict 附加提示：
 | --- | --- | --- | --- | --- |
 | 静态检查本身 | 跳过整条语句 | 执行 | 执行 | 执行 |
 | 确定不匹配（`Mismatch`、确定 store `Mismatch`、参数/元数/类型契约错误） | 不报静态错误，留给运行时 | error | error | error |
-| 完整路径 `Unknown`（如 `any -> list[int]`、未解析协议/泛型） | 不报静态错误 | 静默通过 | warning：`implicit X assigned to Y; use 'as Y' if intentional` | error：同左 |
+| 完整路径 `Unknown`（如 `any -> list<int>`、未解析协议/泛型） | 不报静态错误 | 静默通过 | warning：`implicit X assigned to Y; use 'as Y' if intentional` | error：同左 |
 | 延迟边界 `Narrow`（如 `number -> int`、可收窄 union） | 不报静态错误 | 静默通过 | warning：`implicit X assigned to Y; use 'as Y' to narrow explicitly` | error：同左 |
 | 显式 `as` 转换（`explicit_cast`） | 跳过静态检查 | 静默通过 | 静默通过 | 静默通过 |
 | `any` 到 `Vector` / `ComplexVector` / `Complex` 的运行时转换目标 | 跳过静态检查 | 静默通过（运行时转换） | 静默通过（运行时转换） | 静默通过（运行时转换） |

@@ -1,6 +1,7 @@
 #include "formatter.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -339,6 +340,70 @@ void mark_generic_angles(std::vector<Token> &tokens) {
         generic_names.insert(name.raw);
     }
 
+    auto fallback_open = [&](std::size_t k) {
+        if (k == 0)
+            return false;
+        const Token &prev_tok = tokens[sig[k - 1]];
+        if (prev_tok.kind != TokenKind::Word || prev_tok.raw.empty())
+            return false;
+        const unsigned char first =
+            (unsigned char)prev_tok.raw[0];
+        const bool upper = std::isupper(first) != 0;
+        if (!upper && tokens[sig[k]].space_before)
+            return false;
+        int depth = 1;
+        std::size_t close_pos = sig.size();
+        for (std::size_t j = k + 1; j < sig.size(); ++j) {
+            const Token &t = tokens[sig[j]];
+            if (t.raw == "<") {
+                ++depth;
+                continue;
+            }
+            int closes = 0;
+            while (closes < (int)t.raw.size() &&
+                   t.raw[(std::size_t)closes] == '>')
+                ++closes;
+            if (closes > 0) {
+                depth -= closes;
+                if (depth <= 0) {
+                    close_pos = j;
+                    break;
+                }
+                continue;
+            }
+            bool type_token =
+                t.kind == TokenKind::Word || t.raw == "," || t.raw == "." ||
+                t.raw == "|" || t.raw == "&" || t.raw == "?" ||
+                t.raw == "(" || t.raw == ")" || t.raw == "->" ||
+                t.raw == "#" || t.raw == "##" || t.raw == "[" ||
+                t.raw == "]";
+            if (!type_token)
+                return false;
+        }
+        if (close_pos >= sig.size())
+            return false;
+        if (close_pos + 1 >= sig.size())
+            return true;
+        const Token &next = tokens[sig[close_pos + 1]];
+        if (next.raw == "(" || next.raw == "{" || next.raw == "[" ||
+            next.raw == "." || next.raw == ")" || next.raw == "]" ||
+            next.raw == "}" || next.raw == "," || next.raw == ";" ||
+            next.raw == "=" || next.raw == ":" || next.raw == "?" ||
+            next.raw == "->" || next.raw == "|" || next.raw == "&")
+            return true;
+        for (std::size_t i = sig[close_pos] + 1;
+             i < sig[close_pos + 1]; ++i) {
+            if (tokens[i].kind == TokenKind::Newline)
+                return true;
+        }
+        return false;
+    };
+    std::unordered_set<std::size_t> fallback_opens;
+    for (std::size_t k = 0; k < sig.size(); ++k) {
+        if (tokens[sig[k]].raw == "<" && fallback_open(k))
+            fallback_opens.insert(sig[k]);
+    }
+
     std::vector<Token> marked;
     marked.reserve(tokens.size());
     Token prev;
@@ -348,7 +413,9 @@ void mark_generic_angles(std::vector<Token> &tokens) {
         prev2 = prev;
         prev = token;
     };
-    for (const Token &token : tokens) {
+    for (std::size_t token_index = 0; token_index < tokens.size();
+         ++token_index) {
+        const Token &token = tokens[token_index];
         if (is_trivia(token.kind)) {
             marked.push_back(token);
             continue;
@@ -359,7 +426,8 @@ void mark_generic_angles(std::vector<Token> &tokens) {
                                is_decl_keyword(prev2.raw);
             bool known = prev.kind == TokenKind::Word &&
                          generic_names.count(prev.raw) != 0;
-            if (depth > 0 || declaration || known) {
+            if (depth > 0 || declaration || known ||
+                fallback_opens.count(token_index) != 0) {
                 Token open = token;
                 open.generic_open = true;
                 marked.push_back(open);

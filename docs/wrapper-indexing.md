@@ -55,8 +55,8 @@ Array  (rank 1) --a[i]--> number
   两条轴都消费后，继续整数下标或切片报
   `matrix slice has no remaining dimension`。显式 `m.slice(dim, start, stop)`
   返回新的完整 `Matrix` view（轴计数从 0 重新开始）；
-- `Matrix` 实现 `Indexable[int, MatrixLine]`，`MatrixLine` 实现
-  `Indexable[int, number]`；line 本身不是 number，只有索引才得到 number；
+- `Matrix` 实现 `Indexable<int, MatrixLine>`，`MatrixLine` 实现
+  `Indexable<int, number>`；line 本身不是 number，只有索引才得到 number；
 - 链式等价式：`m[a:b][j][i] == m[a + i][j]`，`m[i][a:b][k] == m[i][a + k]`；
   注意 `m[a:b][j][i]` 不是 `m[a:b][i][j]`。
 
@@ -113,12 +113,12 @@ row[1] = 9;       // 修改 row 自身，不修改 m
 协议放在 `std.ops`（与运算符协议同一模块），读与写分开：
 
 ```text
-proto Indexable[K any, V any] {
+proto Indexable<K any, V any> {
   func at(self, index: K): V;
   func length(self): int;
 }
 
-proto MutableIndexable[C any, K any, V any] {
+proto MutableIndexable<C any, K any, V any> {
   func set_at(self, index: K, value: V): C;
 }
 ```
@@ -126,7 +126,7 @@ proto MutableIndexable[C any, K any, V any] {
 - 协议方法名使用 `at` / `set_at` 而不是 `get` / `set`：`Matrix` 已有
   `get(self, i, j)` / `set(self, i, j, value)`，语言方法表按名字存储、不支持
   按元数重载，`get` / `set` 无法同时满足单下标和双下标。
-- 切片协议 `std.ops.Sliceable[S]` / `MutableSliceable[C, R]` 使用
+- 切片协议 `std.ops.Sliceable<S>` / `MutableSliceable<C, R>` 使用
   `slice_range(start: int?, stop: int?, step: int?)` /
   `set_slice_range(start: int?, stop: int?, step: int?, value)`，并要求
   `Sliceable` 实现方提供 `length()` 供边界归一化；wrapper 与用户
@@ -145,10 +145,10 @@ proto MutableIndexable[C any, K any, V any] {
 
 | 类型 | `Indexable` | `MutableIndexable` | `length` |
 |---|---|---|---|
-| `Array` | `Indexable[int, number]` | `MutableIndexable[Array, int, number]` | 元素个数 |
-| `Vector` | `Indexable[int, number]` | `MutableIndexable[Vector, int, number]` | 元素个数 |
-| `Matrix` | `Indexable[int, MatrixLine]` | `MutableIndexable[Matrix, int, Vector]` | 行数 |
-| `MatrixLine` | `Indexable[int, number]` | `MutableIndexable[MatrixLine, int, number]` | 元素个数 |
+| `Array` | `Indexable<int, number>` | `MutableIndexable<Array, int, number>` | 元素个数 |
+| `Vector` | `Indexable<int, number>` | `MutableIndexable<Vector, int, number>` | 元素个数 |
+| `Matrix` | `Indexable<int, MatrixLine>` | `MutableIndexable<Matrix, int, Vector>` | 行数 |
+| `MatrixLine` | `Indexable<int, number>` | `MutableIndexable<MatrixLine, int, number>` | 元素个数 |
 
 - `Array` / `Vector` / `Matrix` 增加 `length(self): int` 方法，保留现有 `len`；
 - `bytes` / `string` 是只读内置容器，不要求实现 `MutableIndexable`；
@@ -237,7 +237,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | `squeeze(dim)` | `m.squeeze(dim)` | `Vector` |
 | `unsqueeze(dim)` | `m.unsqueeze(dim)` | `tensor` |
 | `reshape(shape)` | `m.reshape(shape)` | `tensor` |
-| `strides()` / `shape()` / `is_contiguous()` | 同名 | `list[int]` / `list[int]` / `bool` |
+| `strides()` / `shape()` / `is_contiguous()` | 同名 | `list<int>` / `list<int>` / `bool` |
 | `contiguous()` | `m.contiguous()` | `Matrix`（已连续时共享，否则 dense 副本） |
 | — | `m.row(i)` / `m.col(j)` | `Vector`（view 物化值） |
 
@@ -269,7 +269,7 @@ m[i:j]  =>  m 的行范围 view（Matrix，等价 m.slice(0, i, j)）
 | 切片 | `a[i:j]` / `v[i:j]` / `m[i:j]` view、边界归一化、`m[i:j].slice(1,k,l)`、正 step strided view、负 step 副本、逐维整数下标 `m[0:][j]` |
 | 位置 | 变量、参数、字段、下标、ref target；非位置接收者报错 |
 | 别名 | `let row = m[i]` 后写 `row` 不修改 `m`；两侧共享 tensor 的 COW 分离 |
-| 协议 | `[T Indexable[int, number]]` 泛型调用；原型签名匹配；只读类型满足读侧 |
+| 协议 | `[T Indexable<int, number>]` 泛型调用；原型签名匹配；只读类型满足读侧 |
 | 错误 | 越界、非 place、类型不匹配、只读容器 |
 | 后端 | AST、VM、JIT |
 | 工具 | ASan/UBSan、TSan |

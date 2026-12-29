@@ -6,8 +6,8 @@
 #include <vector>
 
 /*
- * Parsed form of a type descriptor such as "Box[int]" or
- * "dict[string, list[int]]".  Descriptors are syntax-level: they name types
+ * Parsed form of a type descriptor such as "Box<int>" or
+ * "dict<string, list<int>>".  Descriptors are syntax-level: they name types
  * and type arguments but do not carry runtime values.
  */
 struct type_descriptor;

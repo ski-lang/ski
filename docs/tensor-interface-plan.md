@@ -221,7 +221,7 @@ tensor.flip(t, dims) -> tensor
 tensor.roll(t, shift, dim) -> tensor
 tensor.tile(t, reps) -> tensor
 tensor.stack(tensors, dim = 0) -> tensor
-tensor.unbind(t, dim = 0) -> list[tensor]
+tensor.unbind(t, dim = 0) -> list<tensor>
 ```
 
 规则：

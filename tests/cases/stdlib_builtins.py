@@ -280,8 +280,8 @@ def run_cases():
         "let dict = 8;\n"
         "std.console.write_line(str(list));\n"
         "std.console.write_line(str(dict));\n"
-        "let xs: list[int] = [1];\n"
-        "let d: dict[str, int] = {\"a\": 1};\n"
+        "let xs: list<int> = [1];\n"
+        "let d: dict<str, int> = {\"a\": 1};\n"
         "std.console.write_line(xs);\n"
         "std.console.write_line(d);\n",
         stdout_all=["7", "8", "[1]", "{a: 1}"],
@@ -3349,7 +3349,7 @@ def run_cases():
           stdout_all=["0", "0"])
     check("nested struct and aggregate defaults",
           "struct Inner { x: int; }\n"
-          "struct Outer { inner: Inner; p: pair[int, string]; "
+          "struct Outer { inner: Inner; p: pair<int, string>; "
           "u: int | string; n: int?; }\n"
           "let o: Outer;\n"
           "std.console.write(str(o));\n",
@@ -4198,7 +4198,7 @@ def run_cases():
           "struct Range {\n"
           "  start: int;\n"
           "  end: int;\n"
-          "  func iter(self): generator[int] {\n"
+          "  func iter(self): generator<int> {\n"
           "    for let i = self.start; i < self.end; i = i + 1 { yield i; }\n"
           "  }\n"
           "}\n"

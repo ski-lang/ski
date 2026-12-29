@@ -42,7 +42,7 @@ Phase 3 已把内部前缀统一为 `ski` / `SKI`：
 ## 异步接口统一为 `*_async`
 
 `*_task` 名称全部删除，异步接口改名为 `*_async`，并且是**普通函数**：返回同步版本
-的值类型，而不是 `task[...]`。必须通过 `launch` / `await` 调用；当前不在 fiber 内
+的值类型，而不是 `task<...>`。必须通过 `launch` / `await` 调用；当前不在 fiber 内
 时抛 `async.requires_fiber`。
 
 | 旧名 | 新名 | 返回值 |
@@ -300,7 +300,7 @@ let s = std.string.format("{} + {}", 1, 2);
 - `process` 可赋给 `process_handle`，反向不允许；
 - `process_pipe` 属于 `stream`，`process_io` 不属于 `stream`；
 - `thread_endpoint` 属于 `endpoint`；`thread_future` / `worker_job` 属于 `job`；
-- `Shared[T]` / `Locked[T]` 是显式跨线程共享能力类型；`Locked[T]` 运行时满足 `Lockable`，`Shared[T].get()` / `load()` 返回 `T` 的独立副本。
+- `Shared<T>` / `Locked<T>` 是显式跨线程共享能力类型；`Locked<T>` 运行时满足 `Lockable`，`Shared<T>.get()` / `load()` 返回 `T` 的独立副本。
 
 ### 迁移示例
 
@@ -325,7 +325,7 @@ std.process.wait(piped["process"]);
 let caps = std.sys.capabilities();
 let t = std.thread.spawn_script("worker.ski", msg, {"channel": 1});
 let reply = t.channel.recv(1000);
-let m: Locked[int] = std.thread.Locked(0);
+let m: Locked<int> = std.thread.Locked(0);
 let v = m.lock(func(old) { return old + 1; });
 let snap = std.thread.Shared({"items": [1, 2]});
 let copy = snap.get();
@@ -366,7 +366,7 @@ package namespace 访问不受影响。
 
 ## 切片协议与 list / bytes 切片赋值
 
-`std.ops` 新增 `Sliceable[S]` / `MutableSliceable[C, R]`，方法签名为
+`std.ops` 新增 `Sliceable<S>` / `MutableSliceable<C, R>`，方法签名为
 `slice_range(start: int?, stop: int?, step: int?)` /
 `set_slice_range(start: int?, stop: int?, step: int?, value)`。用户类型实现后
 即可被切片和切片赋值；wrapper 与内置切片路径也统一传递 `step`（wrapper
@@ -411,7 +411,7 @@ let kept = r;           // 无标注：保持 ref Point
 
 - 协议槽位（按目标分派方法）；
 - `ref U` / `weak U`；
-- `union[T, ...]`（ref 是显式成员，需写 `union[ref T, ...]` 或先 `r.*`）；`T?` 例外：单一非 null 成员的可空目标会解包；
+- `union<T, ...>`（ref 是显式成员，需写 `union<ref T, ...>` 或先 `r.*`）；`T?` 例外：单一非 null 成员的可空目标会解包；
 - `any` 目标。
 
 `weak T` 不能直接解包为 `T`，需要先 `std.ref.upgrade`。
@@ -433,34 +433,15 @@ a == Point { x: 1 }  // true
 
 ```text
 let r = ref(Point { x: 1 });
-let d: dict[ref Point, int] = {};
+let d: dict<ref Point, int> = {};
 d[r] = 1;                        // 存的是 Point { x: 1 } 快照
 d[Point { x: 1 }];               // 1
 r.x = 2;                         // 目标修改后旧 key 不再匹配
 ```
 
-## 泛型约束移除 `type` / `proto` 标记
+## 泛型语法统一为 `<...>`
 
-泛型参数列表不再接受 `type` / `proto` 标记：约束直接写类型或协议名，由类型检查器解析每一项。
-
-| 旧写法 | 新写法 |
-| --- | --- |
-| `[T type int \| string]` | `[T int \| string]` |
-| `[V proto Drawable]` | `[V Drawable]` |
-| `[T proto Hashable & Drawable]` | `[T Hashable & Drawable]` |
-| `[T proto Add[T, T]]` | `[T Add[T, T]]` |
-
-`&` 表示同时满足多个协议，优先级高于 `|`；`|` 分支可以混合具体类型和 `&` 协议组：
-
-```text
-[T Drawable & Keyed | int]   // 等价于 [T (Drawable & Keyed) | int]
-```
-
-具体类型不能出现在 `&` 组中，`any` 只能单独使用。旧标记会按普通名字解析并导致语法或类型错误，不保留兼容别名。
-
-## 泛型尖括号语法 `<...>`
-
-泛型声明、类型标注、显式泛型调用、泛型函数值、struct/enum 字面量和类型描述符字符串现在支持 C++ 风格 `<...>`：
+泛型声明、类型标注、显式泛型调用、泛型函数值、struct/enum 字面量、类型描述符字符串以及 envelope `$type` 统一使用 C++ 风格 `<...>`：
 
 ```text
 struct Box<T any> { value: T; }
@@ -469,9 +450,25 @@ func identity<T any>(x: T): T { return x; }
 let a: Box<int> = Box<int> { value: 1 };
 identity<int>(1);
 std.meta.type_args("Box<int>");
+std.struct.encode(box, "Box<int>");   // $type 使用 "Box<int>"
 ```
 
-旧的方括号写法（`struct Box[T any]`、`Box[int]`、`identity[int](1)` 等）仍然兼容，两种写法可以混用。类型描述符和反射输入同时接受两种写法；规范化显示字符串暂时仍输出 `Box[int]` 形式，因此不需要迁移现有代码或序列化数据。`ski fmt` 会把泛型角度括号格式化为紧凑形式（例如 `Box<int> = ...`）。
+此前用于泛型的方括号写法已移除，不再作为泛型语法解析：
+
+| 旧写法（已移除） | 新写法 |
+| --- | --- |
+| `struct Box[T any]` | `struct Box<T any>` |
+| `Box[int]` | `Box<int>` |
+| `identity[int](1)` | `identity<int>(1)` |
+| `std.meta.type_args("Box[int]")` | `std.meta.type_args("Box<int>")` |
+
+`&` 仍表示同时满足多个协议，优先级高于 `|`；`|` 分支可以混合具体类型和 `&` 协议组：
+
+```text
+<T Drawable & Keyed | int>   // 等价于 <T (Drawable & Keyed) | int>
+```
+
+具体类型不能出现在 `&` 组中，`any` 只能单独使用。方括号仍用于索引、切片以及宏片段约束（如 `type[int | string]` / `expr[lvalue]`）。旧的 `type` / `proto` 约束标记也已移除，约束直接写类型或协议名。`ski fmt` 会把泛型角度括号格式化为紧凑形式（例如 `Box<int> = ...`）。
 
 ## std.raw
 

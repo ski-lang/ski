@@ -33,7 +33,7 @@ std.log.log_to!(logger, level, message[, fields])      // 宏
 std.log.new(options?)                  → logger
 std.log.emit(level, message[, fields])
 std.log.enabled(level)                 → bool
-std.log.levels()                       → list[string]
+std.log.levels()                       → list<string>
 std.log.flush()
 std.log.set_level(level)
 

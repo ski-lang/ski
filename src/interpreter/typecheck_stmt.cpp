@@ -683,7 +683,7 @@ bool Checker::check_stmt(struct ast *stmt, Env &env){
                                     std::string("type ") +
                                     type_display(iterable) +
                                     " does not implement Iterable; "
-                                    "iter must return generator[T]";
+                                    "iter must return generator<T>";
                                 report_error(f->line, f->column,
                                              message.c_str());
                                 return false;
