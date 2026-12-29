@@ -86,10 +86,6 @@ package parser {
       out = out + "." + name["text"];
       j += 2;
     }
-    if (tok(toks, j)["kind"] == "question") {
-      out = out + "?";
-      j += 1;
-    }
     if (tok(toks, j)["kind"] == "lt") {
       out = out + "<";
       j += 1;
@@ -111,8 +107,13 @@ package parser {
         j += 1;
       }
     }
-    while (tok(toks, j)["kind"] == "pipe") {
-      out = out + "|";
+    if (tok(toks, j)["kind"] == "question") {
+      out = out + "?";
+      j += 1;
+    }
+    while (tok(toks, j)["kind"] == "pipe" ||
+           tok(toks, j)["kind"] == "amp") {
+      out = out + tok(toks, j)["text"];
       j += 1;
       let r = parse_type_name(toks, j);
       out = out + r[0];
@@ -311,53 +312,7 @@ package parser {
   }
 
   func parse_pattern_type(toks, i) {
-    let j = i;
-    let prefix = "";
-    let t = tok(toks, i);
-    if (t["kind"] == "ident" &&
-        (t["text"] == "ref" || t["text"] == "weak")) {
-      prefix = t["text"] + " ";
-      j += 1;
-      t = tok(toks, j);
-    }
-    let out = "";
-    if (t["kind"] == "ident" || t["kind"] == "keyword") {
-      out = prefix + t["text"];
-      j += 1;
-    } else {
-      return ["", i];
-    }
-    while (tok(toks, j)["kind"] == "dot") {
-      let name = tok(toks, j + 1);
-      out = out + "." + name["text"];
-      j += 2;
-    }
-    if (tok(toks, j)["kind"] == "question") {
-      out = out + "?";
-      j += 1;
-    }
-    if (tok(toks, j)["kind"] == "lbracket") {
-      out = out + "[";
-      j += 1;
-      let more = true;
-      while (more && tok(toks, j)["kind"] != "rbracket" &&
-             tok(toks, j)["kind"] != "eof") {
-        let r = parse_type_name(toks, j);
-        out = out + r[0];
-        j = r[1];
-        if (tok(toks, j)["kind"] == "comma") {
-          out = out + ",";
-          j += 1;
-        } else {
-          more = false;
-        }
-      }
-      if (tok(toks, j)["kind"] == "rbracket") {
-        out = out + "]";
-        j += 1;
-      }
-    }
-    return [out, j];
+    return parse_type_name(toks, i);
   }
 
   func parse_pattern_field(toks, i) {
@@ -513,11 +468,12 @@ package parser {
       let vt = tok(toks, i + 1);
       if (vt["kind"] == "int" || vt["kind"] == "float" ||
           vt["kind"] == "string" || vt["kind"] == "char" ||
-          vt["kind"] == "byte_char" ||
+          vt["kind"] == "byte_char" || vt["kind"] == "ident" ||
+          vt["kind"] == "minus" ||
           (vt["kind"] == "keyword" &&
            (vt["text"] == "true" || vt["text"] == "false" ||
             vt["text"] == "null"))) {
-        let v = parse_primary(toks, i + 1);
+        let v = parse_unary(toks, i + 1);
         return [node("match_lit", span_dict(t["span"], v[0]["span"]),
                      {"value": v[0]}), v[1]];
       }

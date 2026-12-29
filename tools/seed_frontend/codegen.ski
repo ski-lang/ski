@@ -379,7 +379,7 @@ package codegen {
     }
   }
 
-  func cg_compile_expr_payload(expr, suffix) {
+  func cg_compile_expr_ir(expr, suffix, emit_return) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -397,10 +397,8 @@ package codegen {
     cg_runtime_scopes = 0;
     cg_in_function = true;
     cg_compile_expr(expr);
-    cg_emit(112, 0, 0, 0);
-    let fn_bytes = bytecode.encode_ir(cg_ir);
-    let fn_slots = cg_ir["upvalue_slots"];
-    let payload = bytecode.encode_function_payload(fn_bytes, fn_slots);
+    if (emit_return) { cg_emit(112, 0, 0, 0); }
+    let result_ir = cg_ir;
     cg_ir = saved_ir;
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
@@ -409,7 +407,14 @@ package codegen {
     if (pushed_outer) {
       cg_outer_frames.remove_at_in_place((cg_outer_frames).length() - 1);
     }
-    return payload;
+    return result_ir;
+  }
+
+  func cg_compile_expr_payload(expr, suffix) {
+    let inner = cg_compile_expr_ir(expr, suffix, true);
+    let fn_bytes = bytecode.encode_ir(inner);
+    let fn_slots = inner["upvalue_slots"];
+    return bytecode.encode_function_payload(fn_bytes, fn_slots);
   }
 
   func cg_compile_enum_decl(node, exported) {
@@ -1149,6 +1154,7 @@ package codegen {
       "has_literal_value": 0,
       "literal_tag": 0,
       "literal_value": 0,
+      "literal_expr": null,
       "items": [],
       "child": -1,
       "fields": [],
@@ -1363,10 +1369,46 @@ package codegen {
     d["type_name_meta"] = part["name"];
     d["type_source"] = part["source"];
     d["type_nullable"] = part["nullable"];
-    d["type_arity"] = part["arity"];
+    d["type_arity"] = (part["args"]).length();
     d["type_display"] = part["display"];
     d["type_graph"] = part;
     return d;
+  }
+
+  func cg_add_type_pattern_desc(part, root_bindings, is_root) {
+    if (part != null && part["kind"] == 36 &&
+        (part["args"]).length() > 1) {
+      let items = [];
+      let args = part["args"];
+      let i = 0;
+      while (i < (args).length()) {
+        items.append_in_place(
+          cg_add_type_pattern_desc(args[i], [], false));
+        i += 1;
+      }
+      let d = cg_pattern_base(3);
+      d["items"] = items;
+      if (is_root) { d["binding_slots"] = root_bindings; }
+      return cg_pattern_append(d);
+    }
+    if (part != null && part["kind"] == 37 &&
+        (part["args"]).length() > 1) {
+      let items = [];
+      let args = part["args"];
+      let i = 0;
+      while (i < (args).length()) {
+        items.append_in_place(
+          cg_add_type_pattern_desc(args[i], [], false));
+        i += 1;
+      }
+      let d = cg_pattern_base(4);
+      d["items"] = items;
+      if (is_root) { d["binding_slots"] = root_bindings; }
+      return cg_pattern_append(d);
+    }
+    let td = cg_type_pattern_desc(part);
+    if (is_root) { td["binding_slots"] = root_bindings; }
+    return cg_pattern_append(td);
   }
 
   func cg_pattern_names_raw(pat) {
@@ -1448,12 +1490,21 @@ package codegen {
     let fields = pat["fields"];
     let d = cg_pattern_base(0);
     if (pk == "match_lit") {
-      let lp = cg_literal_parts(fields["value"]);
+      let val = fields["value"];
+      let vk = val["kind"];
       d["kind"] = 0;
-      d["has_literal_value"] = 1;
-      d["literal_tag"] = lp["tag"];
-      d["literal_value"] = lp["value"];
       d["binding_slots"] = root_bindings;
+      if (vk == "int" || vk == "float" || vk == "string" ||
+          vk == "char" || vk == "byte_char" ||
+          vk == "literal" || vk == "unary") {
+        let lp = cg_literal_parts(val);
+        d["has_literal_value"] = 1;
+        d["literal_tag"] = lp["tag"];
+        d["literal_value"] = lp["value"];
+      } else {
+        d["has_literal_value"] = 0;
+        d["literal_expr"] = cg_compile_expr_ir(val, "$pattern", false);
+      }
       return cg_pattern_append(d);
     }
     if (pk == "match_wildcard") {
@@ -1529,24 +1580,9 @@ package codegen {
       return cg_pattern_append(d);
     }
     if (pk == "match_type") {
-      let parts = cg_type_parse(fields["type"]);
-      if ((parts).length() > 1) {
-        let items = [];
-        let i = 0;
-        while (i < (parts).length()) {
-          let md = cg_type_pattern_desc(parts[i]);
-          items.append_in_place(cg_pattern_append(md));
-          i += 1;
-        }
-        d["kind"] = 3;
-        d["items"] = items;
-        d["binding_slots"] = root_bindings;
-        return cg_pattern_append(d);
-      }
-      if ((parts).length() == 1) {
-        let td = cg_type_pattern_desc(parts[0]);
-        td["binding_slots"] = root_bindings;
-        return cg_pattern_append(td);
+      let desc = cg_type_from_text(fields["type"], cg_source);
+      if (desc != null) {
+        return cg_add_type_pattern_desc(desc, root_bindings, true);
       }
       d["kind"] = 2;
       d["has_type"] = 1;

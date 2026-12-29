@@ -230,7 +230,14 @@ package bytecode {
     } else {
       enc_u8(out, 0);
     }
-    enc_u8(out, 0);  // literal_expr
+    let literal_expr = pat["literal_expr"];
+    if (literal_expr == null) {
+      enc_u8(out, 0);
+    } else {
+      enc_u8(out, 1);
+      enc_u8(out, 0);
+      out.push(encode_ir(literal_expr));
+    }
     let items = pat["items"];
     enc_u32(out, (items).length());
     let i = 0;

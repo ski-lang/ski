@@ -843,6 +843,27 @@ println(neg + "|" + eq + "|" + str(comb) + "|" + str(whole) + "|" + str(guard_fa
         "int:1,str,pt:3,float,bool,null,list,dict\npt:7|nope\nneg:-3|four|14|9|10\n",
     ),
     (
+        "match_value_and_composite_types",
+        '''
+const IDLE = "idle";
+const LIMIT = 7;
+enum E { A; B; }
+let v1 = match (IDLE) { case == IDLE => "idle"; default => "no"; };
+let v2 = match (LIMIT) { case == LIMIT => "limit"; default => "no"; };
+let v3 = match (E.A) { case == E.A => "a"; default => "no"; };
+let v4 = match (E.B) { case == E.A => "a"; default => "no"; };
+println(v1 + ":" + v2 + ":" + v3 + ":" + v4);
+let p1 = match ([1, 2]) { case is list<int> => "l"; default => "no"; };
+let p2 = match (["a"]) { case is list<int> => "l"; default => "no"; };
+let p3 = match (1) { case is int | string => "u"; default => "no"; };
+let p4 = match (1) { case is int & number => "i"; default => "no"; };
+let p5 = match (1.5) { case is int & number => "i"; default => "no"; };
+let p6 = match ((1, "x")) { case is tuple<int, string> => "t"; default => "no"; };
+println(p1 + ":" + p2 + ":" + p3 + ":" + p4 + ":" + p5 + ":" + p6);
+''',
+        "idle:limit:a:no\nl:l:u:i:no:t\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1321,6 +1342,11 @@ ERROR_CASES = [
     (
         "proto_duplicate_method",
         'proto P { func f(self); func f(self); }\n',
+        "TYP0001",
+    ),
+    (
+        "match_value_undefined",
+        'let x = match (1) { case == NOPE => 1; default => 0; };\n',
         "TYP0001",
     ),
 ]

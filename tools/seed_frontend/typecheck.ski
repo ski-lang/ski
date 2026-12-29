@@ -1075,15 +1075,15 @@ package typecheck {
       let aty = value_ty;
       if (inner != null && inner["kind"] == "match_type") {
         let ts = inner["fields"]["type"];
-        let parts = std.string.split(ts, "|");
-        if ((parts).length() == 1) {
+        if (std.string.contains(ts, "|") != 1 &&
+            std.string.contains(ts, "&") != 1) {
           let ts2 = tc_trim_nullable(ts);
           if (std.string.starts_with(ts2, "ref ")) {
             ts2 = std.string.substr(ts2, 4);
           } else if (std.string.starts_with(ts2, "weak ")) {
             ts2 = std.string.substr(ts2, 5);
           }
-          if (!std.string.ends_with(ts2, "]")) { aty = ts2; }
+          aty = ts2;
         }
       }
       tc_bind_pattern_name(fields["name"], aty, pat, annotated);
@@ -1190,6 +1190,47 @@ package typecheck {
     return tname;
   }
 
+  func tc_check_pattern_values(pat) {
+    if (pat == null) { return; }
+    let pk = pat["kind"];
+    let fields = pat["fields"];
+    if (pk == "match_lit") {
+      let v = fields["value"];
+      let vk = v["kind"];
+      if (vk != "int" && vk != "float" && vk != "string" &&
+          vk != "char" && vk != "byte_char" && vk != "literal") {
+        tc_check_node(v);
+      }
+      return;
+    }
+    if (pk == "match_as") {
+      tc_check_pattern_values(fields["pattern"]);
+      return;
+    }
+    if (pk == "match_or" || pk == "match_list" ||
+        pk == "match_tuple") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_check_pattern_values(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (pk == "match_struct") {
+      let list = fields["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        let f = list[i];
+        if (!f["rest"]) {
+          tc_check_pattern_values(f["pattern"]);
+        }
+        i += 1;
+      }
+      return;
+    }
+  }
+
   func tc_check_match(node) {
     let fields = node["fields"];
     let subj_ty = tc_check_node(fields["expr"]);
@@ -1202,6 +1243,7 @@ package typecheck {
       tc_push_scope();
       let pat = arm["pattern"];
       tc_pat_seen = {};
+      tc_check_pattern_values(pat);
       tc_bind_match_pattern(pat, true, subj_ty);
       if (arm["guard"] != null) { tc_check_node(arm["guard"]); }
       let ty = tc_check_node(arm["body"]);
