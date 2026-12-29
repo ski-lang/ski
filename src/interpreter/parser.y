@@ -1845,13 +1845,6 @@ static struct ast *bracket_args_list(struct ast *args) {
     return newlist(args, NULL);
 }
 
-static bool is_known_generic_function(struct ast *expr) {
-    if (!expr || expr->nodetype != 'N')
-        return false;
-    const struct symref *ref = (const struct symref *)expr;
-    return ref->name && g_generic_function_names.count(ref->name) != 0;
-}
-
 /* For an angle generic application, consume the payload as raw tokens; the
  * type arguments are later parsed from the source span. */
 static void begin_generic_payload(struct ast *callee) {
@@ -2029,13 +2022,12 @@ static struct generic_type_arg *capture_generic_type_args(
     return args;
 }
 
-static struct ast *new_generic_index_expr(
+static struct ast *new_generic_expr_node(
     struct ast *callee, int start_line, int start_column, int end_line,
-    int end_column, bool generic_function_value) {
-    struct ast *result =
-        newindex(callee, NULL, start_line, start_column, end_line,
-                 end_column, true, generic_function_value);
-    struct index_node *node = (struct index_node *)result;
+    int end_column) {
+    struct ast *result = newgenericapply(
+        callee, start_line, start_column, end_line, end_column);
+    struct generic_apply_node *node = (struct generic_apply_node *)result;
     node->type_args = capture_generic_type_args(
         start_line, start_column, end_line, end_column,
         &node->type_args_error);
@@ -2078,10 +2070,9 @@ static struct ast *make_generic_expr(struct bracket_args *args) {
     if (!args)
         return nullptr;
     struct ast *callee = args->callee;
-    struct ast *result = new_generic_index_expr(
+    struct ast *result = new_generic_expr_node(
         callee, args->start_line, args->start_column,
-        args->end_line, args->end_column,
-        is_known_generic_function(callee));
+        args->end_line, args->end_column);
     free_bracket_args(args);
     return result;
 }
@@ -2128,7 +2119,8 @@ static struct ast *new_launch_expr(struct ast *value) {
 /* A postfix chain such as `f().field` is still launched from its call, but the
  * whole chain must finish inside the fiber before `await` waits for it. */
 static bool postfix_chain_has_call(struct ast *node) {
-    while (node && (node->nodetype == 'j' || node->nodetype == 'G'))
+    while (node && (node->nodetype == 'j' || node->nodetype == 'G' ||
+                    node->nodetype == NODE_GENERIC_APPLY))
         node = node->l;
     return node && node->nodetype == 'C';
 }
@@ -2161,22 +2153,22 @@ static struct ast *new_await_expr(struct ast *value) {
 }
 
 static struct ast *new_member_or_enum_literal(struct ast *base, char *field) {
-    if (base && base->nodetype == 'G') {
-        struct index_node *index = (struct index_node *)base;
-        if (index->generic_candidate && index->l &&
-            index->l->nodetype == 'N') {
-            const char *name = ((struct symref *)index->l)->name;
+    if (base && base->nodetype == NODE_GENERIC_APPLY) {
+        struct generic_apply_node *generic =
+            (struct generic_apply_node *)base;
+        if (generic->l && generic->l->nodetype == 'N') {
+            const char *name = ((struct symref *)generic->l)->name;
             struct ast *lit = newenumlit(
                 copy_text(name ? name : ""),
                 copy_text(diag_current_source_name().c_str()), field, NULL,
                 NULL);
             struct enum_lit_node *node = (struct enum_lit_node *)lit;
             node->has_type_args = true;
-            node->type_args_span = index->span;
-            node->type_args = index->type_args;
-            node->type_args_error = index->type_args_error;
-            index->type_args = NULL;
-            index->type_args_error = NULL;
+            node->type_args_span = generic->span;
+            node->type_args = generic->type_args;
+            node->type_args_error = generic->type_args_error;
+            generic->type_args = NULL;
+            generic->type_args_error = NULL;
             treefree(base);
             return lit;
         }
@@ -3816,17 +3808,18 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         struct source_span type_span = {};
         struct generic_type_arg *generic_args = NULL;
         char *generic_error = NULL;
-        if ($1 && $1->nodetype == 'G') {
-            struct index_node *index = (struct index_node *)$1;
-            if (index->l && index->l->nodetype == 'N' &&
-                ((struct symref *)index->l)->name) {
-                type_name = ((struct symref *)index->l)->name;
-                type_span = index->span;
+        if ($1 && $1->nodetype == NODE_GENERIC_APPLY) {
+            struct generic_apply_node *generic =
+                (struct generic_apply_node *)$1;
+            if (generic->l && generic->l->nodetype == 'N' &&
+                ((struct symref *)generic->l)->name) {
+                type_name = ((struct symref *)generic->l)->name;
+                type_span = generic->span;
             }
-            generic_args = index->type_args;
-            generic_error = index->type_args_error;
-            index->type_args = NULL;
-            index->type_args_error = NULL;
+            generic_args = generic->type_args;
+            generic_error = generic->type_args_error;
+            generic->type_args = NULL;
+            generic->type_args_error = NULL;
         } else if ($1 && $1->nodetype == 'N' &&
                    ((struct symref *)$1)->name) {
             type_name = ((struct symref *)$1)->name;
@@ -3835,7 +3828,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
                         copy_text(diag_current_source_name().c_str()),
                         $3, NULL, (struct struct_init *)$5);
         struct enum_lit_node *node = (struct enum_lit_node *)$$;
-        node->has_type_args = $1 && $1->nodetype == 'G';
+        node->has_type_args = $1 && $1->nodetype == NODE_GENERIC_APPLY;
         node->type_args_span = type_span;
         node->type_args = generic_args;
         node->type_args_error = generic_error;
@@ -3853,17 +3846,18 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
         struct source_span type_span = {};
         struct generic_type_arg *generic_args = NULL;
         char *generic_error = NULL;
-        if ($1 && $1->nodetype == 'G') {
-            struct index_node *index = (struct index_node *)$1;
-            if (index->l && index->l->nodetype == 'N' &&
-                ((struct symref *)index->l)->name) {
-                type_name = ((struct symref *)index->l)->name;
-                type_span = index->span;
+        if ($1 && $1->nodetype == NODE_GENERIC_APPLY) {
+            struct generic_apply_node *generic =
+                (struct generic_apply_node *)$1;
+            if (generic->l && generic->l->nodetype == 'N' &&
+                ((struct symref *)generic->l)->name) {
+                type_name = ((struct symref *)generic->l)->name;
+                type_span = generic->span;
             }
-            generic_args = index->type_args;
-            generic_error = index->type_args_error;
-            index->type_args = NULL;
-            index->type_args_error = NULL;
+            generic_args = generic->type_args;
+            generic_error = generic->type_args_error;
+            generic->type_args = NULL;
+            generic->type_args_error = NULL;
         } else if ($1 && $1->nodetype == 'N' &&
                    ((struct symref *)$1)->name) {
             type_name = ((struct symref *)$1)->name;
@@ -3872,7 +3866,7 @@ exp: exp '+' exp                          { $$ = newarith('+', $1, $3); }
                         copy_text(diag_current_source_name().c_str()),
                         $3, NULL, NULL);
         struct enum_lit_node *node = (struct enum_lit_node *)$$;
-        node->has_type_args = $1 && $1->nodetype == 'G';
+        node->has_type_args = $1 && $1->nodetype == NODE_GENERIC_APPLY;
         node->type_args_span = type_span;
         node->type_args = generic_args;
         node->type_args_error = generic_error;

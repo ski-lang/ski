@@ -1234,6 +1234,18 @@ static struct ast *clone_index_node(const struct ast *node,
     (void)context;
     const struct index_node *source =
         (const struct index_node *)node;
+    struct index_node *copy = copy_node(source);
+    copy->l = clone_node(node->l, state, clone_context::expr);
+    copy->r = clone_node(node->r, state, clone_context::expr);
+    return (struct ast *)copy;
+}
+
+static struct ast *clone_generic_apply_node(const struct ast *node,
+                                            expansion_state &state,
+                                            clone_context context) {
+    (void)context;
+    const struct generic_apply_node *source =
+        (const struct generic_apply_node *)node;
     if (state.template_body &&
         invalid_template_generic_args(source->type_args,
                                       source->type_args_error)) {
@@ -1242,16 +1254,9 @@ static struct ast *clone_index_node(const struct ast *node,
         state.failed = true;
         return NULL;
     }
-    struct index_node *copy = copy_node(source);
+    struct generic_apply_node *copy = copy_node(source);
     copy->l = clone_node(node->l, state, clone_context::expr);
-    /* The bracket expression is syntax only for an explicit generic
-     * application.  It may contain a `#T` placeholder; cloning it as
-     * an expression would reject a valid type argument, so keep the
-     * captured type_args and drop the unneeded index expression. */
-    copy->r =
-        (source->generic_candidate || source->generic_function_value)
-            ? NULL
-            : clone_node(node->r, state, clone_context::expr);
+    copy->r = NULL;
     copy->type_args = substitute_generic_type_args(
         source->type_args, state, node->line, node->column);
     copy->type_args_error = source->type_args_error
@@ -1360,6 +1365,8 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             return clone_control((const struct control_stmt *)node, state);
         case 'G':
             return clone_index_node(node, state, context);
+        case NODE_GENERIC_APPLY:
+            return clone_generic_apply_node(node, state, context);
 
         case NODE_BRACKET_APPLY: {
             const struct bracket_apply_node *source =

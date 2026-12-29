@@ -1612,6 +1612,8 @@ struct Compiler {
             case 'G':
             case 'j':
                 return grow_pure(node->l) && grow_pure(node->r);
+            case NODE_GENERIC_APPLY:
+                return grow_pure(node->l);
             default:
                 return false;
         }
@@ -2551,19 +2553,21 @@ struct Compiler {
                 compile_dict(node);
                 return;
 
-            case 'G': {
-                struct index_node *generic = (struct index_node *)node;
-                if (generic->generic_function_value) {
-                    compile(node->l);
-                    /* Keep the type arguments on the function value so a
-                     * stored `f[int]` still knows them at call time. */
-                    if (generic->type_args) {
-                        uint32_t desc = add_call_desc(
-                            {}, collect_type_args(generic->type_args));
-                        emit(Op::BindTypeArgs, 0, 0, desc, loc_of(node));
-                    }
-                    return;
+            case NODE_GENERIC_APPLY: {
+                struct generic_apply_node *generic =
+                    (struct generic_apply_node *)node;
+                compile(node->l);
+                /* Keep the type arguments on the function value so a stored
+                 * `f<T>` still knows them at call time. */
+                if (generic->type_args) {
+                    uint32_t desc = add_call_desc(
+                        {}, collect_type_args(generic->type_args));
+                    emit(Op::BindTypeArgs, 0, 0, desc, loc_of(node));
                 }
+                return;
+            }
+
+            case 'G': {
                 /*
                  * `name[key]` with a compile-time key avoids reloading and
                  * duplicating both the container and the key on every
@@ -4867,12 +4871,10 @@ struct Compiler {
          * not rewritten by the checker, so fall back to the bracket node. */
         struct generic_type_arg *call_type_args = call->type_args;
         if (!call_type_args && call->callee &&
-            call->callee->nodetype == 'G') {
-            struct index_node *generic =
-                (struct index_node *)call->callee;
-            if (generic->generic_candidate ||
-                generic->generic_function_value)
-                call_type_args = generic->type_args;
+            call->callee->nodetype == NODE_GENERIC_APPLY) {
+            struct generic_apply_node *generic =
+                (struct generic_apply_node *)call->callee;
+            call_type_args = generic->type_args;
         }
 
         /* `obj.method(args)` avoids materializing a bound method value.

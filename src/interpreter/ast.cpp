@@ -1773,8 +1773,7 @@ struct ast *newbracketapply(struct ast *base, int start_line,
 
 struct ast *newindex(struct ast *container, struct ast *index,
                      int start_line, int start_column, int end_line,
-                     int end_column, bool generic_candidate,
-                     bool generic_function_value) {
+                     int end_column) {
     struct index_node *a =
         (struct index_node *)ast_node_alloc(sizeof(struct index_node));
     if (!a) {
@@ -1790,8 +1789,26 @@ struct ast *newindex(struct ast *container, struct ast *index,
     a->span.start_column = start_column;
     a->span.end_line = end_line;
     a->span.end_column = end_column;
-    a->generic_candidate = generic_candidate;
-    a->generic_function_value = generic_function_value;
+    return (struct ast *)a;
+}
+
+struct ast *newgenericapply(struct ast *callee, int start_line,
+                            int start_column, int end_line, int end_column) {
+    struct generic_apply_node *a = (struct generic_apply_node *)
+        ast_node_alloc(sizeof(struct generic_apply_node));
+    if (!a) {
+        yyerror("out of space");
+        std::exit(0);
+    }
+    a->nodetype = NODE_GENERIC_APPLY;
+    set_loc(a, callee ? callee->line : start_line,
+            callee ? callee->column : start_column);
+    a->l = callee;
+    a->r = NULL;
+    a->span.start_line = start_line;
+    a->span.start_column = start_column;
+    a->span.end_line = end_line;
+    a->span.end_column = end_column;
     a->type_args = NULL;
     a->type_args_error = NULL;
     return (struct ast *)a;
@@ -2043,10 +2060,17 @@ void treefree(struct ast *a) {
             break;
         case 'G': {
             struct index_node *index = (struct index_node *)a;
-            freegenerictypeargs(index->type_args);
-            std::free(index->type_args_error);
             treefree(index->r);
             treefree(index->l);
+            break;
+        }
+        case NODE_GENERIC_APPLY: {
+            struct generic_apply_node *generic =
+                (struct generic_apply_node *)a;
+            freegenerictypeargs(generic->type_args);
+            std::free(generic->type_args_error);
+            treefree(generic->r);
+            treefree(generic->l);
             break;
         }
         case NODE_BRACKET_APPLY: {

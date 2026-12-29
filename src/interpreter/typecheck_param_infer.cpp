@@ -388,12 +388,12 @@ std::unordered_map<std::string, param_constraint> infer_variables(
             } else if (node->nodetype == 'G') {
                 const struct index_node *index =
                     (const struct index_node *)node;
-                if (index->generic_candidate ||
-                    index->generic_function_value ||
-                    write_targets.count(node))
+                if (write_targets.count(node))
                     return ski::ast_analysis::AstWalkAction::Continue;
                 if (param_state *state = state_for(symref_name(index->l)))
                     state->index.push_back(node);
+            } else if (node->nodetype == NODE_GENERIC_APPLY) {
+                return ski::ast_analysis::AstWalkAction::Continue;
             } else if (node->nodetype == '=' ||
                        node->nodetype == 'a') {
                 const struct ast *target =
@@ -404,9 +404,6 @@ std::unordered_map<std::string, param_constraint> infer_variables(
                     return ski::ast_analysis::AstWalkAction::Continue;
                 const struct index_node *index =
                     (const struct index_node *)target;
-                if (index->generic_candidate ||
-                    index->generic_function_value)
-                    return ski::ast_analysis::AstWalkAction::Continue;
                 if (param_state *state = state_for(symref_name(index->l))) {
                     state->mutable_index.push_back(target);
                     write_targets.insert(target);

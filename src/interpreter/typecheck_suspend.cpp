@@ -268,6 +268,7 @@ void collect_target_ref_groups(
         return;
     }
     if (target->nodetype == 'G' || target->nodetype == 'j' ||
+        target->nodetype == NODE_GENERIC_APPLY ||
         target->nodetype == NODE_CAST) {
         collect_target_ref_groups(target->l, info, ref_fields, groups);
     }

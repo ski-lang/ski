@@ -21,7 +21,8 @@ bool simple_name(const struct ast *node, std::string &name) {
 
 struct ast *lvalue_root(struct ast *target) {
     while (target) {
-        if (target->nodetype == 'G' || target->nodetype == 'j') {
+        if (target->nodetype == 'G' || target->nodetype == 'j' ||
+            target->nodetype == NODE_GENERIC_APPLY) {
             target = target->l;
             continue;
         }

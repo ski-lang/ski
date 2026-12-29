@@ -63,7 +63,7 @@ bool Checker::expr_fixed(struct ast *expr, Env &env){
             return fixed;
         return expr_fixed(expr->l, env);
     }
-    if (expr->nodetype == 'G')
+    if (expr->nodetype == 'G' || expr->nodetype == NODE_GENERIC_APPLY)
         return expr_fixed(expr->l, env);
     if (expr->nodetype == NODE_CAST) {
         struct cast_node *cast = (struct cast_node *)expr;

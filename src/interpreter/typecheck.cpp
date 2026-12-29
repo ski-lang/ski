@@ -149,6 +149,7 @@ bool inference_reads_env_only(const struct ast *expr) {
                 case 'y':
                 case 'C':
                 case 'G':
+                case NODE_GENERIC_APPLY:
                 case 'j':
                 case 'A':
                 case 'Q':

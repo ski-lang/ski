@@ -151,74 +151,76 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env){
                 TYPE_DICT,
                 {key ? key : type_any(), value ? value : type_any()});
         }
-        case 'G': {
-            struct index_node *index = (struct index_node *)expr;
-            if (index->generic_function_value) {
-                std::string name;
-                if (!flatten_path(index->l, name) ||
-                    name.find('.') != std::string::npos) {
-                    report_error(expr->line, expr->column,
-                                 "explicit generic instantiation "
-                                 "requires a function name");
+        case NODE_GENERIC_APPLY: {
+            struct generic_apply_node *generic_node =
+                (struct generic_apply_node *)expr;
+            std::string name;
+            if (!flatten_path(generic_node->l, name) ||
+                name.find('.') != std::string::npos) {
+                report_error(expr->line, expr->column,
+                             "explicit generic instantiation "
+                             "requires a function name");
+                return type_any();
+            }
+            auto generic = g_generic_function_params.find(name);
+            if (generic == g_generic_function_params.end()) {
+                auto local = generic_functions.find(name);
+                if (local != generic_functions.end())
+                    generic = g_generic_function_params
+                                  .emplace(name, local->second)
+                                  .first;
+            }
+            const TypeNode *callee = infer(generic_node->l, env);
+            if (generic == g_generic_function_params.end() ||
+                !type_is_function_signature(callee)) {
+                report_error(expr->line, expr->column,
+                             "explicit type arguments require a "
+                             "generic function");
+                return type_any();
+            }
+            if (generic_node->type_args_error) {
+                report_error(expr->line, expr->column,
+                             generic_node->type_args_error);
+                return type_any();
+            }
+            std::vector<struct type_constraint *> constraints =
+                generic_type_arg_constraints(generic_node->type_args);
+            if (constraints.size() !=
+                generic->second.params.size()) {
+                std::string message =
+                    "function " + name + " expects " +
+                    std::to_string(generic->second.params.size()) +
+                    " type argument(s), got " +
+                    std::to_string(constraints.size());
+                report_error(expr->line, expr->column,
+                             message.c_str());
+                return type_any();
+            }
+            TypeBindings bindings;
+            for (std::size_t i = 0; i < constraints.size(); ++i) {
+                const TypeNode *arg =
+                    type_from_constraint(constraints[i]);
+                bindings[generic->second.params[i]] = arg;
+                if (!check_type_argument_is_type(
+                        arg, expr->line, expr->column))
                     return type_any();
-                }
-                auto generic = g_generic_function_params.find(name);
-                if (generic == g_generic_function_params.end()) {
-                    auto local = generic_functions.find(name);
-                    if (local != generic_functions.end())
-                        generic = g_generic_function_params
-                                      .emplace(name, local->second)
-                                      .first;
-                }
-                const TypeNode *callee = infer(index->l, env);
-                if (generic == g_generic_function_params.end() ||
-                    !type_is_function_signature(callee)) {
-                    report_error(expr->line, expr->column,
-                                 "explicit type arguments require a "
-                                 "generic function");
-                    return type_any();
-                }
-                if (index->type_args_error) {
-                    report_error(expr->line, expr->column,
-                                 index->type_args_error);
-                    return type_any();
-                }
-                std::vector<struct type_constraint *> constraints =
-                    generic_type_arg_constraints(index->type_args);
-                if (constraints.size() !=
-                    generic->second.params.size()) {
+                if (i < generic->second.constraints.size() &&
+                    !type_satisfies_generic_constraint(
+                        arg, generic->second.constraints[i])) {
                     std::string message =
-                        "function " + name + " expects " +
-                        std::to_string(generic->second.params.size()) +
-                        " type argument(s), got " +
-                        std::to_string(constraints.size());
+                        std::string("type argument ") +
+                        type_display(arg) +
+                        " does not satisfy generic constraint "
+                        "for " + name;
                     report_error(expr->line, expr->column,
                                  message.c_str());
                     return type_any();
                 }
-                TypeBindings bindings;
-                for (std::size_t i = 0; i < constraints.size(); ++i) {
-                    const TypeNode *arg =
-                        type_from_constraint(constraints[i]);
-                    bindings[generic->second.params[i]] = arg;
-                    if (!check_type_argument_is_type(
-                            arg, expr->line, expr->column))
-                        return type_any();
-                    if (i < generic->second.constraints.size() &&
-                        !type_satisfies_generic_constraint(
-                            arg, generic->second.constraints[i])) {
-                        std::string message =
-                            std::string("type argument ") +
-                            type_display(arg) +
-                            " does not satisfy generic constraint "
-                            "for " + name;
-                        report_error(expr->line, expr->column,
-                                     message.c_str());
-                        return type_any();
-                    }
-                }
-                return instantiate_type(callee, bindings);
             }
+            return instantiate_type(callee, bindings);
+            return type_any();
+        }
+        case 'G': {
             const TypeNode *raw_base = infer(expr->l, env);
             warn_possibly_null(raw_base, expr->l->line, expr->l->column,
                                "an index base");

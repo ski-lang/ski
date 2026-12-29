@@ -56,6 +56,7 @@ constexpr int NODE_OPTIONAL_CHAIN = 0x150;
 constexpr int NODE_REF_TARGET = 0x151;
 constexpr int NODE_BRACKET_APPLY = 0x152;
 /* export NAME; re-exports an imported binding under the same name. */
+constexpr int NODE_GENERIC_APPLY = 0x1A0;
 constexpr int NODE_EXPORT_NAME = 0x190;
 /* Deferred macro call stored inside a user macro template body.  It is
  * expanded before typechecking and never reaches the runtime. */
@@ -102,8 +103,17 @@ struct index_node {
     struct ast *l;
     struct ast *r;
     struct source_span span;
-    bool generic_candidate;
-    bool generic_function_value;
+};
+
+/* Explicit `f<T>` / `Type<T>` application.  Kept separate from indexing so
+ * brackets never need generic-vs-index disambiguation in the AST. */
+struct generic_apply_node {
+    int nodetype;
+    int line;
+    int column;
+    struct ast *l;  /* callee / generic type expression */
+    struct ast *r;  /* always NULL, keeps binary-node layout */
+    struct source_span span;
     /* Generic type arguments are parsed once by the parser and owned here so
      * typechecking never has to recover them from the original source text. */
     struct generic_type_arg *type_args;
@@ -918,8 +928,9 @@ struct ast *newbracketapply(struct ast *base, int start_line,
                             struct ast *suffix_value);
 struct ast *newindex(struct ast *container, struct ast *index,
                      int start_line, int start_column, int end_line,
-                     int end_column, bool generic_candidate = false,
-                     bool generic_function_value = false);
+                     int end_column);
+struct ast *newgenericapply(struct ast *callee, int start_line,
+                            int start_column, int end_line, int end_column);
 struct ast *new_user_macro_call(struct ast *receiver, struct ast *callee,
                                 struct ast *args, struct ast *block,
                                 int line, int column, bool generator);

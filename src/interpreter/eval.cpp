@@ -338,10 +338,11 @@ call_type_args explicit_type_args_of(const struct ufncall *call) {
     if (!call)
         return out;
     struct generic_type_arg *args = call->type_args;
-    if (!args && call->callee && call->callee->nodetype == 'G') {
-        struct index_node *generic = (struct index_node *)call->callee;
-        if (generic->generic_candidate || generic->generic_function_value)
-            args = generic->type_args;
+    if (!args && call->callee &&
+        call->callee->nodetype == NODE_GENERIC_APPLY) {
+        struct generic_apply_node *generic =
+            (struct generic_apply_node *)call->callee;
+        args = generic->type_args;
     }
     for (struct generic_type_arg *arg = args; arg; arg = arg->next) {
         if (arg->type)
@@ -2058,32 +2059,34 @@ struct value_t *eval(struct ast *a) {
             break;
         }
 
-        case 'G': {
-            struct index_node *generic = (struct index_node *)a;
-            if (generic->generic_function_value) {
-                ret = eval(a->l);
-                if (ret && generic->type_args &&
-                    (ret->type == T_func || ret->type == T_method)) {
-                    call_type_args type_args;
-                    for (struct generic_type_arg *arg = generic->type_args;
-                         arg; arg = arg->next) {
-                        if (arg->type)
-                            type_args.push_back(
-                                std::make_shared<
-                                    const struct type_constraint>(
-                                    *arg->type));
-                    }
-                    if (!type_args.empty()) {
-                        if (ret->type == T_func)
-                            ((struct func_value_t *)ret)->type_args =
-                                std::move(type_args);
-                        else
-                            ((struct method_value_t *)ret)->type_args =
-                                std::move(type_args);
-                    }
+        case NODE_GENERIC_APPLY: {
+            struct generic_apply_node *generic =
+                (struct generic_apply_node *)a;
+            ret = eval(a->l);
+            if (ret && generic->type_args &&
+                (ret->type == T_func || ret->type == T_method)) {
+                call_type_args type_args;
+                for (struct generic_type_arg *arg = generic->type_args;
+                     arg; arg = arg->next) {
+                    if (arg->type)
+                        type_args.push_back(
+                            std::make_shared<
+                                const struct type_constraint>(
+                                *arg->type));
                 }
-                break;
+                if (!type_args.empty()) {
+                    if (ret->type == T_func)
+                        ((struct func_value_t *)ret)->type_args =
+                            std::move(type_args);
+                    else
+                        ((struct method_value_t *)ret)->type_args =
+                            std::move(type_args);
+                }
             }
+            break;
+        }
+
+        case 'G': {
             struct value_t *fast = NULL;
             if (read_index_chain(a, fast)) {
                 ret = fast;
@@ -2287,19 +2290,20 @@ struct value_t *eval(struct ast *a) {
                     }
                 }
             }
-            /* Generic brackets are erased during typechecking.  Macro
-             * expansion can place a generic call inside a nested `return`
-             * that the checker skips, so erase it here as well instead of
-             * treating `id[int]` as a runtime index/member access. */
-            const struct index_node *generic_callee =
-                call->callee && call->callee->nodetype == 'G'
-                    ? (const struct index_node *)call->callee
+            /* Explicit angle generic applications are erased during
+             * typechecking.  Macro expansion can place a generic call inside
+             * a nested `return` that the checker skips, so handle the generic
+             * node directly instead of treating it as a member/index call. */
+            const struct generic_apply_node *generic_callee =
+                call->callee &&
+                        call->callee->nodetype == NODE_GENERIC_APPLY
+                    ? (const struct generic_apply_node *)call->callee
                     : NULL;
-            const bool erased_generic_callee =
-                generic_callee && (generic_callee->generic_candidate ||
-                                   generic_callee->generic_function_value);
+            const bool erased_generic_callee = generic_callee != NULL;
+            const bool index_callee =
+                call->callee && call->callee->nodetype == 'G';
             if (!erased_generic_callee &&
-                ((generic_callee != NULL) ||
+                (index_callee ||
                  (field_call && !unresolved_field_base &&
                   !qualified_constructor))) {
                 bool field_access = field_call;

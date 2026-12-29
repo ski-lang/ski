@@ -399,7 +399,7 @@ struct Checker : public BuiltinContext {
                                     std::string &name);
 
     bool check_explicit_generic_call(
-        struct ufncall *call, struct index_node *bracket,
+        struct ufncall *call, struct generic_apply_node *generic,
         const std::vector<struct ast *> &args, Env &env,
         const TypeNode *&result);
 

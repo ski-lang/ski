@@ -1021,14 +1021,15 @@ bool Checker::builtin_method_name(const struct ast *callee,
 }
 
 bool Checker::check_explicit_generic_call(
-        struct ufncall *call, struct index_node *bracket,
+        struct ufncall *call, struct generic_apply_node *generic_node,
         const std::vector<struct ast *> &args, Env &env,
         const TypeNode *&result){
-    const struct ast *callee_expr = bracket ? bracket->l : call->callee;
-    const int line = bracket ? bracket->line : call->line;
-    const int column = bracket ? bracket->column : call->column;
+    const struct ast *callee_expr =
+        generic_node ? generic_node->l : call->callee;
+    const int line = generic_node ? generic_node->line : call->line;
+    const int column = generic_node ? generic_node->column : call->column;
     struct generic_type_arg *type_args =
-        bracket ? bracket->type_args : call->type_args;
+        generic_node ? generic_node->type_args : call->type_args;
     std::string name;
     if (!flatten_path(callee_expr, name) ||
         name.find('.') != std::string::npos) {
@@ -1073,8 +1074,8 @@ bool Checker::check_explicit_generic_call(
         return false;
     }
 
-    if (bracket && bracket->type_args_error) {
-        report_error(line, column, bracket->type_args_error);
+    if (generic_node && generic_node->type_args_error) {
+        report_error(line, column, generic_node->type_args_error);
         return false;
     }
     std::vector<struct type_constraint *> constraints =
@@ -1117,15 +1118,15 @@ bool Checker::check_explicit_generic_call(
         return false;
     result = signature_result_type(sig);
 
-    if (bracket) {
+    if (generic_node) {
         /* Type arguments are erased from the callee expression, but the
          * runtime still needs them to bind the callee frame's type
          * parameters. */
         freegenerictypeargs(call->type_args);
-        call->type_args = bracket->type_args;
-        bracket->type_args = NULL;
-        call->callee = bracket->l;
-        bracket->l = NULL;
+        call->type_args = generic_node->type_args;
+        generic_node->type_args = NULL;
+        call->callee = generic_node->l;
+        generic_node->l = NULL;
     }
     return true;
 }
@@ -1466,12 +1467,11 @@ bool Checker::check_call(struct ast *expr, const TypeNode *expected, Env &env,
     }
 
     if (!spread && call->callee &&
-        call->callee->nodetype == 'G') {
-        struct index_node *bracket =
-            (struct index_node *)call->callee;
-        if (bracket->generic_candidate)
-            return check_explicit_generic_call(
-                call, bracket, args, env, result);
+        call->callee->nodetype == NODE_GENERIC_APPLY) {
+        struct generic_apply_node *generic =
+            (struct generic_apply_node *)call->callee;
+        return check_explicit_generic_call(
+            call, generic, args, env, result);
     }
     if (!spread && call->callee && call->callee->nodetype == 'N' &&
         call->type_args)

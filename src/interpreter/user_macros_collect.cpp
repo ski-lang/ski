@@ -201,6 +201,7 @@ void collect_macro_calls(const struct ast *node,
         case NODE_OPTIONAL_CHAIN:
         case NODE_REF_TARGET:
         case 'G':
+        case NODE_GENERIC_APPLY:
             collect_macro_calls(node->l, out);
             collect_macro_calls(node->r, out);
             break;
