@@ -1718,6 +1718,162 @@ println(str(inc()) + ":" + str(inc(4)) + ":" + str(lam()) + ":" + str(lam(10)));
 ''',
         "2:11\n1:5:11:21\n",
     ),
+    (
+        "decorators_functions_and_methods",
+        '''
+import std;
+let log = [];
+func trace(fn) {
+  return func(...args) {
+    log = std.list.append(log, "enter");
+    let r = fn(...args);
+    log = std.list.append(log, "exit");
+    return r;
+  };
+}
+func around(tag) {
+  return func(fn) {
+    return func(...args) {
+      log = std.list.append(log, tag);
+      return fn(...args);
+    };
+  };
+}
+func count_args(fn) {
+  return func(...args) {
+    log = std.list.append(log, str((args).length()));
+    return fn(...args);
+  };
+}
+func bump_args(fn) {
+  return func(...args) {
+    args[1] = args[1] + 1;
+    return fn(...args);
+  };
+}
+let counted = 0;
+func counted_dec(fn) {
+  counted = counted + 1;
+  return fn;
+}
+@trace
+@around("outer")
+func add(a, b) { return a + b; }
+@trace
+func fact(n) { if (n <= 1) { return 1; } return n * fact(n - 1); }
+struct P { x: int; }
+impl P {
+  @trace
+  func get(self, n: int = 1) { return self.x * n; }
+  @around("m")
+  @trace
+  func ring(self) { return self.x; }
+  @count_args
+  func total(self, ...nums: int) {
+    let s = self.x;
+    for (let v in nums) { s += v; }
+    return s;
+  }
+  @bump_args
+  func bumped(self, n: int) { return self.x + n; }
+  @counted_dec
+  func touched(self) { return self.x; }
+}
+enum E { A { v: int; } B; }
+impl E {
+  @trace
+  func value(self) { return 1; }
+}
+proto Draw { func draw(self); }
+struct DrawP { x: int; }
+impl DrawP {
+  @trace
+  func draw(self) { return "P" + str(self.x); }
+}
+func render(d: Draw) { return d.draw(); }
+log = [];
+println(str(add(1, 2)) + "|" + str(log));
+log = [];
+println(str(fact(3)) + "|" + str(log));
+log = [];
+let p = P { x: 3 };
+println(str(p.get()) + ":" + str(p.get(2)) + "|" + str(log));
+let f = p.get;
+log = [];
+println(str(f(4)) + "|" + str(log));
+log = [];
+println(str(p.ring()) + "|" + str(log));
+log = [];
+println(str(p.total()) + ":" + str(p.total(2, 3)) + "|" + str(log));
+log = [];
+println(str(p.bumped(5)));
+log = [];
+println(str(E.A { v: 2 }.value()) + "|" + str(log));
+log = [];
+println(render(DrawP { x: 7 }) + "|" + str(log));
+let a = P { x: 1 };
+let b = P { x: 2 };
+println(str(a.touched()) + ":" + str(b.touched()) + ":" + str(counted));
+let m = std.meta.method("P", "get");
+println(m["name"] + ":" + str(m["params"]) + ":" + str(m["variadic"]) + ":" + str(m["has_defaults"]));
+''',
+        "3|[enter, outer, exit]\n"
+        "6|[enter, enter, enter, exit, exit, exit]\n"
+        "3:6|[enter, exit, enter, exit]\n"
+        "12|[enter, exit]\n"
+        "3|[m, enter, exit]\n"
+        "3:8|[1, 3]\n"
+        "9\n"
+        "1|[enter, exit]\n"
+        "P7|[enter, exit]\n"
+        "1:2:1\n"
+        "get:[int]:false:true\n",
+    ),
+    (
+        "decorators_inout_and_locals",
+        '''
+func once(fn) { return func(...args) { return fn(...args); }; }
+func never(fn) { return func(...args) { return null; }; }
+struct D {
+  n: int;
+  @once
+  func bump(&self) { self.n = self.n + 1; }
+  @never
+  func never_bump(&self) { self.n = self.n + 100; }
+  @once
+  func add(&self, d: int = 1) { self.n = self.n + d; }
+  @once
+  func get(&self): int { return self.n; }
+}
+func make_local() {
+  struct LP { x: int; }
+  impl LP {
+    @once
+    func get(self) { return self.x; }
+  }
+  return LP { x: 5 };
+}
+func local_fn() {
+  @once
+  func add(a, b) { return a + b; }
+  return add(2, 3);
+}
+struct H { boxes: dict; }
+let d = D { n: 0 };
+d.bump();
+d.add();
+d.add(5);
+d.never_bump();
+println(str(d.n) + ":" + str(d.get()));
+let h = H { boxes: {"a": D { n: 1 }} };
+h.boxes["a"].bump();
+let xs = [D { n: 5 }];
+xs[0].add(2);
+println(str(h.boxes["a"].n) + ":" + str(xs[0].n));
+println(str(make_local().get()) + ":" + str(local_fn()));
+''',
+        "7:7\n2:7\n5:5\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2060,6 +2216,46 @@ ERROR_CASES = [
         "func f(a: int, b: int = 2): int { return b; }\nf();\n",
         "TYP0001",
     ),
+    (
+        "decorator_non_callable_function",
+        "func bad(fn) { return 42; }\n@bad\nfunc f() { return 1; }\n",
+        "TYP0001",
+    ),
+    (
+        "decorator_non_callable_method",
+        "func bad(fn) { return 42; }\n"
+        "struct P { x: int; }\n"
+        "impl P { @bad func m(self) { return 1; } }\n",
+        "TYP0001",
+    ),
+    (
+        "decorator_constructor",
+        "func dec(fn) { return fn; }\n"
+        "struct P { x: int; }\n"
+        "impl P { @dec func new(x) { return P { x: x }; } }\n",
+        "RNT0001",
+    ),
+    (
+        "decorator_requires_self",
+        "func trace(fn) { return fn; }\n"
+        "struct P { x: int; }\n"
+        "impl P { @trace func m(x) { return x; } }\n",
+        "RNT0001",
+    ),
+    (
+        "decorator_self_default",
+        "func trace(fn) { return fn; }\n"
+        "struct P { x: int; }\n"
+        "impl P { @trace func m(self = P { x: 1 }) { return self.x; } }\n",
+        "RNT0001",
+    ),
+    (
+        "decorator_on_struct",
+        "func dec(fn) { return fn; }\n"
+        "@dec\n"
+        "struct P { x: int; }\n",
+        "PAR0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -2272,6 +2468,45 @@ RUNTIME_ERROR_CASES = [
         "func f(x: int = bad): int { return x; }\n"
         "println(str(f()));\n",
         "function f parameter x default expects int, got string",
+    ),
+    (
+        "decorator_missing_symbol",
+        "struct P { x: int; }\n"
+        "impl P { @not_defined func m(self) { return self.x; } }\n"
+        "let p = P { x: 1 };\n"
+        "println(str(p.m()));\n",
+        "symbol not found not_defined",
+    ),
+    (
+        "decorator_inout_body_called_twice",
+        "func twice(fn) {\n"
+        "  return func(...args) { fn(...args); return fn(...args); };\n"
+        "}\n"
+        "struct D {\n"
+        "  n: int;\n"
+        "  @twice\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "}\n"
+        "let d = D { n: 0 };\n"
+        "d.bump();\n",
+        "called its body more than once",
+    ),
+    (
+        "decorator_inout_body_delayed",
+        "let saved = null;\n"
+        "func defer_call(fn) {\n"
+        "  saved = fn;\n"
+        "  return func(...args) { return null; };\n"
+        "}\n"
+        "struct D {\n"
+        "  n: int;\n"
+        "  @defer_call\n"
+        "  func bump(&self) { self.n = self.n + 1; }\n"
+        "}\n"
+        "let d = D { n: 0 };\n"
+        "d.bump();\n"
+        "saved(d);\n",
+        "called after its decorator returned",
     ),
 ]
 

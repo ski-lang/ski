@@ -1,0 +1,3 @@
+func bad(fn) { return 42; }
+struct P { x: int; }
+impl P { @bad func m(self) { return 1; } }

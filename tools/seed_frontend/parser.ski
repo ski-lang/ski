@@ -1569,6 +1569,14 @@ package parser {
           j = fr[1];
           continue;
         }
+        if (it["kind"] == "at") {
+          let dr = parse_decorators(toks, j);
+          let fr = parse_func_decl(toks, dr[1], true);
+          fr[0]["fields"]["decorators"] = dr[0];
+          methods.push(fr[0]);
+          j = fr[1];
+          continue;
+        }
         let field_name = it["text"];
         j += 1;
         let field_type = "any";
@@ -1816,6 +1824,12 @@ package parser {
         let it = tok(toks, j);
         if (it["kind"] == "keyword" && it["text"] == "func") {
           let fr = parse_func_decl(toks, j, true);
+          methods.push(fr[0]);
+          j = fr[1];
+        } else if (it["kind"] == "at") {
+          let dr = parse_decorators(toks, j);
+          let fr = parse_func_decl(toks, dr[1], true);
+          fr[0]["fields"]["decorators"] = dr[0];
           methods.push(fr[0]);
           j = fr[1];
         } else {
@@ -2325,8 +2339,38 @@ package parser {
            tok(toks, i)["span"]["startLine"];
   }
 
+  func parse_decorators(toks, i) {
+    let decorators = std.list.builder();
+    let j = i;
+    while (tok(toks, j)["kind"] == "at") {
+      let er = parse_expr(toks, j + 1);
+      decorators.push(er[0]);
+      j = er[1];
+    }
+    return [decorators.build(), j];
+  }
+
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "at") {
+      let dr = parse_decorators(toks, i);
+      let decorators = dr[0];
+      let sr = parse_stmt(toks, dr[1]);
+      let sn = sr[0];
+      if (sn["kind"] == "func") {
+        sn["fields"]["decorators"] = decorators;
+      } else if (sn["kind"] == "export" &&
+                 sn["fields"]["item"] != null &&
+                 sn["fields"]["item"]["kind"] == "func") {
+        sn["fields"]["item"]["fields"]["decorators"] = decorators;
+      } else {
+        return [node("error", span_dict(t["span"], sn["span"]),
+                     {"message":
+                      "decorators are only supported on functions and methods",
+                      "token": "@"}), sr[1]];
+      }
+      return [sn, sr[1]];
+    }
     if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "colon" &&
         parse_at_line_start(toks, i)) {
       let j = i + 2;

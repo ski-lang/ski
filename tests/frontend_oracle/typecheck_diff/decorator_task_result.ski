@@ -1,0 +1,4 @@
+import std;
+func adec(fn) { return std.task.sleep(1); }
+struct C { x: int; }
+impl C { @adec func get(self) { return self.x; } }

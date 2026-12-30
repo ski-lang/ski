@@ -47,6 +47,7 @@ package bytecode {
       "params_direct": false,
       "is_method": false,
       "inout_receiver": false,
+      "suppress_inout_capture": false,
       "variadic": false,
       "param_defaults": [],
       "max_stack": 64
@@ -610,7 +611,7 @@ package bytecode {
     enc_flag(out, ir["is_method"]);
     enc_u8(out, 0);  // fast_frame_blocked
     enc_flag(out, ir["inout_receiver"]);
-    enc_u8(out, 0);  // suppress_inout_capture
+    enc_flag(out, ir["suppress_inout_capture"]);
     enc_flag(out, ir["checks_return_type"]);
     enc_u8(out, 0);  // may_need_type_env
     enc_u8(out, 0);  // inout_self_unchanged

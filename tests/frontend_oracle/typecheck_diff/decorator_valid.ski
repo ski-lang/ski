@@ -1,0 +1,20 @@
+func trace(fn) { return fn; }
+@trace
+func add(a, b) { return a + b; }
+struct P { x: int; }
+impl P {
+  @trace
+  func get(self, n: int = 1) { return self.x * n; }
+}
+func local_flow() {
+  struct LP { x: int; }
+  impl LP {
+    @trace
+    func get(self) { return self.x; }
+  }
+  @trace
+  func local_add(a, b) { return a + b; }
+  return LP { x: local_add(1, 2) };
+}
+let p: P = P { x: 3 };
+let v: int = p.get() + local_flow().get() + add(1, 2);

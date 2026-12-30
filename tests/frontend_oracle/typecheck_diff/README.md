@@ -20,8 +20,10 @@ generic method return/argument substitution, generic named type argument
 mismatch, generic protocol return substitution, valid untyped
 reassignment/mixed-list inference, variadic parameter validation/rest element
 typing, `proto` variadic rejection, default parameter ordering/types and
-inferred parameter types, valid spread call/struct copy-with forms, and valid
-`goto`/label control-flow forms.
+inferred parameter types, valid spread call/struct copy-with forms, valid
+`goto`/label control-flow forms, decorator non-callable function/method/variable
+results, decorated constructor rejection, task-returning decorator diagnostics,
+and valid named/inline/local decorators.
 
 Known differences being tracked separately:
 

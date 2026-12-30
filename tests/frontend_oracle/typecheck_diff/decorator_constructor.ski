@@ -1,0 +1,3 @@
+func dec(fn) { return fn; }
+struct P { x: int; }
+impl P { @dec func new(x) { return P { x: x }; } }

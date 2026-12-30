@@ -737,6 +737,13 @@ package typecheck {
         }
       }
       if (tc_param_default_at(fields, 0) != null) {
+        let mdecs = std.dict.get(fields, "decorators", null);
+        if (mdecs != null && (mdecs).length() > 0) {
+          tc_add_error(
+            "RNT0001",
+            "decorated method " + name +
+            " cannot have a default self parameter", node);
+        }
         tc_add_error("RNT0001", "method self cannot have a default value",
                      node);
       }
@@ -996,6 +1003,80 @@ package typecheck {
       if (n["kind"] == "impl") { tc_predeclare_impl(n); }
       i += 1;
     }
+  }
+
+  func tc_local_save(saved, kind, name) {
+    let table = tc_functions;
+    if (kind == "struct") { table = tc_structs; }
+    if (kind == "enum") { table = tc_enums; }
+    if (kind == "proto") { table = tc_protos; }
+    let had = std.dict.has(table, name) == 1;
+    let old = null;
+    if (had) { old = std.dict.get(table, name, null); }
+    saved.append_in_place({
+      "kind": kind,
+      "name": name,
+      "had": had,
+      "old": old
+    });
+  }
+
+  func tc_local_restore_one(entry) {
+    let kind = entry["kind"];
+    let name = entry["name"];
+    let table = tc_functions;
+    if (kind == "struct") { table = tc_structs; }
+    if (kind == "enum") { table = tc_enums; }
+    if (kind == "proto") { table = tc_protos; }
+    if (entry["had"]) {
+      table[name] = entry["old"];
+    } else {
+      std.dict.delete_in_place(table, name);
+    }
+  }
+
+  func tc_local_restore(saved) {
+    let i = (saved).length() - 1;
+    while (i >= 0) {
+      tc_local_restore_one(saved[i]);
+      i -= 1;
+    }
+  }
+
+  func tc_collect_local(items) {
+    let saved = [];
+    let i = 0;
+    while (i < (items).length()) {
+      let n = tc_unwrap_export(items[i]);
+      let kind = n["kind"];
+      if (kind == "func") {
+        let name = n["fields"]["name"];
+        tc_local_save(saved, "func", name);
+        tc_predeclare_func(n);
+      } else if (kind == "struct") {
+        let name = n["fields"]["name"];
+        tc_local_save(saved, "struct", name);
+        tc_predeclare_struct(n);
+      } else if (kind == "enum") {
+        let name = n["fields"]["name"];
+        tc_local_save(saved, "enum", name);
+        tc_predeclare_enum(n);
+      } else if (kind == "proto") {
+        let name = n["fields"]["name"];
+        tc_local_save(saved, "proto", name);
+        tc_predeclare_proto(n);
+      }
+      i += 1;
+    }
+    i = 0;
+    while (i < (items).length()) {
+      let n = tc_unwrap_export(items[i]);
+      if (n["kind"] == "impl") {
+        tc_predeclare_impl(n);
+      }
+      i += 1;
+    }
+    return saved;
   }
 
   func tc_check_expr_list(items) {
@@ -2283,11 +2364,13 @@ package typecheck {
     if (kind == "block") {
       tc_push_scope();
       let items = node["fields"]["items"];
+      let local_saved = tc_collect_local(items);
       let i = 0;
       while (i < (items).length()) {
         tc_check_node(items[i]);
         i += 1;
       }
+      tc_local_restore(local_saved);
       tc_pop_scope();
       return "void";
     }
@@ -2868,8 +2951,74 @@ package typecheck {
     }
   }
 
+  func tc_is_callable_type(ty) {
+    if (ty == null || ty == "" || ty == "any" || ty == "callable" ||
+        ty == "Callable" || ty == "function" || ty == "builtin") {
+      return true;
+    }
+    return false;
+  }
+
+  func tc_callable_error_name(ty) {
+    return ty;
+  }
+
+  func tc_check_decorators(node, owner) {
+    let fields = node["fields"];
+    let decorators = std.dict.get(fields, "decorators", null);
+    if (decorators == null || (decorators).length() == 0) { return; }
+    let params = fields["params"];
+    let name = fields["name"];
+    if (owner != null) {
+      let has_self = (params).length() > 0 && params[0] == "self";
+      if (name == "new" && !has_self) {
+        tc_add_error("RNT0001",
+                     "constructor " + name + " cannot have decorators", node);
+      } else if (!has_self) {
+        tc_add_error("RNT0001",
+                     "decorated method " + name + " must start with self",
+                     node);
+      }
+    }
+    let top_expr_ty = "any";
+    let i = 0;
+    while (i < (decorators).length()) {
+      let d = decorators[i];
+      let dty = "any";
+      if (d["kind"] == "ident") {
+        let dn = d["fields"]["value"];
+        if (tc_get_function(dn) != null || tc_lookup_var(dn) != null ||
+            tc_is_root_value(dn)) {
+          dty = tc_check_node(d);
+        }
+      } else {
+        dty = tc_check_node(d);
+      }
+      if (i == 0) { top_expr_ty = dty; }
+      i += 1;
+    }
+    let top = decorators[0];
+    let result_ty = top_expr_ty;
+    let top_fn_return = false;
+    if (top["kind"] == "ident") {
+      let sig = tc_get_function(top["fields"]["value"]);
+      if (sig != null) {
+        result_ty = sig["return"];
+        top_fn_return = true;
+      }
+    }
+    if (!tc_is_callable_type(result_ty)) {
+      let err_node = top;
+      if (top_fn_return && owner == null) { err_node = node; }
+      tc_add_error("TYP0001",
+                   "expected callable, got " +
+                   tc_callable_error_name(result_ty), err_node);
+    }
+  }
+
   func tc_check_function(node, owner) {
     let fields = node["fields"];
+    tc_check_decorators(node, owner);
     let params = fields["params"];
     let variadic_index = std.dict.get(fields, "variadic_index", -1);
     if (variadic_index >= 0) {

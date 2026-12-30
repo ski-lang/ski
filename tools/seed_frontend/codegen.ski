@@ -534,6 +534,178 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
+  func cg_dec_ident(name, span) {
+    return {"kind": "ident", "span": span, "fields": {"value": name}};
+  }
+
+  func cg_dec_call(callee_name, args, span) {
+    return {
+      "kind": "call",
+      "span": span,
+      "fields": {
+        "callee": cg_dec_ident(callee_name, span),
+        "args": args
+      }
+    };
+  }
+
+  func cg_dec_chain_expr(base_name, decorators, span) {
+    let cur = cg_dec_ident(base_name, span);
+    let i = (decorators).length() - 1;
+    while (i >= 0) {
+      cur = {
+        "kind": "call",
+        "span": span,
+        "fields": {"callee": decorators[i], "args": [cur]}
+      };
+      i -= 1;
+    }
+    return cur;
+  }
+
+  func cg_dec_let_stmt(name, value, span) {
+    return {
+      "kind": "let",
+      "span": span,
+      "fields": {"name": name, "value": value}
+    };
+  }
+
+  func cg_dec_expr_stmt(expr, span) {
+    return {"kind": "expr_stmt", "span": span, "fields": {"expr": expr}};
+  }
+
+  func cg_dec_wrapper_args(params, variadic, span) {
+    let args = [];
+    let vi = 0;
+    while (vi < (params).length()) {
+      let arg = cg_dec_ident(params[vi], span);
+      if (variadic && vi == (params).length() - 1) {
+        arg = {"kind": "spread", "span": span, "fields": {"value": arg}};
+      }
+      args.append_in_place(arg);
+      vi += 1;
+    }
+    return args;
+  }
+
+  func cg_compile_decorated_method(type_name, method, type_vars) {
+    let mfields = method["fields"];
+    let name = mfields["name"];
+    let params = mfields["params"];
+    let inout = std.dict.get(mfields, "inout_receiver", false);
+    let ptypes = std.dict.get(mfields, "param_types", null);
+    let ret_type = std.dict.get(mfields, "return_type", "");
+    let gparams = std.dict.get(mfields, "generic_params", []);
+    let gcons = std.dict.get(mfields, "generic_constraints", []);
+    let gdefs = std.dict.get(mfields, "generic_defaults", []);
+    let variadic = std.dict.get(mfields, "variadic", false);
+    let pdefaults = std.dict.get(mfields, "param_defaults", null);
+    let decorators = mfields["decorators"];
+    let span = method["span"];
+    cg_hidden_counter += 1;
+    let hidden_tag = type_name + "$" + name + "$" + str(cg_hidden_counter);
+    let body_payload = cg_compile_function_body(
+      "$decbody$" + hidden_tag, params, mfields["body"], true, inout,
+      ptypes, ret_type, gparams, gcons, gdefs, type_vars, variadic, null,
+      false);
+    if (inout) {
+      let body_binding = cg_hidden_var_new("decbody" + hidden_tag);
+      let body_const = cg_add_function(body_payload);
+      cg_emit(96, 0, 0, body_const);
+      cg_ir["has_closures"] = true;
+      cg_hidden_var_define(body_binding);
+      let lambda_param = "$decarg$" + hidden_tag;
+      let chain = cg_dec_chain_expr(lambda_param, decorators, span);
+      let ret_node = {
+        "kind": "return",
+        "span": span,
+        "fields": {"value": chain}
+      };
+      let lambda_node = {
+        "kind": "lambda",
+        "span": span,
+        "fields": {
+          "name": "<lambda>",
+          "params": [lambda_param],
+          "body": {
+            "kind": "block",
+            "span": span,
+            "fields": {"items": [ret_node]}
+          }
+        }
+      };
+      cg_compile_expr(lambda_node);
+      let factory_binding = cg_hidden_var_new("decfactory" + hidden_tag);
+      cg_hidden_var_define(factory_binding);
+      let token_name = "$dectoken$" + hidden_tag;
+      let forward_name = "$decforward$" + hidden_tag;
+      let bound_name = "$decbound$" + hidden_tag;
+      let result_name = "$decresult$" + hidden_tag;
+      let token_let = cg_dec_let_stmt(
+        token_name, cg_dec_call("_inout_token", [], span), span);
+      let forward_let = cg_dec_let_stmt(
+        forward_name,
+        cg_dec_call("_inout_bind", [
+          cg_dec_ident(body_binding["name"], span),
+          cg_dec_ident(token_name, span)
+        ], span),
+        span);
+      let bound_let = cg_dec_let_stmt(
+        bound_name,
+        cg_dec_call(factory_binding["name"], [
+          cg_dec_ident(forward_name, span)
+        ], span),
+        span);
+      let args = cg_dec_wrapper_args(params, variadic, span);
+      let result_let = cg_dec_let_stmt(
+        result_name, cg_dec_call(bound_name, args, span), span);
+      let finish_stmt = cg_dec_expr_stmt(
+        cg_dec_call("_inout_finish", [
+          cg_dec_ident(token_name, span)
+        ], span),
+        span);
+      let ret_node2 = {
+        "kind": "return",
+        "span": span,
+        "fields": {"value": cg_dec_ident(result_name, span)}
+      };
+      let wrapper_body2 = {
+        "kind": "block",
+        "span": span,
+        "fields": {"items": [
+          token_let, forward_let, bound_let, result_let, finish_stmt,
+          ret_node2
+        ]}
+      };
+      return cg_compile_function_body(
+        name, params, wrapper_body2, true, inout, ptypes, ret_type,
+        gparams, gcons, gdefs, type_vars, variadic, pdefaults, true);
+    }
+    let dec_binding = cg_hidden_var_new("dec" + hidden_tag);
+    let body_const = cg_add_function(body_payload);
+    cg_emit(96, 0, 0, body_const);
+    cg_ir["has_closures"] = true;
+    cg_hidden_var_define(dec_binding);
+    let dec_expr_bindings = cg_collect_decorator_bindings(decorators);
+    cg_apply_decorator_bindings(dec_expr_bindings, dec_binding);
+    let args = cg_dec_wrapper_args(params, variadic, span);
+    let call_node = cg_dec_call(dec_binding["name"], args, span);
+    let ret_node = {
+      "kind": "return",
+      "span": span,
+      "fields": {"value": call_node}
+    };
+    let wrapper_body = {
+      "kind": "block",
+      "span": span,
+      "fields": {"items": [ret_node]}
+    };
+    return cg_compile_function_body(
+      name, params, wrapper_body, true, inout, ptypes, ret_type,
+      gparams, gcons, gdefs, type_vars, variadic, pdefaults, false);
+  }
+
   func cg_emit_impl_methods(type_name, methods) {
     let decl_methods = [];
     let i = 0;
@@ -553,11 +725,17 @@ package codegen {
       let owner_gparams =
         std.dict.get(cg_type_generic_params, type_name, []);
       let type_vars = cg_merge_names(gparams, owner_gparams);
-      let payload = cg_compile_function_body(
-        name, params, mfields["body"], is_method, inout, ptypes, ret_type,
-        gparams, gcons, gdefs, type_vars,
-        std.dict.get(mfields, "variadic", false),
-        std.dict.get(mfields, "param_defaults", null));
+      let decorators = std.dict.get(mfields, "decorators", null);
+      let payload = null;
+      if (decorators != null && (decorators).length() > 0) {
+        payload = cg_compile_decorated_method(type_name, method, type_vars);
+      } else {
+        payload = cg_compile_function_body(
+          name, params, mfields["body"], is_method, inout, ptypes, ret_type,
+          gparams, gcons, gdefs, type_vars,
+          std.dict.get(mfields, "variadic", false),
+          std.dict.get(mfields, "param_defaults", null), false);
+      }
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
     }
@@ -627,7 +805,7 @@ package codegen {
       if (body != null) {
         payload = cg_compile_function_body(
           mname, params, body, true, inout, ptypes_text, ret_text,
-          [], [], [], proto_gparams, false, null);
+          [], [], [], proto_gparams, false, null, false);
       }
       decl_methods.append_in_place({
         "name": mname,
@@ -746,6 +924,70 @@ package codegen {
   func cg_hidden_slot() {
     cg_hidden_counter += 1;
     return cg_add_slot("$inout_index" + str(cg_hidden_counter), false);
+  }
+
+  func cg_hidden_var_new(tag) {
+    cg_hidden_counter += 1;
+    let name = "$" + tag + "$" + str(cg_hidden_counter);
+    if (cg_in_function || (cg_scopes).length() > 0) {
+      let slot = cg_add_slot(name, false);
+      cg_bind_local(name, "slot", slot);
+      return {"name": name, "local": true, "index": slot};
+    }
+    let decl = cg_add_decl(name, false, false);
+    return {"name": name, "local": false, "index": decl};
+  }
+
+  func cg_hidden_var_define(binding) {
+    if (binding["local"]) {
+      cg_emit(17, 1, 0, binding["index"]);
+    } else {
+      cg_emit(11, 1, 0, binding["index"]);
+    }
+    cg_emit(29, 0, 0, 0);
+  }
+
+  func cg_hidden_var_load(binding) {
+    if (binding["local"]) {
+      cg_emit(18, 0, 0, binding["index"]);
+    } else {
+      let name_idx = cg_add_name(binding["name"]);
+      cg_emit(3, 0, 0, name_idx);
+    }
+  }
+
+  func cg_hidden_var_store(binding) {
+    if (binding["local"]) {
+      cg_emit(19, 0, 0, binding["index"]);
+    } else {
+      let name_idx = cg_add_name(binding["name"]);
+      cg_emit(4, 0, 0, name_idx);
+    }
+    cg_emit(29, 0, 0, 0);
+  }
+
+  func cg_collect_decorator_bindings(decorators) {
+    let out = [];
+    let i = 0;
+    while (i < (decorators).length()) {
+      cg_compile_expr(decorators[i]);
+      let binding = cg_hidden_var_new("decorator");
+      cg_hidden_var_define(binding);
+      out.append_in_place(binding);
+      i += 1;
+    }
+    return out;
+  }
+
+  func cg_apply_decorator_bindings(decorator_bindings, current_binding) {
+    let i = (decorator_bindings).length() - 1;
+    while (i >= 0) {
+      cg_hidden_var_load(decorator_bindings[i]);
+      cg_hidden_var_load(current_binding);
+      cg_emit(102, 0, 1, 1);
+      cg_hidden_var_store(current_binding);
+      i -= 1;
+    }
   }
 
   func cg_chain_base_name(node) {
@@ -1020,6 +1262,9 @@ package codegen {
     if (name == "str") { return 81; }
     if (name == "char") { return 82; }
     if (name == "byte") { return 83; }
+    if (name == "_inout_token") { return 768; }
+    if (name == "_inout_bind") { return 769; }
+    if (name == "_inout_finish") { return 770; }
     return 0;
   }
 
@@ -3297,7 +3542,7 @@ package codegen {
                                 param_type_texts, return_type_text,
                                 gparams, gcons, gdefs,
                                 type_var_names: list<any>, variadic,
-                                param_defaults) {
+                                param_defaults, suppress_inout) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -3316,6 +3561,7 @@ package codegen {
     cg_ir = bytecode.new_ir(name, cg_package);
     cg_ir["is_method"] = is_method;
     cg_ir["inout_receiver"] = inout_receiver;
+    cg_ir["suppress_inout_capture"] = suppress_inout;
     cg_ir["variadic"] = variadic;
     cg_ir["generic_params"] = gparams;
     cg_ir["generic_constraints"] = gcons;
@@ -3422,7 +3668,12 @@ package codegen {
       name, params, body, false, false, ptypes, ret_type,
       gparams, gcons, gdefs, gparams,
       std.dict.get(fields, "variadic", false),
-      std.dict.get(fields, "param_defaults", null));
+      std.dict.get(fields, "param_defaults", null), false);
+    let decorators = std.dict.get(fields, "decorators", null);
+    let dec_bindings = [];
+    if (decorators != null && (decorators).length() > 0) {
+      dec_bindings = cg_collect_decorator_bindings(decorators);
+    }
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -3431,6 +3682,15 @@ package codegen {
     cg_emit(97, export_flag, 0, name_idx);
     cg_emit(29, 0, 0, 0);
     cg_ir["has_closures"] = true;
+    if ((dec_bindings).length() > 0) {
+      let cur_binding = cg_hidden_var_new("deccur");
+      cg_load_binding(null, name);
+      cg_hidden_var_define(cur_binding);
+      cg_apply_decorator_bindings(dec_bindings, cur_binding);
+      cg_hidden_var_load(cur_binding);
+      cg_store_binding(null, name);
+      cg_emit(29, 0, 0, 0);
+    }
   }
 
   func cg_compile_lambda(node) {
@@ -3443,7 +3703,7 @@ package codegen {
       "<lambda>", params, body, false, false, ptypes, ret_type,
       [], [], [], cg_generic_names,
       std.dict.get(fields, "variadic", false),
-      std.dict.get(fields, "param_defaults", null));
+      std.dict.get(fields, "param_defaults", null), false);
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;
