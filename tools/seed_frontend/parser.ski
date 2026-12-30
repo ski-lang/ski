@@ -423,9 +423,72 @@ package parser {
           out = parse_build_wait_call(args[0], start_span);
           out["span"] = span_dict(start_span, tok(toks, endj - 1)["span"]);
           j = endj;
+        } else if (mpath == "fail" || mpath == "std.error.fail" ||
+                   mpath == "recover" || mpath == "std.error.recover" ||
+                   mpath == "pass" || mpath == "std.error.pass") {
+          let op = "fail";
+          if (mpath == "recover" || mpath == "std.error.recover") {
+            op = "recover";
+          } else if (mpath == "pass" || mpath == "std.error.pass") {
+            op = "pass";
+          }
+          let start_span = out["span"];
+          let k = j + 1;
+          let args = [];
+          if (tok(toks, k)["kind"] != "lparen") {
+            return [node("error",
+                         span_dict(start_span, t["span"]),
+                         {"message": "macro expects parenthesized arguments",
+                          "token": "!"}), j + 1];
+          }
+          k += 1;
+          if (tok(toks, k)["kind"] != "rparen") {
+            let adone = false;
+            while (!adone) {
+              let ar = parse_expr(toks, k);
+              args.append_in_place(ar[0]);
+              k = ar[1];
+              if (tok(toks, k)["kind"] == "comma") {
+                k += 1;
+              } else {
+                adone = true;
+              }
+            }
+          }
+          if (tok(toks, k)["kind"] == "rparen") { k += 1; }
+          let end_span = span_dict(start_span, tok(toks, k - 1)["span"]);
+          if ((args).length() > 1) {
+            return [node("error", end_span,
+                         {"message": "macro expects 0 or 1 argument(s)",
+                          "token": "!"}), k];
+          }
+          let value = null;
+          if ((args).length() == 1) { value = args[0]; }
+          out = node("error_flow", end_span,
+                     {"op": op, "value": value});
+          j = k;
         } else {
           done = true;
         }
+      } else if (t["kind"] == "ident" && t["text"] == "on" &&
+                 tok(toks, j + 1)["kind"] == "ident" &&
+                 tok(toks, j + 1)["text"] == "error") {
+        let k = j + 2;
+        let name = "";
+        if (tok(toks, k)["kind"] == "lparen") {
+          k += 1;
+          if (tok(toks, k)["kind"] == "ident") {
+            name = tok(toks, k)["text"];
+            k += 1;
+          }
+          if (tok(toks, k)["kind"] == "rparen") { k += 1; }
+        }
+        let body = parse_block(toks, k);
+        k = body[1];
+        out = node("on_error",
+                   span_dict(out["span"], body[0]["span"]),
+                   {"call": out, "name": name, "body": body[0]});
+        j = k;
       } else {
         done = true;
       }
@@ -1186,6 +1249,11 @@ package parser {
       if (can_prefix) {
         let r = parse_unary(toks, i + 1);
         let target = parse_unwrap_group(r[0]);
+        let handler_holder = null;
+        if (target != null && target["kind"] == "on_error") {
+          handler_holder = target;
+          target = target["fields"]["call"];
+        }
         if (is_await) {
           let has_call = target != null &&
                          (target["kind"] == "call" ||
@@ -1197,7 +1265,7 @@ package parser {
           }
           let launch_target = target;
           if (target["kind"] != "call") {
-            launch_target = parse_await_chain_call(r[0]);
+            launch_target = parse_await_chain_call(target);
           }
           if (std.dict.get(launch_target["fields"], "wait_sugar",
                            false)) {
@@ -1209,6 +1277,10 @@ package parser {
           }
           launch_target["fields"]["launch"] = true;
           let wait_call = parse_build_wait_call(launch_target, t["span"]);
+          if (handler_holder != null) {
+            handler_holder["fields"]["call"] = wait_call;
+            return [handler_holder, r[1]];
+          }
           return [wait_call, r[1]];
         }
         if (target == null || target["kind"] != "call") {
@@ -1225,6 +1297,10 @@ package parser {
         }
         target["fields"]["launch"] = true;
         target["span"] = span_dict(t["span"], target["span"]);
+        if (handler_holder != null) {
+          handler_holder["fields"]["call"] = target;
+          return [handler_holder, r[1]];
+        }
         return [target, r[1]];
       }
       if (is_await) {

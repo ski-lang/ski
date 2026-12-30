@@ -1935,6 +1935,86 @@ println(str(m));
 ''',
         "defer\n7\n2\nnull\nnull\n4\n5\n5\n4004\n3\n4\n2\n",
     ),
+    (
+        "on_error_handlers",
+        '''
+import std;
+func boom() { std.error.fail!("bad"); }
+func ret_in_handler() {
+  let x = boom() on error(e) { return 1; };
+  return 2;
+}
+func defer_handler() {
+  let v = boom() on error(e) {
+    defer println("cleanup");
+    std.error.recover!(3);
+  };
+  return v;
+}
+func break_defers() {
+  for (let i in [1]) {
+    defer println("loop");
+    {
+      defer println("inner");
+      let x = boom() on error(e) { break; };
+    }
+  }
+  return 0;
+}
+func goto_handler() {
+  let x = boom() on error(e) { goto done; };
+  done: return 10;
+}
+func nested_break() {
+  let hits = 0;
+  for (let i in [1, 2]) {
+    let x = boom() on error(e) {
+      let y = boom() on error(e2) { break; };
+      hits = hits + 1;
+      std.error.recover!(0);
+    };
+    hits = hits + 1;
+  }
+  return hits;
+}
+func nested_pass() {
+  return (boom() on error(e) { std.error.pass!(e); }) on error(e2) {
+    std.error.recover!(9);
+  };
+}
+func loop_break() {
+  let out = [];
+  for (let i in [1, 2, 3]) {
+    let x = boom() on error(e) { break; };
+    out = std.list.append(out, i);
+  }
+  return out;
+}
+func loop_continue() {
+  let out = [];
+  for (let i in [1, 2]) {
+    let x = boom() on error(e) { continue; };
+    out = std.list.append(out, i);
+  }
+  return out;
+}
+println(str(boom() on error(e) { std.error.recover!(7); }));
+println(str((10 / 0) on error(e) { std.error.recover!(5); }));
+println(str(5 on error(e) { std.error.recover!(0); }));
+println(str(boom() on error() { std.error.recover!(8); }));
+println(str(ret_in_handler()));
+println(str(defer_handler()));
+println(str(break_defers()));
+println(str(goto_handler()));
+println(str(nested_break()));
+println(str(nested_pass()));
+println(str(loop_break()));
+println(str(loop_continue()));
+let d = do { std.error.fail!("bad"); } on error(e) { std.error.recover!(11); };
+println(str(d));
+''',
+        "7\n5\n5\n8\n1\ncleanup\n3\ninner\nloop\n0\n10\n0\n9\n[]\n[]\n11\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2577,6 +2657,17 @@ RUNTIME_ERROR_CASES = [
         "d.bump();\n"
         "saved(d);\n",
         "called after its decorator returned",
+    ),
+    (
+        "on_error_handler_fallthrough",
+        "import std;\n"
+        "func boom() { std.error.fail!(\"bad\"); }\n"
+        "func bad_handler() {\n"
+        "  let x = boom() on error(e) { println(\"handler\"); };\n"
+        "  return x;\n"
+        "}\n"
+        "println(str(bad_handler()));\n",
+        "error handler must end with recover, pass, or fail",
     ),
 ]
 

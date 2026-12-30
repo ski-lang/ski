@@ -56,6 +56,8 @@ package codegen {
   let cg_type_generic_params = {};
   let cg_loops = [];
   let cg_runtime_scopes = 0;
+  let cg_handler_stack_depth = 0;
+  let cg_handler_body_depth = 0;
   let cg_diags = [];
   let cg_in_function = false;
   let cg_package = "main";
@@ -447,6 +449,8 @@ package codegen {
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
     let saved_runtime_scopes = cg_runtime_scopes;
+    let saved_handler_stack = cg_handler_stack_depth;
+    let saved_handler_body = cg_handler_body_depth;
     let saved_in_function = cg_in_function;
     let saved_iters = cg_iters;
     let saved_pending_label = cg_pending_label;
@@ -461,6 +465,8 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_handler_stack_depth = 0;
+    cg_handler_body_depth = 0;
     cg_iters = [];
     cg_pending_label = "";
     cg_label_lists = [];
@@ -472,6 +478,8 @@ package codegen {
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
     cg_runtime_scopes = saved_runtime_scopes;
+    cg_handler_stack_depth = saved_handler_stack;
+    cg_handler_body_depth = saved_handler_body;
     cg_in_function = saved_in_function;
     cg_iters = saved_iters;
     cg_pending_label = saved_pending_label;
@@ -2230,6 +2238,14 @@ package codegen {
       cg_compile_do_block_expr(node);
       return;
     }
+    if (kind == "error_flow") {
+      cg_compile_error_flow(node);
+      return;
+    }
+    if (kind == "on_error") {
+      cg_compile_on_error(node);
+      return;
+    }
     if (kind == "lambda") {
       cg_compile_lambda(node);
       return;
@@ -2940,6 +2956,12 @@ package codegen {
     cg_emit(117, 0, 0, msg_idx);
   }
 
+  func cg_emit_handler_cleanup(target_stack, target_body) {
+    if (cg_handler_stack_depth > target_stack) {
+      cg_emit(84, target_body, target_stack, 0);
+    }
+  }
+
   func cg_emit_jump_cleanup(target_runtime, target_iter) {
     let ii = (cg_iters).length() - 1;
     while (ii >= target_iter) {
@@ -2962,7 +2984,9 @@ package codegen {
           "pc": -1,
           "patches": [],
           "runtime_depth": cg_runtime_scopes,
-          "iter_depth": (cg_iters).length()
+          "iter_depth": (cg_iters).length(),
+          "handler_stack_depth": cg_handler_stack_depth,
+          "handler_body_depth": cg_handler_body_depth
         };
       }
       let child = cur["fields"]["stmt"];
@@ -3058,6 +3082,11 @@ package codegen {
       cg_label_lists[li]["labels"][name]["runtime_depth"];
     let target_iter =
       cg_label_lists[li]["labels"][name]["iter_depth"];
+    let target_handler_stack =
+      cg_label_lists[li]["labels"][name]["handler_stack_depth"];
+    let target_handler_body =
+      cg_label_lists[li]["labels"][name]["handler_body_depth"];
+    cg_emit_handler_cleanup(target_handler_stack, target_handler_body);
     cg_emit_jump_cleanup(target_runtime, target_iter);
     let pc = cg_label_lists[li]["labels"][name]["pc"];
     if (pc >= 0) {
@@ -3078,6 +3107,70 @@ package codegen {
       i += 1;
     }
     return false;
+  }
+
+  func cg_compile_error_flow(node) {
+    let fields = node["fields"];
+    let val = fields["value"];
+    if (val != null) {
+      cg_compile_expr(val);
+    } else {
+      cg_emit(1, 0, 0, 0);
+    }
+    let op = fields["op"];
+    if (op == "fail") {
+      cg_emit(78, 0, 0, 0);
+    } else if (op == "pass") {
+      cg_emit(79, 0, 0, 0);
+    } else {
+      cg_emit(80, 0, 0, 0);
+    }
+  }
+
+  func cg_compile_on_error(node) {
+    let fields = node["fields"];
+    let call_node = fields["call"];
+    let body = fields["body"];
+    let name = fields["name"];
+    cg_ir["uses_handlers"] = true;
+    let fail_handler = cg_emit(81, 1, 0, 0);
+    cg_handler_stack_depth += 1;
+    cg_compile_expr(call_node);
+    cg_emit(85, 0, 0, 0);
+    cg_emit(83, 0, 0, 0);
+    cg_handler_stack_depth -= 1;
+    let done_jump = cg_emit(55, 0, 0, 0);
+    let handler_entry = cg_code_length();
+    cg_patch(fail_handler, handler_entry);
+    cg_emit(113, 0, 0, 0);
+    cg_runtime_scopes += 1;
+    cg_push_scope();
+    let error_slot = 65535;
+    if (name != "") {
+      error_slot = cg_add_slot(name, true);
+      cg_bind_local(name, "slot", error_slot);
+    }
+    let error_name = cg_add_name(name);
+    cg_emit(86, 1, error_slot, error_name);
+    let recover_handler = cg_emit(82, 1, 0, 0);
+    cg_handler_stack_depth += 1;
+    cg_emit(87, 0, 0, 0);
+    cg_handler_body_depth += 1;
+    let items = [];
+    if (body != null) { items = body["fields"]["items"]; }
+    cg_compile_labeled_items(items);
+    cg_emit(88, 0, 0, 0);
+    cg_handler_body_depth -= 1;
+    cg_emit(83, 0, 0, 0);
+    cg_handler_stack_depth -= 1;
+    cg_pop_scope();
+    cg_emit(114, 0, 0, 0);
+    cg_runtime_scopes -= 1;
+    cg_emit_runtime_error(
+      "error handler must end with recover, pass, or fail");
+    let recover_entry = cg_code_length();
+    cg_patch(recover_handler, recover_entry);
+    cg_patch(done_jump, recover_entry);
   }
 
   func cg_compile_do_block_expr(node) {
@@ -3190,7 +3283,9 @@ package codegen {
       "is_switch": false,
       "label": cg_take_pending_label(),
       "iter_depth": (cg_iters).length(),
-      "runtime_depth": cg_runtime_scopes
+      "runtime_depth": cg_runtime_scopes,
+      "handler_stack_depth": cg_handler_stack_depth,
+      "handler_body_depth": cg_handler_body_depth
     });
     cg_compile_block(fields["body"]);
     let at = (cg_loops).length() - 1;
@@ -3223,7 +3318,9 @@ package codegen {
       "is_switch": false,
       "label": cg_take_pending_label(),
       "iter_depth": (cg_iters).length(),
-      "runtime_depth": cg_runtime_scopes
+      "runtime_depth": cg_runtime_scopes,
+      "handler_stack_depth": cg_handler_stack_depth,
+      "handler_body_depth": cg_handler_body_depth
     });
     cg_compile_block(fields["body"]);
     let cond_start = cg_code_length();
@@ -3273,7 +3370,9 @@ package codegen {
       "is_switch": false,
       "label": cg_take_pending_label(),
       "iter_depth": (cg_iters).length(),
-      "runtime_depth": cg_runtime_scopes
+      "runtime_depth": cg_runtime_scopes,
+      "handler_stack_depth": cg_handler_stack_depth,
+      "handler_body_depth": cg_handler_body_depth
     });
     cg_compile_block(fields["body"]);
     cg_emit(55, 0, 0, next_pc);
@@ -3318,7 +3417,9 @@ package codegen {
       "is_switch": false,
       "label": cg_take_pending_label(),
       "iter_depth": (cg_iters).length(),
-      "runtime_depth": cg_runtime_scopes
+      "runtime_depth": cg_runtime_scopes,
+      "handler_stack_depth": cg_handler_stack_depth,
+      "handler_body_depth": cg_handler_body_depth
     });
     cg_compile_block(fields["body"]);
     let step_start = cg_code_length();
@@ -3358,7 +3459,9 @@ package codegen {
       "is_switch": true,
       "label": cg_take_pending_label(),
       "iter_depth": (cg_iters).length(),
-      "runtime_depth": cg_runtime_scopes
+      "runtime_depth": cg_runtime_scopes,
+      "handler_stack_depth": cg_handler_stack_depth,
+      "handler_body_depth": cg_handler_body_depth
     });
     let cases = fields["cases"];
     let default_body = null;
@@ -3485,6 +3588,9 @@ package codegen {
     }
     let target_depth = cg_loops[at]["runtime_depth"];
     let target_iter = cg_loops[at]["iter_depth"];
+    let target_handler_stack = cg_loops[at]["handler_stack_depth"];
+    let target_handler_body = cg_loops[at]["handler_body_depth"];
+    cg_emit_handler_cleanup(target_handler_stack, target_handler_body);
     cg_emit_jump_cleanup(target_depth, target_iter);
     let jump = cg_emit(55, 0, 0, 0);
     if (is_break) {
@@ -3619,6 +3725,8 @@ package codegen {
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
     let saved_runtime_scopes = cg_runtime_scopes;
+    let saved_handler_stack = cg_handler_stack_depth;
+    let saved_handler_body = cg_handler_body_depth;
     let saved_in_function = cg_in_function;
     let saved_generic_names = cg_generic_names;
     let saved_outer_frames = cg_outer_frames;
@@ -3638,6 +3746,8 @@ package codegen {
     }
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_handler_stack_depth = 0;
+    cg_handler_body_depth = 0;
     cg_iters = [];
     cg_pending_label = "";
     cg_label_lists = [];
@@ -3648,6 +3758,8 @@ package codegen {
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
     cg_runtime_scopes = saved_runtime_scopes;
+    cg_handler_stack_depth = saved_handler_stack;
+    cg_handler_body_depth = saved_handler_body;
     cg_in_function = saved_in_function;
     cg_generic_names = saved_generic_names;
     cg_outer_frames = saved_outer_frames;
@@ -3666,6 +3778,8 @@ package codegen {
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
     let saved_runtime_scopes = cg_runtime_scopes;
+    let saved_handler_stack = cg_handler_stack_depth;
+    let saved_handler_body = cg_handler_body_depth;
     let saved_in_function = cg_in_function;
     let saved_generic_names = cg_generic_names;
     let saved_iters = cg_iters;
@@ -3703,6 +3817,8 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_handler_stack_depth = 0;
+    cg_handler_body_depth = 0;
     cg_iters = [];
     cg_pending_label = "";
     cg_label_lists = [];
@@ -3762,6 +3878,8 @@ package codegen {
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
     cg_runtime_scopes = saved_runtime_scopes;
+    cg_handler_stack_depth = saved_handler_stack;
+    cg_handler_body_depth = saved_handler_body;
     cg_in_function = saved_in_function;
     cg_generic_names = saved_generic_names;
     cg_iters = saved_iters;
@@ -3980,6 +4098,15 @@ package codegen {
       if (fields["else"] != null) { cg_scan_ref_names(fields["else"]); }
       return;
     }
+    if (kind == "error_flow") {
+      if (fields["value"] != null) { cg_scan_ref_names(fields["value"]); }
+      return;
+    }
+    if (kind == "on_error") {
+      cg_scan_ref_names(fields["call"]);
+      cg_scan_ref_names(fields["body"]);
+      return;
+    }
     if (kind == "while") {
       cg_scan_ref_names(fields["cond"]);
       cg_scan_ref_names(fields["body"]);
@@ -4055,6 +4182,8 @@ package codegen {
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
     let saved_runtime_scopes = cg_runtime_scopes;
+    let saved_handler_stack = cg_handler_stack_depth;
+    let saved_handler_body = cg_handler_body_depth;
     let saved_in_function = cg_in_function;
     let saved_outer_frames = cg_outer_frames;
     let saved_iters = cg_iters;
@@ -4071,6 +4200,8 @@ package codegen {
     }
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_handler_stack_depth = 0;
+    cg_handler_body_depth = 0;
     cg_iters = [];
     cg_pending_label = "";
     cg_label_lists = [];
@@ -4082,6 +4213,8 @@ package codegen {
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
     cg_runtime_scopes = saved_runtime_scopes;
+    cg_handler_stack_depth = saved_handler_stack;
+    cg_handler_body_depth = saved_handler_body;
     cg_in_function = saved_in_function;
     cg_outer_frames = saved_outer_frames;
     cg_iters = saved_iters;
@@ -4198,8 +4331,11 @@ package codegen {
       return;
     }
     if (kind == "expr_stmt") {
-      cg_compile_expr(fields["expr"]);
-      cg_emit(29, 0, 0, 0);
+      let expr = fields["expr"];
+      cg_compile_expr(expr);
+      if (expr == null || expr["kind"] != "error_flow") {
+        cg_emit(29, 0, 0, 0);
+      }
       return;
     }
     if (kind == "defer") {
@@ -4281,6 +4417,8 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_handler_stack_depth = 0;
+    cg_handler_body_depth = 0;
     cg_iters = [];
     cg_pending_label = "";
     cg_label_lists = [];
@@ -4337,6 +4475,8 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_handler_stack_depth = 0;
+    cg_handler_body_depth = 0;
     cg_iters = [];
     cg_pending_label = "";
     cg_label_lists = [];

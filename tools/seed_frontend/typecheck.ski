@@ -2169,6 +2169,23 @@ package typecheck {
     if (node == null) { return "any"; }
     let kind = std.dict.get(node, "kind", "");
     if (kind == "do_block") { return tc_check_do_block_expr(node); }
+    if (kind == "error_flow") {
+      let val = node["fields"]["value"];
+      if (val != null) { tc_check_node(val); }
+      return "any";
+    }
+    if (kind == "on_error") {
+      let fields = node["fields"];
+      let call_ty = tc_check_node(fields["call"]);
+      let name = fields["name"];
+      tc_push_scope();
+      if (name != "") {
+        tc_define_var(name, "error", node, true);
+      }
+      tc_check_node(fields["body"]);
+      tc_pop_scope();
+      return call_ty;
+    }
     if (kind == "ident") {
       let name = node["fields"]["value"];
       let ty = tc_lookup_var(name);
@@ -2602,6 +2619,17 @@ package typecheck {
       tc_defer_collect_sites(fields["expr"]);
       return;
     }
+    if (kind == "error_flow") {
+      if (fields["value"] != null) {
+        tc_defer_collect_sites(fields["value"]);
+      }
+      return;
+    }
+    if (kind == "on_error") {
+      tc_defer_collect_sites(fields["call"]);
+      tc_defer_collect_sites(fields["body"]);
+      return;
+    }
     if (kind == "label") {
       tc_defer_collect_sites(fields["stmt"]);
       return;
@@ -2834,6 +2862,17 @@ package typecheck {
     }
     if (kind == "func" || kind == "lambda") {
       tc_defer_validate_body(fields["body"]);
+      return;
+    }
+    if (kind == "error_flow") {
+      if (fields["value"] != null) {
+        tc_defer_validate_expr(fields["value"]);
+      }
+      return;
+    }
+    if (kind == "on_error") {
+      tc_defer_validate_expr(fields["call"]);
+      tc_defer_validate_expr(fields["body"]);
       return;
     }
     if (kind == "block") {

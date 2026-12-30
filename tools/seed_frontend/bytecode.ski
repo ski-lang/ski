@@ -30,6 +30,7 @@ package bytecode {
       "defer_irs": [],
       "defer_captures": [],
       "uses_defers": false,
+      "uses_handlers": false,
       "call_descs": [],
       "upvalues": [],
       "upvalue_slots": [],
@@ -605,7 +606,7 @@ package bytecode {
     enc_flag(out, ir["slots_direct_safe"]);
     enc_flag(out, ir["params_direct"]);
     enc_flag(out, ir["has_closures"]);
-    enc_u8(out, 0);  // uses_handlers
+    enc_flag(out, ir["uses_handlers"]);
     enc_flag(out, ir["variadic"]);
     enc_u8(out, 0);  // is_generator
     enc_flag(out, ir["is_method"]);

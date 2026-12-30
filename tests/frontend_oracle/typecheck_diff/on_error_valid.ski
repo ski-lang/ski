@@ -1,0 +1,12 @@
+import std;
+func boom() { std.error.fail!("bad"); }
+func recover_value(): int {
+  let a: int = boom() on error(e) { std.error.recover!(7); };
+  let b: int = (10 / 0) on error(e) { std.error.recover!(5); };
+  let c: int = do { boom(); } on error(e) { std.error.recover!(11); };
+  for (let i in [1, 2]) {
+    let x: int = boom() on error(e) { break; };
+  }
+  return a + b + c;
+}
+let v: int = recover_value();
