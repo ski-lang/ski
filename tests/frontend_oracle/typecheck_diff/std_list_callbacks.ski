@@ -1,0 +1,9 @@
+import std;
+let xs: list<int> = [1];
+std.list.filter(xs, func(x: int): int -> x);
+let m = std.list.map;
+m(xs, func(x: string): int -> 1);
+let f: (list<int>, int) -> list<string> = std.list.append;
+let c = std.fn.compose;
+c(func(x: int): int -> x + 1);
+c(func(x: int): int -> x + 1, func(x: int): int -> x * 2, func(x: int): int -> x - 3);

@@ -1,0 +1,7 @@
+import std;
+std.iter.filter([1], func(x: int): int -> x);
+let m = std.iter.map;
+m([1], func(x: string): int -> 1);
+let collect = std.iter.collect;
+let xs: list<string> = collect([1, 2]);
+std.iter.for_each([1], 3);

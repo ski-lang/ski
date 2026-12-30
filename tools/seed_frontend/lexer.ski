@@ -50,6 +50,7 @@ package lexer {
     if (c1 == b'+' && c2 == b'=') { return "pluseq"; }
     if (c1 == b'-' && c2 == b'=') { return "minuseq"; }
     if (c1 == b'*' && c2 == b'=') { return "stareq"; }
+    if (c1 == b'*' && c2 == b'*') { return "pow"; }
     if (c1 == b'/' && c2 == b'=') { return "slasheq"; }
     if (c1 == b'%' && c2 == b'=') { return "percenteq"; }
     if (c1 == b'&' && c2 == b'=') { return "ampeq"; }

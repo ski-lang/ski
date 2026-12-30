@@ -23,7 +23,7 @@ typing, `proto` variadic rejection, default parameter ordering/types and
 inferred parameter types, valid spread call/struct copy-with forms, valid
 `goto`/label control-flow forms, decorator non-callable function/method/variable
 results, decorated constructor rejection, task-returning decorator diagnostics,
-valid named/inline/local decorators, valid `do` block expressions / `do ... while` loops, valid `on error` handlers / error-flow macros, destructuring function / method parameters, generator element and send type inference / `std.generator` / `std.iter` typing, function-type annotations and expression-bodied lambdas, `ref` / `weak` type-modifier diagnostics and implicit ref read / wrap compatibility, and `return` inside a block-expression warning.
+valid named/inline/local decorators, valid `do` block expressions / `do ... while` loops, valid `on error` handlers / error-flow macros, destructuring function / method parameters, generator element and send type inference / `std.generator` / `std.iter` typing, function-type annotations and expression-bodied lambdas, `ref` / `weak` type-modifier diagnostics and implicit ref read / wrap compatibility, and `return` inside a block-expression warning. Function-type parity additionally covers parameter/return variance diagnostics, function-type calls / arity errors, optional and variadic callable compatibility, context-guided and inferred lambda parameter constraints (`Pow`, `Indexable`, `BitAnd`, `Iterable`), `std.iter` / `std.list` / `std.fn` callback diagnostics, and implicit ref rejection in container elements.
 
 Known differences being tracked separately:
 
@@ -32,7 +32,8 @@ Known differences being tracked separately:
   arguments where the C++ strict typechecker defers to runtime or stays silent.
 - Seed does not yet parse enum variant literals such as `Color.Blue { ... }`.
 - Seed's implicit-`any` inference warning is limited to generator send
-  bindings; `GEN0001` warnings for unused labels and partial diagnostic
-  recovery are still C++-only.
-- Full user macro definitions, generic function-type checking, and complete
-  `ref` / `weak` writeback / in-place lowering remain future slices.
+  bindings; `GEN0001` warnings for unused labels, nullable-use diagnostics and
+  partial diagnostic recovery are still C++-only.
+- Full user macro definitions / expansions, complete generic callable
+  inference, and complete `ref` / `weak` writeback / container conversion
+  lowering remain future slices.

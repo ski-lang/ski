@@ -1,0 +1,10 @@
+import std;
+import std.ops;
+let f1 = x -> x**2;
+f1("a");
+let f2 = x -> x[0];
+f2(1);
+let f3 = x -> x & 1;
+f3("s");
+let f4 = x -> { for y in x { std.console.write_line(str(y)); }; };
+f4(1);

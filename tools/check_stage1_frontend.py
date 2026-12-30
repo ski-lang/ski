@@ -2117,6 +2117,62 @@ println(str(adder(2)(3)));
 ''',
         "42\n8:7\n3:7:7\n10:13\n[2, 4, 6]\n21\n5\n",
     ),
+    (
+        "function_types_and_callbacks",
+        '''
+import std;
+import std.ops;
+let xs: list<int> = [1, 2, 3];
+let ys: list<string> = std.list.map(
+  xs, func(x: int): string -> str(x));
+let zs: list<int> = std.list.filter(
+  xs, func(x: int): bool -> x > 1);
+let total: int = std.list.reduce(
+  xs, func(a: int, b: int): int -> a + b, 0);
+let f: (int) -> int = x -> x**2;
+let g: (int) -> float = x -> x**0.5;
+let h: (int) -> int = x -> x + 1;
+let app = func(cb: (int) -> int, v: int): int -> cb(v);
+func named(x: int, y: int = 3): int { return x * y; }
+let d: (int) -> int = named;
+let cv = std.fn.compose;
+let cf: (int) -> string = cv(
+  func(x: int): string -> str(x),
+  func(x: int): int -> x + 1);
+let ma = std.list.map;
+let ms: list<int> = ma([1, 2], x -> x * 2);
+let fi = x -> x[0];
+let idx = fi([7, 8]);
+let bi = x -> x & 1;
+let band = bi(6);
+println(str(f(3)) + ":" + str(g(9)) + ":" + str(app(h, 4)));
+println(str(d(2)) + ":" + str(cf(1)) + ":" + str(ms));
+println(str(ys) + ":" + str(zs) + ":" + str(total));
+println(str(idx) + ":" + str(band));
+''',
+        "9:3.0:5\n6:2:[2, 4]\n[1, 2, 3]:[2, 3]:6\n7:0\n",
+    ),
+    (
+        "iter_helpers_and_ref_literals",
+        '''
+import std;
+struct Point { x: float; }
+let taken: list<int> = std.iter.collect(
+  std.iter.take([1, 2, 3], 2));
+let pairs: list<pair<int, string>> = std.iter.collect(
+  std.iter.enumerate(["a"]));
+let mapped: list<string> = std.iter.collect(
+  std.iter.map([1, 2], func(x: int): string -> str(x)));
+let filtered: list<int> = std.iter.collect(
+  std.iter.filter([1, 2, 3], func(x: int): bool -> x > 1));
+let r: ref Point = ref Point { x: 5.0 };
+let arr: list<ref Point> = [ref Point { x: 7.0 }];
+println(str(taken) + ":" + str(pairs));
+println(str(mapped) + ":" + str(filtered));
+println(str(r.x) + ":" + str(arr[0].x));
+''',
+        "[1, 2]:[(0, a)]\n[1, 2]:[2, 3]\n5.0:7.0\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2543,6 +2599,35 @@ ERROR_CASES = [
     (
         "ref_rejects_ref",
         "let a = ref(1);\nlet b = ref(a);\n",
+        "TYP0001",
+    ),
+    (
+        "function_type_param_mismatch",
+        "let f: (int) -> int = func(x: string): int -> 1;\n",
+        "TYP0001",
+    ),
+    (
+        "function_type_return_mismatch",
+        'let f: (int) -> int = func(x: int): string -> "a";\n',
+        "TYP0001",
+    ),
+    (
+        "function_type_call_argument",
+        "let f: (int) -> int = func(x: int): int -> x;\n"
+        'f("a");\n',
+        "TYP0001",
+    ),
+    (
+        "lambda_inference_reject",
+        "import std;\n"
+        "let f = x -> x[0];\n"
+        "f(1);\n",
+        "TYP0001",
+    ),
+    (
+        "ref_container_no_wrap",
+        "struct Point { x: float; }\n"
+        "let points: list<ref Point> = [Point { x: 1.0 }];\n",
         "TYP0001",
     ),
 ]

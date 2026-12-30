@@ -1,0 +1,8 @@
+func named(a: int, b: int = 1): int { return a + b; }
+func count(...xs: int): int { return (xs).length(); }
+let f: (int) -> int = named;
+let g: (int, int) -> int = count;
+let h: (int) -> int = func(x: number): int -> 1;
+let k: (int) -> number = func(x: int): int -> x;
+let lam: (int) -> int = x -> x * 2;
+let nested: ((int) -> int) -> int = func(fn: (int) -> int): int -> fn(2);

@@ -1,0 +1,3 @@
+func count(...xs: int): int { return (xs).length(); }
+func apply(f: (string) -> int): int { return f("x"); }
+apply(count);

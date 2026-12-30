@@ -1,0 +1,2 @@
+struct Point { x: float; }
+let points: list<ref Point> = [Point { x: 1.0 }];

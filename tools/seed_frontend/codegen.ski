@@ -156,15 +156,19 @@ package codegen {
     let n = (data).length();
     while (i < n) {
       let c = int(data[i]);
-      if (c == 60) { depth += 1; }
-      if (c == 62) { depth -= 1; }
-      if (c == 40) { pdepth += 1; }
-      if (c == 41) { pdepth -= 1; }
-      if (depth == 0 && pdepth == 0 && c == sep_code) {
-        out.push(std.string.substr(text, start, i - start));
-        start = i + 1;
+      if (c == 45 && i + 1 < n && int(data[i + 1]) == 62) {
+        i += 2;
+      } else {
+        if (c == 60) { depth += 1; }
+        if (c == 62 && depth > 0) { depth -= 1; }
+        if (c == 40) { pdepth += 1; }
+        if (c == 41) { pdepth -= 1; }
+        if (depth == 0 && pdepth == 0 && c == sep_code) {
+          out.push(std.string.substr(text, start, i - start));
+          start = i + 1;
+        }
+        i += 1;
       }
-      i += 1;
     }
     out.push(std.string.substr(text, start, n - start));
     return out.build();
@@ -189,22 +193,39 @@ package codegen {
       }
       i += 1;
     }
-    if (close < 0 || close + 2 >= n) { return null; }
-    if (int(data[close + 1]) != 45 || int(data[close + 2]) != 62) {
+    if (close < 0) { return null; }
+    let after = close + 1;
+    while (after < n && (int(data[after]) == 32 ||
+                         int(data[after]) == 9)) {
+      after += 1;
+    }
+    if (after + 1 >= n ||
+        int(data[after]) != 45 || int(data[after + 1]) != 62) {
       return null;
     }
-    let inner = std.string.substr(text, 1, close - 1);
+    let inner = std.string.trim(std.string.substr(text, 1, close - 1));
     let params = [];
+    let variadic = false;
+    let rest = "";
     if (inner != "") {
       let parts = cg_type_split_top(inner, 44);
       let pi = 0;
       while (pi < (parts).length()) {
-        params.append_in_place(parts[pi]);
+        let part = std.string.trim(parts[pi]);
+        if (std.string.starts_with(part, "...") == 1) {
+          variadic = true;
+          rest = std.string.trim(
+            std.string.substr(part, 3, (part).length() - 3));
+        } else {
+          params.append_in_place(part);
+        }
         pi += 1;
       }
     }
-    let ret = std.string.substr(text, close + 3, n - close - 3);
-    return {"params": params, "ret": ret};
+    let ret = std.string.trim(
+      std.string.substr(text, after + 2, n - after - 2));
+    return {"params": params, "ret": ret, "variadic": variadic,
+            "rest": rest};
   }
 
   func cg_type_from_text(text: string, source: string) {
@@ -265,15 +286,33 @@ package codegen {
     let fsplit = cg_type_function_split(text);
     if (fsplit != null) {
       let fargs = [];
-      let fp = fsplit["params"];
+      let fp = std.dict.get(fsplit, "params", []);
       let fi = 0;
       while (fi < (fp).length()) {
         fargs.append_in_place(cg_type_from_text(fp[fi], source));
         fi += 1;
       }
-      fargs.append_in_place(cg_type_from_text(fsplit["ret"], source));
+      let fret = std.dict.get(fsplit, "ret", "") as string;
+      fargs.append_in_place(cg_type_from_text(fret, source));
+      let fvar = std.dict.get(fsplit, "variadic", false) as bool;
+      let frest = null;
+      if (fvar) {
+        let frest_text = std.dict.get(fsplit, "rest", "") as string;
+        frest = cg_type_from_text(frest_text, source);
+      }
       return {"kind": 16, "name": "", "source": "",
-              "nullable": nullable, "args": fargs, "display": display};
+              "nullable": nullable, "args": fargs, "display": display,
+              "variadic": fvar, "rest": frest};
+    }
+    if (std.string.starts_with(text, "(") &&
+        std.string.ends_with(text, ")") == 1) {
+      let inner_text = std.string.substr(text, 1, (text).length() - 2);
+      let child = cg_type_from_text(inner_text, source);
+      if (child != null) {
+        child["nullable"] = nullable;
+        child["display"] = display;
+        return child;
+      }
     }
     let lt = std.string.find(text, "<");
     if (lt > 0 && std.string.ends_with(text, ">") == 1) {
@@ -2272,6 +2311,14 @@ package codegen {
     }
     if (kind == "binary") {
       let op = fields["op"];
+      if (op == "**") {
+        let bi = cg_add_const({"kind": 0, "tag": 14, "value": 708});
+        cg_emit(2, 0, 0, bi);
+        cg_compile_expr(fields["left"]);
+        cg_compile_expr(fields["right"]);
+        cg_emit(102, 0, 2, 2);
+        return;
+      }
       if (op == "&&" || op == "||") {
         cg_compile_expr(fields["left"]);
         cg_emit(30, 0, 0, 0);
@@ -4405,6 +4452,7 @@ package codegen {
     if (node == null) { return; }
     let kind = node["kind"];
     let fields = node["fields"];
+    if (kind == "empty") { return; }
     if (kind == "import") {
       cg_emit_import(node);
       return;
