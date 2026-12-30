@@ -2131,9 +2131,44 @@ package typecheck {
     return result;
   }
 
+  func tc_check_do_block_expr(node) {
+    let block = node["fields"]["block"];
+    if (block == null) { return "null"; }
+    let items = block["fields"]["items"];
+    tc_push_scope();
+    let saved = tc_collect_local(items);
+    let result = "null";
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (i + 1 == (items).length() && it != null &&
+          it["kind"] == "expr_stmt") {
+        result = tc_check_node(it["fields"]["expr"]);
+      } else if (i + 1 == (items).length() && it != null &&
+                 it["kind"] == "assign") {
+        tc_check_node(it);
+        let n = it["fields"]["name"];
+        let var_ty = tc_lookup_var(n);
+        if (var_ty != null) { result = var_ty; } else { result = "any"; }
+      } else if (i + 1 == (items).length() && it != null &&
+                 (it["kind"] == "return" || it["kind"] == "break" ||
+                  it["kind"] == "continue" || it["kind"] == "goto")) {
+        tc_check_node(it);
+        result = "any";
+      } else {
+        tc_check_node(it);
+      }
+      i += 1;
+    }
+    tc_local_restore(saved);
+    tc_pop_scope();
+    return result;
+  }
+
   func tc_check_node(node) {
     if (node == null) { return "any"; }
     let kind = std.dict.get(node, "kind", "");
+    if (kind == "do_block") { return tc_check_do_block_expr(node); }
     if (kind == "ident") {
       let name = node["fields"]["value"];
       let ty = tc_lookup_var(name);
@@ -2306,6 +2341,12 @@ package typecheck {
       let fields = node["fields"];
       tc_check_node(fields["cond"]);
       tc_check_node(fields["body"]);
+      return "void";
+    }
+    if (kind == "do_while") {
+      let fields = node["fields"];
+      tc_check_node(fields["body"]);
+      tc_check_node(fields["cond"]);
       return "void";
     }
     if (kind == "forin") {
@@ -2503,6 +2544,15 @@ package typecheck {
     if (kind == "while") {
       tc_defer_collect_sites(fields["cond"]);
       tc_defer_collect_sites(fields["body"]);
+      return;
+    }
+    if (kind == "do_while") {
+      tc_defer_collect_sites(fields["body"]);
+      tc_defer_collect_sites(fields["cond"]);
+      return;
+    }
+    if (kind == "do_block") {
+      tc_defer_collect_sites(fields["block"]);
       return;
     }
     if (kind == "for") {
@@ -2810,6 +2860,15 @@ package typecheck {
     if (kind == "while") {
       tc_defer_validate_expr(fields["cond"]);
       tc_defer_validate_expr(fields["body"]);
+      return;
+    }
+    if (kind == "do_while") {
+      tc_defer_validate_expr(fields["body"]);
+      tc_defer_validate_expr(fields["cond"]);
+      return;
+    }
+    if (kind == "do_block") {
+      tc_defer_validate_expr(fields["block"]);
       return;
     }
     if (kind == "forin") {

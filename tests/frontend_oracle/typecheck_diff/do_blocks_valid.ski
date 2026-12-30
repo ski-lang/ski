@@ -1,0 +1,14 @@
+func run(): int {
+  let v: int = do { 1; 2; };
+  let d: any = do { let x = 5; };
+  let e: any = do {};
+  let out: int = do { let x = 0; x = 5; };
+  let i = 0;
+  do {
+    i = i + 1;
+  } while (i < 3);
+  let k = 0;
+  do k = k + 1; while (k < 2);
+  return v + out + i + k;
+}
+let result = run();

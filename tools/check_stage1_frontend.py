@@ -1874,6 +1874,67 @@ println(str(make_local().get()) + ":" + str(local_fn()));
 ''',
         "7:7\n2:7\n5:5\n",
     ),
+    (
+        "do_blocks_and_do_while",
+        '''
+func ret_do() {
+  let v = do {
+    return 5;
+  };
+  return v + 1;
+}
+func sum_do() {
+  let i = 0;
+  let total = 0;
+  while (i < 5) {
+    let v = do {
+      i = i + 1;
+      if (i == 2) { continue; }
+      if (i == 4) { break; }
+      i * 10;
+    };
+    total = total + v;
+  }
+  return total * 100 + i;
+}
+func defer_do() {
+  let v = do {
+    defer println("defer");
+    7;
+  };
+  println(str(v));
+}
+defer_do();
+let v = do { 1; 2; };
+println(str(v));
+let e = do {};
+println(str(e));
+let d = do { let x = 5; };
+println(str(d));
+let n = 1 + do { 3; };
+println(str(n));
+let a = do { let x = 0; x = 5; };
+println(str(a));
+println(str(ret_do()));
+println(str(sum_do()));
+let j = 0;
+do {
+  j = j + 1;
+} while (j < 3);
+println(str(j));
+let k = 0;
+do {
+  k = k + 1;
+  if (k == 2) { continue; }
+  if (k == 4) { break; }
+} while (k < 10);
+println(str(k));
+let m = 0;
+do m = m + 1; while (m < 2);
+println(str(m));
+''',
+        "defer\n7\n2\nnull\nnull\n4\n5\n5\n4004\n3\n4\n2\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2254,6 +2315,15 @@ ERROR_CASES = [
         "func dec(fn) { return fn; }\n"
         "@dec\n"
         "struct P { x: int; }\n",
+        "PAR0001",
+    ),
+    (
+        "do_block_requires_semicolon",
+        'func f() {\n'
+        '  do { println("body"); }\n'
+        '  println("after");\n'
+        '}\n'
+        'f();\n',
         "PAR0001",
     ),
 ]

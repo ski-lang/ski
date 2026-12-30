@@ -2226,6 +2226,10 @@ package codegen {
       cg_compile_match(node);
       return;
     }
+    if (kind == "do_block") {
+      cg_compile_do_block_expr(node);
+      return;
+    }
     if (kind == "lambda") {
       cg_compile_lambda(node);
       return;
@@ -2630,7 +2634,7 @@ package codegen {
     let ct = false;
     if (cur != null) {
       let k = cur["kind"];
-      if (k == "while" || k == "for" || k == "forin") {
+      if (k == "while" || k == "for" || k == "forin" || k == "do_while") {
         br = true;
         ct = true;
       } else if (k == "switch") {
@@ -2679,8 +2683,14 @@ package codegen {
       }
       return;
     }
-    if (kind == "while" || kind == "forin" || kind == "for") {
+    if (kind == "while" || kind == "forin" || kind == "for" ||
+        kind == "do_while") {
       cg_lbl_collect_duplicates(fields["body"]);
+      return;
+    }
+    if (kind == "do_block") {
+      let block = fields["block"];
+      if (block != null) { cg_lbl_collect_duplicates(block); }
       return;
     }
     if (kind == "switch") {
@@ -2876,8 +2886,16 @@ package codegen {
       }
       return;
     }
-    if (kind == "while" || kind == "forin" || kind == "for") {
+    if (kind == "while" || kind == "forin" || kind == "for" ||
+        kind == "do_while") {
       cg_lbl_walk_item(fields["body"], ctx_index);
+      return;
+    }
+    if (kind == "do_block") {
+      let block = fields["block"];
+      if (block != null) {
+        cg_lbl_visit_block_items(block["fields"]["items"]);
+      }
       return;
     }
     if (kind == "switch") {
@@ -3007,7 +3025,8 @@ package codegen {
     let child = fields["stmt"];
     if (child != null) {
       let k = child["kind"];
-      if (k == "while" || k == "for" || k == "forin" || k == "switch") {
+      if (k == "while" || k == "for" || k == "forin" ||
+          k == "do_while" || k == "switch") {
         let saved = cg_pending_label;
         cg_pending_label = name;
         cg_compile_stmt(child);
@@ -3059,6 +3078,72 @@ package codegen {
       i += 1;
     }
     return false;
+  }
+
+  func cg_compile_do_block_expr(node) {
+    let block = node["fields"]["block"];
+    if (block == null) {
+      cg_emit(1, 0, 0, 0);
+      return;
+    }
+    cg_push_scope();
+    let items = block["fields"]["items"];
+    let scoped = cg_block_has_direct_defer(block);
+    if (scoped) {
+      cg_emit(113, 0, 0, 0);
+      cg_runtime_scopes += 1;
+    }
+    cg_label_lists.append_in_place({"labels": {}});
+    let ctx_index = (cg_label_lists).length() - 1;
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null && it["kind"] == "label") {
+        cg_register_label_chain(it, ctx_index);
+      }
+      i += 1;
+    }
+    let last_value = false;
+    i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      let is_last = i + 1 == (items).length();
+      let k = "";
+      if (it != null) { k = it["kind"]; }
+      if (is_last && k == "expr_stmt") {
+        cg_compile_expr(it["fields"]["expr"]);
+        last_value = true;
+      } else if (is_last && k == "assign") {
+        let op = std.dict.get(it["fields"], "op", "=");
+        let target = {
+          "kind": "ident",
+          "fields": {"value": it["fields"]["name"]},
+          "span": it["span"]
+        };
+        cg_compile_assign(target, it["fields"]["value"], op, it, true);
+        last_value = true;
+      } else if (is_last && k == "assign_target") {
+        let op = std.dict.get(it["fields"], "op", "=");
+        cg_compile_assign(it["fields"]["target"], it["fields"]["value"],
+                          op, it, true);
+        last_value = true;
+      } else if (is_last &&
+                 (k == "return" || k == "break" || k == "continue" ||
+                  k == "goto")) {
+        if (it != null) { cg_compile_stmt(it); }
+        last_value = true;
+      } else if (it != null && k != "package" && k != "module") {
+        cg_compile_stmt(it);
+      }
+      i += 1;
+    }
+    cg_label_lists.remove_at_in_place((cg_label_lists).length() - 1);
+    if (scoped) {
+      cg_emit(114, 0, 0, 0);
+      cg_runtime_scopes -= 1;
+    }
+    cg_pop_scope();
+    if (!last_value) { cg_emit(1, 0, 0, 0); }
   }
 
   func cg_compile_block(block) {
@@ -3124,6 +3209,39 @@ package codegen {
     i = 0;
     while (i < (continue_patches).length()) {
       cg_patch(continue_patches[i], continue_target);
+      i += 1;
+    }
+  }
+
+  func cg_compile_do_while(node) {
+    let fields = node["fields"];
+    let start = cg_code_length();
+    cg_loops.append_in_place({
+      "break_patches": [],
+      "continue_patches": [],
+      "continue_target": 0,
+      "is_switch": false,
+      "label": cg_take_pending_label(),
+      "iter_depth": (cg_iters).length(),
+      "runtime_depth": cg_runtime_scopes
+    });
+    cg_compile_block(fields["body"]);
+    let cond_start = cg_code_length();
+    let at = (cg_loops).length() - 1;
+    let break_patches = cg_loops[at]["break_patches"];
+    let continue_patches = cg_loops[at]["continue_patches"];
+    cg_loops.remove_at_in_place(at);
+    let i = 0;
+    while (i < (continue_patches).length()) {
+      cg_patch(continue_patches[i], cond_start);
+      i += 1;
+    }
+    cg_compile_expr(fields["cond"]);
+    cg_emit(57, 0, 0, start);
+    let end = cg_code_length();
+    i = 0;
+    while (i < (break_patches).length()) {
+      cg_patch(break_patches[i], end);
       i += 1;
     }
   }
@@ -3429,7 +3547,8 @@ package codegen {
     }
   }
 
-  func cg_compile_place_assign(target, value_node, op, node) {
+  func cg_compile_place_assign(target, value_node, op, node,
+                               keep_value) {
     let place = cg_place(target);
     if (place == null) {
       cg_error("cannot assign through this expression", node);
@@ -3454,16 +3573,16 @@ package codegen {
       cg_compile_place_keys(place);
       cg_emit(75, cflag, 0, desc_idx);
     }
-    cg_emit(29, 0, 0, 0);
+    if (!keep_value) { cg_emit(29, 0, 0, 0); }
   }
 
-  func cg_compile_assign(target, value_node, op, node) {
+  func cg_compile_assign(target, value_node, op, node, keep_value) {
     if (target == null) {
       cg_error("invalid assignment target", node);
       return;
     }
     if (target["kind"] == "index" || target["kind"] == "member") {
-      cg_compile_place_assign(target, value_node, op, node);
+      cg_compile_place_assign(target, value_node, op, node, keep_value);
       return;
     }
     if (target["kind"] != "ident") {
@@ -3491,7 +3610,7 @@ package codegen {
       cg_emit(opcode, 0, 0, 0);
     }
     cg_store_binding(binding, store_name);
-    cg_emit(29, 0, 0, 0);
+    if (!keep_value) { cg_emit(29, 0, 0, 0); }
   }
 
   func cg_compile_default_ir(fn_name, params, index, expr,
@@ -3866,6 +3985,15 @@ package codegen {
       cg_scan_ref_names(fields["body"]);
       return;
     }
+    if (kind == "do_while") {
+      cg_scan_ref_names(fields["body"]);
+      cg_scan_ref_names(fields["cond"]);
+      return;
+    }
+    if (kind == "do_block") {
+      cg_scan_ref_names(fields["block"]);
+      return;
+    }
     if (kind == "forin") {
       cg_scan_ref_names(fields["iterable"]);
       cg_scan_ref_names(fields["body"]);
@@ -4061,12 +4189,12 @@ package codegen {
       let op = std.dict.get(fields, "op", "=");
       let target = {"kind": "ident", "fields": {"value": fields["name"]},
                     "span": node["span"]};
-      cg_compile_assign(target, fields["value"], op, node);
+      cg_compile_assign(target, fields["value"], op, node, false);
       return;
     }
     if (kind == "assign_target") {
       let op = std.dict.get(fields, "op", "=");
-      cg_compile_assign(fields["target"], fields["value"], op, node);
+      cg_compile_assign(fields["target"], fields["value"], op, node, false);
       return;
     }
     if (kind == "expr_stmt") {
@@ -4104,6 +4232,10 @@ package codegen {
     }
     if (kind == "while") {
       cg_compile_while(node);
+      return;
+    }
+    if (kind == "do_while") {
+      cg_compile_do_while(node);
       return;
     }
     if (kind == "forin") {

@@ -1027,8 +1027,19 @@ package parser {
             j];
   }
 
+  func parse_do_block_expr(toks, i) {
+    let t = tok(toks, i);
+    let body = parse_block(toks, i + 1);
+    return [node("do_block", span_dict(t["span"], body[0]["span"]),
+                 {"block": body[0]}), body[1]];
+  }
+
   func parse_primary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "keyword" && t["text"] == "do") {
+      let r = parse_do_block_expr(toks, i);
+      return parse_postfix(toks, r[1], r[0]);
+    }
     if (t["kind"] == "keyword" && t["text"] == "func") {
       let r = parse_func_expr(toks, i);
       return parse_postfix(toks, r[1], r[0]);
@@ -2483,6 +2494,31 @@ package parser {
       let body = parse_block(toks, j);
       j = body[1];
       return [node("while", span_dict(t["span"], body[0]["span"]), {"cond": cond[0], "body": body[0]}), j];
+    }
+    if (t["kind"] == "keyword" && t["text"] == "do") {
+      let br = parse_do_block_expr(toks, i);
+      let db = br[0];
+      let j = br[1];
+      if (tok(toks, j)["kind"] == "keyword" &&
+          tok(toks, j)["text"] == "while") {
+        j += 1;
+        if (tok(toks, j)["kind"] == "lparen") { j += 1; }
+        let cond = parse_expr(toks, j);
+        j = cond[1];
+        if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+        if (tok(toks, j)["kind"] == "semi") { j += 1; }
+        return [node("do_while",
+                     span_dict(t["span"], tok(toks, j - 1)["span"]),
+                     {"body": db["fields"]["block"], "cond": cond[0]}), j];
+      }
+      if (tok(toks, j)["kind"] == "semi") {
+        return [node("expr_stmt", span_dict(t["span"], tok(toks, j)["span"]),
+                     {"expr": db}), j + 1];
+      }
+      let bad = tok(toks, j);
+      return [node("error", bad["span"],
+                   {"message": "expected ';' after block expression",
+                    "token": bad["text"]}), j + 1];
     }
     if (t["kind"] == "keyword" && t["text"] == "for") {
       return parse_for_stmt(toks, i);

@@ -23,7 +23,7 @@ typing, `proto` variadic rejection, default parameter ordering/types and
 inferred parameter types, valid spread call/struct copy-with forms, valid
 `goto`/label control-flow forms, decorator non-callable function/method/variable
 results, decorated constructor rejection, task-returning decorator diagnostics,
-and valid named/inline/local decorators.
+valid named/inline/local decorators, and valid `do` block expressions / `do ... while` loops.
 
 Known differences being tracked separately:
 
