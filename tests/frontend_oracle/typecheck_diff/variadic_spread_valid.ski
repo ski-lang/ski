@@ -1,0 +1,7 @@
+func total(...nums: int): int {
+  let s = 0;
+  for (let n in nums) { s += n; }
+  return s;
+}
+let xs = [1, 2, 3];
+total(0, ...xs);

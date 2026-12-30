@@ -217,14 +217,25 @@ package parser {
       while (tok(toks, j)["kind"] != "rbrace" &&
              tok(toks, j)["kind"] != "eof") {
         let field_name = tok(toks, j);
-        j += 1;
-        if (tok(toks, j)["kind"] == "colon") { j += 1; }
-        let value = parse_expr(toks, j);
-        fields.push({
-          "name": field_name["text"],
-          "value": value[0]
-        });
-        j = value[1];
+        if (field_name["kind"] == "ellipsis") {
+          j += 1;
+          let value = parse_expr(toks, j);
+          fields.push({
+            "name": "",
+            "value": value[0],
+            "spread": true
+          });
+          j = value[1];
+        } else {
+          j += 1;
+          if (tok(toks, j)["kind"] == "colon") { j += 1; }
+          let value = parse_expr(toks, j);
+          fields.push({
+            "name": field_name["text"],
+            "value": value[0]
+          });
+          j = value[1];
+        }
         if (tok(toks, j)["kind"] == "comma" ||
             tok(toks, j)["kind"] == "semi") {
           j += 1;
@@ -267,9 +278,20 @@ package parser {
         if (tok(toks, j)["kind"] != "rparen") {
           let adone = false;
           while (!adone) {
-            let ar = parse_expr(toks, j);
-            args.push(ar[0]);
-            j = ar[1];
+            let at = tok(toks, j);
+            if (at["kind"] == "ellipsis") {
+              let sp = at["span"];
+              j += 1;
+              let ar = parse_expr(toks, j);
+              args.push(node("spread",
+                             span_dict(sp, ar[0]["span"]),
+                             {"value": ar[0]}));
+              j = ar[1];
+            } else {
+              let ar = parse_expr(toks, j);
+              args.push(ar[0]);
+              j = ar[1];
+            }
             if (tok(toks, j)["kind"] == "comma") {
               j += 1;
             } else {
@@ -928,14 +950,28 @@ package parser {
     let params = std.list.builder();
     let param_types = std.list.builder();
     let any_typed = false;
+    let variadic = false;
+    let variadic_index = -1;
+    let pcount = 0;
     if (tok(toks, j)["kind"] == "lparen") {
       j += 1;
       if (tok(toks, j)["kind"] != "rparen") {
         let pdone = false;
         while (!pdone) {
           let p = tok(toks, j);
+          let is_var = false;
+          if (p["kind"] == "ellipsis") {
+            is_var = true;
+            j += 1;
+            p = tok(toks, j);
+          }
           params.push(p["text"]);
           j += 1;
+          if (is_var) {
+            if (!variadic) { variadic_index = pcount; }
+            variadic = true;
+          }
+          pcount += 1;
           let ptype = "";
           if (tok(toks, j)["kind"] == "colon") {
             j += 1;
@@ -969,6 +1005,10 @@ package parser {
       "body": body[0]
     };
     if (any_typed) { fields["param_types"] = param_types.build(); }
+    if (variadic) {
+      fields["variadic"] = true;
+      fields["variadic_index"] = variadic_index;
+    }
     if (ret != "") { fields["return_type"] = ret; }
     return [node("lambda", span_dict(t["span"], body[0]["span"]), fields),
             j];
@@ -986,15 +1026,17 @@ package parser {
     }
     if (t["kind"] == "ident") {
       if (tok(toks, i + 1)["kind"] == "lbrace" && !parse_no_struct) {
-        return parse_struct_literal(toks, i, t);
+        let r = parse_struct_literal(toks, i, t);
+        return parse_postfix(toks, r[1], r[0]);
       }
       if (tok(toks, i + 1)["kind"] == "lt") {
         let gr = parse_generic_type_args(toks, i + 1);
         if (gr["ok"]) {
           let after = tok(toks, gr["next"]);
           if (after["kind"] == "lbrace" && !parse_no_struct) {
-            return parse_struct_literal_fields(toks, gr["next"], t,
-                                               t["text"], gr["types"]);
+            let r = parse_struct_literal_fields(toks, gr["next"], t,
+                                                t["text"], gr["types"]);
+            return parse_postfix(toks, r[1], r[0]);
           }
           if (after["kind"] == "dot") {
             let sp = span_dict(t["span"], tok(toks, gr["next"] - 1)["span"]);
@@ -1409,6 +1451,9 @@ package parser {
     let param_types = std.list.builder();
     let any_typed = false;
     let inout_receiver = false;
+    let variadic = false;
+    let variadic_index = -1;
+    let pcount = 0;
     if (tok(toks, j)["kind"] == "lparen") {
       j += 1;
       if (tok(toks, j)["kind"] != "rparen") {
@@ -1416,6 +1461,12 @@ package parser {
         while (!pdone) {
           let p = tok(toks, j);
           let ptype = "";
+          let is_var = false;
+          if (p["kind"] == "ellipsis") {
+            is_var = true;
+            j += 1;
+            p = tok(toks, j);
+          }
           if (p["kind"] == "amp" && allow_inout &&
               tok(toks, j + 1)["kind"] == "ident" &&
               tok(toks, j + 1)["text"] == "self") {
@@ -1426,6 +1477,11 @@ package parser {
             params.push(p["text"]);
             j += 1;
           }
+          if (is_var) {
+            if (!variadic) { variadic_index = pcount; }
+            variadic = true;
+          }
+          pcount += 1;
           if (tok(toks, j)["kind"] == "colon") {
             j += 1;
             let tr = parse_type_name(toks, j);
@@ -1455,6 +1511,10 @@ package parser {
     let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
     if (any_typed) { fields["param_types"] = param_types.build(); }
     if (inout_receiver) { fields["inout_receiver"] = true; }
+    if (variadic) {
+      fields["variadic"] = true;
+      fields["variadic_index"] = variadic_index;
+    }
     if (ginfo["has"]) {
       fields["generic_params"] = ginfo["names"];
       fields["generic_constraints"] = ginfo["constraints"];
@@ -1603,6 +1663,9 @@ package parser {
           let param_types = std.list.builder();
           let any_typed = false;
           let inout_receiver = false;
+          let variadic = false;
+          let variadic_index = -1;
+          let pcount = 0;
           if (tok(toks, k)["kind"] == "lparen") {
             k += 1;
             if (tok(toks, k)["kind"] != "rparen") {
@@ -1610,6 +1673,12 @@ package parser {
               while (!pdone) {
                 let p = tok(toks, k);
                 let ptype = "";
+                let is_var = false;
+                if (p["kind"] == "ellipsis") {
+                  is_var = true;
+                  k += 1;
+                  p = tok(toks, k);
+                }
                 if (p["kind"] == "amp" &&
                     tok(toks, k + 1)["kind"] == "ident" &&
                     tok(toks, k + 1)["text"] == "self") {
@@ -1620,6 +1689,11 @@ package parser {
                   params.push(p["text"]);
                   k += 1;
                 }
+                if (is_var) {
+                  if (!variadic) { variadic_index = pcount; }
+                  variadic = true;
+                }
+                pcount += 1;
                 if (tok(toks, k)["kind"] == "colon") {
                   let tr = parse_type_name(toks, k + 1);
                   ptype = tr[0];
@@ -1662,6 +1736,10 @@ package parser {
           let mfields = {"name": mname, "params": params.build()};
           if (any_typed) { mfields["param_types"] = param_types.build(); }
           if (inout_receiver) { mfields["inout_receiver"] = true; }
+          if (variadic) {
+            mfields["variadic"] = true;
+            mfields["variadic_index"] = variadic_index;
+          }
           if (has_body) { mfields["body"] = body; }
           mfields["return_type"] = ret;
           let msp = span_dict(mt["span"], tok(toks, k - 1)["span"]);

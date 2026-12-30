@@ -1,0 +1,2 @@
+func f(...xs: int): int { return xs.length(); }
+f(1, "x");

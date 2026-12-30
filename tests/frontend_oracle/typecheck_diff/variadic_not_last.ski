@@ -1,0 +1,1 @@
+func f(...xs: int, y: int): int { return y; }

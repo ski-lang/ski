@@ -1,0 +1,3 @@
+proto T {
+  func f(self, ...args: int);
+}

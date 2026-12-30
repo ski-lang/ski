@@ -17,8 +17,10 @@ value, missing type-level constructor call, protocol missing method and
 signature mismatch, `launch` task return wrapping, `task<T>` invariance,
 `wait!` non-task operands, generic struct/enum literal field substitution,
 generic method return/argument substitution, generic named type argument
-mismatch, generic protocol return substitution, and valid untyped
-reassignment/mixed-list inference.
+mismatch, generic protocol return substitution, valid untyped
+reassignment/mixed-list inference, variadic parameter validation/rest element
+typing, `proto` variadic rejection, and valid spread call/struct copy-with
+forms.
 
 Known differences being tracked separately:
 

@@ -1480,6 +1480,97 @@ println(str(acc.add(5)));
 ''',
         "14:16\n15\n",
     ),
+    (
+        "variadic_spread_calls",
+        '''
+func total(...nums: int): int {
+  let s = 0;
+  for (let n in nums) { s += n; }
+  return s;
+}
+func pair(a: int, ...rest: string): string {
+  return str(a) + ":" + str(rest.length()) + ":" + rest[0];
+}
+func fwd(xs: list<int>): int { return total(...xs); }
+func first<T>(...xs: T): T { return xs[0]; }
+let xs = [1, 2, 3];
+let make = func(a: int, ...rest: int): int {
+  return a + total(...rest);
+};
+println(str(total()) + ":" + str(total(...xs)) + ":" + str(total(0, ...xs, 4)));
+println(str(fwd(xs)) + ":" + str(make(10, 2, 3)) + ":" + pair(7, "a", "b"));
+println(str(first(9, 8, 7)) + ":" + str(first<int>(6, 5)));
+''',
+        "0:6:10\n6:15:7:2:a\n9:6\n",
+    ),
+    (
+        "variadic_spread_methods",
+        '''
+func sum(...xs: int): int {
+  let s = 0;
+  for (let x in xs) { s += x; }
+  return s;
+}
+struct Acc {
+  total: int;
+  func add(self, ...xs: int): int { return self.total + sum(...xs); }
+  func add_to(&self, ...xs: int): int {
+    for (let x in xs) { self.total += x; }
+    return self.total;
+  }
+}
+impl Acc {
+  func add_all(self, base: int, ...xs: int): int {
+    return base + self.total + sum(...xs);
+  }
+}
+struct Box { acc: Acc; }
+let acc = Acc { total: 10 };
+let xs = [4, 5];
+println(str(acc.add(...xs)) + ":" + str(acc.add_all(1, 2, 3)));
+println(str(acc.add_to(...xs)) + ":" + str(acc.total));
+println(str(Acc { total: 1 }.add(...xs)));
+let box = Box { acc: Acc { total: 20 } };
+let inner = box.acc;
+inner.add_to(...xs);
+println(str(inner.total));
+let arr = [Acc { total: 30 }];
+let elem = arr[0];
+elem.add_to(...xs);
+println(str(elem.total));
+''',
+        "19:16\n19:19\n10\n29\n39\n",
+    ),
+    (
+        "spread_construct_and_copy_with",
+        '''
+struct Point { x: int; y: int; }
+struct Pair {
+  a: int;
+  b: int;
+  func new(a: int, b: int) { return Pair { a: a, b: b }; }
+}
+struct Sum {
+  v: int;
+  func new(...xs: int) {
+    let s = 0;
+    for (let x in xs) { s += x; }
+    return Sum { v: s };
+  }
+}
+let p = Point { x: 1, y: 2 };
+let q = Point { ...p, x: 9 };
+let r = Point { ...q };
+let args = [3, 4];
+let a = Pair(...args);
+let b = Pair.new(...args);
+println(str(q.x) + ":" + str(q.y) + ":" + str(r.x) + ":" + str(r.y));
+println(str(a.a) + ":" + str(a.b) + ":" + str(b.a) + ":" + str(b.b));
+println(str(Point { ...p, y: 7 }.y) + ":" + str(Pair { ...a, b: 8 }.b));
+println(str(Sum.new(1, 2, 3).v) + ":" + str(Sum(...args).v));
+''',
+        "9:2:9:2\n3:4:3:4\n7:8\n6:7\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -1760,6 +1851,32 @@ ERROR_CASES = [
         'let t: task<Animal> = launch make_dog();\n',
         "TYP0001",
     ),
+    (
+        "variadic_not_last",
+        "func f(...xs: int, y: int): int { return y; }\n",
+        "RNT0001",
+    ),
+    (
+        "variadic_multiple",
+        "func f(x: int, ...xs: int, ...ys: int): int { return x; }\n",
+        "RNT0001",
+    ),
+    (
+        "proto_variadic",
+        "proto T { func f(self, ...args: int); }\n",
+        "RNT0001",
+    ),
+    (
+        "variadic_rest_type_mismatch",
+        'func f(...xs: int): int { return xs.length(); }\n'
+        'f(1, "x");\n',
+        "TYP0001",
+    ),
+    (
+        "variadic_arity",
+        "func f(a: int, ...xs: int): int { return a; }\nf();\n",
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -1872,6 +1989,34 @@ RUNTIME_ERROR_CASES = [
         'defer println("root");\n'
         'println("body");\n',
         "defer is only allowed inside a function or block",
+    ),
+    (
+        "spread_expects_list",
+        "func f(...xs: int): int { return xs.length(); }\n"
+        "f(...1);\n",
+        "spread expects a list, got int",
+    ),
+    (
+        "variadic_rest_runtime_type",
+        "func f(...xs: int): int { return xs.length(); }\n"
+        'let bad: list<any> = [1, "x"];\n'
+        "println(str(f(...bad)));\n",
+        "function f rest argument 2 expects int, got string",
+    ),
+    (
+        "struct_spread_must_be_first",
+        "struct P { x: int; y: int; }\n"
+        "let p = P { x: 1, y: 2 };\n"
+        "let q = P { x: 9, ...p };\n",
+        "struct spread must come first",
+    ),
+    (
+        "struct_spread_type_mismatch",
+        "struct P { x: int; y: int; }\n"
+        "struct Q { x: int; y: int; }\n"
+        "let p = Q { x: 1, y: 2 };\n"
+        "let r = P { ...p };\n",
+        "struct spread expects P, got Q",
     ),
 ]
 
