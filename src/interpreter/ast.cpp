@@ -525,6 +525,7 @@ struct ast *newref(char *s) {
     a->nodetype = 'N';
     set_loc(a, 0, 0);
     a->name = s;
+    a->static_result = {};
     return (struct ast *)a;
 }
 

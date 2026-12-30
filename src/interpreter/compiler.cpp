@@ -405,6 +405,7 @@ struct Compiler {
         node->line = 0;
         node->column = 0;
         node->name = const_cast<char *>(name.c_str());
+        node->static_result = {};
         return (ast *)node;
     }
 
@@ -511,6 +512,8 @@ struct Compiler {
         if (!node)
             return nullptr;
         switch (node->nodetype) {
+            case 'N':
+                return &((const struct symref *)node)->static_result;
             case 'C':
             case '+':
             case '-':

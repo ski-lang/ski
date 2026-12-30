@@ -164,6 +164,30 @@ RETURN_CASES = [
         "int",
     ),
     (
+        "return-stdlib-time-call",
+        "import std;\n"
+        "let result = std.time.monotonic_ms() + 1;\n",
+        "int",
+    ),
+    (
+        "return-stdlib-json-stringify",
+        "import std;\n"
+        'let result = std.json.stringify({"a": 1});\n',
+        "string",
+    ),
+    (
+        "return-stdlib-regex-match",
+        "import std;\n"
+        'let result = std.regex.match("a+", "aaa");\n',
+        "bool",
+    ),
+    (
+        "return-stdlib-random-int",
+        "import std;\n"
+        "let result = std.random.int(0, 10);\n",
+        "int",
+    ),
+    (
         "return-open-any-fallback",
         "func f(v: any) { return v; }\n"
         "let result = f(1);\n",

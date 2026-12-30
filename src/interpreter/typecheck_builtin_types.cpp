@@ -672,6 +672,7 @@ const TypeNode *builtin_function_type(int functype) {
             return builtin_sig_from_spec(*spec->signature);
     }
     const TypeNode *dict_any = poly_dict(text(), any_type());
+    const TypeNode *T = poly_var("T");
     switch (functype) {
         case B_meta_type_info:
         case B_meta_generic_info:
@@ -1458,6 +1459,67 @@ const TypeNode *builtin_function_type(int functype) {
             return poly_builtin({dict_any}, text(), 1);
         case B_fs_watch:
             return poly_builtin({text(), dict_any}, watcher_type(), 1);
+        case B_time_now:
+        case B_time_now_ms:
+        case B_time_monotonic_ms:
+        case B_time_utc_offset:
+            return builtin_sig({}, integer());
+        case B_time_format:
+            return poly_builtin({integer(), text(), boolean()}, text(), 2);
+        case B_time_parse:
+            return poly_builtin({text(), text(), boolean()}, integer(), 2);
+        case B_time_sleep:
+            return builtin_sig({integer()}, null_type());
+        case B_random_seed:
+            return builtin_sig({integer()}, null_type());
+        case B_random_int:
+            return builtin_sig({integer(), integer()}, integer());
+        case B_random_float:
+            return builtin_sig({}, real());
+        case B_random_bytes:
+            return builtin_sig({integer()}, bytes_type());
+        case B_random_choice:
+            return poly_builtin({poly_list(T)}, T);
+        case B_random_shuffle:
+            return poly_builtin({poly_list(T)}, poly_list(T));
+        case B_random_uuid:
+            return builtin_sig({}, text());
+        case B_json_parse:
+            return builtin_sig({any_type()}, any_type());
+        case B_json_try_parse:
+            return builtin_sig(
+                {any_type()},
+                type_container(TYPE_RESULT,
+                               {any_type(), type_builtin(TYPE_ERROR)}));
+        case B_json_stringify:
+            return builtin_sig({any_type()}, text());
+        case B_encoding_base64_encode:
+            return builtin_sig({bytes_type()}, text());
+        case B_encoding_base64_decode:
+            return builtin_sig({text()}, bytes_type());
+        case B_encoding_url_encode:
+        case B_encoding_url_decode:
+            return builtin_sig({text()}, text());
+        case B_unicode_version:
+            return builtin_sig({}, text());
+        case B_path_host_style:
+            return builtin_sig({}, text());
+        case B_regex_match:
+            return poly_builtin({text(), text(), any_type()}, boolean(), 1);
+        case B_regex_search:
+            return poly_builtin(
+                {text(), text(), any_type()},
+                type_nullable(poly_dict(text(), any_type())), 1);
+        case B_regex_find_all:
+            return poly_builtin(
+                {text(), text(), any_type(), any_type()},
+                poly_list(poly_dict(text(), any_type())), 2);
+        case B_regex_replace:
+            return poly_builtin(
+                {text(), text(), any_type(), any_type()}, text(), 1);
+        case B_regex_split:
+            return poly_builtin({text(), text(), any_type()},
+                                poly_list(text()), 1);
         default:
             return NULL;
     }

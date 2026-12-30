@@ -740,6 +740,7 @@ struct symref {
     int line;
     int column;
     char *name;
+    struct ast_type_fact static_result;
 };
 
 struct symasgn {

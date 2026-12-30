@@ -184,6 +184,8 @@ struct ast_type_fact *writable_ast_type_fact(struct ast *expr) {
     if (!expr)
         return nullptr;
     switch (expr->nodetype) {
+        case 'N':
+            return &((struct symref *)expr)->static_result;
         case 'C':
         case '+':
         case '-':

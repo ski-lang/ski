@@ -534,3 +534,14 @@ CI 策略：
   - 修复推断链中仅看显式 `ret_type` 的缺口：新增 `function_code_result_type()` 统一回退到 `inferred_ret_type`，接入 namespace 调用、方法签名、`iter` 协议匹配、自定义 iterable 与 `infer_lambda_result`；多分支未注解 lambda 的返回类型现在可被 `std.list.map` / `iter.map` 等回调结果推导保留（不再因上下文重检被抹成 `any`）；
   - `inference_accuracy` 扩充：多分支 lambda `map` 返回 `list<int>`、未注解 `iter` 自定义结构体 `for` 元素为 `int`、跨 package namespace 调用返回 `int`；当前基线 `return exact 18/18`、`fallback 2/2`、`param reject 5/5`、`accept 3/3`、`namespace exact 1/1`；
   - `benchmarks/opt_stats_baseline.json` 重新采集：7 个核心 benchmark 均记录到类型事实（`proven` 为主，`runtime_mixed_bench` 另含 1 条 `hint`），既有推导 any 比例与 ScalarPlan eligible 计数保持稳定（P1 仅改静态事实与推导，不改快路径资格或运行语义）。
+- **P1 后续：stdlib builtin 签名与变量引用事实（2026-12-30）**
+  - `ast_type_fact` 扩展到 `symref`（变量/名称引用），compiler 只消费 `Proven` 的规则保持不变；类型检查器在流敏感重绑定、收窄和调用实例化后的当前类型可直接进入静态槽位/字段提示；
+  - 补齐 `builtin_function_type` 缺失的常用 stdlib 静态签名，保持保守渐进边界（参数类型不收紧已有 `any` 兼容性）：
+    - `std.time.*`：`now` / `now_ms` / `monotonic_ms` / `utc_offset` -> `int`，`format` -> `string`，`parse` -> `int`，`sleep` -> `null`；
+    - `std.random.*`：`seed` / `int` / `float` / `bytes` / 泛型 `choice` / `shuffle` / `uuid`；
+    - `std.json.parse` / `try_parse`（`result<any, error>`）/ `stringify`；
+    - `std.encoding.base64_encode/decode` 与 `url_encode/decode`；
+    - `std.unicode.version`、`std.path.host_style`；
+    - `std.regex.match` / `search` / `find_all` / `replace` / `split` 的结果类型与可选参数形状；
+  - `inference_accuracy` 新增 time / json / regex / random 返回推导用例（当前 `return exact 22/22`、fallback `2/2`、param `5/5`+`3/3`、namespace `1/1`）；
+  - 重新采集 `benchmarks/opt_stats_baseline.json`：核心 benchmark 的表达式 `any` 数较 P1 首批明显下降（例如 `scalar_loop_bench` 29→16、`field_bench` 33→20、`runtime_mixed_bench` 92→79），concrete 推导比例提升约 4–15 个百分点；`facts` 统计同步覆盖新增变量引用事实（`Proven` 为主，`Hint` 用于容器/union 等非闭合结果）。
