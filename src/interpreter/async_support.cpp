@@ -117,6 +117,7 @@ bool start_async_timeout(state *state, long long timeout_ms) {
         return false;
     }
     state->timer->data = state;
+    uv_update_time(event_loop_handle());
     rc = uv_timer_start(state->timer, on_async_timeout,
                         (uint64_t)timeout_ms, 0);
     if (rc < 0) {

@@ -70,6 +70,12 @@ void diag_report_with_related(
 void diag_report_error(const struct error_value_t &error, const char *category,
                        const char *message);
 
+/* Suppress diagnostic output/counting during speculative compiler probes.
+ * Nestable; always paired by push/pop on the same thread. */
+void diag_suppress_push();
+void diag_suppress_pop();
+bool diag_suppressed();
+
 /* Print a warning without counting it as an error or stopping the script. */
 void diag_warning(const char *message);
 /* Location-aware warning used by the static type checker. */

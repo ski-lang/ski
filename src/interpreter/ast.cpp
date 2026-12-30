@@ -1341,6 +1341,7 @@ struct ast *function_body_ast(struct function_code *code) {
 void set_function_body_ast(struct function_code *code, struct ast *body) {
     if (!code)
         return;
+    code->scalar_signature_cache.reset();
     if (body)
         function_bodies[code] = body;
     else

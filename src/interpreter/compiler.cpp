@@ -123,6 +123,192 @@ bool bytecode_ir_may_need_type_env(const function_code *code,
     return false;
 }
 
+bool scalar_signature_from_plan(const ski::bc::ScalarPlan &plan,
+                                uint32_t nparams,
+                                function_scalar_signature &out) {
+    out = function_scalar_signature{};
+    if (!plan.eligible || plan.version != 1 ||
+        plan.return_kind == ski::bc::ScalarKind::None ||
+        plan.params.size() != nparams)
+        return false;
+    const std::uint8_t return_kind =
+        static_cast<std::uint8_t>(plan.return_kind);
+    if (return_kind == 0 || return_kind > 5)
+        return false;
+    std::vector<std::uint8_t> param_kinds;
+    param_kinds.reserve(nparams);
+    for (uint32_t i = 0; i < nparams; ++i) {
+        const ski::bc::ScalarParamInfo &param = plan.params[i];
+        const std::uint8_t kind =
+            static_cast<std::uint8_t>(param.kind);
+        if (param.index != i || kind == 0 || kind > 5)
+            return false;
+        param_kinds.push_back(kind);
+    }
+    out.valid = true;
+    out.return_kind = return_kind;
+    out.param_kinds = std::move(param_kinds);
+    return true;
+}
+
+void store_function_scalar_signature(function_code *code,
+                                     const function_scalar_signature &sig) {
+    if (!code)
+        return;
+    auto stored = std::make_shared<function_scalar_signature>(sig);
+    std::lock_guard<std::mutex> lock(code->scalar_signature_cache.mutex);
+    code->scalar_signature_cache.value = std::move(stored);
+}
+
+bool load_function_scalar_signature(const function_code *code,
+                                    function_scalar_signature &out,
+                                    bool &known) {
+    known = false;
+    if (!code)
+        return false;
+    std::shared_ptr<function_scalar_signature> stored;
+    {
+        std::lock_guard<std::mutex> lock(
+            code->scalar_signature_cache.mutex);
+        if (!code->scalar_signature_cache.value)
+            return false;
+        known = true;
+        stored = std::static_pointer_cast<function_scalar_signature>(
+            code->scalar_signature_cache.value);
+    }
+    if (!stored || !stored->valid)
+        return false;
+    out = *stored;
+    return true;
+}
+
+bool query_function_scalar_signature(const function_code *target,
+                                     const std::string &caller_source,
+                                     const std::string &caller_package,
+                                     std::uint8_t &return_kind,
+                                     std::vector<std::uint8_t> &param_kinds) {
+    if (!target)
+        return false;
+    function_scalar_signature sig;
+    bool known = false;
+    if (load_function_scalar_signature(target, sig, known)) {
+        return_kind = sig.return_kind;
+        param_kinds = std::move(sig.param_kinds);
+        return true;
+    }
+    if (known)
+        return false;
+    if (target->retained_ir) {
+        scalar_signature_from_plan(target->retained_ir->scalar_plan,
+                                   static_cast<uint32_t>(target->nparams),
+                                   sig);
+        store_function_scalar_signature(const_cast<function_code *>(target),
+                                        sig);
+        if (!sig.valid)
+            return false;
+        return_kind = sig.return_kind;
+        param_kinds = std::move(sig.param_kinds);
+        return true;
+    }
+    if (!function_body_ast(const_cast<function_code *>(target)))
+        return false;
+    if (target->package != caller_package ||
+        target->source != caller_source ||
+        target->package != diag_current_package_name() ||
+        target->source != diag_current_source_name()) {
+        /* Only compile a cross-context probe when the target cannot observe
+         * package globals; otherwise defer until the function is compiled in
+         * its owning package context. */
+        struct ast *body =
+            function_body_ast(const_cast<function_code *>(target));
+        std::unordered_set<std::string> bound;
+        for (struct symlist *item = target->sl; item; item = item->next) {
+            const char *name =
+                item->sym && item->sym->name ? item->sym->name : "";
+            if (*name)
+                bound.insert(name);
+        }
+        ski::compiler_analysis::collect_local_declared_names(body, bound);
+        bool has_free_name = false;
+        ski::ast_analysis::walk_ast(
+            body, [&](const struct ast *node) {
+                if (!node)
+                    return ski::ast_analysis::AstWalkAction::Continue;
+                if (node->nodetype == 'N') {
+                    const struct symref *ref =
+                        (const struct symref *)node;
+                    if (ref->name && *ref->name &&
+                        !bound.contains(ref->name)) {
+                        has_free_name = true;
+                        return ski::ast_analysis::AstWalkAction::Stop;
+                    }
+                }
+                return ski::ast_analysis::AstWalkAction::Continue;
+            });
+        if (has_free_name)
+            return false;
+    }
+    {
+        std::size_t nodes = 0;
+        bool small = true;
+        ski::ast_analysis::walk_ast(
+            function_body_ast(const_cast<function_code *>(target)),
+            [&](const struct ast *node) {
+                if (!node)
+                    return ski::ast_analysis::AstWalkAction::Continue;
+                if (++nodes > 128) {
+                    small = false;
+                    return ski::ast_analysis::AstWalkAction::Stop;
+                }
+                return ski::ast_analysis::AstWalkAction::Continue;
+            });
+        if (!small) {
+            function_scalar_signature unavailable;
+            store_function_scalar_signature(
+                const_cast<function_code *>(target), unavailable);
+            return false;
+        }
+    }
+    static SKI_THREAD_LOCAL std::unordered_set<const function_code *>
+        probing;
+    if (!probing.insert(target).second)
+        return false;
+    struct probe_suppress_guard {
+        bool saved_yyerror;
+        probe_suppress_guard() : saved_yyerror(yyerror_is_suppressed()) {
+            yyerror_set_suppressed(true);
+            diag_suppress_push();
+        }
+        ~probe_suppress_guard() {
+            diag_suppress_pop();
+            yyerror_set_suppressed(saved_yyerror);
+        }
+    };
+    ski::bc::BytecodeIrPtr ir;
+    {
+        probe_suppress_guard suppress;
+        std::string probe_error;
+        ir = ski_compile_function_body(
+            const_cast<function_code *>(target), target->package,
+            probe_error);
+    }
+    probing.erase(target);
+    function_scalar_signature produced;
+    if (ir) {
+        scalar_signature_from_plan(ir->scalar_plan,
+                                   static_cast<uint32_t>(target->nparams),
+                                   produced);
+        produced.probe_ir = ir;
+    }
+    store_function_scalar_signature(const_cast<function_code *>(target),
+                                    produced);
+    if (!produced.valid)
+        return false;
+    return_kind = produced.return_kind;
+    param_kinds = std::move(produced.param_kinds);
+    return true;
+}
+
 struct LoopContext {
     std::string label;
     std::vector<size_t> break_patches;
@@ -1297,6 +1483,7 @@ struct Compiler {
     uint32_t add_function(struct funcdef *node) {
         std::shared_ptr<function_code> code = get_function_code(node);
         if (code) {
+            code->scalar_signature_cache.reset();
             code->package = ir.package;
             if (inside_function || !slot_scopes.empty()) {
                 /* Slot layouts can change between an early compile and the
@@ -1304,6 +1491,7 @@ struct Compiler {
                  * nested functions must rebuild their capture layout from
                  * the current parent slots. */
                 code->identity_cache.reset();
+                code->scalar_signature_cache.reset();
                 code->upvalues.clear();
                 code->upvalue_slots.clear();
                 code->upvalue_types.clear();
@@ -5470,39 +5658,54 @@ struct Compiler {
         if (!maybe_scalar_self_call && simple_scalar_callee &&
             call->scalar_direct_code) {
             const function_code *target = call->scalar_direct_code;
-            const struct type_constraint *target_ret =
-                target->ret_type ? target->ret_type.get()
-                                 : target->inferred_ret_type.get();
-            const ski::bc::ScalarKind ret =
-                ski::bc::scalar_kind_from_constraint(target_ret);
-            if (ret != ski::bc::ScalarKind::None &&
+            const bool target_shape =
                 !target->variadic && !target->is_generator &&
                 !target->is_method && target->generic_params.empty() &&
                 target->nparams == target->required_params &&
-                static_cast<uint32_t>(target->nparams) == args.size()) {
-                bool kinds_ok = true;
-                struct symlist *target_param = target->sl;
-                for (std::size_t i = 0; i < args.size(); ++i) {
-                    if (!target_param) {
-                        kinds_ok = false;
-                        break;
+                static_cast<uint32_t>(target->nparams) == args.size();
+            if (target_shape) {
+                const struct type_constraint *target_ret =
+                    target->ret_type ? target->ret_type.get()
+                                     : target->inferred_ret_type.get();
+                const ski::bc::ScalarKind ret =
+                    ski::bc::scalar_kind_from_constraint(target_ret);
+                bool kinds_ok = ret != ski::bc::ScalarKind::None;
+                if (kinds_ok) {
+                    struct symlist *target_param = target->sl;
+                    for (std::size_t i = 0; i < args.size(); ++i) {
+                        if (!target_param) {
+                            kinds_ok = false;
+                            break;
+                        }
+                        const ski::bc::ScalarKind param_kind =
+                            ski::bc::scalar_kind_from_constraint(
+                                target_param->type);
+                        if (param_kind == ski::bc::ScalarKind::None) {
+                            kinds_ok = false;
+                            break;
+                        }
+                        direct_param_kinds.push_back(
+                            static_cast<uint8_t>(param_kind));
+                        target_param = target_param->next;
                     }
-                    const ski::bc::ScalarKind param_kind =
-                        ski::bc::scalar_kind_from_constraint(
-                            target_param->type);
-                    if (param_kind == ski::bc::ScalarKind::None) {
+                    if (target_param)
                         kinds_ok = false;
-                        break;
-                    }
-                    direct_param_kinds.push_back(
-                        static_cast<uint8_t>(param_kind));
-                    target_param = target_param->next;
                 }
-                if (target_param)
-                    kinds_ok = false;
                 if (kinds_ok) {
                     direct_return_kind = static_cast<uint8_t>(ret);
                     maybe_scalar_direct_call = true;
+                } else {
+                    direct_param_kinds.clear();
+                    std::uint8_t inferred_return = 0;
+                    std::vector<std::uint8_t> inferred_params;
+                    if (query_function_scalar_signature(
+                            target, source, ir.package,
+                            inferred_return, inferred_params) &&
+                        inferred_params.size() == args.size()) {
+                        direct_return_kind = inferred_return;
+                        direct_param_kinds = std::move(inferred_params);
+                        maybe_scalar_direct_call = true;
+                    }
                 }
             }
         }
@@ -5963,6 +6166,10 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
     }
     if (!finalize_ir(compiler.ir, error))
         return nullptr;
+    function_scalar_signature scalar_signature;
+    scalar_signature_from_plan(compiler.ir.scalar_plan,
+                               compiler.ir.nparams, scalar_signature);
+    store_function_scalar_signature(code, scalar_signature);
     return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
 

@@ -566,3 +566,9 @@ CI 策略：
   - 修复 unannotated 函数在 deferred / polymorphic body 复查阶段重置自调用 scalar 标记的问题，使 `fib(n)` 等未注解自递归函数可生成推断参数/返回标量计划；`ScalarPlan::version` 仍为 `1`，最终推断 kind 通过现有 plan 序列化；
   - `ir_type_analysis_test` 新增未注解参数推断（int、由 float slot 约束选 float）、显式 `any` 拒绝用例；`aot_probe_test` 新增未注解参数/返回函数 native probe 与 explicit-any 边界；`jit_smoke` 新增未注解参数多类型调用（int/string/float fallback）VM/JIT 差分；
   - 默认 `benchmarks/opt_stats_baseline.json` 快照保持一致（结构体 / 动态访问边界不变）；额外实测 `fib_bench` 从 `0/2` 变为 `1/2` eligible（15 typed scalar ops），`call_bench` 的未注解 `add` 生成 4 typed scalar ops 的 guarded plan。
+- **未注解标量函数跨函数直接调用 P5（2026-12-30）**
+  - 在 `function_code` 上缓存最终 `ScalarPlan` 派生的标量直接调用签名（`scalar_signature_cache`），在函数体编译、缓存失效 / body 替换、AST backend 延迟补齐 upvalue / 父槽位 capture 重算时同步更新或清除；调用点编译器优先沿用既有显式标注签名，缺失时查询目标函数签名，必要时在禁音诊断的探测中按需编译目标函数体获取 guarded 标量计划；
+  - 只有当目标 plan eligible、版本 / 参数数量 / 返回 kind 闭合且参数 kind 全部合法时才生成未装箱 scalar direct call descriptor；目标签名与运行时目标 plan 不符时仍由现有 VM / JIT / AOT direct-call guard 回退 generic，语义、错误与回退路径保持不变；
+  - 递归自引用 / 互相调用的探测有线程局部 cycle guard，探测期间通过诊断 / `yyerror` suppression guard 保持用户诊断不变；跨 package / source 或诊断上下文不同的目标仅在函数体无自由名称（不依赖包全局）时允许探测，否则延迟到其所属上下文正常编译，避免调用方全局作用域污染导入模块函数 IR；探测限制为较小 AST（≤128 节点），并保留探测生成的 IR 供首次 VM / JIT / AOT 编译复用，避免重复编译和诊断副作用；探测失败缓存为 unavailable；`ScalarPlan::version`、序列化格式与 AOT helper 表不变；
+  - `test_aot_probe` 新增未注解目标 `add_untyped` + 调用者 `calc_untyped` 的 guarded plan 与 direct-call descriptor 断言；`jit_smoke` 新增跨函数未注解 helper 直接调用与 int/float fallback 的 VM/JIT 差分；`call_bench` 的 `run` 现可生成 scalar plan 并直接调用未注解 `add`。
+  - 同步修复 libuv 定时器使用过期缓存 loop 时间导致 `std.task.sleep` / async timeout 在长同步块后提前返回的问题：启动 timer 前调用 `uv_update_time()`；`runtime` 模块新增 busy-wait 后 `std.task.sleep` 最小持续时间回归，修复 LSan 并行 CI 中 `std.rpc pool circuit cooldown` 偶发 `cool=true` 的时序失败。

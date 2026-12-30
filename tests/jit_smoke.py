@@ -185,6 +185,22 @@ def main():
         )
         ok &= compare(binary, "untyped-params", untyped_params)
 
+        untyped_direct = tmp_path / "untyped_direct.ski"
+        untyped_direct.write_text(
+            "import std;\n"
+            "func add(a, b) {\n"
+            "  return a + b;\n"
+            "}\n"
+            "func calc(a, b) {\n"
+            "  return add(a, b) * 2;\n"
+            "}\n"
+            "std.console.write_line(str(calc(2, 3)));\n"
+            "std.console.write_line(str(calc(1.5, 2.25)));\n"
+            "std.console.write_line(str(calc(2, 3)));\n",
+            encoding="utf-8",
+        )
+        ok &= compare(binary, "untyped-direct", untyped_direct)
+
         bad = tmp_path / "bad.ski"
         bad.write_text(
             "func fib(n) {\n"

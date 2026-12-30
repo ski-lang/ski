@@ -26,6 +26,14 @@ constinit SKI_THREAD_LOCAL SKI_DIAG_TLS_MODEL int g_flow_column = 0;
 static SKI_THREAD_LOCAL int current_line = 1;
 static SKI_THREAD_LOCAL int current_column = 1;
 static SKI_THREAD_LOCAL int error_count = 0;
+static SKI_THREAD_LOCAL int diag_suppress_depth = 0;
+
+void diag_suppress_push() { ++diag_suppress_depth; }
+void diag_suppress_pop() {
+    if (diag_suppress_depth > 0)
+        --diag_suppress_depth;
+}
+bool diag_suppressed() { return diag_suppress_depth > 0; }
 static SKI_THREAD_LOCAL int lexical_error_line = 0;
 static SKI_THREAD_LOCAL std::string module_name;
 static SKI_THREAD_LOCAL std::vector<std::string> source_lines;
@@ -316,7 +324,7 @@ static void diag_report_at(const std::string &source, int line, int column,
                            const char *category, const char *message,
                            const std::vector<error_frame> &trace,
                            const std::vector<diagnostic_related> &related) {
-    if (g_interrupted)
+    if (g_interrupted || diag_suppressed())
         return;
 
     ++error_count;
@@ -411,7 +419,7 @@ void diag_report_error(const struct error_value_t &error, const char *category,
 }
 
 void diag_warning(const char *message) {
-    if (g_interrupted)
+    if (g_interrupted || diag_suppressed())
         return;
 
     std::fflush(stdout);
@@ -426,7 +434,7 @@ void diag_warning(const char *message) {
 static void diag_report_warning_at(
     int line, int column, const char *category, const char *message,
     const std::vector<diagnostic_related> &related) {
-    if (g_interrupted)
+    if (g_interrupted || diag_suppressed())
         return;
 
     if (line <= 0)

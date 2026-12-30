@@ -344,6 +344,26 @@ ski::bc::BytecodeIrPtr prepare_function_body_code(function_code *code) {
         cache.ir = ir;
         return ir;
     }
+    {
+        std::shared_ptr<const ski::bc::BytecodeIr> probed;
+        {
+            std::lock_guard<std::mutex> lock(
+                code->scalar_signature_cache.mutex);
+            if (code->scalar_signature_cache.value) {
+                auto sig = std::static_pointer_cast<
+                    function_scalar_signature>(
+                    code->scalar_signature_cache.value);
+                if (sig)
+                    probed = sig->probe_ir;
+            }
+        }
+        if (probed) {
+            ski::bc::BytecodeIrPtr ir =
+                std::make_shared<ski::bc::BytecodeIr>(*probed);
+            cache.ir = ir;
+            return ir;
+        }
+    }
 
     ski_vm_ensure_stats_flags();
     const auto compile_start = std::chrono::steady_clock::now();
@@ -3041,15 +3061,20 @@ static void populate_ast_upvalues(const ski::intrusive_ptr<function_def> &def) {
      * Recover the visible non-global names before compiling so the body
      * binds them as upvalues and captured locals shadow globals. */
     std::unordered_set<std::string> seen;
+    bool changed = false;
     for (scope_t *scope = def->closure.get();
          scope && !scope->is_global; scope = scope->parent.get()) {
         for (struct symbol *sym : scope->syms.small) {
             if (!sym || !sym->name || !*sym->name)
                 continue;
-            if (seen.insert(sym->name).second)
+            if (seen.insert(sym->name).second) {
                 def->code->upvalues.emplace_back(sym->name);
+                changed = true;
+            }
         }
     }
+    if (changed)
+        def->code->scalar_signature_cache.reset();
 }
 
 static void recover_ast_ir_upvalues(
@@ -3792,6 +3817,7 @@ void ski_vm_forget_function_code(function_code *code) {
         }
     }
     code->identity_cache.reset();
+    code->scalar_signature_cache.reset();
     if (cache_clearing || vm_bridge_teardown)
         return;
     auto it = vm_caches.find(code);

@@ -762,6 +762,16 @@ def run_cases():
         stdout_all=["= false", "= true"],
     )
     check(
+        "std task sleep honors full duration after busy wait",
+        "import std;\n"
+        "let warm = std.time.monotonic_ms();\n"
+        "while (std.time.monotonic_ms() - warm < 60) {}\n"
+        "let before = std.time.monotonic_ms();\n"
+        "std.task.sleep(80).wait();\n"
+        "std.time.monotonic_ms() - before >= 70\n",
+        stdout="= true",
+    )
+    check(
         "std task wait_all",
         "import std;\n"
         "let a = std.task.sleep(100);\n"

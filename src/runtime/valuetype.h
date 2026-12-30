@@ -73,6 +73,17 @@ struct identity_cache_slot {
     }
 };
 
+/* Cached scalar direct-call signature derived from a finalized ScalarPlan.
+ * `valid=false` records a completed probe that found no usable signature. */
+struct function_scalar_signature {
+    bool valid = false;
+    std::uint8_t return_kind = 0;
+    std::vector<std::uint8_t> param_kinds;
+    /* IR produced while speculatively compiling the target for its scalar
+     * signature, reused by the VM/JIT/AOT body cache to avoid recompiling. */
+    std::shared_ptr<const ski::bc::BytecodeIr> probe_ir;
+};
+
 struct function_code : std::enable_shared_from_this<function_code> {
     function_code();
     ~function_code();
@@ -139,6 +150,9 @@ struct function_code : std::enable_shared_from_this<function_code> {
     std::shared_ptr<const ski::bc::BytecodeIr> retained_ir;
     /* Cached layout/code_id for this finalized function code. */
     mutable identity_cache_slot identity_cache;
+    /* Cached scalar direct-call signature (compiler-only).  Copies reset it
+     * through identity_cache_slot so stale signatures are never inherited. */
+    mutable identity_cache_slot scalar_signature_cache;
     /* Unique static-check identity used to name implicit generic variables.
      * Stable for this function code across repeated checks, but never reused
      * when an AST is freed and a new function is allocated at the same address. */

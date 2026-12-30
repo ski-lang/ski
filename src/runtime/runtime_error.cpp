@@ -9,8 +9,16 @@
  * ski_context::error; without one we fall back to stderr so standalone
  * embedding cannot silently lose errors.
  */
+static SKI_THREAD_LOCAL bool yyerror_suppressed = false;
+
+void yyerror_set_suppressed(bool suppressed) {
+    yyerror_suppressed = suppressed;
+}
+
+bool yyerror_is_suppressed() { return yyerror_suppressed; }
+
 void yyerror_v(const char *s, va_list ap) {
-    if (g_interrupted)
+    if (g_interrupted || yyerror_suppressed)
         return;
 
     char buffer[2048];

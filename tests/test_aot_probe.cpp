@@ -1358,11 +1358,78 @@ bool run_from_source() {
             }
             freeval(fn);
         }
+        bool untyped_direct_plan_ok = false;
+        {
+            struct value_t *pair = nullptr;
+            std::string direct_error;
+            untyped_direct_plan_ok = script_eval(
+                "func add_untyped(a, b) { return a + b; }\n"
+                "func calc_untyped(a, b) {\n"
+                "  return add_untyped(a, b) * 2;\n"
+                "}\n"
+                "[calc_untyped, add_untyped]\n",
+                options, pair, direct_error) && pair && pair->type == T_list &&
+                ((struct list_value_t *)pair)->payload &&
+                ((struct list_value_t *)pair)->payload->items.size() == 2;
+            struct value_t *calc_fn = nullptr;
+            struct value_t *add_fn = nullptr;
+            if (untyped_direct_plan_ok) {
+                auto *items = &((struct list_value_t *)pair)
+                                  ->payload->items;
+                calc_fn = (*items)[0];
+                add_fn = (*items)[1];
+                untyped_direct_plan_ok =
+                    calc_fn && calc_fn->type == T_func && add_fn &&
+                    add_fn->type == T_func;
+            }
+            if (untyped_direct_plan_ok) {
+                ski::bc::BytecodeIrPtr calc_ir = ski_vm_prepare_function_body(
+                    ((struct func_value_t *)calc_fn)->def);
+                ski::bc::BytecodeIrPtr add_ir = ski_vm_prepare_function_body(
+                    ((struct func_value_t *)add_fn)->def);
+                untyped_direct_plan_ok =
+                    calc_ir && add_ir &&
+                    calc_ir->scalar_plan.eligible &&
+                    add_ir->scalar_plan.eligible;
+                bool direct_desc = false;
+                if (calc_ir) {
+                    for (const ski::bc::Instr &ins : calc_ir->code) {
+                        const ski::bc::Op op =
+                            static_cast<ski::bc::Op>(ins.op);
+                        if (op != ski::bc::Op::Call ||
+                            (ins.flags &
+                             ski::bc::kInstrFlagScalarDirectCall) == 0 ||
+                            ins.a >= calc_ir->call_descs.size())
+                            continue;
+                        const ski::bc::CallDesc &desc =
+                            calc_ir->call_descs[ins.a];
+                        if (desc.scalar_direct &&
+                            desc.scalar_return_kind ==
+                                static_cast<uint8_t>(
+                                    ski::bc::ScalarKind::Int) &&
+                            desc.scalar_param_kinds.size() == 2 &&
+                            desc.scalar_param_kinds[0] ==
+                                static_cast<uint8_t>(
+                                    ski::bc::ScalarKind::Int) &&
+                            desc.scalar_param_kinds[1] ==
+                                static_cast<uint8_t>(
+                                    ski::bc::ScalarKind::Int))
+                            direct_desc = true;
+                    }
+                }
+                untyped_direct_plan_ok =
+                    untyped_direct_plan_ok && direct_desc;
+            }
+            if (!untyped_direct_plan_ok)
+                std::fprintf(stderr,
+                             "untyped direct-call scalar plan missing\n");
+            freeval(pair);
+        }
         if (!char_ok || !byte_add_ok || !byte_mix_ok ||
             !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
             !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
             !inferred_return_ok || !inferred_params_ok ||
-            !recursive_plan_ok ||
+            !recursive_plan_ok || !untyped_direct_plan_ok ||
             !defer_boundary_ok || !handler_boundary_ok ||
             !closure_boundary_ok || !mixed_return_boundary_ok ||
             !explicit_any_boundary_ok) {

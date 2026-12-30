@@ -288,6 +288,11 @@ std::shared_ptr<task> new_sleep_task(long long timeout_ms) {
         return NULL;
     }
     value->timer->data = value.get();
+    /* Refresh libuv's cached loop time before arming the timer.  Otherwise a
+     * delay between the last event-loop turn and this call (for example a
+     * long synchronous script block) is credited toward the timer duration
+     * and sleep()/wait() can return early. */
+    uv_update_time(event_loop_handle());
     rc = uv_timer_start(value->timer, on_task_timer,
                         (uint64_t)timeout_ms, 0);
     if (rc < 0) {

@@ -7,6 +7,10 @@
 extern int yylineno;
 void yyerror(const char *s, ...);
 void yyerror_v(const char *s, va_list ap);
+/* Compiler signature probes may compile a body speculatively; suppress
+ * diagnostics while probing and restore the prior state afterwards. */
+void yyerror_set_suppressed(bool suppressed);
+bool yyerror_is_suppressed();
 
 enum type_constraint_kind {
     TYPE_ANY,
