@@ -47,6 +47,8 @@ package codegen {
     "uses_slots": false,
     "slots_direct_safe": true,
     "params_direct": false,
+    "param_patterns": [],
+    "param_patterns_bound": false,
     "variadic": false,
     "max_stack": 64
   };
@@ -148,6 +150,7 @@ package codegen {
     let data = std.string.as_bytes(text);
     let out = std.list.builder();
     let depth = 0;
+    let pdepth = 0;
     let start = 0;
     let i = 0;
     let n = (data).length();
@@ -155,7 +158,9 @@ package codegen {
       let c = int(data[i]);
       if (c == 60) { depth += 1; }
       if (c == 62) { depth -= 1; }
-      if (depth == 0 && c == sep_code) {
+      if (c == 40) { pdepth += 1; }
+      if (c == 41) { pdepth -= 1; }
+      if (depth == 0 && pdepth == 0 && c == sep_code) {
         out.push(std.string.substr(text, start, i - start));
         start = i + 1;
       }
@@ -163,6 +168,43 @@ package codegen {
     }
     out.push(std.string.substr(text, start, n - start));
     return out.build();
+  }
+
+  func cg_type_function_split(text: string) {
+    if (!std.string.starts_with(text, "(")) { return null; }
+    let data = std.string.as_bytes(text);
+    let n = (data).length();
+    let depth = 0;
+    let close = -1;
+    let i = 0;
+    while (i < n) {
+      let c = int(data[i]);
+      if (c == 40) { depth += 1; }
+      if (c == 41) {
+        depth -= 1;
+        if (depth == 0) {
+          close = i;
+          i = n;
+        }
+      }
+      i += 1;
+    }
+    if (close < 0 || close + 2 >= n) { return null; }
+    if (int(data[close + 1]) != 45 || int(data[close + 2]) != 62) {
+      return null;
+    }
+    let inner = std.string.substr(text, 1, close - 1);
+    let params = [];
+    if (inner != "") {
+      let parts = cg_type_split_top(inner, 44);
+      let pi = 0;
+      while (pi < (parts).length()) {
+        params.append_in_place(parts[pi]);
+        pi += 1;
+      }
+    }
+    let ret = std.string.substr(text, close + 3, n - close - 3);
+    return {"params": params, "ret": ret};
   }
 
   func cg_type_from_text(text: string, source: string) {
@@ -219,6 +261,19 @@ package codegen {
       if (child != null && child["kind"] == 22) { nm = child["name"]; }
       return {"kind": 24, "name": nm, "source": source,
               "nullable": nullable, "args": [child], "display": display};
+    }
+    let fsplit = cg_type_function_split(text);
+    if (fsplit != null) {
+      let fargs = [];
+      let fp = fsplit["params"];
+      let fi = 0;
+      while (fi < (fp).length()) {
+        fargs.append_in_place(cg_type_from_text(fp[fi], source));
+        fi += 1;
+      }
+      fargs.append_in_place(cg_type_from_text(fsplit["ret"], source));
+      return {"kind": 16, "name": "", "source": "",
+              "nullable": nullable, "args": fargs, "display": display};
     }
     let lt = std.string.find(text, "<");
     if (lt > 0 && std.string.ends_with(text, ">") == 1) {
@@ -494,7 +549,7 @@ package codegen {
     let inner = cg_compile_expr_ir(expr, suffix, true);
     let fn_bytes = bytecode.encode_ir(inner);
     let fn_slots = inner["upvalue_slots"];
-    return bytecode.encode_function_payload(fn_bytes, fn_slots, []);
+    return bytecode.encode_function_payload(fn_bytes, fn_slots, [], null, []);
   }
 
   func cg_compile_enum_decl(node, exported) {
@@ -616,7 +671,8 @@ package codegen {
     let body_payload = cg_compile_function_body(
       "$decbody$" + hidden_tag, params, mfields["body"], true, inout,
       ptypes, ret_type, gparams, gcons, gdefs, type_vars, variadic, null,
-      false);
+      false, std.dict.get(mfields, "is_generator", false),
+      std.dict.get(mfields, "param_patterns", null));
     if (inout) {
       let body_binding = cg_hidden_var_new("decbody" + hidden_tag);
       let body_const = cg_add_function(body_payload);
@@ -688,7 +744,8 @@ package codegen {
       };
       return cg_compile_function_body(
         name, params, wrapper_body2, true, inout, ptypes, ret_type,
-        gparams, gcons, gdefs, type_vars, variadic, pdefaults, true);
+        gparams, gcons, gdefs, type_vars, variadic, pdefaults, true,
+        false, null);
     }
     let dec_binding = cg_hidden_var_new("dec" + hidden_tag);
     let body_const = cg_add_function(body_payload);
@@ -711,7 +768,8 @@ package codegen {
     };
     return cg_compile_function_body(
       name, params, wrapper_body, true, inout, ptypes, ret_type,
-      gparams, gcons, gdefs, type_vars, variadic, pdefaults, false);
+      gparams, gcons, gdefs, type_vars, variadic, pdefaults, false,
+      false, null);
   }
 
   func cg_emit_impl_methods(type_name, methods) {
@@ -742,7 +800,9 @@ package codegen {
           name, params, mfields["body"], is_method, inout, ptypes, ret_type,
           gparams, gcons, gdefs, type_vars,
           std.dict.get(mfields, "variadic", false),
-          std.dict.get(mfields, "param_defaults", null), false);
+          std.dict.get(mfields, "param_defaults", null), false,
+          std.dict.get(mfields, "is_generator", false),
+          std.dict.get(mfields, "param_patterns", null));
       }
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
@@ -813,7 +873,9 @@ package codegen {
       if (body != null) {
         payload = cg_compile_function_body(
           mname, params, body, true, inout, ptypes_text, ret_text,
-          [], [], [], proto_gparams, false, null, false);
+          [], [], [], proto_gparams, false, null, false,
+          std.dict.get(mf, "is_generator", false),
+          std.dict.get(mf, "param_patterns", null));
       }
       decl_methods.append_in_place({
         "name": mname,
@@ -1273,6 +1335,8 @@ package codegen {
     if (name == "_inout_token") { return 768; }
     if (name == "_inout_bind") { return 769; }
     if (name == "_inout_finish") { return 770; }
+    if (name == "ref") { return 503; }
+    if (name == "weak") { return 792; }
     return 0;
   }
 
@@ -2236,6 +2300,24 @@ package codegen {
     }
     if (kind == "do_block") {
       cg_compile_do_block_expr(node);
+      return;
+    }
+    if (kind == "yield") {
+      let val = fields["value"];
+      if (val != null) {
+        cg_compile_expr(val);
+      } else {
+        cg_emit(1, 0, 0, 0);
+      }
+      cg_emit(77, 0, 0, 0);
+      return;
+    }
+    if (kind == "ref_target") {
+      cg_compile_expr(fields["target"]);
+      let bi = cg_add_const({"kind": 0, "tag": 14, "value": 502});
+      cg_emit(2, 0, 0, bi);
+      cg_emit(31, 0, 0, 0);
+      cg_emit(102, 0, 1, 1);
       return;
     }
     if (kind == "error_flow") {
@@ -3687,6 +3769,20 @@ package codegen {
       cg_error("invalid assignment target", node);
       return;
     }
+    if (target["kind"] == "ref_target") {
+      if (op != "=") {
+        cg_error("unsupported ref target assignment operator '" + op + "'",
+                 node);
+      }
+      cg_compile_expr(target["fields"]["target"]);
+      let bi = cg_add_const({"kind": 0, "tag": 14, "value": 500});
+      cg_emit(2, 0, 0, bi);
+      cg_emit(31, 0, 0, 0);
+      cg_compile_expr(value_node);
+      cg_emit(102, 0, 2, 2);
+      if (!keep_value) { cg_emit(29, 0, 0, 0); }
+      return;
+    }
     if (target["kind"] == "index" || target["kind"] == "member") {
       cg_compile_place_assign(target, value_node, op, node, keep_value);
       return;
@@ -3773,7 +3869,8 @@ package codegen {
                                 param_type_texts, return_type_text,
                                 gparams, gcons, gdefs,
                                 type_var_names: list<any>, variadic,
-                                param_defaults, suppress_inout) {
+                                param_defaults, suppress_inout,
+                                is_generator, param_patterns) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -3795,6 +3892,7 @@ package codegen {
     cg_ir["is_method"] = is_method;
     cg_ir["inout_receiver"] = inout_receiver;
     cg_ir["suppress_inout_capture"] = suppress_inout;
+    cg_ir["is_generator"] = is_generator;
     cg_ir["variadic"] = variadic;
     cg_ir["generic_params"] = gparams;
     cg_ir["generic_constraints"] = gcons;
@@ -3825,10 +3923,43 @@ package codegen {
     cg_in_function = true;
     cg_push_scope();
     let i = 0;
+    let param_pattern_roots = [];
+    let any_param_patterns = false;
     while (i < (params).length()) {
       cg_add_param(params[i]);
-      cg_bind_local(params[i], "param", i);
+      let ppat = null;
+      if (param_patterns != null && i < (param_patterns).length()) {
+        ppat = param_patterns[i];
+      }
+      if (ppat != null) {
+        let bnames = cg_pattern_binding_names(ppat);
+        let bslots = [];
+        let bk = 0;
+        while (bk < (bnames).length()) {
+          let slot = cg_add_slot(bnames[bk], false);
+          bslots.append_in_place({"name": bnames[bk], "slot": slot});
+          cg_bind_local(bnames[bk], "slot", slot);
+          bk += 1;
+        }
+        let root = cg_add_pattern(ppat, bslots);
+        param_pattern_roots.append_in_place(root);
+        any_param_patterns = true;
+      } else {
+        cg_bind_local(params[i], "param", i);
+        param_pattern_roots.append_in_place(-1);
+      }
       i += 1;
+    }
+    if (any_param_patterns) {
+      cg_ir["param_patterns"] = param_pattern_roots;
+      cg_ir["param_patterns_bound"] = true;
+    }
+    let param_pattern_descs = [];
+    let pdesc_count = (cg_ir["patterns"]).length();
+    let pdi = 0;
+    while (pdi < pdesc_count) {
+      param_pattern_descs.append_in_place(cg_ir["patterns"][pdi]);
+      pdi += 1;
     }
     let lbl_error = cg_validate_function_labels(body);
     if (lbl_error != "") {
@@ -3872,8 +4003,17 @@ package codegen {
     cg_ir["param_defaults"] = default_flags;
     let fn_bytes = bytecode.encode_ir(cg_ir);
     let fn_slots = cg_ir["upvalue_slots"];
+    let pattern_bytes = null;
+    let payload_pattern_roots = [];
+    if (any_param_patterns) {
+      let pattern_ir = bytecode.new_ir(name + "$patterns", cg_package);
+      pattern_ir["patterns"] = param_pattern_descs;
+      pattern_bytes = bytecode.encode_ir(pattern_ir);
+      payload_pattern_roots = param_pattern_roots;
+    }
     let fn_payload = bytecode.encode_function_payload(
-      fn_bytes, fn_slots, default_irs);
+      fn_bytes, fn_slots, default_irs, pattern_bytes,
+      payload_pattern_roots);
     cg_ir = saved_ir;
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
@@ -3905,7 +4045,9 @@ package codegen {
       name, params, body, false, false, ptypes, ret_type,
       gparams, gcons, gdefs, gparams,
       std.dict.get(fields, "variadic", false),
-      std.dict.get(fields, "param_defaults", null), false);
+      std.dict.get(fields, "param_defaults", null), false,
+      std.dict.get(fields, "is_generator", false),
+      std.dict.get(fields, "param_patterns", null));
     let decorators = std.dict.get(fields, "decorators", null);
     let dec_bindings = [];
     if (decorators != null && (decorators).length() > 0) {
@@ -3940,7 +4082,9 @@ package codegen {
       "<lambda>", params, body, false, false, ptypes, ret_type,
       [], [], [], cg_generic_names,
       std.dict.get(fields, "variadic", false),
-      std.dict.get(fields, "param_defaults", null), false);
+      std.dict.get(fields, "param_defaults", null), false,
+      std.dict.get(fields, "is_generator", false),
+      std.dict.get(fields, "param_patterns", null));
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;
@@ -4025,6 +4169,10 @@ package codegen {
     if (kind == "index") {
       cg_scan_ref_names(fields["target"]);
       cg_scan_ref_names(fields["index"]);
+      return;
+    }
+    if (kind == "ref_target") {
+      cg_scan_ref_names(fields["target"]);
       return;
     }
     if (kind == "list" || kind == "tuple") {

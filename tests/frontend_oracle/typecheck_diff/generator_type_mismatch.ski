@@ -1,0 +1,3 @@
+import std;
+func nums() { yield 1; yield 2; }
+let xs: list<string> = std.iter.collect(nums());

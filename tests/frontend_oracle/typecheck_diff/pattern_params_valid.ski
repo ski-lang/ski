@@ -1,0 +1,7 @@
+func sum([a, b]): int { return a + b; }
+func pair({x, y}): int { return x * y; }
+struct P { x: int; y: int; }
+func point(P {x, y}): int { return x + y; }
+func rest([h, ...t]): int { return h + (t).length(); }
+func nested([[a, b], {x, y}]): int { return a + b + x + y; }
+func named([a as whole]): int { return (whole).length() + a[0]; }

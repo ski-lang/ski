@@ -43,6 +43,7 @@ package lexer {
     if (c1 == b'.' && c2 == b'.') { return "dotdot"; }
     if (c1 == b'&' && c2 == b'&') { return "andand"; }
     if (c1 == b'|' && c2 == b'|') { return "oror"; }
+    if (c1 == b'|' && c2 == b'>') { return "pipe_arrow"; }
     if (c1 == b'-' && c2 == b'>') { return "arrow"; }
     if (c1 == b'=' && c2 == b'>') { return "fat_arrow"; }
     if (c1 == b':' && c2 == b':') { return "coloncolon"; }
@@ -227,7 +228,7 @@ package lexer {
             word == "impl" || word == "proto" || word == "package" ||
             word == "module" || word == "as" ||
             word == "const" || word == "defer" || word == "async" ||
-            word == "await" || word == "switch" || word == "case" ||
+            word == "await" || word == "yield" || word == "switch" || word == "case" ||
             word == "default") {
           kind = "keyword";
         }

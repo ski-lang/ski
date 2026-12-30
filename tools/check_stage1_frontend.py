@@ -2015,6 +2015,108 @@ println(str(d));
 ''',
         "7\n5\n5\n8\n1\ncleanup\n3\ninner\nloop\n0\n10\n0\n9\n[]\n[]\n11\n",
     ),
+    (
+        "destructuring_parameters",
+        '''
+func sum([a, b]): int { return a + b; }
+func pair({x, y}): int { return x * y; }
+struct P { x: int; y: int; }
+func point(P {x, y}): int { return x + y; }
+func rest([h, ...t]): string {
+  return str(h) + ":" + str((t).length());
+}
+func nested([[a, b], {x, y}]): int { return a + b + x + y; }
+func rec([n, acc]): int {
+  if (n <= 0) { return acc; }
+  return rec([n - 1, acc + n]);
+}
+func aspat([a as whole]): int {
+  return (whole).length() + a[0];
+}
+func pat([a, b], c: int = 1, ...rest: int): string {
+  return str(a) + str(b) + str(c) + str((rest).length());
+}
+struct Q {
+  n: int;
+  func add(self, [a, b]): int { return self.n + a + b; }
+}
+impl Q {
+  func sub(self, (a, b)): int { return self.n + a - b; }
+}
+println(str(sum([2, 3])) + ":" + str(pair({"x": 3, "y": 4})));
+println(str(point(P { x: 5, y: 6 })) + ":" + rest([9, 8, 7]));
+println(str(nested([[1, 2], {"x": 3, "y": 4}])) + ":" + str(rec([4, 0])));
+println(str(aspat([[7]])));
+println(pat([1, 2]) + ":" + pat([1, 2], 5, 6, 7));
+let lam = func([a, b]): int { return a - b; };
+println(str(lam([9, 4])));
+println(str(Q { n: 10 }.add([2, 3])) + ":" +
+        str(Q { n: 10 }.sub((8, 3))));
+''',
+        "5:12\n11:9:2\n10:10\n8\n1210:1252\n5\n15:15\n",
+    ),
+    (
+        "generators_and_yield",
+        '''
+import std;
+func nums() { yield 1; yield 2; yield 3; }
+func echo(): generator<string, string> {
+  let x: string = yield "a";
+  yield x + "!";
+}
+struct Box {
+  n: int;
+  func range(self) { yield self.n; yield self.n + 1; }
+}
+let g: generator<int> = nums();
+let xs: list<int> = std.iter.collect(g);
+println(str(xs));
+let e: generator<string, string> = echo();
+std.console.write_line(std.generator.next(e)["value"]);
+std.console.write_line(std.generator.next(e, "hi")["value"]);
+let boxed: Box = Box { n: 4 };
+for (let v in boxed.range()) { println(str(v)); }
+let make = func(n: int) { for (let i in [0, 1]) { yield n + i; } };
+let made: generator<int> = make(7);
+println(str(std.iter.collect(made)));
+let mapped: list<string> = std.iter.collect(
+  std.iter.map(nums(), func(x: int): string -> str(x)));
+let filtered: list<int> = std.iter.collect(
+  std.iter.filter(nums(), func(x: int): bool -> x > 1));
+println(str(mapped) + ":" + str(filtered));
+''',
+        "[1, 2, 3]\na\nhi!\n4\n5\n[7, 8]\n[1, 2, 3]:[2, 3]\n",
+    ),
+    (
+        "lambdas_and_pipes",
+        '''
+import std;
+func dbl(x) -> x * 2;
+struct FB {
+  v: int;
+  func twice(self) -> self.v * 2;
+}
+impl FB {
+  func plus(self, y) -> self.v + y;
+}
+println(str(dbl(21)));
+println(str(FB { v: 4 }.twice()) + ":" + str(FB { v: 4 }.plus(3)));
+let inc = x -> x + 1;
+let add = (a, b) -> a + b;
+let zero = () -> 7;
+let block = (x) -> { x * 2; };
+let dd = (x, y) -> do { let p = x * y; p + 1; };
+println(str(inc(2)) + ":" + str(add(3, 4)) + ":" + str(zero()));
+println(str(block(5)) + ":" + str(dd(3, 4)));
+let mapped = [1, 2, 3] |> std.list.map(x -> x * 2);
+println(str(mapped));
+let apply = func(f: (int) -> int, x: int): int -> f(x);
+println(str(apply(func(x: int): int -> x * 3, 7)));
+let adder = func(x) -> func(y) -> x + y;
+println(str(adder(2)(3)));
+''',
+        "42\n8:7\n3:7:7\n10:13\n[2, 4, 6]\n21\n5\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2406,6 +2508,43 @@ ERROR_CASES = [
         'f();\n',
         "PAR0001",
     ),
+    (
+        "decorator_destructuring_parameter",
+        'func trace(fn) { return fn; }\n'
+        'struct P { x: int; }\n'
+        'impl P {\n'
+        '  @trace\n'
+        '  func m(self, [a, b]) { return a + b; }\n'
+        '}\n',
+        "RNT0001",
+    ),
+    (
+        "generator_element_mismatch",
+        'import std;\n'
+        'func nums() { yield 1; yield 2; }\n'
+        'let xs: list<string> = std.iter.collect(nums());\n',
+        "TYP0001",
+    ),
+    (
+        "generator_send_mismatch",
+        'import std;\n'
+        'func echo(): generator<string, string> {\n'
+        '  let x: string = yield "a";\n'
+        '  yield x;\n'
+        '}\n'
+        'std.generator.next(echo(), 1);\n',
+        "TYP0001",
+    ),
+    (
+        "weak_requires_ref",
+        "weak(1);\n",
+        "TYP0001",
+    ),
+    (
+        "ref_rejects_ref",
+        "let a = ref(1);\nlet b = ref(a);\n",
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -2668,6 +2807,12 @@ RUNTIME_ERROR_CASES = [
         "}\n"
         "println(str(bad_handler()));\n",
         "error handler must end with recover, pass, or fail",
+    ),
+    (
+        "parameter_pattern_mismatch",
+        "func f([a, b]) { return a + b; }\n"
+        "println(str(f([1])));\n",
+        "function parameter does not match its pattern",
     ),
 ]
 

@@ -1,0 +1,6 @@
+import std;
+func echo(): generator<string, string> {
+  let x: string = yield "a";
+  yield x;
+}
+std.generator.next(echo(), 1);

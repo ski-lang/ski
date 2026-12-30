@@ -4,6 +4,28 @@ package parser {
 
   let parse_no_struct = false;
   let parse_hidden_counter = 0;
+  let parse_yield_counts = [];
+
+  func parse_push_yield_frame() {
+    parse_yield_counts.append_in_place(0);
+  }
+
+  func parse_note_yield() {
+    if ((parse_yield_counts).length() > 0) {
+      let at = (parse_yield_counts).length() - 1;
+      parse_yield_counts[at] = parse_yield_counts[at] + 1;
+    }
+  }
+
+  func parse_pop_yield_generator() {
+    let gen = false;
+    if ((parse_yield_counts).length() > 0) {
+      let at = (parse_yield_counts).length() - 1;
+      gen = parse_yield_counts[at] > 0;
+      parse_yield_counts.remove_at_in_place(at);
+    }
+    return gen;
+  }
 
   export func lex_parse_tokens(source_name, text) {
     let all = lexer.lex_all(source_name, text);
@@ -154,6 +176,29 @@ package parser {
     let j = i;
     let prefix = "";
     let t = tok(toks, i);
+    if (t["kind"] == "lparen") {
+      j += 1;
+      let inner = "";
+      let any_params = false;
+      while (tok(toks, j)["kind"] != "rparen" &&
+             tok(toks, j)["kind"] != "eof") {
+        if (any_params) { inner = inner + ","; }
+        let pr = parse_type_name(toks, j);
+        if (pr[0] == "") { return ["", i]; }
+        inner = inner + pr[0];
+        any_params = true;
+        j = pr[1];
+        if (tok(toks, j)["kind"] == "comma") { j += 1; }
+      }
+      if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+      if (tok(toks, j)["kind"] == "arrow") {
+        let ret = parse_type_name(toks, j + 1);
+        if (ret[0] == "") { return ["", i]; }
+        return ["(" + inner + ")->" + ret[0], ret[1]];
+      }
+      if (inner == "") { return ["", i]; }
+      return [inner, j];
+    }
     if (t["kind"] == "ident" &&
         (t["text"] == "ref" || t["text"] == "weak")) {
       prefix = t["text"] + " ";
@@ -179,6 +224,9 @@ package parser {
       while (more && tok(toks, j)["kind"] != "gt" &&
              tok(toks, j)["kind"] != "eof") {
         let r = parse_type_name(toks, j);
+        if (r[0] == "") {
+          return ["", i];
+        }
         out = out + r[0];
         j = r[1];
         if (tok(toks, j)["kind"] == "comma") {
@@ -202,6 +250,7 @@ package parser {
       out = out + tok(toks, j)["text"];
       j += 1;
       let r = parse_type_name(toks, j);
+      if (r[0] == "") { return ["", i]; }
       out = out + r[0];
       j = r[1];
     }
@@ -308,6 +357,12 @@ package parser {
         out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
                    call_fields);
       } else if (t["kind"] == "dot") {
+        if (tok(toks, j + 1)["kind"] == "star") {
+          let star = tok(toks, j + 1);
+          out = node("ref_target", span_dict(out["span"], star["span"]),
+                     {"target": out});
+          j += 2;
+        } else {
         let base = out;
         let name = tok(toks, j + 1);
         j += 2;
@@ -368,6 +423,7 @@ package parser {
         } else {
           out = node("member", span_dict(base["span"], name["span"]),
                      {"target": base, "name": name["text"]});
+        }
         }
       } else if (t["kind"] == "lbracket") {
         let index = parse_expr(toks, j + 1);
@@ -1007,12 +1063,82 @@ package parser {
                  fields), j];
   }
 
+  func parse_lambda_expr_body(toks, j) {
+    let saved_ns = parse_no_struct;
+    parse_no_struct = false;
+    parse_push_yield_frame();
+    let er = [null, j];
+    if (tok(toks, j)["kind"] == "lbrace") {
+      let br = parse_block(toks, j);
+      let db = node("do_block", br[0]["span"], {"block": br[0]});
+      er = [db, br[1]];
+    } else {
+      er = parse_expr(toks, j);
+    }
+    let gen = parse_pop_yield_generator();
+    parse_no_struct = saved_ns;
+    let expr = er[0];
+    let sp = expr["span"];
+    let ret = node("return", sp, {"value": expr});
+    let body = node("block", sp, {"items": [ret]});
+    return {"body": body, "next": er[1], "is_generator": gen,
+            "end": sp};
+  }
+
+  func parse_lambda_shorthand_params(toks, i, close_at) {
+    let names = [];
+    let variadic = false;
+    let variadic_index = -1;
+    let j = i + 1;
+    if (j >= close_at - 1) {
+      return {"params": names, "variadic": variadic,
+              "variadic_index": variadic_index};
+    }
+    let done = false;
+    while (!done && j < close_at - 1) {
+      let t = tok(toks, j);
+      if (t["kind"] == "ellipsis") {
+        j += 1;
+        t = tok(toks, j);
+        variadic = true;
+        variadic_index = (names).length();
+      }
+      if (t["kind"] == "ident" || t["kind"] == "keyword") {
+        names.append_in_place(t["text"]);
+        j += 1;
+      }
+      if (tok(toks, j)["kind"] == "comma") {
+        j += 1;
+      } else {
+        done = true;
+      }
+    }
+    return {"params": names, "variadic": variadic,
+            "variadic_index": variadic_index};
+  }
+
+  func parse_lambda_from_shorthand(toks, params_info, body_info,
+                                   start_span) {
+    let fields = {
+      "name": "<lambda>",
+      "params": params_info["params"],
+      "body": body_info["body"]
+    };
+    if (params_info["variadic"]) {
+      fields["variadic"] = true;
+      fields["variadic_index"] = params_info["variadic_index"];
+    }
+    if (body_info["is_generator"]) { fields["is_generator"] = true; }
+    return node("lambda", span_dict(start_span, body_info["end"]), fields);
+  }
+
   func parse_func_expr(toks, i) {
     let t = tok(toks, i);
     let j = i + 1;
     let params = std.list.builder();
     let param_types = std.list.builder();
     let param_defaults = std.list.builder();
+    let param_patterns = std.list.builder();
     let any_typed = false;
     let any_defaults = false;
     let variadic = false;
@@ -1024,36 +1150,51 @@ package parser {
         let pdone = false;
         while (!pdone) {
           let p = tok(toks, j);
-          let is_var = false;
-          if (p["kind"] == "ellipsis") {
-            is_var = true;
+          let pr = [null, j];
+          if (p["kind"] != "ellipsis" && p["kind"] != "amp") {
+            pr = parse_param_pattern_here(toks, j);
+          }
+          if (pr[0] != null) {
+            parse_hidden_counter += 1;
+            params.push("#pat" + str(parse_hidden_counter));
+            param_patterns.push(pr[0]);
+            param_types.push("");
+            param_defaults.push(null);
+            j = pr[1];
+            pcount += 1;
+          } else {
+            param_patterns.push(null);
+            let is_var = false;
+            if (p["kind"] == "ellipsis") {
+              is_var = true;
+              j += 1;
+              p = tok(toks, j);
+            }
+            params.push(p["text"]);
             j += 1;
-            p = tok(toks, j);
+            if (is_var) {
+              if (!variadic) { variadic_index = pcount; }
+              variadic = true;
+            }
+            pcount += 1;
+            let ptype = "";
+            if (tok(toks, j)["kind"] == "colon") {
+              j += 1;
+              let tr = parse_type_name(toks, j);
+              ptype = tr[0];
+              j = tr[1];
+              any_typed = true;
+            }
+            param_types.push(ptype);
+            let pdef = null;
+            if (tok(toks, j)["kind"] == "eq") {
+              let dr = parse_expr(toks, j + 1);
+              pdef = dr[0];
+              j = dr[1];
+              any_defaults = true;
+            }
+            param_defaults.push(pdef);
           }
-          params.push(p["text"]);
-          j += 1;
-          if (is_var) {
-            if (!variadic) { variadic_index = pcount; }
-            variadic = true;
-          }
-          pcount += 1;
-          let ptype = "";
-          if (tok(toks, j)["kind"] == "colon") {
-            j += 1;
-            let tr = parse_type_name(toks, j);
-            ptype = tr[0];
-            j = tr[1];
-            any_typed = true;
-          }
-          param_types.push(ptype);
-          let pdef = null;
-          if (tok(toks, j)["kind"] == "eq") {
-            let dr = parse_expr(toks, j + 1);
-            pdef = dr[0];
-            j = dr[1];
-            any_defaults = true;
-          }
-          param_defaults.push(pdef);
           if (tok(toks, j)["kind"] == "comma") {
             j += 1;
           } else {
@@ -1064,19 +1205,39 @@ package parser {
       if (tok(toks, j)["kind"] == "rparen") { j += 1; }
     }
     let ret = "";
-    if (tok(toks, j)["kind"] == "colon" ||
-        tok(toks, j)["kind"] == "arrow") {
+    if (tok(toks, j)["kind"] == "colon") {
       let tr = parse_type_name(toks, j + 1);
       ret = tr[0];
       j = tr[1];
     }
-    let body = parse_block(toks, j);
-    j = body[1];
+    let body_node = null;
+    let gen = false;
+    if (tok(toks, j)["kind"] == "arrow") {
+      let lr = parse_lambda_expr_body(toks, j + 1);
+      body_node = lr["body"];
+      gen = lr["is_generator"];
+      j = lr["next"];
+    } else {
+      parse_push_yield_frame();
+      let body = parse_block(toks, j);
+      gen = parse_pop_yield_generator();
+      body_node = body[0];
+      j = body[1];
+    }
+    let pats = param_patterns.build();
+    let has_pats = false;
+    let pj = 0;
+    while (pj < (pats).length()) {
+      if (pats[pj] != null) { has_pats = true; }
+      pj += 1;
+    }
     let fields = {
       "name": "<lambda>",
       "params": params.build(),
-      "body": body[0]
+      "body": body_node
     };
+    if (has_pats) { fields["param_patterns"] = pats; }
+    if (gen) { fields["is_generator"] = true; }
     if (any_typed) { fields["param_types"] = param_types.build(); }
     if (any_defaults) {
       fields["param_defaults"] = param_defaults.build();
@@ -1086,7 +1247,7 @@ package parser {
       fields["variadic_index"] = variadic_index;
     }
     if (ret != "") { fields["return_type"] = ret; }
-    return [node("lambda", span_dict(t["span"], body[0]["span"]), fields),
+    return [node("lambda", span_dict(t["span"], body_node["span"]), fields),
             j];
   }
 
@@ -1099,6 +1260,22 @@ package parser {
 
   func parse_primary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "arrow") {
+      let pinfo = {"params": [t["text"]], "variadic": false,
+                   "variadic_index": -1};
+      let binfo = parse_lambda_expr_body(toks, i + 2);
+      let lam = parse_lambda_from_shorthand(toks, pinfo, binfo, t["span"]);
+      return parse_postfix(toks, binfo["next"], lam);
+    }
+    if (t["kind"] == "lparen") {
+      let close = skip_balanced(toks, i, "lparen", "rparen");
+      if (tok(toks, close)["kind"] == "arrow") {
+        let pinfo = parse_lambda_shorthand_params(toks, i, close);
+        let binfo = parse_lambda_expr_body(toks, close + 1);
+        let lam = parse_lambda_from_shorthand(toks, pinfo, binfo, t["span"]);
+        return parse_postfix(toks, binfo["next"], lam);
+      }
+    }
     if (t["kind"] == "keyword" && t["text"] == "do") {
       let r = parse_do_block_expr(toks, i);
       return parse_postfix(toks, r[1], r[0]);
@@ -1239,6 +1416,20 @@ package parser {
 
   func parse_unary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "keyword" && t["text"] == "yield") {
+      parse_note_yield();
+      let j = i + 1;
+      let nt = tok(toks, j);
+      let empty = nt["kind"] == "semi" || nt["kind"] == "rbrace" ||
+                  nt["kind"] == "rparen" || nt["kind"] == "eof" ||
+                  nt["kind"] == "comma";
+      if (empty) {
+        return [node("yield", t["span"], {"value": null}), j];
+      }
+      let vr = parse_expr(toks, j);
+      return [node("yield", span_dict(t["span"], vr[0]["span"]),
+                   {"value": vr[0]}), vr[1]];
+    }
     let is_launch = (t["kind"] == "ident" || t["kind"] == "keyword") &&
                     t["text"] == "launch";
     let is_await = (t["kind"] == "keyword" || t["kind"] == "ident") &&
@@ -1448,15 +1639,51 @@ package parser {
     return [left, j];
   }
 
-  func parse_bitor(toks, i) {
+  func parse_pipe(toks, i) {
     let r = parse_bitxor(toks, i);
     let left = r[0];
     let j = r[1];
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "pipe") {
+      if (t["kind"] == "pipe_arrow") {
         let rhs = parse_bitxor(toks, j + 1);
+        let call = rhs[0];
+        if (call["kind"] == "call") {
+          let old_args = call["fields"]["args"];
+          let new_args = std.list.builder();
+          new_args.push(left);
+          let ai = 0;
+          while (ai < (old_args).length()) {
+            new_args.push(old_args[ai]);
+            ai += 1;
+          }
+          call["fields"]["args"] = new_args.build();
+          call["span"] = span_dict(left["span"], call["span"]);
+          left = call;
+        } else {
+          let args = std.list.builder();
+          args.push(left);
+          left = node("call", span_dict(left["span"], call["span"]),
+                      {"callee": call, "args": args.build()});
+        }
+        j = rhs[1];
+      } else {
+        done = true;
+      }
+    }
+    return [left, j];
+  }
+
+  func parse_bitor(toks, i) {
+    let r = parse_pipe(toks, i);
+    let left = r[0];
+    let j = r[1];
+    let done = false;
+    while (!done) {
+      let t = tok(toks, j);
+      if (t["kind"] == "pipe") {
+        let rhs = parse_pipe(toks, j + 1);
         left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                     {"op": t["text"], "left": left, "right": rhs[0]});
         j = rhs[1];
@@ -1550,6 +1777,7 @@ package parser {
     let params = std.list.builder();
     let param_types = std.list.builder();
     let param_defaults = std.list.builder();
+    let param_patterns = std.list.builder();
     let any_typed = false;
     let any_defaults = false;
     let inout_receiver = false;
@@ -1562,44 +1790,59 @@ package parser {
         let pdone = false;
         while (!pdone) {
           let p = tok(toks, j);
-          let ptype = "";
-          let is_var = false;
-          if (p["kind"] == "ellipsis") {
-            is_var = true;
-            j += 1;
-            p = tok(toks, j);
+          let pr = [null, j];
+          if (p["kind"] != "ellipsis" && p["kind"] != "amp") {
+            pr = parse_param_pattern_here(toks, j);
           }
-          if (p["kind"] == "amp" && allow_inout &&
-              tok(toks, j + 1)["kind"] == "ident" &&
-              tok(toks, j + 1)["text"] == "self") {
-            params.push("self");
-            inout_receiver = true;
-            j += 2;
+          if (pr[0] != null) {
+            parse_hidden_counter += 1;
+            params.push("#pat" + str(parse_hidden_counter));
+            param_patterns.push(pr[0]);
+            param_types.push("");
+            param_defaults.push(null);
+            j = pr[1];
+            pcount += 1;
           } else {
-            params.push(p["text"]);
-            j += 1;
+            param_patterns.push(null);
+            let ptype = "";
+            let is_var = false;
+            if (p["kind"] == "ellipsis") {
+              is_var = true;
+              j += 1;
+              p = tok(toks, j);
+            }
+            if (p["kind"] == "amp" && allow_inout &&
+                tok(toks, j + 1)["kind"] == "ident" &&
+                tok(toks, j + 1)["text"] == "self") {
+              params.push("self");
+              inout_receiver = true;
+              j += 2;
+            } else {
+              params.push(p["text"]);
+              j += 1;
+            }
+            if (is_var) {
+              if (!variadic) { variadic_index = pcount; }
+              variadic = true;
+            }
+            pcount += 1;
+            if (tok(toks, j)["kind"] == "colon") {
+              j += 1;
+              let tr = parse_type_name(toks, j);
+              ptype = tr[0];
+              j = tr[1];
+              any_typed = true;
+            }
+            param_types.push(ptype);
+            let pdef = null;
+            if (tok(toks, j)["kind"] == "eq") {
+              let dr = parse_expr(toks, j + 1);
+              pdef = dr[0];
+              j = dr[1];
+              any_defaults = true;
+            }
+            param_defaults.push(pdef);
           }
-          if (is_var) {
-            if (!variadic) { variadic_index = pcount; }
-            variadic = true;
-          }
-          pcount += 1;
-          if (tok(toks, j)["kind"] == "colon") {
-            j += 1;
-            let tr = parse_type_name(toks, j);
-            ptype = tr[0];
-            j = tr[1];
-            any_typed = true;
-          }
-          param_types.push(ptype);
-          let pdef = null;
-          if (tok(toks, j)["kind"] == "eq") {
-            let dr = parse_expr(toks, j + 1);
-            pdef = dr[0];
-            j = dr[1];
-            any_defaults = true;
-          }
-          param_defaults.push(pdef);
           if (tok(toks, j)["kind"] == "comma") {
             j += 1;
           } else {
@@ -1610,15 +1853,37 @@ package parser {
       if (tok(toks, j)["kind"] == "rparen") { j += 1; }
     }
     let ret = "";
-    if (tok(toks, j)["kind"] == "colon" ||
-        tok(toks, j)["kind"] == "arrow") {
+    if (tok(toks, j)["kind"] == "colon") {
       let tr = parse_type_name(toks, j + 1);
       ret = tr[0];
       j = tr[1];
     }
-    let body = parse_block(toks, j);
-    j = body[1];
-    let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
+    let body_node = null;
+    let gen = false;
+    if (tok(toks, j)["kind"] == "arrow") {
+      let lr = parse_lambda_expr_body(toks, j + 1);
+      body_node = lr["body"];
+      gen = lr["is_generator"];
+      j = lr["next"];
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    } else {
+      parse_push_yield_frame();
+      let body = parse_block(toks, j);
+      gen = parse_pop_yield_generator();
+      body_node = body[0];
+      j = body[1];
+    }
+    let pats = param_patterns.build();
+    let has_pats = false;
+    let pj = 0;
+    while (pj < (pats).length()) {
+      if (pats[pj] != null) { has_pats = true; }
+      pj += 1;
+    }
+    let fields = {"name": name["text"], "params": params.build(),
+                  "body": body_node};
+    if (has_pats) { fields["param_patterns"] = pats; }
+    if (gen) { fields["is_generator"] = true; }
     if (any_typed) { fields["param_types"] = param_types.build(); }
     if (any_defaults) {
       fields["param_defaults"] = param_defaults.build();
@@ -1634,7 +1899,7 @@ package parser {
       fields["generic_defaults"] = ginfo["defaults"];
     }
     if (ret != "") { fields["return_type"] = ret; }
-    return [node("func", span_dict(t["span"], body[0]["span"]), fields), j];
+    return [node("func", span_dict(t["span"], body_node["span"]), fields), j];
   }
 
   func parse_struct_decl(toks, i) {
@@ -1783,6 +2048,7 @@ package parser {
           let params = std.list.builder();
           let param_types = std.list.builder();
           let param_defaults = std.list.builder();
+          let param_patterns = std.list.builder();
           let any_typed = false;
           let any_defaults = false;
           let inout_receiver = false;
@@ -1795,43 +2061,58 @@ package parser {
               let pdone = false;
               while (!pdone) {
                 let p = tok(toks, k);
-                let ptype = "";
-                let is_var = false;
-                if (p["kind"] == "ellipsis") {
-                  is_var = true;
-                  k += 1;
-                  p = tok(toks, k);
+                let pr = [null, k];
+                if (p["kind"] != "ellipsis" && p["kind"] != "amp") {
+                  pr = parse_param_pattern_here(toks, k);
                 }
-                if (p["kind"] == "amp" &&
-                    tok(toks, k + 1)["kind"] == "ident" &&
-                    tok(toks, k + 1)["text"] == "self") {
-                  params.push("self");
-                  inout_receiver = true;
-                  k += 2;
+                if (pr[0] != null) {
+                  parse_hidden_counter += 1;
+                  params.push("#pat" + str(parse_hidden_counter));
+                  param_patterns.push(pr[0]);
+                  param_types.push("");
+                  param_defaults.push(null);
+                  k = pr[1];
+                  pcount += 1;
                 } else {
-                  params.push(p["text"]);
-                  k += 1;
+                  param_patterns.push(null);
+                  let ptype = "";
+                  let is_var = false;
+                  if (p["kind"] == "ellipsis") {
+                    is_var = true;
+                    k += 1;
+                    p = tok(toks, k);
+                  }
+                  if (p["kind"] == "amp" &&
+                      tok(toks, k + 1)["kind"] == "ident" &&
+                      tok(toks, k + 1)["text"] == "self") {
+                    params.push("self");
+                    inout_receiver = true;
+                    k += 2;
+                  } else {
+                    params.push(p["text"]);
+                    k += 1;
+                  }
+                  if (is_var) {
+                    if (!variadic) { variadic_index = pcount; }
+                    variadic = true;
+                  }
+                  pcount += 1;
+                  if (tok(toks, k)["kind"] == "colon") {
+                    let tr = parse_type_name(toks, k + 1);
+                    ptype = tr[0];
+                    k = tr[1];
+                    any_typed = true;
+                  }
+                  param_types.push(ptype);
+                  let pdef = null;
+                  if (tok(toks, k)["kind"] == "eq") {
+                    let dr = parse_expr(toks, k + 1);
+                    pdef = dr[0];
+                    k = dr[1];
+                    any_defaults = true;
+                  }
+                  param_defaults.push(pdef);
                 }
-                if (is_var) {
-                  if (!variadic) { variadic_index = pcount; }
-                  variadic = true;
-                }
-                pcount += 1;
-                if (tok(toks, k)["kind"] == "colon") {
-                  let tr = parse_type_name(toks, k + 1);
-                  ptype = tr[0];
-                  k = tr[1];
-                  any_typed = true;
-                }
-                param_types.push(ptype);
-                let pdef = null;
-                if (tok(toks, k)["kind"] == "eq") {
-                  let dr = parse_expr(toks, k + 1);
-                  pdef = dr[0];
-                  k = dr[1];
-                  any_defaults = true;
-                }
-                param_defaults.push(pdef);
                 if (tok(toks, k)["kind"] == "comma") { k += 1; } else { pdone = true; }
               }
             }
@@ -1865,6 +2146,14 @@ package parser {
             k += 1;
           }
           let mfields = {"name": mname, "params": params.build()};
+          let pats = param_patterns.build();
+          let has_pats = false;
+          let pj = 0;
+          while (pj < (pats).length()) {
+            if (pats[pj] != null) { has_pats = true; }
+            pj += 1;
+          }
+          if (has_pats) { mfields["param_patterns"] = pats; }
           if (any_typed) { mfields["param_types"] = param_types.build(); }
           if (any_defaults) {
             mfields["param_defaults"] = param_defaults.build();
@@ -2078,6 +2367,31 @@ package parser {
       }
     }
     return parse_match_pattern_atom(toks, i);
+  }
+
+  func parse_param_pattern_here(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "lbracket" || t["kind"] == "lparen" ||
+        t["kind"] == "lbrace") {
+      return parse_destructure_pattern(toks, i);
+    }
+    if (t["kind"] == "ident") {
+      let n1 = tok(toks, i + 1);
+      if (n1["kind"] == "lbrace") {
+        return parse_destructure_pattern(toks, i);
+      }
+      if (n1["kind"] == "dot") {
+        let j = i + 1;
+        while (tok(toks, j)["kind"] == "dot" &&
+               tok(toks, j + 1)["kind"] == "ident") {
+          j += 2;
+        }
+        if (tok(toks, j)["kind"] == "lbrace") {
+          return parse_destructure_pattern(toks, i);
+        }
+      }
+    }
+    return [null, i];
   }
 
   func parse_destructure_decl(toks, i, is_const) {

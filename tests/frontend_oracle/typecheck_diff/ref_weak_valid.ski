@@ -1,0 +1,6 @@
+struct P { x: int; }
+let r = ref(P { x: 1 });
+let s: P = r;
+let w: weak P = r;
+let t: ref P = P { x: 2 };
+let u: weak int = ref(3);

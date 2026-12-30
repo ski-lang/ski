@@ -19,7 +19,9 @@ while (i < (paths).length()) {
   let diags = typecheck.typecheck_program(program);
   let j = 0;
   while (j < (diags).length()) {
-    all.push(diags[j]);
+    if (diags[j]["severity"] == "error") {
+      all.push(diags[j]);
+    }
     j += 1;
   }
   i += 1;

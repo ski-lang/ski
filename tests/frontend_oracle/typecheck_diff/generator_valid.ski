@@ -1,0 +1,4 @@
+import std;
+func parts() { yield "hello"; yield "world"; }
+let g: generator<string> = parts();
+let xs: list<string> = std.iter.collect(g);

@@ -1,0 +1,4 @@
+func f(): int {
+  let v: int = do { return 5; };
+  return v + 1;
+}

@@ -186,7 +186,9 @@ func drv_collect_file(path, dotted) {
   let diags = typecheck.typecheck_program(program);
   i = 0;
   while (i < (diags).length()) {
-    drv_diags.append_in_place(diags[i]);
+    if (diags[i]["severity"] == "error") {
+      drv_diags.append_in_place(diags[i]);
+    }
     i += 1;
   }
   let char_keys = typecheck.get_char_literal_keys();

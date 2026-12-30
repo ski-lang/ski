@@ -1,0 +1,6 @@
+func takes_string(v: string) {}
+func g() {
+  let x = yield 1;
+  takes_string(x);
+}
+let gen: generator<int, int> = g();

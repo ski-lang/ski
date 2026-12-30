@@ -31,6 +31,7 @@ package bytecode {
       "defer_captures": [],
       "uses_defers": false,
       "uses_handlers": false,
+      "is_generator": false,
       "call_descs": [],
       "upvalues": [],
       "upvalue_slots": [],
@@ -46,6 +47,8 @@ package bytecode {
       "uses_slots": false,
       "slots_direct_safe": true,
       "params_direct": false,
+      "param_patterns": [],
+      "param_patterns_bound": false,
       "is_method": false,
       "inout_receiver": false,
       "suppress_inout_capture": false,
@@ -55,7 +58,8 @@ package bytecode {
     };
   }
 
-  export func encode_function_payload(ir_bytes, upvalue_slots, defaults) {
+  export func encode_function_payload(ir_bytes, upvalue_slots, defaults,
+                                      pattern_bytes, pattern_roots) {
     let out = std.bytes.builder();
     out.push(1);
     out.push(ir_bytes);
@@ -78,8 +82,18 @@ package bytecode {
       }
       i += 1;
     }
-    out.push(0);  // has_patterns
-    enc_u32(out, 0);  // pattern_roots
+    if (pattern_bytes == null) {
+      out.push(0);  // has_patterns
+    } else {
+      out.push(1);
+      out.push(pattern_bytes);
+    }
+    enc_u32(out, (pattern_roots).length());
+    i = 0;
+    while (i < (pattern_roots).length()) {
+      enc_u32(out, pattern_roots[i]);
+      i += 1;
+    }
     return out.build();
   }
 
@@ -573,8 +587,14 @@ package bytecode {
       enc_str(out, upvalues[i]);
       i += 1;
     }
-    enc_u8(out, 0);  // param_patterns_bound
-    enc_u32(out, 0);  // param_patterns
+    enc_flag(out, ir["param_patterns_bound"]);
+    let param_patterns = ir["param_patterns"];
+    enc_u32(out, (param_patterns).length());
+    i = 0;
+    while (i < (param_patterns).length()) {
+      enc_u32(out, param_patterns[i]);
+      i += 1;
+    }
 
     let slots = ir["slots"];
     enc_u32(out, (slots).length());
@@ -608,7 +628,7 @@ package bytecode {
     enc_flag(out, ir["has_closures"]);
     enc_flag(out, ir["uses_handlers"]);
     enc_flag(out, ir["variadic"]);
-    enc_u8(out, 0);  // is_generator
+    enc_flag(out, ir["is_generator"]);
     enc_flag(out, ir["is_method"]);
     enc_u8(out, 0);  // fast_frame_blocked
     enc_flag(out, ir["inout_receiver"]);
