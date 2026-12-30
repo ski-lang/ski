@@ -2103,6 +2103,10 @@ package typecheck {
       return "void";
     }
     if (kind == "break" || kind == "continue") { return "void"; }
+    if (kind == "defer") {
+      tc_check_node(node["fields"]["expr"]);
+      return "void";
+    }
     if (kind == "block") {
       tc_push_scope();
       let items = node["fields"]["items"];

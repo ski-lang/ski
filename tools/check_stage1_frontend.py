@@ -1040,6 +1040,88 @@ println(str(a) + ":" + str(b) + ":" + str(c) + ":" + str(d) + ":" + str(e) + ":"
         "42:42:14:16:8:10:13:11:12:12:18:ok(20):22:23:24:12:3\n",
     ),
     (
+        "defer_order_scope_capture",
+        '''
+let log: string = "";
+func mark(s: string): int {
+  log += s;
+  return 0;
+}
+func ordered() {
+  defer mark("a");
+  defer mark("b");
+  mark("x");
+}
+func with_return(): int {
+  defer mark("r");
+  return 7;
+}
+func scoped() {
+  defer mark("o");
+  {
+    defer mark("i");
+    mark("m");
+  }
+  mark("p");
+}
+func captures_param(x: int) {
+  defer mark("p" + str(x));
+  x += 1;
+  mark("b");
+}
+func shadow() {
+  let x = 1;
+  {
+    let x = 2;
+    defer mark("s" + str(x));
+  }
+  defer mark("t" + str(x));
+}
+func lambda_inside() {
+  let x = 5;
+  defer mark("l" + str(func() { return x; }()));
+  x = 7;
+}
+func loop_test() {
+  for (let i = 0; i < 4; i += 1) {
+    defer mark("d" + str(i));
+    if (i == 1) { continue; }
+    if (i == 3) { break; }
+    mark("b" + str(i));
+  }
+}
+func outer() {
+  let x = 10;
+  let f = func() {
+    defer mark("m" + str(x));
+    x += 1;
+  };
+  f();
+  f();
+  mark("x" + str(x));
+}
+struct C {
+  n: int;
+  func show(self): int {
+    defer mark("e" + str(self.n));
+    return self.n;
+  }
+}
+ordered();
+let rv = with_return();
+scoped();
+captures_param(3);
+shadow();
+lambda_inside();
+loop_test();
+outer();
+let c = C { n: 4 };
+let cv = c.show();
+println(str(rv) + ":" + str(cv) + ":" + log);
+''',
+        "7:4:xbarmipobp4s2t1l7b0d0d1b2d2d3m11m12x12e4\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1745,6 +1827,22 @@ RUNTIME_ERROR_CASES = [
         "let v: int = await fail_task();\n"
         "println(str(v));\n",
         "list index 5 out of range",
+    ),
+    (
+        "defer_runs_on_error",
+        'func boom(): int {\n'
+        '  defer println("cleanup");\n'
+        '  let x = 1 / 0;\n'
+        '  return x;\n'
+        '}\n'
+        'println(str(boom()));\n',
+        "division by zero",
+    ),
+    (
+        "defer_root_rejected",
+        'defer println("root");\n'
+        'println("body");\n',
+        "defer is only allowed inside a function or block",
     ),
 ]
 

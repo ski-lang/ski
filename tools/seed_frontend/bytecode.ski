@@ -27,6 +27,9 @@ package bytecode {
       "checks_return_type": false,
       "generic_params": [],
       "generic_constraints": [],
+      "defer_irs": [],
+      "defer_captures": [],
+      "uses_defers": false,
       "call_descs": [],
       "upvalues": [],
       "upvalue_slots": [],
@@ -583,7 +586,7 @@ package bytecode {
 
     enc_flag(out, ir["uses_names"]);
     enc_flag(out, ir["uses_params"]);
-    enc_u8(out, 0);  // uses_defers
+    enc_flag(out, ir["uses_defers"]);
     enc_flag(out, ir["uses_slots"]);
     enc_flag(out, ir["slots_direct_safe"]);
     enc_flag(out, ir["params_direct"]);
@@ -789,8 +792,36 @@ package bytecode {
       }
       i += 1;
     }
-    enc_u32(out, 0);  // defer protos
-    enc_u32(out, 0);  // defer captures
+    let defer_irs = ir["defer_irs"];
+    enc_u32(out, (defer_irs).length());
+    i = 0;
+    while (i < (defer_irs).length()) {
+      let d = defer_irs[i];
+      if (d == null) {
+        enc_u8(out, 0);
+      } else {
+        enc_u8(out, 1);
+        enc_u8(out, 0);
+        out.push(encode_ir(d));
+      }
+      i += 1;
+    }
+    let defer_captures = ir["defer_captures"];
+    enc_u32(out, (defer_captures).length());
+    i = 0;
+    while (i < (defer_captures).length()) {
+      let caps = defer_captures[i];
+      enc_u32(out, (caps).length());
+      let k = 0;
+      while (k < (caps).length()) {
+        let cap = caps[k];
+        enc_str(out, cap["name"]);
+        enc_u8(out, cap["kind"]);
+        enc_u32(out, cap["index"]);
+        k += 1;
+      }
+      i += 1;
+    }
     return out.build();
   }
 

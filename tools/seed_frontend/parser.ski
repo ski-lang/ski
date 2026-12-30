@@ -2236,6 +2236,13 @@ package parser {
       }
       return parse_const_decl(toks, i);
     }
+    if (t["kind"] == "keyword" && t["text"] == "defer") {
+      let r = parse_expr(toks, i + 1);
+      let j = r[1];
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      return [node("defer", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"expr": r[0]}), j];
+    }
     if (t["kind"] == "keyword" && t["text"] == "return") {
       if (tok(toks, i + 1)["kind"] == "semi") {
         return [node("return", span_dict(t["span"], tok(toks, i + 1)["span"]),
