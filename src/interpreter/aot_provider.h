@@ -271,9 +271,12 @@ struct ski_aot_helpers {
     /* Allocate/enter a native frame and initialize the fast frame state in
      * one helper call.  The state descriptor exposes the frame pointer. */
     void *(*fast_frame_enter)(void **, long long, long long);
+    /* Return a diagnostic-stack token that preserves all currently active
+     * frames when passed to scalar_call_leave. */
+    long long (*scalar_diag_base)();
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 82;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 83;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

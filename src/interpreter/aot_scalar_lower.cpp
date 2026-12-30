@@ -305,7 +305,7 @@ class scalar_lowerer {
 
     void load_helper_fields(const std::vector<std::pair<const char *, int>> &fields) {
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 129; ++i)
+        for (int i = 0; i < 166; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (const auto &field : fields) {
@@ -818,7 +818,7 @@ class scalar_lowerer {
         const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
                                       113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 129; ++i)
+        for (int i = 0; i < 166; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -1040,9 +1040,11 @@ class scalar_lowerer {
             {"value_kind", 111}, {"float_value", 112},
             {"bool_value", 113}, {"char_value", 117},
             {"byte_value", 118}, {"scalar_self_guard", 121},
+            {"scalar_call_leave", 123},
             {"scalar_direct_guard", 125},
             {"scalar_tail_take_entry", 128},
             {"scalar_tail_args", 129},
+            {"scalar_diag_base", 166},
         });
 
         struct self_guard_site {
@@ -1210,6 +1212,7 @@ class scalar_lowerer {
         }
         alloca_line("%self_out_bits = alloca i64");
         alloca_line("%self_status_slot = alloca i32");
+        line("%self_diag_base = call i64 %h_scalar_diag_base()");
         line("%self_status = call i32 @" + internal_symbol +
              "(ptr %table, ptr %raw_args, ptr %self_out_bits)");
         line("store i32 %self_status, ptr %self_status_slot");
@@ -1229,9 +1232,11 @@ class scalar_lowerer {
         line("store i32 %tail_status, ptr %self_status_slot");
         line("br label %Lselfcheck");
         label_line("Lselfdone");
+        line("call void %h_scalar_call_leave(i64 %self_diag_base)");
         line("%self_ok = icmp ne i32 %self_cur, 0");
         line("br i1 %self_ok, label %Lbox, label %Linnerfail");
         label_line("Linnerfail");
+        line("call void %h_scalar_call_leave(i64 %self_diag_base)");
         line("ret ptr null");
         label_line("Lbox");
         line("%self_result_bits = load i64, ptr %self_out_bits");
@@ -1668,6 +1673,36 @@ class scalar_lowerer {
                     }
                     const std::string fn =
                         "%direct_fn_" + std::to_string(site_index);
+                    if (site.load_pc >= proto_.code.size())
+                        return false;
+                    const ski::bc::Instr &load_ins =
+                        proto_.code[site.load_pc];
+                    const ski::bc::Op load_op =
+                        static_cast<ski::bc::Op>(load_ins.op);
+                    if ((load_op != ski::bc::Op::LoadGlobal &&
+                         load_op != ski::bc::Op::LoadName) ||
+                        load_ins.b >= proto_.consts.size())
+                        return false;
+                    const std::string &call_name =
+                        proto_.consts[load_ins.b].name;
+                    if (call_name.empty())
+                        return false;
+                    const long long call_slot =
+                        load_op == ski::bc::Op::LoadGlobal
+                            ? static_cast<long long>(load_ins.a)
+                            : -1LL;
+                    const std::string call_gname =
+                        "@" + symbol_ + "_direct_name_" +
+                        std::to_string(site_index);
+                    const std::string tail_diag =
+                        "%tail_diag_" + id;
+                    line(tail_diag +
+                         " = call i64 %h_scalar_direct_call_enter(i64 " +
+                         std::to_string(call_slot) + ", ptr " +
+                         call_gname + ", i64 " +
+                         std::to_string(call_name.size()) + ", i64 " +
+                         std::to_string(loc.line) + ", i64 " +
+                         std::to_string(loc.column) + ")");
                     line("call void %h_scalar_tail_request(ptr " + fn +
                          ", ptr " + args_ptr + ", i64 " +
                          std::to_string(argc) + ")");

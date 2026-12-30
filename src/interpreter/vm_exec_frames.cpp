@@ -142,6 +142,15 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
     if (has_pattern_params(code))
         return false;
 
+    const bool same_function =
+        current_def_ && def && current_def_.get() == def.get();
+    const std::string *caller_source = diag_current_interned_source();
+    const int call_line = g_error_line > 0 ? g_error_line : code->def_line;
+    const int call_column =
+        g_error_line > 0 ? g_error_column : code->def_column;
+    const char *frame_name =
+        code->name.empty() ? "<anonymous>" : code->name.c_str();
+
     close_upvalues();
     recycle_params();
     recycle_slots();
@@ -197,8 +206,13 @@ bool Executor::try_tail_call(value_t *callee, value_t **args, size_t argc){
     if (!bind_fast_arguments(code, args, argc))
         return false;
     refresh_scalar_frame();
-    /* A tail call reuses this frame, so keep its existing diagnostic frame
-     * rather than accumulating one entry per tail iteration. */
+    /* Self tail recursion keeps the existing diagnostic frame so deep loops
+     * do not accumulate entries.  A tail call to a different function swaps
+     * the logical frame and should be visible in the error trace. */
+    if (!same_function) {
+        diag_push_call(frame_name, caller_source, call_line, call_column);
+        ++diag_frames_;
+    }
     return true;
 }
 

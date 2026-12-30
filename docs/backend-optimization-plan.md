@@ -556,5 +556,7 @@ CI 策略：
   - 消费 P2 `IrTypePlan` 的流程槽位事实：`analyze_ir_types` 不再只信任静态槽位 hint/descriptor，而是对 `DefineSlot` / `StoreSlot` / `CompoundSlot` / `IncDecSlot` / `BinarySlots` / `BinarySlotConst` 写入做流程证明；所有写入/读取一致为同一闭合标量 kind 的槽位可导出为 `IrTypePlan.slots` 的精确事实，`ScalarPlan` 从中派生槽位 kind；出现动态写入、不同标量 kind、const 槽位或未初始化读取时仍保守拒绝；
   - 支持未显式标注返回类型的标量函数：`IrTypePlan` 的 `Return` 事实只要求每个返回值为精确标量，`compute_scalar_plan` 在无 `ret_type` 时要求所有 `Return` / `TailCall` 结果为同一精确标量 kind 才生成推断返回 kind；混合返回 kind 或动态返回值保持 `return-type-unchecked` / `return-type-mismatch` 回退；
   - 放宽 JIT `can_compile_scalar` 对 `checks_return_type` 的硬性要求，使 VM / JIT / AOT 共享的 `ScalarPlan` 可复用于未注解返回类型的标量函数；标量 wrapper 仍按 `plan.return_kind` 装箱，混合/动态返回函数不进入快路径，参数/操作数 guard 与慢路径语义保持不变；
+  - 编译器直接标量调用签名在显式 `ret_type` 缺失时回退到 typechecker `inferred_ret_type`（仍只接受闭合标量 kind）；目标未进入 ScalarPlan、类型不符或跨模块/重绑定场景继续由现有 direct-call guard 回退 generic，`aot_probe_test` 的 direct-scalar provider 用例改为两个未注解返回类型 helper，验证 VM/AOT 直接调用 coverage；`jit_smoke` 的未注解返回类型用例同时覆盖 helper 直接调用；
+  - 跨函数尾调用在 VM / JIT / AOT 标量快路径中保留目标诊断帧并匹配 AST 调用栈，同时在物理帧返回时按帧标记统一清理，避免非尾调用后残留旧帧；AOT helper 表追加 `scalar_diag_base`（`kSkiAotHelpersVersion = 83`）；
   - `ir_type_analysis_test` 新增流程证明槽位（descriptor 类型为 `any`、仅由 `DefineSlot`/`LoadSlot` 流程证明为 `int`）用例，断言 `IrTypePlan.slots`、`scalar_valid` 与 `ScalarPlan` eligibility / slot kind；`aot_probe_test` 新增未注解返回类型标量函数 VM/AOT 数值 probe 与混合返回类型拒绝用例；`jit_smoke` 新增未注解返回类型标量函数 VM/JIT 差分用例；
   - 重新采集 `benchmarks/opt_stats_baseline.json`。

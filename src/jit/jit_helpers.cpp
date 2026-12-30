@@ -633,6 +633,32 @@ extern "C" SKI_JIT_SYSV void ski_jit_scalar_tail_request(
         ts->scalar_tail.pending = false;
         return;
     }
+    if (ts->diag_hot && def->code && def != ts->active_def) {
+        diag_runtime_state &diag = *ts->diag_hot;
+        if (diag.call_stack.size() < 64) {
+            const function_code *code = def->code.get();
+            int line = ts->error_line_slot ? *ts->error_line_slot : 0;
+            int column =
+                ts->error_column_slot ? *ts->error_column_slot : 0;
+            if (line <= 0)
+                line = code->def_line;
+            if (column <= 0)
+                column = code->def_column;
+            const std::string *source =
+                diag.interned_current_source_valid
+                    ? diag.interned_current_source
+                    : diag_intern_source(diag_current_source_name());
+            diag_call_frame frame;
+            frame.name = code->name.empty() ? "<anonymous>"
+                                            : code->name.c_str();
+            frame.source = source;
+            frame.line = line;
+            frame.column = column;
+            diag.call_stack.push_back_inline(frame);
+            ++ts->retained_diag_frames;
+        }
+    }
+    ts->active_def = def;
     ts->scalar_tail.entry = entry;
     ts->scalar_tail.def = def;
     for (uint32_t i = 0; i < argc; ++i)

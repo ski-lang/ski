@@ -5470,8 +5470,11 @@ struct Compiler {
         if (!maybe_scalar_self_call && simple_scalar_callee &&
             call->scalar_direct_code) {
             const function_code *target = call->scalar_direct_code;
+            const struct type_constraint *target_ret =
+                target->ret_type ? target->ret_type.get()
+                                 : target->inferred_ret_type.get();
             const ski::bc::ScalarKind ret =
-                ski::bc::scalar_kind_from_constraint(target->ret_type.get());
+                ski::bc::scalar_kind_from_constraint(target_ret);
             if (ret != ski::bc::ScalarKind::None &&
                 !target->variadic && !target->is_generator &&
                 !target->is_method && target->generic_params.empty() &&

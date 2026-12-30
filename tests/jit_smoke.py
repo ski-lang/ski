@@ -155,8 +155,11 @@ def main():
         inferred_return = tmp_path / "inferred_return.ski"
         inferred_return.write_text(
             "import std;\n"
+            "func helper(a: int, b: int) {\n"
+            "  return a + b;\n"
+            "}\n"
             "func calc(a: int, b: int) {\n"
-            "  let sum = a + b;\n"
+            "  let sum = helper(a, b);\n"
             "  return sum * 2;\n"
             "}\n"
             "let i = 0;\n"

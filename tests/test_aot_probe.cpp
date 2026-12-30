@@ -1273,6 +1273,7 @@ bool run_from_source() {
             "}\ninferred_return\n",
             {newintval(2), newintval(3)}, T_int, 10,
             "inferred_return");
+
         auto generic_only = [&](const std::string &source,
                                 const char *label) -> bool {
             struct value_t *fn = nullptr;
@@ -1481,8 +1482,8 @@ bool run_from_source() {
         struct value_t *direct_pair = nullptr;
         std::string direct_error;
         const bool made = script_eval(
-            "func add(a: int, b: int): int { return a + b; }\n"
-            "func mul(a: int, b: int): int { return a * b; }\n"
+            "func add(a: int, b: int) { return a + b; }\n"
+            "func mul(a: int, b: int) { return a * b; }\n"
             "func calc(n: int): int { return add(n, mul(n, 2)) + 1; }\n"
             "[calc, add, mul]\n",
             options, direct_pair, direct_error);

@@ -803,6 +803,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         const BytecodeIr *saved_ir = nullptr;
         ski::intrusive_ptr<function_def> saved_def;
         std::shared_ptr<const ScalarTargetList> saved_targets;
+        size_t saved_diag_frames = 0;
         bool context_saved = false;
         bool saved_can_tail_switch = false;
     };
@@ -814,7 +815,8 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
 
     auto unwind_nested_scalar_frames = [&]() {
         while (!scalar_call_stack.empty()) {
-            if (diag_frames_ > 0) {
+            const size_t keep = scalar_call_stack.back().saved_diag_frames;
+            while (diag_frames_ > keep) {
                 diag_pop_call();
                 --diag_frames_;
             }
@@ -1053,6 +1055,7 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 save.return_pc = pc_;
                 save.return_stack_index = static_cast<size_t>(
                     depth - static_cast<int>(argc) - 1);
+                save.saved_diag_frames = diag_frames_;
                 save.context_saved =
                     direct_call || current_can_tail_switch;
                 if (save.context_saved) {
@@ -1185,6 +1188,27 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                         static_cast<int>(i);
                     scalar_call_args[i] = stack[arg_depth];
                 }
+                const bool same_function =
+                    current_def_ && target.def &&
+                    current_def_.get() == target.def.get();
+                const function_code *target_code =
+                    target.def && target.def->code
+                        ? target.def->code.get()
+                        : nullptr;
+                const char *target_name =
+                    target_code && !target_code->name.empty()
+                        ? target_code->name.c_str()
+                        : "<anonymous>";
+                const int target_line =
+                    loc && loc->line > 0
+                        ? loc->line
+                        : (target_code ? target_code->def_line : 0);
+                const int target_column =
+                    loc && loc->column > 0
+                        ? loc->column
+                        : (target_code ? target_code->def_column : 0);
+                const std::string *caller_source =
+                    diag_current_interned_source();
                 scalar_params_.assign(scalar_call_args.begin(),
                                       scalar_call_args.begin() + argc);
                 scalar_slots_.assign(target.ir->slots.size(), 0);
@@ -1201,6 +1225,11 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                         tail_it->second;
                 }
                 refresh_frame_views();
+                if (!same_function) {
+                    diag_push_call(target_name, caller_source,
+                                   target_line, target_column);
+                    ++diag_frames_;
+                }
                 pc_ = 0;
                 break;
             }
@@ -1419,15 +1448,15 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             case Op::Return: {
                 if (!scalar_call_stack.empty()) {
                     const uint64_t result_bits = stack[depth - 1];
-                    if (diag_frames_ > 0) {
+                    ScalarFrameSave save =
+                        std::move(scalar_call_stack.back());
+                    scalar_call_stack.pop_back();
+                    while (diag_frames_ > save.saved_diag_frames) {
                         diag_pop_call();
                         --diag_frames_;
                     }
                     if (context_.vm_call_depth > 0)
                         --context_.vm_call_depth;
-                    ScalarFrameSave save =
-                        std::move(scalar_call_stack.back());
-                    scalar_call_stack.pop_back();
                     scalar_free_frames.push_back(
                         ScalarFrameData{std::move(scalar_params_),
                                         std::move(scalar_slots_),

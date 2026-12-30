@@ -5422,7 +5422,7 @@ long long scalar_direct_call_enter_op(long long slot, const char *name,
         code->name.empty() ? "<anonymous>" : code->name.c_str();
     diag_push_call(frame_name, caller_source, frame_line,
                    frame_column);
-    return 1;
+    return static_cast<long long>(diag_call_depth());
 }
 
 long long scalar_call_enter_op(long long line, long long column) {
@@ -5444,11 +5444,18 @@ long long scalar_call_enter_op(long long line, long long column) {
         code->name.empty() ? "<anonymous>" : code->name.c_str();
     diag_push_call(frame_name, caller_source, frame_line,
                    frame_column);
-    return 1;
+    return static_cast<long long>(diag_call_depth());
 }
 
-void scalar_call_leave_op(long long pushed) {
-    if (pushed)
+long long scalar_diag_base_op() {
+    return static_cast<long long>(diag_call_depth()) + 1;
+}
+
+void scalar_call_leave_op(long long token) {
+    if (token <= 0)
+        return;
+    while (diag_call_depth() > 0 &&
+           static_cast<long long>(diag_call_depth()) >= token)
         diag_pop_call();
 }
 
@@ -7268,6 +7275,7 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_self_guard = &scalar_self_guard_op;
     helpers.scalar_call_enter = &scalar_call_enter_op;
     helpers.scalar_call_leave = &scalar_call_leave_op;
+    helpers.scalar_diag_base = &scalar_diag_base_op;
     helpers.scalar_direct_resolve = &scalar_direct_resolve_op;
     helpers.scalar_direct_guard = &scalar_direct_guard_op;
     helpers.scalar_direct_call_enter = &scalar_direct_call_enter_op;
