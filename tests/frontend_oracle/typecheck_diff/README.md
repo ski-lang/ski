@@ -19,8 +19,8 @@ signature mismatch, `launch` task return wrapping, `task<T>` invariance,
 generic method return/argument substitution, generic named type argument
 mismatch, generic protocol return substitution, valid untyped
 reassignment/mixed-list inference, variadic parameter validation/rest element
-typing, `proto` variadic rejection, and valid spread call/struct copy-with
-forms.
+typing, `proto` variadic rejection, valid spread call/struct copy-with forms,
+and valid `goto`/label control-flow forms.
 
 Known differences being tracked separately:
 

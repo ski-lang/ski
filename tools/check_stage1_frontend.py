@@ -1571,6 +1571,85 @@ println(str(Sum.new(1, 2, 3).v) + ":" + str(Sum(...args).v));
 ''',
         "9:2:9:2\n3:4:3:4\n7:8\n6:7\n",
     ),
+    (
+        "goto_labels_and_cleanup",
+        '''
+func forward(): int {
+  goto done;
+  println("skipped");
+  done: return 2;
+}
+func backward(): int {
+  let i = 0;
+  top: i += 1;
+  if (i < 3) { goto top; }
+  return i;
+}
+func block_defer(): int {
+  {
+    defer println("block-defer");
+    goto done;
+  }
+  println("skipped");
+  done: return 8;
+}
+func loop_defer(): int {
+  for (let i in [1, 2]) {
+    defer println("loop-" + str(i));
+    goto done;
+  }
+  done: return 9;
+}
+func switch_goto(): int {
+  switch (1) {
+    case 1 => { goto done; }
+    default => { return 3; }
+  }
+  println("skipped");
+  done: return 11;
+}
+func match_goto(): int {
+  let y = match (1) {
+    case 1 => { goto done; }
+    default => 20;
+  };
+  return y;
+  done: return 12;
+}
+let make = func(): int {
+  goto done;
+  done: return 13;
+};
+println(str(forward()) + ":" + str(backward()) + ":" + str(block_defer()) + ":" + str(loop_defer()) + ":" + str(switch_goto()) + ":" + str(match_goto()) + ":" + str(make()));
+''',
+        "block-defer\nloop-1\n2:3:8:9:11:12:13\n",
+    ),
+    (
+        "labeled_break_continue",
+        '''
+outer: for (let i in [1, 2, 3]) {
+  for (let j in [1, 2, 3]) {
+    if (i == 2 && j == 2) { break outer; }
+    println(str(i) + "," + str(j));
+  }
+}
+outer2: for (let i in [1, 2]) {
+  for (let j in [1, 2]) {
+    if (j == 1) { continue outer2; }
+    println("bad");
+  }
+}
+sw: switch (1) {
+  case 1 => { break sw; }
+  default => println("bad");
+}
+bad: if (true) { println("once"); }
+let label = 4;
+let d = {"label": label + 1};
+println(str(d["label"]) + ":done");
+''',
+        "1,1\n1,2\n1,3\n2,1\nonce\n5:done\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -1877,6 +1956,16 @@ ERROR_CASES = [
         "func f(a: int, ...xs: int): int { return a; }\nf();\n",
         "TYP0001",
     ),
+    (
+        "label_inline",
+        "func f() { goto done; done: return 1; }\nf();\n",
+        "PAR0001",
+    ),
+    (
+        "label_empty",
+        "func f() {\n  done: ;\n}\n",
+        "PAR0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -2017,6 +2106,71 @@ RUNTIME_ERROR_CASES = [
         "let p = Q { x: 1, y: 2 };\n"
         "let r = P { ...p };\n",
         "struct spread expects P, got Q",
+    ),
+    (
+        "goto_missing_target",
+        "func f() { goto missing; }\nf();\n",
+        "goto target missing not found in this block",
+    ),
+    (
+        "goto_cross_let_forward",
+        "func f() {\n"
+        "  goto done;\n"
+        "  let x = 1;\n"
+        "  done: return x;\n"
+        "}\n"
+        "f();\n",
+        "goto cannot cross a let or const declaration",
+    ),
+    (
+        "goto_cross_let_backward",
+        "func f() {\n"
+        "  top: println(str(1));\n"
+        "  let x = 1;\n"
+        "  goto top;\n"
+        "}\n"
+        "f();\n",
+        "goto cannot cross a let or const declaration",
+    ),
+    (
+        "duplicate_label",
+        "func f() {\n"
+        "  a: return 1;\n"
+        "  a: return 2;\n"
+        "}\n"
+        "f();\n",
+        "duplicate label a",
+    ),
+    (
+        "break_target_not_enclosing",
+        "func f() {\n"
+        '  done: println("bad");\n'
+        "  break done;\n"
+        "  return 1;\n"
+        "}\n"
+        "f();\n",
+        "break target done is not an enclosing loop or switch",
+    ),
+    (
+        "break_target_missing",
+        "func f() {\n"
+        "  break missing;\n"
+        "  return 1;\n"
+        "}\n"
+        "f();\n",
+        "break target missing not found in this function",
+    ),
+    (
+        "continue_target_switch",
+        "func f() {\n"
+        "  sw: switch (1) {\n"
+        "    case 1 => { continue sw; }\n"
+        "    default => { }\n"
+        "  }\n"
+        "  return 1;\n"
+        "}\n"
+        "f();\n",
+        "continue target sw is not an enclosing loop",
     ),
 ]
 

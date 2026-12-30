@@ -2280,8 +2280,34 @@ package parser {
                  {"expr": subject[0], "cases": cases.build()}), j];
   }
 
+  func parse_at_line_start(toks, i) {
+    if (i <= 0) { return true; }
+    return tok(toks, i - 1)["span"]["endLine"] <
+           tok(toks, i)["span"]["startLine"];
+  }
+
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "colon" &&
+        parse_at_line_start(toks, i)) {
+      let j = i + 2;
+      let next = tok(toks, j);
+      if (next["kind"] == "semi" || next["kind"] == "rbrace" ||
+          next["kind"] == "eof") {
+        return [node("error", next["span"],
+                     {"message": "", "token": next["text"]}), j + 1];
+      }
+      let sr = parse_stmt(toks, j);
+      return [node("label", span_dict(t["span"], sr[0]["span"]),
+                   {"name": t["text"], "stmt": sr[0]}), sr[1]];
+    }
+    if (t["kind"] == "keyword" && t["text"] == "goto") {
+      let name = tok(toks, i + 1);
+      let j = i + 2;
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      return [node("goto", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"name": name["text"]}), j];
+    }
     if (t["kind"] == "keyword" && t["text"] == "let") {
       if (is_multi_target_decl_start(toks, i + 1)) {
         return parse_multi_target_decl(toks, i, false);
@@ -2338,9 +2364,14 @@ package parser {
     if (t["kind"] == "keyword" &&
         (t["text"] == "break" || t["text"] == "continue")) {
       let j = i + 1;
+      let fields = {};
+      if (tok(toks, j)["kind"] == "ident") {
+        fields["label"] = tok(toks, j)["text"];
+        j += 1;
+      }
       if (tok(toks, j)["kind"] == "semi") { j += 1; }
       return [node(t["text"], span_dict(t["span"], tok(toks, j - 1)["span"]),
-                   {}), j];
+                   fields), j];
     }
     if (t["kind"] == "keyword" && t["text"] == "if") {
       let j = i + 1;

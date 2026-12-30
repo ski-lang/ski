@@ -2194,7 +2194,13 @@ package typecheck {
       }
       return "void";
     }
-    if (kind == "break" || kind == "continue") { return "void"; }
+    if (kind == "break" || kind == "continue" || kind == "goto") {
+      return "void";
+    }
+    if (kind == "label") {
+      tc_check_node(node["fields"]["stmt"]);
+      return "void";
+    }
     if (kind == "defer") {
       tc_check_node(node["fields"]["expr"]);
       return "void";
@@ -2388,6 +2394,10 @@ package typecheck {
       tc_defer_collect_sites(fields["expr"]);
       return;
     }
+    if (kind == "label") {
+      tc_defer_collect_sites(fields["stmt"]);
+      return;
+    }
   }
 
   func tc_defer_note_ref(name) {
@@ -2560,6 +2570,10 @@ package typecheck {
       tc_defer_scan_refs(fields["expr"]);
       return;
     }
+    if (kind == "label") {
+      tc_defer_scan_refs(fields["stmt"]);
+      return;
+    }
   }
 
   func tc_defer_validate_expr(node) {
@@ -2621,6 +2635,10 @@ package typecheck {
         tc_defer_validate_expr(items[i]);
         i += 1;
       }
+      return;
+    }
+    if (kind == "label") {
+      tc_defer_validate_expr(fields["stmt"]);
       return;
     }
     if (kind == "if") {

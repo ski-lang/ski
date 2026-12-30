@@ -67,6 +67,14 @@ package codegen {
   let cg_generic_names: list<any> = [];
   let cg_defer_refs: list<any> = [];
   let cg_defer_seen = {};
+  let cg_iters = [];
+  let cg_pending_label = "";
+  let cg_label_lists = [];
+  let cg_lbl_func_labels = {};
+  let cg_lbl_error = "";
+  let cg_lbl_dup_error = "";
+  let cg_lbl_enclosing = [];
+  let cg_lbl_blocks = [];
 
   export func set_char_literals(keys) {
     cg_char_literals = keys;
@@ -440,6 +448,9 @@ package codegen {
     let saved_loops = cg_loops;
     let saved_runtime_scopes = cg_runtime_scopes;
     let saved_in_function = cg_in_function;
+    let saved_iters = cg_iters;
+    let saved_pending_label = cg_pending_label;
+    let saved_label_lists = cg_label_lists;
     let pushed_outer = false;
     if (cg_in_function || (cg_scopes).length() > 0) {
       cg_outer_frames.append_in_place({"scopes": cg_scopes});
@@ -450,6 +461,9 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_iters = [];
+    cg_pending_label = "";
+    cg_label_lists = [];
     cg_in_function = true;
     cg_compile_expr(expr);
     if (emit_return) { cg_emit(112, 0, 0, 0); }
@@ -459,6 +473,9 @@ package codegen {
     cg_loops = saved_loops;
     cg_runtime_scopes = saved_runtime_scopes;
     cg_in_function = saved_in_function;
+    cg_iters = saved_iters;
+    cg_pending_label = saved_pending_label;
+    cg_label_lists = saved_label_lists;
     if (pushed_outer) {
       cg_outer_frames.remove_at_in_place((cg_outer_frames).length() - 1);
     }
@@ -2358,6 +2375,434 @@ package codegen {
     }
   }
 
+  func cg_lbl_target_info(node) {
+    let cur = node;
+    while (cur != null && cur["kind"] == "label") {
+      cur = cur["fields"]["stmt"];
+    }
+    let br = false;
+    let ct = false;
+    if (cur != null) {
+      let k = cur["kind"];
+      if (k == "while" || k == "for" || k == "forin") {
+        br = true;
+        ct = true;
+      } else if (k == "switch") {
+        br = true;
+      }
+    }
+    return {"breakable": br, "continuable": ct};
+  }
+
+  func cg_lbl_declares_local(node) {
+    let cur = node;
+    while (cur != null && cur["kind"] == "label") {
+      cur = cur["fields"]["stmt"];
+    }
+    if (cur == null) { return false; }
+    let k = cur["kind"];
+    return k == "let" || k == "const" || k == "destructure";
+  }
+
+  func cg_lbl_set_error(message) {
+    if (cg_lbl_error == "") { cg_lbl_error = message; }
+  }
+
+  func cg_lbl_collect_duplicates(node) {
+    if (node == null || cg_lbl_dup_error != "") { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "label") {
+      cg_lbl_func_labels[fields["name"]] = true;
+      cg_lbl_collect_duplicates(fields["stmt"]);
+      return;
+    }
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length() && cg_lbl_dup_error == "") {
+        cg_lbl_collect_duplicates(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "if") {
+      cg_lbl_collect_duplicates(fields["then"]);
+      if (fields["else"] != null) {
+        cg_lbl_collect_duplicates(fields["else"]);
+      }
+      return;
+    }
+    if (kind == "while" || kind == "forin" || kind == "for") {
+      cg_lbl_collect_duplicates(fields["body"]);
+      return;
+    }
+    if (kind == "switch") {
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length() && cg_lbl_dup_error == "") {
+        cg_lbl_collect_duplicates(cases[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length() && cg_lbl_dup_error == "") {
+        cg_lbl_collect_duplicates(arms[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "export") {
+      cg_lbl_collect_duplicates(fields["item"]);
+      return;
+    }
+    if (kind == "package" || kind == "module") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length() && cg_lbl_dup_error == "") {
+        cg_lbl_collect_duplicates(items[i]);
+        i += 1;
+      }
+      return;
+    }
+  }
+
+  func cg_lbl_pre_register_chain(node, decl_index, ctx_index) {
+    let cur = node;
+    while (cur != null && cur["kind"] == "label") {
+      let name = cur["fields"]["name"];
+      let info = cg_lbl_target_info(cur);
+      if (std.dict.has(cg_lbl_blocks[ctx_index]["labels"], name) == 1) {
+        if (cg_lbl_dup_error == "") {
+          cg_lbl_dup_error = "duplicate label " + name;
+        }
+        return;
+      }
+      cg_lbl_blocks[ctx_index]["labels"][name] = {
+        "decl_index": decl_index,
+        "breakable": info["breakable"],
+        "continuable": info["continuable"]
+      };
+      let child = cur["fields"]["stmt"];
+      if (child != null && child["kind"] == "label") {
+        cur = child;
+      } else {
+        cur = null;
+      }
+    }
+  }
+
+  func cg_lbl_visit_block_items(items) {
+    cg_lbl_blocks.append_in_place({"labels": {}, "decl_count": 0});
+    let ctx_index = (cg_lbl_blocks).length() - 1;
+    let decl = 0;
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null && it["kind"] == "label") {
+        cg_lbl_pre_register_chain(it, decl, ctx_index);
+      }
+      if (it != null && cg_lbl_declares_local(it)) { decl += 1; }
+      i += 1;
+    }
+    if (cg_lbl_dup_error != "") {
+      cg_lbl_set_error(cg_lbl_dup_error);
+    }
+    i = 0;
+    while (i < (items).length() && cg_lbl_error == "") {
+      let it = items[i];
+      cg_lbl_walk_item(it, ctx_index);
+      if (it != null && cg_lbl_declares_local(it)) {
+        cg_lbl_blocks[ctx_index]["decl_count"] =
+          cg_lbl_blocks[ctx_index]["decl_count"] + 1;
+      }
+      i += 1;
+    }
+    cg_lbl_blocks.remove_at_in_place((cg_lbl_blocks).length() - 1);
+  }
+
+  func cg_lbl_walk_label(node, ctx_index) {
+    let depth = 0;
+    let cur = node;
+    while (cur != null && cur["kind"] == "label") {
+      let info = cg_lbl_target_info(cur);
+      cg_lbl_enclosing.append_in_place({
+        "name": cur["fields"]["name"],
+        "breakable": info["breakable"],
+        "continuable": info["continuable"]
+      });
+      depth += 1;
+      cur = cur["fields"]["stmt"];
+    }
+    cg_lbl_walk_item(cur, ctx_index);
+    while (depth > 0) {
+      cg_lbl_enclosing.remove_at_in_place((cg_lbl_enclosing).length() - 1);
+      depth -= 1;
+    }
+  }
+
+  func cg_lbl_walk_item(node, ctx_index) {
+    if (node == null || cg_lbl_error != "") { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "label") {
+      cg_lbl_walk_label(node, ctx_index);
+      return;
+    }
+    if (kind == "goto") {
+      let name = fields["name"];
+      let found = false;
+      let bi = (cg_lbl_blocks).length() - 1;
+      while (bi >= 0 && !found) {
+        if (std.dict.has(cg_lbl_blocks[bi]["labels"], name)) {
+          found = true;
+        }
+        bi -= 1;
+      }
+      if (!found) {
+        cg_lbl_set_error(
+          "goto target " + name + " not found in this block");
+        return;
+      }
+      let cur_ci = (cg_lbl_blocks).length() - 1;
+      if (std.dict.has(cg_lbl_blocks[cur_ci]["labels"], name)) {
+        let decl_idx =
+          cg_lbl_blocks[cur_ci]["labels"][name]["decl_index"];
+        if (decl_idx != cg_lbl_blocks[cur_ci]["decl_count"]) {
+          cg_lbl_set_error(
+            "goto cannot cross a let or const declaration");
+        }
+      }
+      return;
+    }
+    if (kind == "break" || kind == "continue") {
+      let is_break = kind == "break";
+      let label = std.dict.get(fields, "label", "");
+      if (label == "") { return; }
+      let found = false;
+      let ei = (cg_lbl_enclosing).length() - 1;
+      while (ei >= 0 && !found) {
+        let en = cg_lbl_enclosing[ei];
+        if (en["name"] == label) {
+          if (is_break) {
+            if (en["breakable"]) { found = true; }
+          } else if (en["continuable"]) {
+            found = true;
+          }
+        }
+        ei -= 1;
+      }
+      if (found) { return; }
+      let exists = std.dict.has(cg_lbl_func_labels, label) == 1;
+      if (!exists) {
+        if (is_break) {
+          cg_lbl_set_error(
+            "break target " + label + " not found in this function");
+        } else {
+          cg_lbl_set_error(
+            "continue target " + label + " not found in this function");
+        }
+      } else if (is_break) {
+        cg_lbl_set_error(
+          "break target " + label +
+          " is not an enclosing loop or switch");
+      } else {
+        cg_lbl_set_error(
+          "continue target " + label + " is not an enclosing loop");
+      }
+      return;
+    }
+    if (kind == "block") {
+      cg_lbl_visit_block_items(fields["items"]);
+      return;
+    }
+    if (kind == "export") {
+      cg_lbl_walk_item(fields["item"], ctx_index);
+      return;
+    }
+    if (kind == "if") {
+      cg_lbl_walk_item(fields["then"], ctx_index);
+      if (fields["else"] != null && cg_lbl_error == "") {
+        cg_lbl_walk_item(fields["else"], ctx_index);
+      }
+      return;
+    }
+    if (kind == "while" || kind == "forin" || kind == "for") {
+      cg_lbl_walk_item(fields["body"], ctx_index);
+      return;
+    }
+    if (kind == "switch") {
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length() && cg_lbl_error == "") {
+        cg_lbl_walk_item(cases[i]["body"], ctx_index);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length() && cg_lbl_error == "") {
+        cg_lbl_walk_item(arms[i]["body"], ctx_index);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "package" || kind == "module") {
+      cg_lbl_visit_block_items(fields["items"]);
+      return;
+    }
+  }
+
+  func cg_validate_function_labels(body) {
+    cg_lbl_func_labels = {};
+    cg_lbl_error = "";
+    cg_lbl_dup_error = "";
+    cg_lbl_enclosing = [];
+    cg_lbl_blocks = [];
+    cg_lbl_collect_duplicates(body);
+    if (body != null) {
+      cg_lbl_walk_item(body, -1);
+    }
+    return cg_lbl_error;
+  }
+
+  func cg_emit_runtime_error(message) {
+    let msg_idx = cg_add_name(message);
+    cg_emit(117, 0, 0, msg_idx);
+  }
+
+  func cg_emit_jump_cleanup(target_runtime, target_iter) {
+    let ii = (cg_iters).length() - 1;
+    while (ii >= target_iter) {
+      cg_emit(68, 0, cg_iters[ii], 0);
+      ii -= 1;
+    }
+    let pops = cg_runtime_scopes - target_runtime;
+    while (pops > 0) {
+      cg_emit(114, 0, 0, 0);
+      pops -= 1;
+    }
+  }
+
+  func cg_register_label_chain(node, ctx_index) {
+    let cur = node;
+    while (cur != null && cur["kind"] == "label") {
+      let name = cur["fields"]["name"];
+      if (std.dict.has(cg_label_lists[ctx_index]["labels"], name) == 0) {
+        cg_label_lists[ctx_index]["labels"][name] = {
+          "pc": -1,
+          "patches": [],
+          "runtime_depth": cg_runtime_scopes,
+          "iter_depth": (cg_iters).length()
+        };
+      }
+      let child = cur["fields"]["stmt"];
+      if (child != null && child["kind"] == "label") {
+        cur = child;
+      } else {
+        cur = null;
+      }
+    }
+  }
+
+  func cg_compile_labeled_items(items) {
+    cg_label_lists.append_in_place({"labels": {}});
+    let ctx_index = (cg_label_lists).length() - 1;
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null && it["kind"] == "label") {
+        cg_register_label_chain(it, ctx_index);
+      }
+      i += 1;
+    }
+    i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null) {
+        let k = it["kind"];
+        if (k != "package" && k != "module") {
+          cg_compile_stmt(it);
+        }
+      }
+      i += 1;
+    }
+    cg_label_lists.remove_at_in_place((cg_label_lists).length() - 1);
+  }
+
+  func cg_take_pending_label() {
+    let label = cg_pending_label;
+    cg_pending_label = "";
+    return label;
+  }
+
+  func cg_compile_label(node) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    let ci = (cg_label_lists).length() - 1;
+    if (ci >= 0) {
+      if (std.dict.has(cg_label_lists[ci]["labels"], name) == 1) {
+        let pc = cg_code_length();
+        let patches = cg_label_lists[ci]["labels"][name]["patches"];
+        cg_label_lists[ci]["labels"][name]["pc"] = pc;
+        cg_label_lists[ci]["labels"][name]["patches"] = [];
+        let i = 0;
+        while (i < (patches).length()) {
+          cg_patch(patches[i], pc);
+          i += 1;
+        }
+      }
+    }
+    let child = fields["stmt"];
+    if (child != null) {
+      let k = child["kind"];
+      if (k == "while" || k == "for" || k == "forin" || k == "switch") {
+        let saved = cg_pending_label;
+        cg_pending_label = name;
+        cg_compile_stmt(child);
+        cg_pending_label = saved;
+      } else {
+        cg_compile_stmt(child);
+      }
+    }
+  }
+
+  func cg_compile_goto(node) {
+    let name = node["fields"]["name"];
+    let found = false;
+    let li = -1;
+    let i = (cg_label_lists).length() - 1;
+    while (i >= 0 && !found) {
+      if (std.dict.has(cg_label_lists[i]["labels"], name) == 1) {
+        found = true;
+        li = i;
+      }
+      i -= 1;
+    }
+    if (!found) {
+      cg_emit_runtime_error(
+        "goto target " + name + " not found in this block");
+      return;
+    }
+    let target_runtime =
+      cg_label_lists[li]["labels"][name]["runtime_depth"];
+    let target_iter =
+      cg_label_lists[li]["labels"][name]["iter_depth"];
+    cg_emit_jump_cleanup(target_runtime, target_iter);
+    let pc = cg_label_lists[li]["labels"][name]["pc"];
+    if (pc >= 0) {
+      cg_emit(55, 0, 0, pc);
+    } else {
+      let jump = cg_emit(55, 0, 0, 0);
+      cg_label_lists[li]["labels"][name]["patches"].append_in_place(jump);
+    }
+  }
+
   func cg_block_has_direct_defer(block) {
     if (block == null) { return false; }
     let items = block["fields"]["items"];
@@ -2378,12 +2823,7 @@ package codegen {
       cg_emit(113, 0, 0, 0);
       cg_runtime_scopes += 1;
     }
-    let items = block["fields"]["items"];
-    let i = 0;
-    while (i < (items).length()) {
-      cg_compile_stmt(items[i]);
-      i += 1;
-    }
+    cg_compile_labeled_items(block["fields"]["items"]);
     if (scoped) {
       cg_emit(114, 0, 0, 0);
       cg_runtime_scopes -= 1;
@@ -2417,6 +2857,8 @@ package codegen {
       "continue_patches": [],
       "continue_target": start,
       "is_switch": false,
+      "label": cg_take_pending_label(),
+      "iter_depth": (cg_iters).length(),
       "runtime_depth": cg_runtime_scopes
     });
     cg_compile_block(fields["body"]);
@@ -2459,11 +2901,14 @@ package codegen {
     cg_emit(66, 0, desc, 0);
     let next_pc = cg_code_length();
     let jend = cg_emit(67, 0, desc, 0);
+    cg_iters.append_in_place(desc);
     cg_loops.append_in_place({
       "break_patches": [],
       "continue_patches": [],
       "continue_target": next_pc,
       "is_switch": false,
+      "label": cg_take_pending_label(),
+      "iter_depth": (cg_iters).length(),
       "runtime_depth": cg_runtime_scopes
     });
     cg_compile_block(fields["body"]);
@@ -2485,6 +2930,7 @@ package codegen {
       cg_patch(break_patches[i], end);
       i += 1;
     }
+    cg_iters.remove_at_in_place((cg_iters).length() - 1);
     cg_emit(68, 0, desc, 0);
     cg_pop_scope();
   }
@@ -2506,6 +2952,8 @@ package codegen {
       "continue_patches": [],
       "continue_target": 0,
       "is_switch": false,
+      "label": cg_take_pending_label(),
+      "iter_depth": (cg_iters).length(),
       "runtime_depth": cg_runtime_scopes
     });
     cg_compile_block(fields["body"]);
@@ -2544,6 +2992,8 @@ package codegen {
       "continue_patches": [],
       "continue_target": 0,
       "is_switch": true,
+      "label": cg_take_pending_label(),
+      "iter_depth": (cg_iters).length(),
       "runtime_depth": cg_runtime_scopes
     });
     let cases = fields["cases"];
@@ -2613,8 +3063,49 @@ package codegen {
   }
 
   func cg_compile_break_continue(node, is_break) {
+    let label = std.dict.get(node["fields"], "label", "");
     let at = -1;
-    if (is_break) {
+    if (label != "") {
+      let i = (cg_loops).length() - 1;
+      while (i >= 0 && at < 0) {
+        let entry = cg_loops[i];
+        if (entry["label"] == label) {
+          if (is_break) {
+            at = i;
+          } else if (!entry["is_switch"]) {
+            at = i;
+          }
+        }
+        i -= 1;
+      }
+      if (at < 0) {
+        let exists = false;
+        let li = (cg_label_lists).length() - 1;
+        while (li >= 0 && !exists) {
+          if (std.dict.has(cg_label_lists[li]["labels"], label) == 1) {
+            exists = true;
+          }
+          li -= 1;
+        }
+        if (is_break) {
+          if (exists) {
+            cg_emit_runtime_error(
+              "break target " + label +
+              " is not an enclosing loop or switch");
+          } else {
+            cg_emit_runtime_error(
+              "break target " + label + " not found in this function");
+          }
+        } else if (exists) {
+          cg_emit_runtime_error(
+            "continue target " + label + " is not an enclosing loop");
+        } else {
+          cg_emit_runtime_error(
+            "continue target " + label + " not found in this function");
+        }
+        return;
+      }
+    } else if (is_break) {
       if ((cg_loops).length() > 0) { at = (cg_loops).length() - 1; }
     } else {
       let i = (cg_loops).length() - 1;
@@ -2629,11 +3120,8 @@ package codegen {
       return;
     }
     let target_depth = cg_loops[at]["runtime_depth"];
-    let pops = cg_runtime_scopes - target_depth;
-    while (pops > 0) {
-      cg_emit(114, 0, 0, 0);
-      pops -= 1;
-    }
+    let target_iter = cg_loops[at]["iter_depth"];
+    cg_emit_jump_cleanup(target_depth, target_iter);
     let jump = cg_emit(55, 0, 0, 0);
     if (is_break) {
       cg_loops[at]["break_patches"].append_in_place(jump);
@@ -2770,6 +3258,9 @@ package codegen {
     let saved_runtime_scopes = cg_runtime_scopes;
     let saved_in_function = cg_in_function;
     let saved_generic_names = cg_generic_names;
+    let saved_iters = cg_iters;
+    let saved_pending_label = cg_pending_label;
+    let saved_label_lists = cg_label_lists;
     let pushed_outer = false;
     if (cg_in_function || (cg_scopes).length() > 0) {
       cg_outer_frames.append_in_place({"scopes": cg_scopes});
@@ -2801,6 +3292,9 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_iters = [];
+    cg_pending_label = "";
+    cg_label_lists = [];
     cg_in_function = true;
     cg_push_scope();
     let i = 0;
@@ -2809,7 +3303,14 @@ package codegen {
       cg_bind_local(params[i], "param", i);
       i += 1;
     }
-    cg_compile_block(body);
+    let lbl_error = cg_validate_function_labels(body);
+    if (lbl_error != "") {
+      cg_emit_runtime_error(lbl_error);
+      cg_emit(1, 0, 0, 0);
+      cg_emit(112, 0, 0, 0);
+    } else {
+      cg_compile_block(body);
+    }
     cg_pop_scope();
     let code = cg_ir["code"];
     let last_op = -1;
@@ -2829,6 +3330,9 @@ package codegen {
     cg_runtime_scopes = saved_runtime_scopes;
     cg_in_function = saved_in_function;
     cg_generic_names = saved_generic_names;
+    cg_iters = saved_iters;
+    cg_pending_label = saved_pending_label;
+    cg_label_lists = saved_label_lists;
     if (pushed_outer) {
       cg_outer_frames.remove_at_in_place((cg_outer_frames).length() - 1);
     }
@@ -2986,6 +3490,10 @@ package codegen {
       cg_scan_ref_names(fields["body"]);
       return;
     }
+    if (kind == "label") {
+      cg_scan_ref_names(fields["stmt"]);
+      return;
+    }
     if (kind == "block") {
       cg_scan_ref_list(fields["items"]);
       return;
@@ -3090,6 +3598,9 @@ package codegen {
     let saved_runtime_scopes = cg_runtime_scopes;
     let saved_in_function = cg_in_function;
     let saved_outer_frames = cg_outer_frames;
+    let saved_iters = cg_iters;
+    let saved_pending_label = cg_pending_label;
+    let saved_label_lists = cg_label_lists;
     let base_name = saved_ir["name"];
     cg_ir = bytecode.new_ir(base_name + "$defer", cg_package);
     cg_ir["upvalues"] = capture_names;
@@ -3101,6 +3612,9 @@ package codegen {
     }
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_iters = [];
+    cg_pending_label = "";
+    cg_label_lists = [];
     cg_in_function = true;
     cg_outer_frames = [];
     cg_compile_expr(expr);
@@ -3111,6 +3625,9 @@ package codegen {
     cg_runtime_scopes = saved_runtime_scopes;
     cg_in_function = saved_in_function;
     cg_outer_frames = saved_outer_frames;
+    cg_iters = saved_iters;
+    cg_pending_label = saved_pending_label;
+    cg_label_lists = saved_label_lists;
     return result_ir;
   }
 
@@ -3278,6 +3795,14 @@ package codegen {
       cg_compile_break_continue(node, false);
       return;
     }
+    if (kind == "label") {
+      cg_compile_label(node);
+      return;
+    }
+    if (kind == "goto") {
+      cg_compile_goto(node);
+      return;
+    }
     if (kind == "block") {
       cg_compile_block(node);
       return;
@@ -3293,6 +3818,9 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_iters = [];
+    cg_pending_label = "";
+    cg_label_lists = [];
     cg_diags = [];
     cg_in_function = false;
     cg_hidden_counter = 0;
@@ -3300,17 +3828,7 @@ package codegen {
     cg_type_generic_params = {};
     let items = program["fields"]["items"];
     cg_collect_enum_decls(items);
-    let i = 0;
-    while (i < (items).length()) {
-      let it = items[i];
-      if (it != null) {
-        let k = it["kind"];
-        if (k != "package" && k != "module") {
-          cg_compile_stmt(it);
-        }
-      }
-      i += 1;
-    }
+    cg_compile_labeled_items(items);
     let diags = cg_diags;
     let result = {
       "ok": (diags).length() == 0,
@@ -3324,17 +3842,7 @@ package codegen {
   }
 
   func cg_compile_module_items(items) {
-    let i = 0;
-    while (i < (items).length()) {
-      let it = items[i];
-      if (it != null) {
-        let k = it["kind"];
-        if (k != "module" && k != "package") {
-          cg_compile_stmt(it);
-        }
-      }
-      i += 1;
-    }
+    cg_compile_labeled_items(items);
   }
 
   export func compile_package(program, dotted_name, base_dir, source_name) {
@@ -3366,6 +3874,9 @@ package codegen {
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
+    cg_iters = [];
+    cg_pending_label = "";
+    cg_label_lists = [];
     cg_in_function = false;
     cg_enum_types = {};
     cg_type_generic_params = {};

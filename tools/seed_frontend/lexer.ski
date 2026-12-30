@@ -222,7 +222,8 @@ package lexer {
             word == "if" || word == "else" || word == "while" ||
             word == "for" || word == "in" || word == "true" ||
             word == "false" || word == "null" || word == "break" ||
-            word == "continue" || word == "match" || word == "enum" ||
+            word == "continue" || word == "goto" || word == "match" ||
+            word == "enum" ||
             word == "impl" || word == "proto" || word == "package" ||
             word == "module" || word == "as" ||
             word == "const" || word == "defer" || word == "async" ||

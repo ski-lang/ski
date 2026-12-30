@@ -1,0 +1,10 @@
+func f(n: int): int {
+  if (n > 0) { goto done; }
+  return 0;
+  done: return n;
+}
+outer: for (let i in [1, 2]) {
+  for (let j in [1, 2]) {
+    if (j == 2) { break outer; }
+  }
+}
