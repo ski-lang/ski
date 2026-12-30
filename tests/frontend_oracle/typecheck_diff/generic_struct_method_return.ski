@@ -1,0 +1,4 @@
+struct Box<T any> { value: T; func get(self): T { return self.value; } }
+let box = Box<int> { value: 3 };
+let s: string = box.get();
+let other: Box<string> = box;

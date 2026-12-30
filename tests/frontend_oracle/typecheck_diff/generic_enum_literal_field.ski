@@ -1,0 +1,2 @@
+enum Option<T any> { None; Some { value: T; } }
+let o = Option<int>.Some { value: "bad" };

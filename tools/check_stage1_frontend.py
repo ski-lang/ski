@@ -903,6 +903,35 @@ println(str(a.value) + ":" + str(b.value) + ":" + str(n) + ":" + str(p.first) + 
         "3:x:3:1s:7:3\n",
     ),
     (
+        "generic_deep_substitution",
+        '''
+struct Box<T any> {
+  value: T;
+  func get(self): T { return self.value; }
+  func echo(self, v: T): T { return v; }
+}
+struct Pair<A any, B any> { first: A; second: B; }
+enum Option<T any> { None; Some { value: T; } }
+proto Keyed<K any> { func key(self): K; }
+struct Item { id: int; func key(self): int { return self.id; } }
+func get_key(x: Keyed<int>): int { return x.key(); }
+func label_key(x: Keyed<int>): string { return "k=" + str(x.key()); }
+let a = Box<int> { value: 3 };
+let b = Box<string> { value: "hi" };
+let p = Pair<int, string> { first: 1, second: "x" };
+let o = Option<int>.Some { value: 7 };
+let n: int = a.get();
+let e: int = a.echo(9);
+let s: string = b.get();
+let t: string = p.second;
+let k: int = get_key(Item { id: 5 });
+let l: string = label_key(Item { id: 6 });
+let v = match (o) { case Option.Some { value } => value; case Option.None => 0; };
+println(str(n) + ":" + str(e) + ":" + s + ":" + t + ":" + str(k) + ":" + l + ":" + str(v));
+''',
+        "3:9:hi:x:5:k=6:7\n",
+    ),
+    (
         "generic_proto_structural_dispatch",
         '''
 proto Keyed<K any> {
@@ -1542,6 +1571,45 @@ ERROR_CASES = [
         "generic_struct_constraint_violation",
         'struct Limited<T int | string> { value: T; }\n'
         'let b = Limited<bool> { value: true };\n',
+        "TYP0001",
+    ),
+    (
+        "generic_struct_field_mismatch",
+        'struct Box<T any> { value: T; }\n'
+        'let box = Box<int> { value: "bad" };\n',
+        "TYP0001",
+    ),
+    (
+        "generic_struct_return_mismatch",
+        'struct Box<T any> { value: T; func get(self): T { return self.value; } }\n'
+        'let box = Box<int> { value: 3 };\n'
+        'let s: string = box.get();\n',
+        "TYP0001",
+    ),
+    (
+        "generic_struct_type_mismatch",
+        'struct Box<T any> { value: T; }\n'
+        'let box = Box<int> { value: 3 };\n'
+        'let other: Box<string> = box;\n',
+        "TYP0001",
+    ),
+    (
+        "generic_method_arg_mismatch",
+        'struct Box<T any> { value: T; func echo(self, v: T): T { return v; } }\n'
+        'let box = Box<int> { value: 3 };\n'
+        'let bad: int = box.echo("x");\n',
+        "TYP0001",
+    ),
+    (
+        "generic_enum_literal_mismatch",
+        'enum Option<T any> { None; Some { value: T; } }\n'
+        'let o = Option<int>.Some { value: "bad" };\n',
+        "TYP0001",
+    ),
+    (
+        "generic_proto_return_mismatch",
+        'proto Keyed<K any> { func key(self): K; }\n'
+        'func use_key(x: Keyed<int>): string { return x.key(); }\n',
         "TYP0001",
     ),
     (

@@ -1,0 +1,2 @@
+proto Keyed<K any> { func key(self): K; }
+func use_key(x: Keyed<int>): string { return x.key(); }

@@ -143,6 +143,55 @@ package typecheck {
     return ty;
   }
 
+  func tc_split_type_args(text) {
+    let out = std.list.builder();
+    let data = std.string.as_bytes(text);
+    let n = (data).length();
+    let depth = 0;
+    let start = 0;
+    let i = 0;
+    while (i < n) {
+      let c = int(data[i]);
+      if (c == 60) {
+        depth += 1;
+      } else if (c == 62) {
+        depth -= 1;
+      } else if (c == 44 && depth == 0) {
+        out.push(std.string.substr(text, start, i - start));
+        start = i + 1;
+      }
+      i += 1;
+    }
+    out.push(std.string.substr(text, start, n - start));
+    return out.build();
+  }
+
+  func tc_type_args(ty) {
+    if (ty == null) { return []; }
+    let lt = std.string.find(ty, "<");
+    if (lt > 0 && std.string.ends_with(ty, ">")) {
+      let inner = std.string.substr(ty, lt + 1,
+                                    (ty).length() - lt - 2);
+      return tc_split_type_args(inner);
+    }
+    return [];
+  }
+
+  func tc_substitute_args(raw, erased, gparams, args) {
+    if (raw == null || raw == "" || raw == "any") { return erased; }
+    if ((gparams).length() == 0 ||
+        (args).length() != (gparams).length()) {
+      return erased;
+    }
+    return tc_replace_type_vars(raw, gparams, args);
+  }
+
+  func tc_substitute_from_type(raw, erased, gparams, ty) {
+    if (raw == null || raw == "" || raw == "any") { return erased; }
+    let args = tc_type_args(ty);
+    return tc_substitute_args(raw, erased, gparams, args);
+  }
+
   func tc_is_task_type(ty) {
     if (ty == null) { return false; }
     return std.string.starts_with(ty, "task<") &&
@@ -313,6 +362,21 @@ package typecheck {
     let ab = tc_type_base_name(actual);
     if (eb == ab &&
         (tc_get_struct(eb) != null || tc_get_enum(eb) != null)) {
+      let info = tc_get_struct(eb);
+      if (info == null) { info = tc_get_enum(eb); }
+      let gparams = std.dict.get(info, "generic_params", []);
+      if ((gparams).length() > 0) {
+        let ea = tc_type_args(expected);
+        let aa = tc_type_args(actual);
+        if ((ea).length() > 0 && (aa).length() > 0) {
+          if ((ea).length() != (aa).length()) { return false; }
+          let ai = 0;
+          while (ai < (ea).length()) {
+            if (!tc_compatible(ea[ai], aa[ai])) { return false; }
+            ai += 1;
+          }
+        }
+      }
       return true;
     }
     return false;
@@ -661,6 +725,14 @@ package typecheck {
       defaults[f["name"]] = f["default"] != null;
       i += 1;
     }
+    let raw_fields = {};
+    let list_raw = fields["fields"];
+    i = 0;
+    while (i < (list_raw).length()) {
+      let f = list_raw[i];
+      raw_fields[f["name"]] = f["type"];
+      i += 1;
+    }
     let methods = {};
     let ms = fields["methods"];
     i = 0;
@@ -673,6 +745,7 @@ package typecheck {
     }
     tc_set_struct(name, {
       "fields": fmap,
+      "raw_fields": raw_fields,
       "field_order": order,
       "defaults": defaults,
       "methods": methods,
@@ -690,6 +763,8 @@ package typecheck {
     let variants = {};
     let all_fields = {};
     let variant_fields = {};
+    let raw_all = {};
+    let raw_variant_fields = {};
     let list = fields["variants"];
     let i = 0;
     while (i < (list).length()) {
@@ -697,21 +772,27 @@ package typecheck {
       variants[v["name"]] = true;
       let vfields = v["fields"];
       let fmap = {};
+      let raw_map = {};
       let j = 0;
       while (j < (vfields).length()) {
         let f = vfields[j];
         let er = tc_erase_generic_type(f["type"], gparams);
         fmap[f["name"]] = er;
+        raw_map[f["name"]] = f["type"];
         all_fields[f["name"]] = er;
+        raw_all[f["name"]] = f["type"];
         j += 1;
       }
       variant_fields[v["name"]] = fmap;
+      raw_variant_fields[v["name"]] = raw_map;
       i += 1;
     }
     tc_set_enum(name, {
       "variants": variants,
       "fields": all_fields,
+      "raw_fields": raw_all,
       "variant_fields": variant_fields,
+      "raw_variant_fields": raw_variant_fields,
       "methods": {},
       "generic_params": gparams,
       "generic_constraints": std.dict.get(
@@ -1197,6 +1278,36 @@ package typecheck {
     }
     let params = sig["params"];
     let ptypes = sig["param_types"];
+    let return_ty = sig["return"];
+    let owner_gp = std.dict.get(info, "generic_params", []);
+    if ((owner_gp).length() > 0) {
+      let raw_ptypes = std.dict.get(sig, "raw_param_types", ptypes);
+      let sub_ptypes = [];
+      let spi = 0;
+      while (spi < (ptypes).length()) {
+        let raw = "any";
+        if (spi < (raw_ptypes).length()) { raw = raw_ptypes[spi]; }
+        sub_ptypes.append_in_place(
+          tc_substitute_from_type(raw, ptypes[spi], owner_gp, target_ty));
+        spi += 1;
+      }
+      ptypes = sub_ptypes;
+      let raw_ret = std.dict.get(sig, "raw_return", return_ty);
+      return_ty = tc_substitute_from_type(raw_ret, return_ty, owner_gp,
+                                          target_ty);
+    }
+    let method_gp = std.dict.get(sig, "generic_params", []);
+    if ((method_gp).length() > 0) {
+      let er_pt = [];
+      let epi = 0;
+      while (epi < (ptypes).length()) {
+        er_pt.append_in_place(
+          tc_erase_generic_type(ptypes[epi], method_gp));
+        epi += 1;
+      }
+      ptypes = er_pt;
+      return_ty = tc_erase_generic_type(return_ty, method_gp);
+    }
     let offset = 0;
     if ((params).length() > 0 && params[0] == "self") { offset = 1; }
     let expected_count = (params).length() - offset;
@@ -1219,7 +1330,7 @@ package typecheck {
       }
       i += 1;
     }
-    return sig["return"];
+    return return_ty;
   }
 
   func tc_check_call(node) {
@@ -1416,6 +1527,14 @@ package typecheck {
                      "type " + target_ty + " has no field '" + name + "'", node);
         return "any";
       }
+      let raw_fmap = std.dict.get(info, "raw_fields", null);
+      let gparams = std.dict.get(info, "generic_params", []);
+      if (raw_fmap != null && (gparams).length() > 0) {
+        let raw = std.dict.get(raw_fmap, name, null);
+        if (raw != null) {
+          fty = tc_substitute_from_type(raw, fty, gparams, target_ty);
+        }
+      }
       return fty;
     }
     let einfo = tc_get_enum(lookup_ty);
@@ -1468,6 +1587,9 @@ package typecheck {
     }
     tc_check_type_arg_count(info, fields, node, name);
     let fmap = info["fields"];
+    let raw_fmap = std.dict.get(info, "raw_fields", null);
+    let gparams = std.dict.get(info, "generic_params", []);
+    let targs = std.dict.get(fields, "type_args", null);
     let defaults = info["defaults"];
     let order = info["field_order"];
     let provided = {};
@@ -1477,6 +1599,13 @@ package typecheck {
       let f = list[i];
       let fname = f["name"];
       let fty = std.dict.get(fmap, fname, null);
+      if (fty != null && raw_fmap != null && (gparams).length() > 0 &&
+          targs != null) {
+        let raw = std.dict.get(raw_fmap, fname, null);
+        if (raw != null) {
+          fty = tc_substitute_args(raw, fty, gparams, targs);
+        }
+      }
       if (fty == null) {
         tc_add_error("TYP0001",
                      "struct " + name + " has no field '" + fname + "'",
@@ -1647,9 +1776,17 @@ package typecheck {
     let entries = fields["fields"];
     let i = 0;
     let vmap = null;
+    let raw_vmap = null;
+    let gparams = [];
+    let targs = std.dict.get(fields, "type_args", null);
     if (info != null) {
       let vfields = info["variant_fields"];
       vmap = std.dict.get(vfields, variant, null);
+      let raw_vfs = std.dict.get(info, "raw_variant_fields", null);
+      if (raw_vfs != null) {
+        raw_vmap = std.dict.get(raw_vfs, variant, null);
+      }
+      gparams = std.dict.get(info, "generic_params", []);
     }
     while (i < (entries).length()) {
       let entry = entries[i];
@@ -1661,6 +1798,13 @@ package typecheck {
                        "enum " + tname + "." + variant +
                        " has no field '" + entry["name"] + "'", node);
         } else {
+          if (raw_vmap != null && (gparams).length() > 0 &&
+              targs != null) {
+            let raw = std.dict.get(raw_vmap, entry["name"], null);
+            if (raw != null) {
+              fty = tc_substitute_args(raw, fty, gparams, targs);
+            }
+          }
           tc_require_node(fty, actual, entry["value"], "");
         }
       }

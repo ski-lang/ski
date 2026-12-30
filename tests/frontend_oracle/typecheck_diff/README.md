@@ -15,7 +15,10 @@ mismatch, struct field mismatch, nested call return, global declarations,
 member assignment, read-only `self` calling `&self` method, `&self` method as a
 value, missing type-level constructor call, protocol missing method and
 signature mismatch, `launch` task return wrapping, `task<T>` invariance,
-`wait!` non-task operands, and valid untyped reassignment/mixed-list inference.
+`wait!` non-task operands, generic struct/enum literal field substitution,
+generic method return/argument substitution, generic named type argument
+mismatch, generic protocol return substitution, and valid untyped
+reassignment/mixed-list inference.
 
 Known differences being tracked separately:
 

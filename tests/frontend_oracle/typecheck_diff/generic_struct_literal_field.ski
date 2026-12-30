@@ -1,0 +1,2 @@
+struct Box<T any> { value: T; }
+let box = Box<int> { value: "bad" };
