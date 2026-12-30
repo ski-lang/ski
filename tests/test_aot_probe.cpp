@@ -1266,6 +1266,13 @@ bool run_from_source() {
             "  return picked;\n"
             "}\ninferred_locals\n",
             {newintval(2), newintval(3)}, T_int, 8, "inferred_locals");
+        const bool inferred_return_ok = probe_scalar(
+            "func inferred_return(a: int, b: int) {\n"
+            "  let sum = a + b;\n"
+            "  return sum * 2;\n"
+            "}\ninferred_return\n",
+            {newintval(2), newintval(3)}, T_int, 10,
+            "inferred_return");
         auto generic_only = [&](const std::string &source,
                                 const char *label) -> bool {
             struct value_t *fn = nullptr;
@@ -1305,11 +1312,18 @@ bool run_from_source() {
             "  return func() { return n; };\n"
             "}\nmake_closure\n",
             "closure-boundary");
+        const bool mixed_return_boundary_ok = generic_only(
+            "func mixed_return(flag: bool) {\n"
+            "  if flag { return 1; }\n"
+            "  return 1.5;\n"
+            "}\nmixed_return\n",
+            "mixed-return-boundary");
         if (!char_ok || !byte_add_ok || !byte_mix_ok ||
             !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
             !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
-            !defer_boundary_ok || !handler_boundary_ok ||
-            !closure_boundary_ok) {
+            !inferred_return_ok || !defer_boundary_ok ||
+            !handler_boundary_ok || !closure_boundary_ok ||
+            !mixed_return_boundary_ok) {
             std::fprintf(stderr, "char/byte or boundary scalar probe failed\n");
             ok = false;
         }

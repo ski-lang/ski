@@ -152,6 +152,22 @@ def main():
         )
         ok &= compare(binary, "fib-values", values)
 
+        inferred_return = tmp_path / "inferred_return.ski"
+        inferred_return.write_text(
+            "import std;\n"
+            "func calc(a: int, b: int) {\n"
+            "  let sum = a + b;\n"
+            "  return sum * 2;\n"
+            "}\n"
+            "let i = 0;\n"
+            "while (i <= 20) {\n"
+            "  std.console.write_line(calc(i, i + 1));\n"
+            "  i = i + 1;\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        ok &= compare(binary, "inferred-return", inferred_return)
+
         bad = tmp_path / "bad.ski"
         bad.write_text(
             "func fib(n) {\n"

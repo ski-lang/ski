@@ -563,6 +563,28 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
         if (out.scalar_failure_reason.empty())
             out.scalar_failure_reason = reason ? reason : "unknown";
     };
+    std::vector<ScalarKind> slot_kinds(slot_count, ScalarKind::None);
+    for (std::size_t i = 0; i < slot_count; ++i) {
+        if (fact_is_exact(initial_slots[i]))
+            slot_kinds[i] = initial_slots[i].scalar;
+    }
+    auto declared_slot_kind = [&](uint32_t index) -> ScalarKind {
+        if (index >= slot_count)
+            return ScalarKind::None;
+        if (fact_is_exact(initial_slots[index]))
+            return initial_slots[index].scalar;
+        return slot_kinds[index];
+    };
+    auto record_slot_write = [&](uint32_t index,
+                                 const IrTypeFact &value) -> bool {
+        if (index >= slot_count || !fact_is_exact(value))
+            return false;
+        if (slot_kinds[index] == ScalarKind::None) {
+            slot_kinds[index] = value.scalar;
+            return true;
+        }
+        return slot_kinds[index] == value.scalar;
+    };
 
     auto enqueue = [&](std::uint32_t target,
                        const type_plan_state &incoming) -> bool {
@@ -911,13 +933,11 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                     initialized ? state.slots[ins.b] : fact_dynamic();
                 push(fact);
                 set_result(fact);
-                const bool declared =
-                    ins.b < initial_slots.size() &&
-                    fact_is_exact(initial_slots[ins.b]);
-                if (!declared || !initialized) {
+                const ScalarKind expected = declared_slot_kind(ins.b);
+                if (expected == ScalarKind::None || !initialized) {
                     invalid_scalar("unknown-slot-type");
                 } else if (!fact_is_exact(fact) ||
-                           fact.scalar != initial_slots[ins.b].scalar) {
+                           fact.scalar != expected) {
                     invalid_scalar("slot-type-mismatch");
                 }
                 break;
@@ -937,17 +957,14 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 state.slots[ins.b] = value;
                 push(value);
                 set_result(value);
-                const bool declared =
-                    ins.b < initial_slots.size() &&
-                    fact_is_exact(initial_slots[ins.b]);
-                if (!declared)
+                const ScalarKind expected = declared_slot_kind(ins.b);
+                if (expected == ScalarKind::None)
                     invalid_scalar("unknown-slot-type");
                 else if (ir.slots[ins.b].is_const)
                     invalid_scalar("const-slot");
                 else if (!was_initialized)
                     invalid_scalar("uninitialized-slot");
-                else if (!fact_is_exact(value) ||
-                         value.scalar != initial_slots[ins.b].scalar)
+                else if (!record_slot_write(ins.b, value))
                     invalid_scalar("slot-type-mismatch");
                 break;
             }
@@ -965,14 +982,12 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 const IrTypeFact result = fact_dynamic();
                 push(result);
                 set_result(result);
-                const bool declared =
-                    ins.b < initial_slots.size() &&
-                    fact_is_exact(initial_slots[ins.b]);
-                if (!declared)
-                    invalid_scalar("unknown-slot-type");
-                else if (!fact_is_exact(value) ||
-                         value.scalar != initial_slots[ins.b].scalar)
+                if (declared_slot_kind(ins.b) == ScalarKind::None) {
+                    if (!record_slot_write(ins.b, value))
+                        invalid_scalar("unknown-slot-type");
+                } else if (!record_slot_write(ins.b, value)) {
                     invalid_scalar("slot-type-mismatch");
+                }
                 break;
             }
             case Op::ClearSlot: {
@@ -982,10 +997,7 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 }
                 state.initialized[ins.b] = 0;
                 state.slots[ins.b] = fact_dynamic();
-                const bool declared =
-                    ins.b < initial_slots.size() &&
-                    fact_is_exact(initial_slots[ins.b]);
-                if (!declared)
+                if (declared_slot_kind(ins.b) == ScalarKind::None)
                     invalid_scalar("unknown-slot-type");
                 break;
             }
@@ -1015,17 +1027,15 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 state.slots[ins.b] = result;
                 push(result);
                 set_result(result);
-                const bool declared =
-                    ins.b < initial_slots.size() &&
-                    fact_is_exact(initial_slots[ins.b]);
-                if (!declared)
+                const ScalarKind expected = declared_slot_kind(ins.b);
+                if (expected == ScalarKind::None)
                     invalid_scalar("unknown-slot-type");
                 else if (ir.slots[ins.b].is_const)
                     invalid_scalar("const-slot");
                 else if (!was_initialized)
                     invalid_scalar("uninitialized-slot");
-                else if (!computed ||
-                         result_kind != initial_slots[ins.b].scalar)
+                else if (!computed || result_kind != expected ||
+                         !record_slot_write(ins.b, result))
                     invalid_scalar("slot-type-mismatch");
                 break;
             }
@@ -1048,18 +1058,17 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 state.slots[ins.b] = result;
                 push(result);
                 set_result(result);
-                const bool declared =
-                    ins.b < initial_slots.size() &&
-                    fact_is_exact(initial_slots[ins.b]) &&
-                    (initial_slots[ins.b].scalar == ScalarKind::Int ||
-                     initial_slots[ins.b].scalar == ScalarKind::Float ||
-                     initial_slots[ins.b].scalar == ScalarKind::Byte);
-                if (!declared)
+                const ScalarKind expected = declared_slot_kind(ins.b);
+                if (expected != ScalarKind::Int &&
+                    expected != ScalarKind::Float &&
+                    expected != ScalarKind::Byte)
                     invalid_scalar("slot-type-mismatch");
                 else if (ir.slots[ins.b].is_const)
                     invalid_scalar("const-slot");
                 else if (!was_initialized)
                     invalid_scalar("uninitialized-slot");
+                else if (!ok || !record_slot_write(ins.b, result))
+                    invalid_scalar("slot-type-mismatch");
                 break;
             }
             case Op::BinarySlots: {
@@ -1098,18 +1107,22 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 state.slots[dest_index] = result;
                 push(result);
                 set_result(result);
-                const bool declared =
-                    fact_is_exact(initial_slots[left_index]) &&
-                    fact_is_exact(initial_slots[right_index]) &&
-                    fact_is_exact(initial_slots[dest_index]);
-                if (!declared)
+                const ScalarKind left_kind =
+                    declared_slot_kind(left_index);
+                const ScalarKind right_kind =
+                    declared_slot_kind(right_index);
+                const ScalarKind dest_kind =
+                    declared_slot_kind(dest_index);
+                if (left_kind == ScalarKind::None ||
+                    right_kind == ScalarKind::None ||
+                    dest_kind == ScalarKind::None)
                     invalid_scalar("unknown-slot-type");
                 else if (ir.slots[dest_index].is_const)
                     invalid_scalar("const-slot");
                 else if (!left_init || !right_init || !dest_init)
                     invalid_scalar("uninitialized-slot");
-                else if (!computed ||
-                         result_kind != initial_slots[dest_index].scalar)
+                else if (!computed || result_kind != dest_kind ||
+                         !record_slot_write(dest_index, result))
                     invalid_scalar("binary-type-mismatch");
                 break;
             }
@@ -1144,16 +1157,16 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 state.slots[ins.a] = result;
                 push(result);
                 set_result(result);
-                const bool declared =
-                    fact_is_exact(initial_slots[ins.a]);
-                if (!declared)
+                const ScalarKind expected = declared_slot_kind(ins.a);
+                if (expected == ScalarKind::None)
                     invalid_scalar("unknown-slot-type");
                 else if (ir.slots[ins.a].is_const)
                     invalid_scalar("const-slot");
                 else if (!was_initialized)
                     invalid_scalar("uninitialized-slot");
                 else if (!computed || rhs_kind == ScalarKind::None ||
-                         result_kind != initial_slots[ins.a].scalar)
+                         result_kind != expected ||
+                         !record_slot_write(ins.a, result))
                     invalid_scalar("binary-type-mismatch");
                 break;
             }
@@ -1373,11 +1386,11 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
                 }
                 const bool ok =
                     fact_is_exact(value) &&
-                    return_kind != ScalarKind::None &&
-                    value.scalar == return_kind;
+                    (return_kind == ScalarKind::None ||
+                     value.scalar == return_kind);
                 if (!ok)
                     invalid_scalar(return_kind == ScalarKind::None
-                                       ? "non-scalar-return"
+                                       ? "return-type-unchecked"
                                        : "return-type-mismatch");
                 has_fallthrough = false;
                 break;
@@ -1507,6 +1520,11 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
             break;
     }
 
+    for (std::size_t i = 0; i < slot_count; ++i) {
+        out.slots[i] = slot_kinds[i] == ScalarKind::None
+                           ? initial_slots[i]
+                           : fact_exact(slot_kinds[i]);
+    }
     if (aborted) {
         out.complete = false;
         return;
@@ -1564,12 +1582,39 @@ bool compute_scalar_plan(const BytecodeIr &ir,
         return fail("fast-frame-blocked");
     if (ir.required_params != ir.nparams)
         return fail("default-or-optional-parameter");
-    if (!ir.checks_return_type)
-        return fail("return-type-unchecked");
-    const ScalarKind return_kind =
-        scalar_kind_from_constraint(&ir.return_type);
-    if (return_kind == ScalarKind::None)
-        return fail("non-scalar-return");
+    ScalarKind return_kind = ScalarKind::None;
+    if (ir.checks_return_type) {
+        return_kind = scalar_kind_from_constraint(&ir.return_type);
+        if (return_kind == ScalarKind::None)
+            return fail("non-scalar-return");
+    } else {
+        bool found_return = false;
+        for (const IrTypeFact &fact : types.return_facts) {
+            if (!fact_is_exact(fact))
+                return fail("return-type-unchecked");
+            if (!found_return) {
+                return_kind = fact.scalar;
+                found_return = true;
+            } else if (return_kind != fact.scalar) {
+                return fail("return-type-mismatch");
+            }
+        }
+        for (std::size_t i = 0; i < ir.code.size(); ++i) {
+            if (static_cast<Op>(ir.code[i].op) != Op::TailCall)
+                continue;
+            if (i >= types.ops.size() ||
+                !fact_is_exact(types.ops[i].result))
+                return fail("return-type-unchecked");
+            if (!found_return) {
+                return_kind = types.ops[i].result.scalar;
+                found_return = true;
+            } else if (return_kind != types.ops[i].result.scalar) {
+                return fail("return-type-mismatch");
+            }
+        }
+        if (!found_return || return_kind == ScalarKind::None)
+            return fail("return-type-unchecked");
+    }
     if (ir.param_types.size() < ir.nparams)
         return fail("missing-parameter-types");
     if (ir.code.empty())
@@ -1592,9 +1637,14 @@ bool compute_scalar_plan(const BytecodeIr &ir,
     std::vector<ScalarSlotInfo> slots;
     slots.reserve(ir.slots.size());
     for (std::size_t i = 0; i < ir.slots.size(); ++i) {
-        ScalarKind kind = scalar_kind_from_constraint(&ir.slots[i].type);
-        if (kind == ScalarKind::None && i < hints.size())
-            kind = hints[i].kind;
+        ScalarKind kind = ScalarKind::None;
+        if (i < types.slots.size() && fact_is_exact(types.slots[i]))
+            kind = types.slots[i].scalar;
+        if (kind == ScalarKind::None) {
+            kind = scalar_kind_from_constraint(&ir.slots[i].type);
+            if (kind == ScalarKind::None && i < hints.size())
+                kind = hints[i].kind;
+        }
         ScalarSlotInfo info;
         info.index = static_cast<uint32_t>(i);
         info.kind = kind;
@@ -1683,10 +1733,7 @@ void build_scalar_plan(BytecodeIr &ir) {
     const std::uint64_t instructions = ir.code.size();
     std::uint64_t typed_slots = 0;
     for (std::size_t i = 0; i < ir.slots.size(); ++i) {
-        ScalarKind kind = scalar_kind_from_constraint(&ir.slots[i].type);
-        if (kind == ScalarKind::None && i < hints.size())
-            kind = hints[i].kind;
-        if (kind != ScalarKind::None)
+        if (i < types.slots.size() && fact_is_exact(types.slots[i]))
             ++typed_slots;
     }
     if (!compute_scalar_plan(ir, hints, types, plan, &reason)) {

@@ -2100,7 +2100,7 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &ir, bool top_level,
     if (ir.variadic || ir.is_generator || ir.is_method ||
         ir.inout_receiver || ir.has_closures || ir.uses_defers ||
         ir.uses_handlers || ir.uses_names || ir.may_need_type_env ||
-        !ir.checks_return_type || ir.nparams != ir.required_params ||
+        ir.nparams != ir.required_params ||
         !ir.upvalues.empty() || !ir.param_patterns.empty() ||
         ir.fast_frame_blocked)
         return false;

@@ -177,6 +177,38 @@ int main() {
         ir.return_type = scalar_type(TYPE_INT);
         ir.checks_return_type = true;
         ski::bc::SlotDesc slot;
+        slot.name = "inferred";
+        slot.type = scalar_type(TYPE_ANY);
+        ir.slots.push_back(std::move(slot));
+        ir.code.push_back(make(Op::LoadParam, 0, 0, 0));
+        ir.code.push_back(make(Op::DefineSlot, 1, 0, 0));
+        ir.code.push_back(make(Op::Pop));
+        ir.code.push_back(make(Op::LoadSlot, 0, 0, 0));
+        ir.code.push_back(make(Op::Return));
+
+        IrTypePlan plan;
+        ski::bc::analyze_ir_types(ir, plan);
+        expect(plan.complete, "flow-proven slot analysis completes");
+        expect(fact_is(plan.slots[0], IrTypeState::Exact,
+                       ScalarKind::Int),
+               "flow analysis proves slot scalar kind without hint");
+        expect(plan.ops[3].scalar_valid,
+               "flow-proven slot load is scalar-valid");
+        ski::bc::build_scalar_plan(ir);
+        expect(ir.scalar_plan.eligible,
+               "flow-proven slot enables scalar plan");
+        expect(ir.scalar_plan.slots[0].kind == ScalarKind::Int,
+               "flow-proven slot kind exported in ScalarPlan");
+    }
+
+    {
+        BytecodeIr ir;
+        ir.nparams = 1;
+        ir.required_params = 1;
+        ir.param_types = {scalar_type(TYPE_INT)};
+        ir.return_type = scalar_type(TYPE_INT);
+        ir.checks_return_type = true;
+        ski::bc::SlotDesc slot;
         slot.name = "x";
         slot.type = scalar_type(TYPE_INT);
         ir.slots.push_back(std::move(slot));

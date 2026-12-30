@@ -552,3 +552,9 @@ CI 策略：
   - 对通用（非标量）指令提供保守栈效应建模（`LoadName` / `StoreName`、字段/下标读写、列表/字典/struct 构造、方法调用、声明/导入、`Closure`、`LoadUpvalue` 等），这些指令在 `IrTypePlan` 中继续传播 `Dynamic` 以便后续分析，同时 `scalar_valid=false` 保持 `ScalarPlan` 保守回退；`CheckRedefine` 等标量不支持的指令也会继续通用分析而不会提前截断；
   - `SKI_OPT_STATS=1` 新增 `[ir-types]`：unit complete/incomplete、已分析指令数、scalar-valid 指令数、操作数事实 exact/dynamic/unknown 统计与 fallback 原因；`tools/opt_stats_report.py` 与 `benchmarks/opt_stats_baseline.json` 同步记录；当前核心 benchmark 的 IR 分析全部 `complete`（7/7 基准中所有 19–30 个 IR 单元均完整分析），操作数事实与 scalar-valid 统计可比较；
   - 新增 `tests/test_ir_type_analysis.cpp` / `ir_type_analysis_test`：覆盖直线标量、同 kind 分支合并、int/float 分支冲突保持通用分析但拒绝 ScalarPlan、未知动态 call 边界、槽位定义/读取流程、unsupported opcode 局部截断，并断言 `ScalarPlan` 派生结果、版本 1 与 opcode 元数据；完整 core 回归通过 58/58。
+- **标量快路径覆盖扩展 P3 首批（2026-12-30）**
+  - 消费 P2 `IrTypePlan` 的流程槽位事实：`analyze_ir_types` 不再只信任静态槽位 hint/descriptor，而是对 `DefineSlot` / `StoreSlot` / `CompoundSlot` / `IncDecSlot` / `BinarySlots` / `BinarySlotConst` 写入做流程证明；所有写入/读取一致为同一闭合标量 kind 的槽位可导出为 `IrTypePlan.slots` 的精确事实，`ScalarPlan` 从中派生槽位 kind；出现动态写入、不同标量 kind、const 槽位或未初始化读取时仍保守拒绝；
+  - 支持未显式标注返回类型的标量函数：`IrTypePlan` 的 `Return` 事实只要求每个返回值为精确标量，`compute_scalar_plan` 在无 `ret_type` 时要求所有 `Return` / `TailCall` 结果为同一精确标量 kind 才生成推断返回 kind；混合返回 kind 或动态返回值保持 `return-type-unchecked` / `return-type-mismatch` 回退；
+  - 放宽 JIT `can_compile_scalar` 对 `checks_return_type` 的硬性要求，使 VM / JIT / AOT 共享的 `ScalarPlan` 可复用于未注解返回类型的标量函数；标量 wrapper 仍按 `plan.return_kind` 装箱，混合/动态返回函数不进入快路径，参数/操作数 guard 与慢路径语义保持不变；
+  - `ir_type_analysis_test` 新增流程证明槽位（descriptor 类型为 `any`、仅由 `DefineSlot`/`LoadSlot` 流程证明为 `int`）用例，断言 `IrTypePlan.slots`、`scalar_valid` 与 `ScalarPlan` eligibility / slot kind；`aot_probe_test` 新增未注解返回类型标量函数 VM/AOT 数值 probe 与混合返回类型拒绝用例；`jit_smoke` 新增未注解返回类型标量函数 VM/JIT 差分用例；
+  - 重新采集 `benchmarks/opt_stats_baseline.json`。
