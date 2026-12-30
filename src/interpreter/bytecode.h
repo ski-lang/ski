@@ -866,6 +866,11 @@ struct BytecodeIr {
     std::vector<std::string> generic_constraints;
     /* Parallel static parameter types (compile-time checks only). */
     std::vector<struct type_constraint> param_types;
+    /* Parallel compile-time hint: 1 for an unannotated plain parameter whose
+     * scalar fast-path kind may be inferred under an entry guard.  The
+     * completed ScalarPlan carries the inferred kinds; this hint is not part
+     * of the serialized format. */
+    std::vector<std::uint8_t> param_unannotated;
     /* Static return type annotation when checks_return_type is set. */
     struct type_constraint return_type;
     /*

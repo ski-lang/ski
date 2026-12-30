@@ -237,6 +237,8 @@ const TypeNode *infer_unannotated_function_summary(
         return nullptr;
     Checker checker(source, package);
     checker.error_ = true;
+    if (std::shared_ptr<function_code> code = get_function_code(def))
+        checker.active_function_code = code.get();
     Env preview;
     preview.flow_boundary = true;
     preview.vars = outer_vars;

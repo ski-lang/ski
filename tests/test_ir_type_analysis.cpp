@@ -229,6 +229,98 @@ int main() {
                "slot define/load scalar plan eligible");
     }
 
+
+    {
+        BytecodeIr ir;
+        ir.nparams = 1;
+        ir.required_params = 1;
+        ir.param_types = {scalar_type(TYPE_ANY)};
+        ir.param_unannotated = {1};
+        ir.code.push_back(make(Op::LoadParam, 0, 0, 0));
+        ir.code.push_back(make(Op::LoadParam, 0, 0, 0));
+        ir.code.push_back(make(Op::Add));
+        ir.code.push_back(make(Op::Return));
+
+        ski::bc::build_scalar_plan(ir);
+        expect(ir.scalar_plan.eligible,
+               "unannotated scalar parameter gets guarded plan");
+        expect(ir.scalar_plan.params.size() == 1 &&
+                   ir.scalar_plan.params[0].kind == ScalarKind::Int &&
+                   ir.scalar_plan.params[0].entry_guard_required,
+               "unannotated parameter infers guarded int kind");
+        expect(ir.scalar_plan.return_kind == ScalarKind::Int,
+               "unannotated parameter plan infers return kind");
+        expect(ir.scalar_plan.ops[2].result_kind == ScalarKind::Int,
+               "inferred parameter feeds scalar op kind");
+    }
+
+
+    {
+        BytecodeIr ir;
+        ir.nparams = 1;
+        ir.required_params = 1;
+        ir.param_types = {scalar_type(TYPE_ANY)};
+        ir.param_unannotated = {1};
+        Constant self_name;
+        self_name.kind = ConstantKind::Name;
+        self_name.name = "self_rec";
+        ir.consts.push_back(std::move(self_name));
+        ir.code.push_back(make(Op::LoadName,
+                               ski::bc::kInstrFlagScalarSelfCall, 0, 0));
+        ir.code.push_back(make(Op::LoadParam, 0, 0, 0));
+        ir.code.push_back(make(Op::Call,
+                               ski::bc::kInstrFlagScalarSelfCall, 0, 1));
+        ir.code.push_back(make(Op::Return));
+
+        ski::bc::build_scalar_plan(ir);
+        expect(ir.scalar_plan.eligible,
+               "unannotated self call infers guarded scalar plan");
+        expect(ir.scalar_plan.params.size() == 1 &&
+                   ir.scalar_plan.params[0].kind == ScalarKind::Int &&
+                   ir.scalar_plan.return_kind == ScalarKind::Int,
+               "self call infers matching parameter/return kind");
+    }
+
+    {
+        BytecodeIr ir;
+        ir.nparams = 1;
+        ir.required_params = 1;
+        ir.param_types = {scalar_type(TYPE_ANY)};
+        ir.param_unannotated = {0};
+        ir.return_type = scalar_type(TYPE_INT);
+        ir.checks_return_type = true;
+        ir.code.push_back(make(Op::LoadParam, 0, 0, 0));
+        ir.code.push_back(make(Op::Return));
+
+        ski::bc::build_scalar_plan(ir);
+        expect(!ir.scalar_plan.eligible,
+               "explicit any parameter stays off scalar fast path");
+    }
+
+    {
+        BytecodeIr ir;
+        ir.nparams = 1;
+        ir.required_params = 1;
+        ir.param_types = {scalar_type(TYPE_ANY)};
+        ir.param_unannotated = {1};
+        ski::bc::SlotDesc slot;
+        slot.name = "forced_float";
+        slot.type = scalar_type(TYPE_FLOAT);
+        ir.slots.push_back(std::move(slot));
+        ir.code.push_back(make(Op::LoadParam, 0, 0, 0));
+        ir.code.push_back(make(Op::DefineSlot, 1, 0, 0));
+        ir.code.push_back(make(Op::Pop));
+        ir.code.push_back(make(Op::LoadSlot, 0, 0, 0));
+        ir.code.push_back(make(Op::Return));
+
+        ski::bc::build_scalar_plan(ir);
+        expect(ir.scalar_plan.eligible,
+               "unannotated parameter selects matching scalar kind");
+        expect(ir.scalar_plan.params[0].kind == ScalarKind::Float &&
+                   ir.scalar_plan.return_kind == ScalarKind::Float,
+               "float slot forces unannotated parameter to infer float");
+    }
+
     {
         BytecodeIr ir;
         ir.nparams = 1;

@@ -560,3 +560,9 @@ CI 策略：
   - 跨函数尾调用在 VM / JIT / AOT 标量快路径中保留目标诊断帧并匹配 AST 调用栈，同时在物理帧返回时按帧标记统一清理，避免非尾调用后残留旧帧；AOT helper 表追加 `scalar_diag_base`（`kSkiAotHelpersVersion = 83`）；
   - `ir_type_analysis_test` 新增流程证明槽位（descriptor 类型为 `any`、仅由 `DefineSlot`/`LoadSlot` 流程证明为 `int`）用例，断言 `IrTypePlan.slots`、`scalar_valid` 与 `ScalarPlan` eligibility / slot kind；`aot_probe_test` 新增未注解返回类型标量函数 VM/AOT 数值 probe 与混合返回类型拒绝用例；`jit_smoke` 新增未注解返回类型标量函数 VM/JIT 差分用例；
   - 重新采集 `benchmarks/opt_stats_baseline.json`。
+- **未注解标量参数与自递归返回推导 P4（2026-12-30）**
+  - `BytecodeIr` 增加仅编译期使用的 `param_unannotated` 提示；compiler 仅对未注解的普通参数标记，显式 `any` / 非标量注解参数保持通用路径；
+  - `analyze_ir_types` 增加内部参数 kind hint 与返回 kind hint，`build_scalar_plan` 在参数/返回未被静态声明时尝试保守候选（优先无混合标量操作、其次稳定 kind 顺序），只在完整 CFG 分析、全部 `scalar_valid` 与闭合返回 kind 均成立时生成 `ScalarPlan`；候选参数全部以 `entry_guard_required` 进入各后端入口 guard，实际参数 kind 不匹配时继续回退 generic 路径，显式 `any`、混合返回、动态调用和非标量操作仍拒绝；
+  - 修复 unannotated 函数在 deferred / polymorphic body 复查阶段重置自调用 scalar 标记的问题，使 `fib(n)` 等未注解自递归函数可生成推断参数/返回标量计划；`ScalarPlan::version` 仍为 `1`，最终推断 kind 通过现有 plan 序列化；
+  - `ir_type_analysis_test` 新增未注解参数推断（int、由 float slot 约束选 float）、显式 `any` 拒绝用例；`aot_probe_test` 新增未注解参数/返回函数 native probe 与 explicit-any 边界；`jit_smoke` 新增未注解参数多类型调用（int/string/float fallback）VM/JIT 差分；
+  - 默认 `benchmarks/opt_stats_baseline.json` 快照保持一致（结构体 / 动态访问边界不变）；额外实测 `fib_bench` 从 `0/2` 变为 `1/2` eligible（15 typed scalar ops），`call_bench` 的未注解 `add` 生成 4 typed scalar ops 的 guarded plan。

@@ -171,6 +171,20 @@ def main():
         )
         ok &= compare(binary, "inferred-return", inferred_return)
 
+        untyped_params = tmp_path / "untyped_params.ski"
+        untyped_params.write_text(
+            "import std;\n"
+            "func add(a, b) {\n"
+            "  return a + b;\n"
+            "}\n"
+            "std.console.write_line(str(add(2, 3)));\n"
+            'std.console.write_line(add("a", "b"));\n'
+            "std.console.write_line(str(add(1.5, 2.25)));\n"
+            "std.console.write_line(str(add(2, 3)));\n",
+            encoding="utf-8",
+        )
+        ok &= compare(binary, "untyped-params", untyped_params)
+
         bad = tmp_path / "bad.ski"
         bad.write_text(
             "func fib(n) {\n"

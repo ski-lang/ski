@@ -663,6 +663,17 @@ bool Checker::check_polymorphic_call(const TypeNode *callee_type,
         if (it != g_function_defs.end())
             callee_def = it->second;
     }
+    struct ActiveFunctionGuard {
+        const struct function_code *&slot;
+        const struct function_code *saved;
+        ActiveFunctionGuard(const struct function_code *&s,
+                            const struct function_code *value)
+            : slot(s), saved(s) {
+            if (value)
+                slot = value;
+        }
+        ~ActiveFunctionGuard() { slot = saved; }
+    } active_guard(active_function_code, callee_code);
     TypeBindings bindings;
     auto finish = [&]() -> bool {
         if (callee_code)

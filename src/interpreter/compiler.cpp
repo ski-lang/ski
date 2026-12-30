@@ -5849,6 +5849,7 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
         compiler.ir.param_types.push_back(
             param->type ? copy_type_constraint(param->type)
                         : any_type_constraint());
+        compiler.ir.param_unannotated.push_back(param->type ? 0 : 1);
         if (param->inout_receiver && param->receiver_type_name) {
             struct type_constraint named{};
             named.kind = TYPE_NAMED;

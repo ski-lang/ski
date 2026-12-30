@@ -1273,6 +1273,13 @@ bool run_from_source() {
             "}\ninferred_return\n",
             {newintval(2), newintval(3)}, T_int, 10,
             "inferred_return");
+        const bool inferred_params_ok = probe_scalar(
+            "func inferred_params(a, b) {\n"
+            "  let sum = a + b;\n"
+            "  return sum * 2;\n"
+            "}\ninferred_params\n",
+            {newintval(2), newintval(3)}, T_int, 10,
+            "inferred_params");
 
         auto generic_only = [&](const std::string &source,
                                 const char *label) -> bool {
@@ -1319,12 +1326,46 @@ bool run_from_source() {
             "  return 1.5;\n"
             "}\nmixed_return\n",
             "mixed-return-boundary");
+        const bool explicit_any_boundary_ok = generic_only(
+            "func explicit_any(x: any): any { return x; }\n"
+            "explicit_any\n",
+            "explicit-any-boundary");
+        bool recursive_plan_ok = false;
+        {
+            struct value_t *fn = nullptr;
+            std::string recursive_error;
+            recursive_plan_ok = script_eval(
+                "func recursive(n) {\n"
+                "  if (n < 2) { return n; }\n"
+                "  return recursive(n - 1) + recursive(n - 2);\n"
+                "}\nrecursive\n",
+                options, fn, recursive_error) && fn && fn->type == T_func;
+            if (recursive_plan_ok) {
+                ski::intrusive_ptr<function_def> def =
+                    ((struct func_value_t *)fn)->def;
+                ski::bc::BytecodeIrPtr ir =
+                    ski_vm_prepare_function_body(def);
+                recursive_plan_ok =
+                    ir && ir->scalar_plan.eligible &&
+                    ir->scalar_plan.params.size() == 1 &&
+                    ir->scalar_plan.params[0].kind ==
+                        ski::bc::ScalarKind::Int &&
+                    ir->scalar_plan.return_kind ==
+                        ski::bc::ScalarKind::Int;
+                if (!recursive_plan_ok)
+                    std::fprintf(stderr,
+                                 "recursive unannotated scalar plan missing\n");
+            }
+            freeval(fn);
+        }
         if (!char_ok || !byte_add_ok || !byte_mix_ok ||
             !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
             !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
-            !inferred_return_ok || !defer_boundary_ok ||
-            !handler_boundary_ok || !closure_boundary_ok ||
-            !mixed_return_boundary_ok) {
+            !inferred_return_ok || !inferred_params_ok ||
+            !recursive_plan_ok ||
+            !defer_boundary_ok || !handler_boundary_ok ||
+            !closure_boundary_ok || !mixed_return_boundary_ok ||
+            !explicit_any_boundary_ok) {
             std::fprintf(stderr, "char/byte or boundary scalar probe failed\n");
             ok = false;
         }

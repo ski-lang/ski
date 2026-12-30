@@ -503,9 +503,11 @@ bool merge_state(const type_plan_state &current,
     return true;
 }
 
-void analyze_ir_types_impl(const BytecodeIr &ir,
-                           const std::vector<ScalarSlotInfo> &hints,
-                           IrTypePlan &out) {
+void analyze_ir_types_impl(
+    const BytecodeIr &ir,
+    const std::vector<ScalarSlotInfo> &hints,
+    const std::vector<ScalarKind> &param_hints,
+    ScalarKind return_hint, IrTypePlan &out) {
     out = IrTypePlan{};
     const std::size_t count = ir.code.size();
     out.ops.resize(count);
@@ -516,12 +518,16 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
         return;
     }
 
-    const ScalarKind return_kind =
-        scalar_kind_from_constraint(&ir.return_type);
+    ScalarKind return_kind = scalar_kind_from_constraint(&ir.return_type);
+    if (return_kind == ScalarKind::None)
+        return_kind = return_hint;
     std::vector<IrTypeFact> initial_params;
     initial_params.reserve(ir.nparams);
     for (uint32_t i = 0; i < ir.nparams; ++i) {
-        if (i < ir.param_types.size())
+        if (i < param_hints.size() &&
+            param_hints[i] != ScalarKind::None)
+            initial_params.push_back(fact_exact(param_hints[i]));
+        else if (i < ir.param_types.size())
             initial_params.push_back(
                 fact_from_constraint(&ir.param_types[i]));
         else
@@ -1544,12 +1550,14 @@ void analyze_ir_types_impl(const BytecodeIr &ir,
 void analyze_ir_types(const BytecodeIr &ir,
                       const std::vector<ScalarSlotInfo> &hints,
                       IrTypePlan &out) {
-    analyze_ir_types_impl(ir, hints, out);
+    static const std::vector<ScalarKind> no_param_hints;
+    analyze_ir_types_impl(ir, hints, no_param_hints, ScalarKind::None,
+                          out);
 }
 
 void analyze_ir_types(const BytecodeIr &ir, IrTypePlan &out) {
     static const std::vector<ScalarSlotInfo> empty;
-    analyze_ir_types_impl(ir, empty, out);
+    analyze_ir_types(ir, empty, out);
 }
 
 namespace {
@@ -1624,7 +1632,9 @@ bool compute_scalar_plan(const BytecodeIr &ir,
     params.reserve(ir.nparams);
     for (uint32_t i = 0; i < ir.nparams; ++i) {
         const ScalarKind kind =
-            scalar_kind_from_constraint(&ir.param_types[i]);
+            i < types.params.size() && fact_is_exact(types.params[i])
+                ? types.params[i].scalar
+                : scalar_kind_from_constraint(&ir.param_types[i]);
         if (kind == ScalarKind::None)
             return fail("non-scalar-parameter");
         ScalarParamInfo info;
@@ -1689,12 +1699,228 @@ bool compute_scalar_plan(const BytecodeIr &ir,
     return true;
 }
 
+int scalar_kind_preference(ScalarKind kind) {
+    switch (kind) {
+        case ScalarKind::Int: return 0;
+        case ScalarKind::Float: return 1;
+        case ScalarKind::Bool: return 2;
+        case ScalarKind::Char: return 3;
+        case ScalarKind::Byte: return 4;
+        default: return 5;
+    }
+}
+
+struct scalar_candidate_score {
+    bool valid = false;
+    int mixed_ops = 0;
+    int kind_rank = 0;
+    int return_rank = 0;
+};
+
+bool candidate_score_better(const scalar_candidate_score &a,
+                            const scalar_candidate_score &b) {
+    if (a.valid != b.valid)
+        return a.valid;
+    if (!a.valid)
+        return false;
+    if (a.mixed_ops != b.mixed_ops)
+        return a.mixed_ops < b.mixed_ops;
+    if (a.kind_rank != b.kind_rank)
+        return a.kind_rank < b.kind_rank;
+    return a.return_rank < b.return_rank;
+}
+
+bool has_scalar_self_call(const BytecodeIr &ir) {
+    for (const Instr &ins : ir.code) {
+        const Op op = static_cast<Op>(ins.op);
+        if (op != Op::Call && op != Op::TailCall)
+            continue;
+        if ((ins.flags & kInstrFlagScalarSelfCall) != 0)
+            return true;
+    }
+    return false;
+}
+
+scalar_candidate_score score_scalar_candidate(
+    const BytecodeIr &ir, const IrTypePlan &types,
+    const ScalarPlan &plan, const std::vector<ScalarKind> &assignment) {
+    scalar_candidate_score score;
+    score.valid = true;
+    for (std::size_t i = 0; i < ir.code.size() && i < types.ops.size();
+         ++i) {
+        const IrOpTypeInfo &info = types.ops[i];
+        if (!info.lhs_present || !info.rhs_present)
+            continue;
+        if (fact_is_exact(info.lhs) && fact_is_exact(info.rhs) &&
+            info.lhs.scalar != info.rhs.scalar)
+            ++score.mixed_ops;
+    }
+    for (ScalarKind kind : assignment)
+        score.kind_rank += scalar_kind_preference(kind);
+    score.return_rank = scalar_kind_preference(plan.return_kind);
+    return score;
+}
+
 } // namespace
 
 void build_scalar_plan(BytecodeIr &ir) {
     const std::vector<ScalarSlotInfo> hints = ir.scalar_plan.slots;
     IrTypePlan types;
-    analyze_ir_types(ir, hints, types);
+    ScalarPlan plan;
+    const char *reason = NULL;
+    bool plan_ready = false;
+
+    bool allow_search =
+        ir.param_types.size() >= ir.nparams &&
+        ir.param_unannotated.size() >= ir.nparams;
+    std::vector<uint32_t> inferable;
+    if (allow_search) {
+        for (uint32_t i = 0; i < ir.nparams; ++i) {
+            const bool unannotated = ir.param_unannotated[i] != 0;
+            const ScalarKind explicit_kind =
+                scalar_kind_from_constraint(&ir.param_types[i]);
+            if (unannotated) {
+                if (explicit_kind != ScalarKind::None ||
+                    ir.param_types[i].kind != TYPE_ANY ||
+                    ir.param_types[i].nullable) {
+                    allow_search = false;
+                    break;
+                }
+                inferable.push_back(i);
+            } else if (explicit_kind == ScalarKind::None) {
+                allow_search = false;
+                break;
+            }
+        }
+    }
+    bool search_return = false;
+    ScalarKind fixed_return = ScalarKind::None;
+    if (allow_search) {
+        if (ir.checks_return_type) {
+            fixed_return =
+                scalar_kind_from_constraint(&ir.return_type);
+            if (fixed_return == ScalarKind::None)
+                allow_search = false;
+        } else {
+            search_return = true;
+        }
+        if (allow_search && inferable.empty() &&
+            !(search_return && has_scalar_self_call(ir)))
+            allow_search = false;
+    }
+
+    if (allow_search) {
+        static const ScalarKind kinds[] = {
+            ScalarKind::Int, ScalarKind::Float, ScalarKind::Bool,
+            ScalarKind::Char, ScalarKind::Byte};
+        std::vector<ScalarKind> return_candidates;
+        if (search_return) {
+            for (ScalarKind kind : kinds)
+                return_candidates.push_back(kind);
+        } else {
+            return_candidates.push_back(fixed_return);
+        }
+
+        bool found = false;
+        scalar_candidate_score best_score;
+        IrTypePlan best_types;
+        ScalarPlan best_plan;
+        auto evaluate_assignment =
+            [&](const std::vector<ScalarKind> &assignment) {
+                scalar_candidate_score assignment_best;
+                for (ScalarKind return_candidate : return_candidates) {
+                    std::vector<ScalarKind> param_hints(
+                        ir.nparams, ScalarKind::None);
+                    for (std::size_t i = 0; i < inferable.size(); ++i)
+                        param_hints[inferable[i]] = assignment[i];
+                    IrTypePlan trial_types;
+                    analyze_ir_types_impl(ir, hints, param_hints,
+                                          return_candidate, trial_types);
+                    ScalarPlan trial_plan;
+                    const char *trial_reason = NULL;
+                    if (!compute_scalar_plan(ir, hints, trial_types,
+                                             trial_plan, &trial_reason))
+                        continue;
+                    scalar_candidate_score score = score_scalar_candidate(
+                        ir, trial_types, trial_plan, assignment);
+                    if (!assignment_best.valid ||
+                        candidate_score_better(score, assignment_best))
+                        assignment_best = score;
+                    if (!found ||
+                        candidate_score_better(score, best_score)) {
+                        found = true;
+                        best_score = score;
+                        best_types = std::move(trial_types);
+                        best_plan = std::move(trial_plan);
+                    }
+                }
+                return assignment_best;
+            };
+
+        const std::size_t k = inferable.size();
+        if (k <= 3) {
+            std::uint64_t combinations = 1;
+            for (std::size_t i = 0; i < k; ++i)
+                combinations *= 5;
+            std::vector<ScalarKind> assignment(k, ScalarKind::Int);
+            for (std::uint64_t combo = 0; combo < combinations; ++combo) {
+                std::uint64_t code = combo;
+                for (std::size_t i = 0; i < k; ++i) {
+                    assignment[i] = kinds[code % 5];
+                    code /= 5;
+                }
+                evaluate_assignment(assignment);
+            }
+        } else {
+            std::vector<ScalarKind> current(k, ScalarKind::Int);
+            scalar_candidate_score current_score;
+            bool have_current = false;
+            for (ScalarKind kind : kinds) {
+                std::vector<ScalarKind> candidate(k, kind);
+                scalar_candidate_score score =
+                    evaluate_assignment(candidate);
+                if (score.valid &&
+                    (!have_current ||
+                     candidate_score_better(score, current_score))) {
+                    current = std::move(candidate);
+                    current_score = score;
+                    have_current = true;
+                }
+            }
+            if (have_current) {
+                for (int pass = 0; pass < 4; ++pass) {
+                    bool improved = false;
+                    for (std::size_t i = 0; i < k; ++i) {
+                        for (ScalarKind kind : kinds) {
+                            if (kind == current[i])
+                                continue;
+                            std::vector<ScalarKind> candidate = current;
+                            candidate[i] = kind;
+                            scalar_candidate_score score =
+                                evaluate_assignment(candidate);
+                            if (score.valid &&
+                                candidate_score_better(score,
+                                                       current_score)) {
+                                current = std::move(candidate);
+                                current_score = score;
+                                improved = true;
+                            }
+                        }
+                    }
+                    if (!improved)
+                        break;
+                }
+            }
+        }
+        if (found) {
+            types = std::move(best_types);
+            plan = std::move(best_plan);
+            plan_ready = true;
+        }
+    }
+    if (!plan_ready)
+        analyze_ir_types(ir, hints, types);
+
     std::uint64_t analyzed_ops = 0;
     std::uint64_t scalar_valid_ops = 0;
     std::uint64_t exact_facts = 0;
@@ -1727,8 +1953,8 @@ void build_scalar_plan(BytecodeIr &ir) {
         ir.code.size(), analyzed_ops, scalar_valid_ops, exact_facts,
         dynamic_facts, unknown_facts);
 
-    ScalarPlan plan;
-    const char *reason = NULL;
+    if (!plan_ready)
+        plan_ready = compute_scalar_plan(ir, hints, types, plan, &reason);
     const bool top_level = ir.name.rfind("<top>", 0) == 0;
     const std::uint64_t instructions = ir.code.size();
     std::uint64_t typed_slots = 0;
@@ -1736,7 +1962,7 @@ void build_scalar_plan(BytecodeIr &ir) {
         if (i < types.slots.size() && fact_is_exact(types.slots[i]))
             ++typed_slots;
     }
-    if (!compute_scalar_plan(ir, hints, types, plan, &reason)) {
+    if (!plan_ready) {
         ski::optstats::note_scalar_plan(
             top_level, false, reason, instructions, 0,
             ir.slots.size(), typed_slots, 0, 0);
