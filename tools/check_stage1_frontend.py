@@ -1650,6 +1650,74 @@ println(str(d["label"]) + ":done");
 ''',
         "1,1\n1,2\n1,3\n2,1\nonce\n5:done\n",
     ),
+    (
+        "default_parameters",
+        '''
+struct Box {
+  base: int;
+  func add(self, a: int, b: int = self.base + a): int { return a + b; }
+}
+struct Pair {
+  a: int;
+  b: int;
+  func new(a: int, b: int = 2) { return Pair { a: a, b: b }; }
+}
+func greet(name: string, greeting: string = "hello", punct: string = "!"): string {
+  return greeting + ", " + name + punct;
+}
+func offset(a: int, b: int = a + 1, c: int = b + 1): int { return c; }
+func total(a: int = 1, ...rest: int): int {
+  let s = a;
+  for (let x in rest) { s += x; }
+  return s;
+}
+func fresh(xs = []): int {
+  let n = xs.length();
+  xs = [1];
+  return n;
+}
+func callback(a: int = 3): int { return a; }
+func add(a: int, b: int = 1): int { return a + b; }
+func apply(f) { return f(3); }
+let lam = func(x: int = 5, y: int = x + 1): int { return x + y; };
+let inc = func(x = 0) { return x + 1; };
+let p = Box { base: 10 };
+let q = Pair(3);
+let r = Pair.new(4);
+let g = add;
+let xs = [2];
+println(greet("alice") + "|" + greet("bob", "hi", "?"));
+println(str(offset(1)) + ":" + str(offset(1, 5)) + ":" + str(offset(1, 2, 9)));
+println(str(total()) + ":" + str(total(4)) + ":" + str(total(2, 3, 4)));
+println(str(p.add(5)) + ":" + str(p.add(5, 7)));
+println(str(lam()) + ":" + str(lam(10)) + ":" + str(inc()) + ":" + str(inc(4)));
+println(str(fresh()) + ":" + str(fresh()) + ":" + str(callback()));
+println(str(q.a) + ":" + str(q.b) + ":" + str(r.a) + ":" + str(r.b));
+println(str(total(...xs)) + ":" + str(apply(add)) + ":" + str(g(4)));
+''',
+        "hello, alice!|hi, bob?\n"
+        "3:6:9\n"
+        "1:4:9\n"
+        "20:12\n"
+        "11:21:1:5\n"
+        "0:0:3\n"
+        "3:2:4:2\n"
+        "2:4:5\n",
+    ),
+    (
+        "default_parameter_closures",
+        '''
+func closure(a = 1, cb = func() { return a + 1; }): int {
+  a = 99;
+  return cb();
+}
+let inc = func(x = 0) { return x + 1; };
+let lam = func(x: int = 5, y: int = x + 1): int { return x + y; };
+println(str(closure()) + ":" + str(closure(10)));
+println(str(inc()) + ":" + str(inc(4)) + ":" + str(lam()) + ":" + str(lam(10)));
+''',
+        "2:11\n1:5:11:21\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -1966,6 +2034,32 @@ ERROR_CASES = [
         "func f() {\n  done: ;\n}\n",
         "PAR0001",
     ),
+    (
+        "default_order",
+        "func f(a = 1, b) { return b; }\n",
+        "RNT0001",
+    ),
+    (
+        "proto_default_parameter",
+        "proto P { func f(self, x: int = 1); }\n",
+        "RNT0001",
+    ),
+    (
+        "method_self_default",
+        'struct P { x: int; }\n'
+        'impl P { func m(self = P { x: 1 }) { return 1; } }\n',
+        "RNT0001",
+    ),
+    (
+        "default_arg_type_mismatch",
+        'func f(a: int = "bad") { return a; }\n',
+        "TYP0001",
+    ),
+    (
+        "default_too_few_args",
+        "func f(a: int, b: int = 2): int { return b; }\nf();\n",
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -2171,6 +2265,13 @@ RUNTIME_ERROR_CASES = [
         "}\n"
         "f();\n",
         "continue target sw is not an enclosing loop",
+    ),
+    (
+        "default_value_type",
+        'let bad: any = "oops";\n'
+        "func f(x: int = bad): int { return x; }\n"
+        "println(str(f()));\n",
+        "function f parameter x default expects int, got string",
     ),
 ]
 

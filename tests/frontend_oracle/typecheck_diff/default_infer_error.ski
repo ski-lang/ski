@@ -1,0 +1,2 @@
+func takes_string(v: string) {}
+func f(x = 1) { takes_string(x); }

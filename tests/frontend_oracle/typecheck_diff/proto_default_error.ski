@@ -1,0 +1,3 @@
+proto P {
+  func f(self, x: int = 1);
+}

@@ -1,0 +1,9 @@
+func greet(name: string, greeting: string = "hello"): string {
+  return greeting + ", " + name;
+}
+func offset(a: int, b: int = a + 1): int {
+  return b;
+}
+let xs = [1, 2];
+offset(3);
+offset(3, 4);

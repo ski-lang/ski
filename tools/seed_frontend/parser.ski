@@ -949,7 +949,9 @@ package parser {
     let j = i + 1;
     let params = std.list.builder();
     let param_types = std.list.builder();
+    let param_defaults = std.list.builder();
     let any_typed = false;
+    let any_defaults = false;
     let variadic = false;
     let variadic_index = -1;
     let pcount = 0;
@@ -981,6 +983,14 @@ package parser {
             any_typed = true;
           }
           param_types.push(ptype);
+          let pdef = null;
+          if (tok(toks, j)["kind"] == "eq") {
+            let dr = parse_expr(toks, j + 1);
+            pdef = dr[0];
+            j = dr[1];
+            any_defaults = true;
+          }
+          param_defaults.push(pdef);
           if (tok(toks, j)["kind"] == "comma") {
             j += 1;
           } else {
@@ -1005,6 +1015,9 @@ package parser {
       "body": body[0]
     };
     if (any_typed) { fields["param_types"] = param_types.build(); }
+    if (any_defaults) {
+      fields["param_defaults"] = param_defaults.build();
+    }
     if (variadic) {
       fields["variadic"] = true;
       fields["variadic_index"] = variadic_index;
@@ -1449,7 +1462,9 @@ package parser {
     j = gr[1];
     let params = std.list.builder();
     let param_types = std.list.builder();
+    let param_defaults = std.list.builder();
     let any_typed = false;
+    let any_defaults = false;
     let inout_receiver = false;
     let variadic = false;
     let variadic_index = -1;
@@ -1490,6 +1505,14 @@ package parser {
             any_typed = true;
           }
           param_types.push(ptype);
+          let pdef = null;
+          if (tok(toks, j)["kind"] == "eq") {
+            let dr = parse_expr(toks, j + 1);
+            pdef = dr[0];
+            j = dr[1];
+            any_defaults = true;
+          }
+          param_defaults.push(pdef);
           if (tok(toks, j)["kind"] == "comma") {
             j += 1;
           } else {
@@ -1510,6 +1533,9 @@ package parser {
     j = body[1];
     let fields = {"name": name["text"], "params": params.build(), "body": body[0]};
     if (any_typed) { fields["param_types"] = param_types.build(); }
+    if (any_defaults) {
+      fields["param_defaults"] = param_defaults.build();
+    }
     if (inout_receiver) { fields["inout_receiver"] = true; }
     if (variadic) {
       fields["variadic"] = true;
@@ -1661,7 +1687,9 @@ package parser {
           let k = j + 2;
           let params = std.list.builder();
           let param_types = std.list.builder();
+          let param_defaults = std.list.builder();
           let any_typed = false;
+          let any_defaults = false;
           let inout_receiver = false;
           let variadic = false;
           let variadic_index = -1;
@@ -1701,6 +1729,14 @@ package parser {
                   any_typed = true;
                 }
                 param_types.push(ptype);
+                let pdef = null;
+                if (tok(toks, k)["kind"] == "eq") {
+                  let dr = parse_expr(toks, k + 1);
+                  pdef = dr[0];
+                  k = dr[1];
+                  any_defaults = true;
+                }
+                param_defaults.push(pdef);
                 if (tok(toks, k)["kind"] == "comma") { k += 1; } else { pdone = true; }
               }
             }
@@ -1735,6 +1771,9 @@ package parser {
           }
           let mfields = {"name": mname, "params": params.build()};
           if (any_typed) { mfields["param_types"] = param_types.build(); }
+          if (any_defaults) {
+            mfields["param_defaults"] = param_defaults.build();
+          }
           if (inout_receiver) { mfields["inout_receiver"] = true; }
           if (variadic) {
             mfields["variadic"] = true;

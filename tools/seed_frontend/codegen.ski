@@ -486,7 +486,7 @@ package codegen {
     let inner = cg_compile_expr_ir(expr, suffix, true);
     let fn_bytes = bytecode.encode_ir(inner);
     let fn_slots = inner["upvalue_slots"];
-    return bytecode.encode_function_payload(fn_bytes, fn_slots);
+    return bytecode.encode_function_payload(fn_bytes, fn_slots, []);
   }
 
   func cg_compile_enum_decl(node, exported) {
@@ -556,7 +556,8 @@ package codegen {
       let payload = cg_compile_function_body(
         name, params, mfields["body"], is_method, inout, ptypes, ret_type,
         gparams, gcons, gdefs, type_vars,
-        std.dict.get(mfields, "variadic", false));
+        std.dict.get(mfields, "variadic", false),
+        std.dict.get(mfields, "param_defaults", null));
       decl_methods.append_in_place({"name": name, "payload": payload});
       i += 1;
     }
@@ -626,7 +627,7 @@ package codegen {
       if (body != null) {
         payload = cg_compile_function_body(
           mname, params, body, true, inout, ptypes_text, ret_text,
-          [], [], [], proto_gparams, false);
+          [], [], [], proto_gparams, false, null);
       }
       decl_methods.append_in_place({
         "name": mname,
@@ -3248,10 +3249,55 @@ package codegen {
     cg_emit(29, 0, 0, 0);
   }
 
+  func cg_compile_default_ir(fn_name, params, index, expr,
+                             type_var_names) {
+    let saved_ir = cg_ir;
+    let saved_scopes = cg_scopes;
+    let saved_loops = cg_loops;
+    let saved_runtime_scopes = cg_runtime_scopes;
+    let saved_in_function = cg_in_function;
+    let saved_generic_names = cg_generic_names;
+    let saved_outer_frames = cg_outer_frames;
+    let saved_iters = cg_iters;
+    let saved_pending_label = cg_pending_label;
+    let saved_label_lists = cg_label_lists;
+    cg_outer_frames = [];
+    cg_generic_names = type_var_names;
+    cg_ir = bytecode.new_ir(fn_name + "$default" + str(index), cg_package);
+    cg_ir["uses_params"] = true;
+    cg_scopes = [{}];
+    let i = 0;
+    while (i < index && i < (params).length()) {
+      cg_add_param(params[i]);
+      cg_bind_local(params[i], "param", i);
+      i += 1;
+    }
+    cg_loops = [];
+    cg_runtime_scopes = 0;
+    cg_iters = [];
+    cg_pending_label = "";
+    cg_label_lists = [];
+    cg_in_function = true;
+    cg_compile_expr(expr);
+    let result_ir = cg_ir;
+    cg_ir = saved_ir;
+    cg_scopes = saved_scopes;
+    cg_loops = saved_loops;
+    cg_runtime_scopes = saved_runtime_scopes;
+    cg_in_function = saved_in_function;
+    cg_generic_names = saved_generic_names;
+    cg_outer_frames = saved_outer_frames;
+    cg_iters = saved_iters;
+    cg_pending_label = saved_pending_label;
+    cg_label_lists = saved_label_lists;
+    return result_ir;
+  }
+
   func cg_compile_function_body(name, params, body, is_method, inout_receiver,
                                 param_type_texts, return_type_text,
                                 gparams, gcons, gdefs,
-                                type_var_names: list<any>, variadic) {
+                                type_var_names: list<any>, variadic,
+                                param_defaults) {
     let saved_ir = cg_ir;
     let saved_scopes = cg_scopes;
     let saved_loops = cg_loops;
@@ -3321,9 +3367,32 @@ package codegen {
       cg_emit(1, 0, 0, 0);
       cg_emit(112, 0, 0, 0);
     }
+    let fixed_count = (params).length();
+    if (variadic) { fixed_count -= 1; }
+    let default_irs = [];
+    let default_flags = [];
+    let di = 0;
+    while (di < fixed_count) {
+      let def_expr = null;
+      if (param_defaults != null && di < (param_defaults).length()) {
+        def_expr = param_defaults[di];
+      }
+      if (def_expr != null) {
+        default_flags.append_in_place(true);
+        let def_ir = cg_compile_default_ir(
+          name, params, di, def_expr, type_var_names);
+        default_irs.append_in_place(bytecode.encode_ir(def_ir));
+      } else {
+        default_flags.append_in_place(false);
+        default_irs.append_in_place(null);
+      }
+      di += 1;
+    }
+    cg_ir["param_defaults"] = default_flags;
     let fn_bytes = bytecode.encode_ir(cg_ir);
     let fn_slots = cg_ir["upvalue_slots"];
-    let fn_payload = bytecode.encode_function_payload(fn_bytes, fn_slots);
+    let fn_payload = bytecode.encode_function_payload(
+      fn_bytes, fn_slots, default_irs);
     cg_ir = saved_ir;
     cg_scopes = saved_scopes;
     cg_loops = saved_loops;
@@ -3352,7 +3421,8 @@ package codegen {
     let fn_payload = cg_compile_function_body(
       name, params, body, false, false, ptypes, ret_type,
       gparams, gcons, gdefs, gparams,
-      std.dict.get(fields, "variadic", false));
+      std.dict.get(fields, "variadic", false),
+      std.dict.get(fields, "param_defaults", null));
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     let name_idx = cg_add_name(name);
@@ -3372,7 +3442,8 @@ package codegen {
     let fn_payload = cg_compile_function_body(
       "<lambda>", params, body, false, false, ptypes, ret_type,
       [], [], [], cg_generic_names,
-      std.dict.get(fields, "variadic", false));
+      std.dict.get(fields, "variadic", false),
+      std.dict.get(fields, "param_defaults", null));
     let const_idx = cg_add_function(fn_payload);
     cg_emit(96, 0, 0, const_idx);
     cg_ir["has_closures"] = true;

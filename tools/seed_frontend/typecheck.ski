@@ -595,6 +595,27 @@ package typecheck {
     return out;
   }
 
+  func tc_param_default_at(fields, i) {
+    let defs = std.dict.get(fields, "param_defaults", null);
+    if (defs == null || i >= (defs).length()) { return null; }
+    return defs[i];
+  }
+
+  func tc_required_arg_count(sig, offset) {
+    let params = sig["params"];
+    let defs = std.dict.get(sig, "param_defaults", []);
+    let var_idx = std.dict.get(sig, "variadic_index", -1);
+    let count = 0;
+    let i = offset;
+    while (i < (params).length()) {
+      let has_default = false;
+      if (i < (defs).length() && defs[i]) { has_default = true; }
+      if (!has_default && i != var_idx) { count += 1; }
+      i += 1;
+    }
+    return count;
+  }
+
   func tc_param_types(node, extra_gparams) {
     let fields = node["fields"];
     let params = fields["params"];
@@ -635,17 +656,27 @@ package typecheck {
     let fields = node["fields"];
     let params = fields["params"];
     let annotated = std.dict.get(fields, "param_types", null);
+    let defaults = std.dict.get(fields, "param_defaults", null);
     let gparams = std.dict.get(fields, "generic_params", []);
     let all_gparams = tc_merge_gparams(gparams, extra_gparams);
     let raw_ptypes = [];
     let ptypes = [];
+    let default_flags = [];
     let pi = 0;
     while (pi < (params).length()) {
       let ty = "any";
+      let has_ann = false;
       if (annotated != null) {
         ty = annotated[pi];
+        if (ty != "") { has_ann = true; }
         if (ty == "") { ty = "any"; }
       }
+      let has_default = false;
+      if (defaults != null && pi < (defaults).length() &&
+          defaults[pi] != null) {
+        has_default = true;
+      }
+      default_flags.append_in_place(has_default);
       if (owner != null && params[pi] == "self") { ty = owner; }
       raw_ptypes.append_in_place(ty);
       ptypes.append_in_place(tc_erase_generic_type(ty, all_gparams));
@@ -664,6 +695,7 @@ package typecheck {
       "generic_constraints": std.dict.get(
         fields, "generic_constraints", []),
       "generic_defaults": std.dict.get(fields, "generic_defaults", []),
+      "param_defaults": default_flags,
       "variadic": std.dict.get(fields, "variadic", false),
       "variadic_index": std.dict.get(fields, "variadic_index", -1)
     };
@@ -703,6 +735,10 @@ package typecheck {
         } else if (st != "" && st != owner) {
           tc_add_error("TYP0001", "method self has an invalid type", node);
         }
+      }
+      if (tc_param_default_at(fields, 0) != null) {
+        tc_add_error("RNT0001", "method self cannot have a default value",
+                     node);
       }
     }
   }
@@ -846,6 +882,20 @@ package typecheck {
       }
       if (std.dict.get(mf, "variadic", false)) {
         tc_add_error("RNT0001", "proto methods cannot be variadic", node);
+      }
+      let mdefs = std.dict.get(mf, "param_defaults", null);
+      if (mdefs != null) {
+        let mi = 0;
+        while (mi < (mdefs).length()) {
+          if (mdefs[mi] != null) {
+            tc_add_error("RNT0001",
+                         "proto method " + mname +
+                         " cannot have default parameter values", node);
+            mi = (mdefs).length();
+          } else {
+            mi += 1;
+          }
+        }
       }
       if (std.dict.has(methods, mname) == 1) {
         tc_add_error("TYP0001", "proto method repeated " + mname, m);
@@ -1100,11 +1150,12 @@ package typecheck {
     let params = sig["params"];
     let ptypes = sig["param_types"];
     if (tc_has_spread(args)) { return sig["return"]; }
+    let min_count = tc_required_arg_count(sig, 0);
     if (std.dict.get(sig, "variadic", false)) {
       let fixed_count = (params).length() - 1;
-      if ((arg_types).length() < fixed_count) {
+      if ((arg_types).length() < min_count) {
         tc_add_error("TYP0001",
-                     "constructor expects at least " + str(fixed_count) +
+                     "constructor expects at least " + str(min_count) +
                      " argument(s), got " + str((arg_types).length()), node);
       }
       let vi = 0;
@@ -1124,10 +1175,16 @@ package typecheck {
                    "function expects " + str((params).length()) +
                    " argument(s), got " + str((arg_types).length()),
                    extra);
-    } else if ((arg_types).length() < (params).length()) {
-      tc_add_error("TYP0001",
-                   "constructor expects " + str((params).length()) +
-                   " arguments, got " + str((arg_types).length()), node);
+    } else if ((arg_types).length() < min_count) {
+      if (min_count == (params).length()) {
+        tc_add_error("TYP0001",
+                     "constructor expects " + str((params).length()) +
+                     " arguments, got " + str((arg_types).length()), node);
+      } else {
+        tc_add_error("TYP0001",
+                     "constructor expects at least " + str(min_count) +
+                     " argument(s), got " + str((arg_types).length()), node);
+      }
     }
     let i = 0;
     while (i < (arg_types).length() && i < (ptypes).length()) {
@@ -1355,12 +1412,13 @@ package typecheck {
     let offset = 0;
     if ((params).length() > 0 && params[0] == "self") { offset = 1; }
     let is_var = std.dict.get(sig, "variadic", false);
+    let min_count = tc_required_arg_count(sig, offset);
     if (is_var) {
       let fixed_count = (params).length() - offset - 1;
-      if ((arg_types).length() < fixed_count) {
+      if ((arg_types).length() < min_count) {
         tc_add_error("TYP0001",
                      "'" + mname + "' expects at least " +
-                     str(fixed_count) + " argument(s), got " +
+                     str(min_count) + " argument(s), got " +
                      str((arg_types).length()), node);
       }
       let i = 0;
@@ -1381,10 +1439,17 @@ package typecheck {
                    "function expects " + str(expected_count) +
                    " argument(s), got " + str((arg_types).length()),
                    extra);
-    } else if ((arg_types).length() < expected_count) {
-      tc_add_error("TYP0001",
-                   "'" + mname + "' expects " + str(expected_count) +
-                   " arguments, got " + str((arg_types).length()), node);
+    } else if ((arg_types).length() < min_count) {
+      if (min_count == expected_count) {
+        tc_add_error("TYP0001",
+                     "'" + mname + "' expects " + str(expected_count) +
+                     " arguments, got " + str((arg_types).length()), node);
+      } else {
+        tc_add_error("TYP0001",
+                     "'" + mname + "' expects at least " +
+                     str(min_count) + " argument(s), got " +
+                     str((arg_types).length()), node);
+      }
     }
     let i = 0;
     while (i < (arg_types).length() && i + offset < (ptypes).length()) {
@@ -1528,12 +1593,13 @@ package typecheck {
     }
     if (tc_has_spread(args)) { return return_ty; }
     let is_var = std.dict.get(sig, "variadic", false);
+    let min_count = tc_required_arg_count(sig, 0);
     if (is_var) {
       let fixed_count = (params).length() - 1;
-      if ((arg_types).length() < fixed_count) {
+      if ((arg_types).length() < min_count) {
         tc_add_error("TYP0001",
                      "function '" + name + "' expects at least " +
-                     str(fixed_count) + " argument(s), got " +
+                     str(min_count) + " argument(s), got " +
                      str((arg_types).length()), node);
       }
       let i = 0;
@@ -1553,10 +1619,18 @@ package typecheck {
                    "function expects " + str((params).length()) +
                    " argument(s), got " + str((arg_types).length()),
                    extra);
-    } else if ((arg_types).length() < (params).length()) {
-      tc_add_error("TYP0001",
-                   "function '" + name + "' expects " + str((params).length()) +
-                   " arguments, got " + str((arg_types).length()), node);
+    } else if ((arg_types).length() < min_count) {
+      if (min_count == (params).length()) {
+        tc_add_error("TYP0001",
+                     "function '" + name + "' expects " +
+                     str((params).length()) +
+                     " arguments, got " + str((arg_types).length()), node);
+      } else {
+        tc_add_error("TYP0001",
+                     "function '" + name + "' expects at least " +
+                     str(min_count) + " argument(s), got " +
+                     str((arg_types).length()), node);
+      }
     }
     let i = 0;
     while (i < (arg_types).length() && i < (ptypes).length()) {
@@ -1984,6 +2058,7 @@ package typecheck {
       let ty = tc_lookup_var(name);
       if (ty != null) { return ty; }
       if (tc_is_root_value(name)) { return "any"; }
+      if (tc_get_function(name) != null) { return "any"; }
       if (std.dict.has(tc_structs, name) == 1 ||
           std.dict.has(tc_enums, name) == 1 ||
           std.dict.has(tc_protos, name) == 1) {
@@ -2795,11 +2870,34 @@ package typecheck {
 
   func tc_check_function(node, owner) {
     let fields = node["fields"];
+    let params = fields["params"];
     let variadic_index = std.dict.get(fields, "variadic_index", -1);
     if (variadic_index >= 0) {
-      let params = fields["params"];
       if (variadic_index != (params).length() - 1) {
         tc_add_error("RNT0001", "variadic parameter must be last", node);
+      }
+    }
+    let pdefaults = std.dict.get(fields, "param_defaults", null);
+    if (pdefaults != null) {
+      let seen_default = false;
+      let pi = 0;
+      while (pi < (params).length()) {
+        let has_def = pi < (pdefaults).length() && pdefaults[pi] != null;
+        if (pi == variadic_index && has_def) {
+          tc_add_error("RNT0001",
+                       "variadic parameter cannot have a default value", node);
+        }
+        if (pi != variadic_index) {
+          if (has_def) {
+            seen_default = true;
+          } else if (seen_default) {
+            tc_add_error("RNT0001",
+                         "parameter " + params[pi] +
+                         " without default cannot follow a parameter with default",
+                         node);
+          }
+        }
+        pi += 1;
       }
     }
     let old_expect = tc_return_expect;
@@ -2828,7 +2926,6 @@ package typecheck {
     }
     let annotated_raw = std.dict.get(fields, "return_type", "");
     let annotated = tc_erase_generic_type(annotated_raw, gparams);
-    let params = fields["params"];
     let has_self = (params).length() > 0 && params[0] == "self";
     let is_ctor = owner != null && fields["name"] == "new" && !has_self;
     if (owner != null && !is_ctor) {
@@ -2841,10 +2938,31 @@ package typecheck {
     tc_return_expect = expect;
     tc_return_inferred = "";
     tc_push_scope();
-    let ptypes = tc_param_types(node, extra_gparams);
+    let pannotated = std.dict.get(fields, "param_types", null);
     let i = 0;
     while (i < (params).length()) {
-      let pt = ptypes[i];
+      let raw = "";
+      if (pannotated != null && i < (pannotated).length()) {
+        raw = pannotated[i];
+      }
+      let has_ann = raw != "";
+      let elem = "any";
+      if (has_ann) { elem = tc_erase_generic_type(raw, gparams); }
+      let pdef = tc_param_default_at(fields, i);
+      let pt = elem;
+      if (i == variadic_index) {
+        pt = "list<" + elem + ">";
+        if (pdef != null) { tc_check_node(pdef); }
+      } else if (pdef != null) {
+        let actual = tc_check_node(pdef);
+        if (has_ann) {
+          if (elem != "any") {
+            tc_require_node(elem, actual, pdef, "");
+          }
+        } else {
+          pt = actual;
+        }
+      }
       if (owner != null && params[i] == "self") { pt = owner; }
       tc_define_var(params[i], pt, node, true);
       i += 1;
