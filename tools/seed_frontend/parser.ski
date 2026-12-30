@@ -359,11 +359,122 @@ package parser {
         out = node("incdec", span_dict(out["span"], t["span"]),
                    {"op": op, "prefix": false, "target": out});
         j += 1;
+      } else if (t["kind"] == "bang") {
+        let mpath = parse_path_name(out);
+        if (mpath == "wait" || mpath == "std.task.wait") {
+          let start_span = out["span"];
+          let k = j + 1;
+          let args = [];
+          let endj = k;
+          if (tok(toks, k)["kind"] == "lparen") {
+            k += 1;
+            if (tok(toks, k)["kind"] != "rparen") {
+              let adone = false;
+              while (!adone) {
+                let ar = parse_expr(toks, k);
+                args.append_in_place(ar[0]);
+                k = ar[1];
+                if (tok(toks, k)["kind"] == "comma") {
+                  k += 1;
+                } else {
+                  adone = true;
+                }
+              }
+            }
+            if (tok(toks, k)["kind"] == "rparen") { k += 1; }
+            endj = k;
+          } else if (parse_token_starts_expr(tok(toks, k)["kind"])) {
+            let ar = parse_unary(toks, k);
+            args.append_in_place(ar[0]);
+            endj = ar[1];
+          } else {
+            return [node("error", t["span"],
+                         {"message": "wait expects 1 expression argument",
+                          "token": "wait"}), j + 1];
+          }
+          if ((args).length() != 1) {
+            return [node("error",
+                         span_dict(start_span, tok(toks, endj - 1)["span"]),
+                         {"message": "wait expects 1 expression argument",
+                          "token": "wait"}), endj];
+          }
+          out = parse_build_wait_call(args[0], start_span);
+          out["span"] = span_dict(start_span, tok(toks, endj - 1)["span"]);
+          j = endj;
+        } else {
+          done = true;
+        }
       } else {
         done = true;
       }
     }
     return [out, j];
+  }
+
+  func parse_path_name(node) {
+    if (node == null) { return ""; }
+    let k = node["kind"];
+    if (k == "ident") { return node["fields"]["value"]; }
+    if (k == "member") {
+      let base = parse_path_name(node["fields"]["target"]);
+      if (base == "") { return ""; }
+      return base + "." + node["fields"]["name"];
+    }
+    return "";
+  }
+
+  func parse_unwrap_group(node) {
+    let cur = node;
+    while (cur != null && cur["kind"] == "group") {
+      cur = cur["fields"]["expr"];
+    }
+    return cur;
+  }
+
+  func parse_chain_has_call(node) {
+    let cur = node;
+    let guard = 0;
+    while (cur != null && guard < 1000) {
+      let k = cur["kind"];
+      if (k == "group") {
+        cur = cur["fields"]["expr"];
+      } else if (k == "member" || k == "index") {
+        cur = cur["fields"]["target"];
+      } else {
+        return k == "call";
+      }
+      guard += 1;
+    }
+    return false;
+  }
+
+  func parse_token_starts_expr(kind) {
+    return kind == "ident" || kind == "keyword" || kind == "int" ||
+           kind == "float" || kind == "string" || kind == "char" ||
+           kind == "byte_char" || kind == "lparen" ||
+           kind == "lbracket" || kind == "lbrace";
+  }
+
+  func parse_build_wait_call(value, start_span) {
+    let direct = parse_unwrap_group(value);
+    if (direct != null && direct["kind"] == "call") {
+      if (std.dict.get(direct["fields"], "launch", false)) {
+        direct["fields"]["awaited"] = true;
+      }
+    }
+    let sp = span_dict(start_span, value["span"]);
+    let callee = node("member", sp, {"target": value, "name": "wait"});
+    return node("call", sp, {"callee": callee, "args": [],
+                             "wait_sugar": true});
+  }
+
+  func parse_await_chain_call(target) {
+    let sp = target["span"];
+    let ret = node("return", sp, {"value": target});
+    let body = node("block", sp, {"items": [ret]});
+    let lam = node("lambda", sp,
+                   {"name": "<lambda>", "params": [], "body": body});
+    return node("call", sp, {"callee": lam, "args": []});
   }
 
   func parse_hex_digit(c) {
@@ -999,6 +1110,62 @@ package parser {
 
   func parse_unary(toks, i) {
     let t = tok(toks, i);
+    let is_launch = (t["kind"] == "ident" || t["kind"] == "keyword") &&
+                    t["text"] == "launch";
+    let is_await = (t["kind"] == "keyword" || t["kind"] == "ident") &&
+                   t["text"] == "await";
+    if (is_launch || is_await) {
+      let nt = tok(toks, i + 1);
+      let can_prefix = parse_token_starts_expr(nt["kind"]);
+      if (can_prefix) {
+        let r = parse_unary(toks, i + 1);
+        let target = parse_unwrap_group(r[0]);
+        if (is_await) {
+          let has_call = target != null &&
+                         (target["kind"] == "call" ||
+                          parse_chain_has_call(target));
+          if (!has_call) {
+            return [node("error", span_dict(t["span"], r[0]["span"]),
+                         {"message": "launch expects a call expression",
+                          "token": t["text"]}), r[1]];
+          }
+          let launch_target = target;
+          if (target["kind"] != "call") {
+            launch_target = parse_await_chain_call(r[0]);
+          }
+          if (std.dict.get(launch_target["fields"], "wait_sugar",
+                           false)) {
+            return [node("error", span_dict(t["span"], r[0]["span"]),
+                         {"message":
+                          "launch cannot be applied to a wait expression; " +
+                          "use wait (launch f()) or (launch f()).wait()",
+                          "token": t["text"]}), r[1]];
+          }
+          launch_target["fields"]["launch"] = true;
+          let wait_call = parse_build_wait_call(launch_target, t["span"]);
+          return [wait_call, r[1]];
+        }
+        if (target == null || target["kind"] != "call") {
+          return [node("error", span_dict(t["span"], r[0]["span"]),
+                       {"message": "launch expects a call expression",
+                        "token": t["text"]}), r[1]];
+        }
+        if (std.dict.get(target["fields"], "wait_sugar", false)) {
+          return [node("error", span_dict(t["span"], r[0]["span"]),
+                       {"message":
+                        "launch cannot be applied to a wait expression; " +
+                        "use wait (launch f()) or (launch f()).wait()",
+                        "token": t["text"]}), r[1]];
+        }
+        target["fields"]["launch"] = true;
+        target["span"] = span_dict(t["span"], target["span"]);
+        return [target, r[1]];
+      }
+      if (is_await) {
+        let n = node("ident", t["span"], {"value": "await"});
+        return parse_postfix(toks, i + 1, n);
+      }
+    }
     if (t["kind"] == "plusplus" || t["kind"] == "minusminus") {
       let r = parse_unary(toks, i + 1);
       let op = "++";

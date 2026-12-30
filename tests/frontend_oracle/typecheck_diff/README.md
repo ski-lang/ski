@@ -14,7 +14,8 @@ method argument mismatch, too many function/method arguments, list element
 mismatch, struct field mismatch, nested call return, global declarations,
 member assignment, read-only `self` calling `&self` method, `&self` method as a
 value, missing type-level constructor call, protocol missing method and
-signature mismatch, and valid untyped reassignment/mixed-list inference.
+signature mismatch, `launch` task return wrapping, `task<T>` invariance,
+`wait!` non-task operands, and valid untyped reassignment/mixed-list inference.
 
 Known differences being tracked separately:
 

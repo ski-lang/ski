@@ -1,0 +1,3 @@
+func work(): int { return 1; }
+func as_task(): task<int> { return launch work(); }
+let t = launch as_task();

@@ -962,6 +962,55 @@ println(str(a) + ":" + b + ":" + str(c) + ":" + d + ":" + str(c2) + ":" + e.draw
         "7:ok:3:x:4:p:t:1:q:2:2\n",
     ),
     (
+        "launch_await_wait_tasks",
+        '''
+func double_it(n: int): int {
+  return n * 2;
+}
+func add_async(a: int, b: int): int {
+  return a + b;
+}
+struct Box {
+  value: int;
+  func get(self): int { return self.value; }
+}
+func make_box(x: int): Box { return Box { value: x }; }
+let t: task<int> = launch double_it(21);
+let a: int = t.wait();
+let b: int = await add_async(20, 22);
+let c: int = std.task.wait!(launch double_it(7));
+let d: int = wait!(launch double_it(8));
+let t2 = launch double_it(4);
+let e: int = wait! t2;
+let t3 = launch double_it(5);
+let f: int = std.task.wait! t3;
+let mt = launch make_box(13).get();
+let g: int = mt.wait();
+let h: int = await make_box(11).value;
+let i: int = await make_box(12).get();
+let j: int = (launch double_it(6)).wait();
+let k = launch double_it(9);
+let det = k.detach();
+let l: int = det.wait();
+let m = launch double_it(10);
+let try_res = m.try_wait();
+let n: int = std.task.wait(launch double_it(11));
+let typed: task<string> = launch str(23);
+let s: string = await str(24);
+let trace: string = "";
+func trace_task(x: int): int {
+  trace += str(x);
+  return x;
+}
+let p1 = launch trace_task(1);
+let p2 = launch trace_task(2);
+let r1: int = p1.wait();
+let r2: int = p2.wait();
+println(str(a) + ":" + str(b) + ":" + str(c) + ":" + str(d) + ":" + str(e) + ":" + str(f) + ":" + str(g) + ":" + str(h) + ":" + str(i) + ":" + str(j) + ":" + str(l) + ":" + str(try_res) + ":" + str(n) + ":" + typed.wait() + ":" + s + ":" + trace + ":" + str(r1 + r2));
+''',
+        "42:42:14:16:8:10:13:11:12:12:18:ok(20):22:23:24:12:3\n",
+    ),
+    (
         "let_const_destructuring",
         '''
 struct P { x: int; y: int; }
@@ -1495,6 +1544,43 @@ ERROR_CASES = [
         'let b = Limited<bool> { value: true };\n',
         "TYP0001",
     ),
+    (
+        "launch_expects_call",
+        "let x = launch 1;\n",
+        "PAR0001",
+    ),
+    (
+        "launch_wait_expression",
+        "func work(): int { return 1; }\n"
+        "let t = launch work();\n"
+        "let v = launch wait!(t);\n",
+        "PAR0001",
+    ),
+    (
+        "wait_macro_args",
+        "import std;\nwait!();\n",
+        "PAR0001",
+    ),
+    (
+        "wait_non_task",
+        "let x = 1;\nlet y = wait!(x);\n",
+        "TYP0001",
+    ),
+    (
+        "launch_task_result",
+        "func work(): int { return 1; }\n"
+        "func as_task(): task<int> { return launch work(); }\n"
+        "let t = launch as_task();\n",
+        "TYP0001",
+    ),
+    (
+        "task_invariance",
+        'struct Dog { name: string; }\n'
+        'struct Animal { name: string; }\n'
+        'func make_dog(): Dog { return Dog { name: "d" }; }\n'
+        'let t: task<Animal> = launch make_dog();\n',
+        "TYP0001",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -1581,6 +1667,16 @@ RUNTIME_ERROR_CASES = [
         'let b: any = Bad {};\n'
         'println(render(b));\n',
         "function render argument 1 (d) expects Drawable, got Bad",
+    ),
+    (
+        "task_failure_propagates",
+        "func fail_task(): int {\n"
+        "  let xs: list<int> = [1];\n"
+        "  return xs[5];\n"
+        "}\n"
+        "let v: int = await fail_task();\n"
+        "println(str(v));\n",
+        "list index 5 out of range",
     ),
 ]
 

@@ -2168,6 +2168,9 @@ package codegen {
     let fields = node["fields"];
     let callee = fields["callee"];
     let args = fields["args"];
+    let call_flags = 0;
+    if (std.dict.get(fields, "launch", false)) { call_flags = 1; }
+    if (std.dict.get(fields, "awaited", false)) { call_flags = call_flags + 2; }
     let ctor_type = std.dict.get(cg_ctor_calls, cg_node_key(node), null);
     if (ctor_type != null) {
       let desc = cg_add_field_or_enum(cg_source, ctor_type, "new");
@@ -2178,7 +2181,7 @@ package codegen {
         ci += 1;
       }
       let cargc = (args).length();
-      cg_emit(102, 0, cargc, cargc);
+      cg_emit(102, call_flags, cargc, cargc);
       return;
     }
     let handled = false;
@@ -2191,7 +2194,7 @@ package codegen {
         handled = true;
       }
     }
-    if (!handled && callee["kind"] == "member") {
+    if (!handled && callee["kind"] == "member" && call_flags == 0) {
       cg_compile_method_call(callee, args);
       return;
     }
@@ -2207,9 +2210,9 @@ package codegen {
     let type_args = std.dict.get(fields, "type_args", null);
     if (type_args != null && (type_args).length() > 0) {
       let desc = cg_add_call_desc(type_args);
-      cg_emit(102, 8, desc, argc);
+      cg_emit(102, call_flags + 8, desc, argc);
     } else {
-      cg_emit(102, 0, argc, argc);
+      cg_emit(102, call_flags, argc, argc);
     }
   }
 

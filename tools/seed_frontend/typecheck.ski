@@ -143,6 +143,32 @@ package typecheck {
     return ty;
   }
 
+  func tc_is_task_type(ty) {
+    if (ty == null) { return false; }
+    return std.string.starts_with(ty, "task<") &&
+           std.string.ends_with(ty, ">");
+  }
+
+  func tc_task_element(ty) {
+    let out: any = null;
+    if (tc_is_task_type(ty)) {
+      out = std.string.substr(ty, 5, (ty).length() - 6);
+    }
+    return out;
+  }
+
+  func tc_member_path(node) {
+    if (node == null) { return ""; }
+    let k = node["kind"];
+    if (k == "ident") { return node["fields"]["value"]; }
+    if (k == "member") {
+      let base = tc_member_path(node["fields"]["target"]);
+      if (base == "") { return ""; }
+      return base + "." + node["fields"]["name"];
+    }
+    return "";
+  }
+
   func tc_named_type_result(name, fields) {
     let targs = std.dict.get(fields, "type_args", null);
     if (targs == null || (targs).length() == 0) { return name; }
@@ -276,6 +302,12 @@ package typecheck {
       let ei = std.string.substr(expected, 6, (expected).length() - 7);
       let ai = std.string.substr(actual, 6, (actual).length() - 7);
       if (ei == ai) { return true; }
+    }
+    if (tc_is_task_type(expected) && tc_is_task_type(actual)) {
+      let ei = tc_task_element(expected);
+      let ai = tc_task_element(actual);
+      if (ei == ai) { return true; }
+      return ei == "any" || ai == "any";
     }
     let eb = tc_type_base_name(expected);
     let ab = tc_type_base_name(actual);
@@ -983,6 +1015,52 @@ package typecheck {
     return sig["return"];
   }
 
+  func tc_check_std_task_call(path, arg_types, args, node) {
+    let mname = std.string.substr(path, 9, (path).length() - 9);
+    if (mname == "sleep") { return "task<null>"; }
+    if (mname == "wait") {
+      if ((arg_types).length() == 0) { return "any"; }
+      let elem = tc_task_element(arg_types[0]);
+      if (elem != null) { return elem; }
+      return "any";
+    }
+    if (mname == "try_wait" || mname == "timeout") {
+      if ((arg_types).length() == 0) { return "any"; }
+      let elem = tc_task_element(arg_types[0]);
+      if (elem != null) { return "result<" + elem + ",error>"; }
+      return "any";
+    }
+    if (mname == "detach") {
+      if ((arg_types).length() == 0) { return "any"; }
+      return arg_types[0];
+    }
+    if (mname == "catch") {
+      if ((arg_types).length() == 0) { return "any"; }
+      let elem = tc_task_element(arg_types[0]);
+      if (elem != null) {
+        return "task<result<" + elem + ",error>>";
+      }
+      return "any";
+    }
+    if (mname == "wait_all" || mname == "try_wait_all") {
+      if ((arg_types).length() == 0) { return "any"; }
+      let list_ty = arg_types[0];
+      if (std.string.starts_with(list_ty, "list<") &&
+          std.string.ends_with(list_ty, ">")) {
+        let inner = std.string.substr(list_ty, 5, (list_ty).length() - 6);
+        let elem = tc_task_element(inner);
+        if (elem != null) {
+          if (mname == "try_wait_all") {
+            return "result<list<" + elem + ">,error>";
+          }
+          return "list<" + elem + ">";
+        }
+      }
+      return "any";
+    }
+    return "any";
+  }
+
   func tc_check_call_member(node) {
     let fields = node["fields"];
     let callee = fields["callee"];
@@ -991,7 +1069,53 @@ package typecheck {
     let mname = cfields["name"];
     let args = fields["args"];
     let arg_types = tc_check_expr_list(args);
+    let wait_sugar = std.dict.get(fields, "wait_sugar", false);
+    if (wait_sugar) {
+      if (target_ty == "any") { return "any"; }
+      let elem = tc_task_element(target_ty);
+      if (elem != null) { return elem; }
+      if (std.string.contains(target_ty, "|")) { return "any"; }
+      tc_add_error("TYP0001", "wait expects a task, got " + target_ty,
+                   callee);
+      return "any";
+    }
+    let mpath = tc_member_path(callee);
+    if (!wait_sugar && std.string.starts_with(mpath, "std.task.")) {
+      return tc_check_std_task_call(mpath, arg_types, args, node);
+    }
     if (target_ty == "any") { return "any"; }
+    if (tc_is_task_type(target_ty)) {
+      let elem = tc_task_element(target_ty);
+      let max_args = 0;
+      let result = "any";
+      if (mname == "wait") {
+        max_args = 1;
+        result = elem;
+      } else if (mname == "try_wait") {
+        max_args = 1;
+        result = "result<" + elem + ",error>";
+      } else if (mname == "detach") {
+        result = target_ty;
+      } else if (mname == "detached" || mname == "done" ||
+                 mname == "cancel") {
+        result = "bool";
+      } else if (mname == "catch") {
+        result = "task<result<" + elem + ",error>>";
+      } else {
+        tc_add_error("TYP0001",
+                     "type " + target_ty + " has no method '" + mname + "'",
+                     node);
+        return "any";
+      }
+      if ((arg_types).length() > max_args) {
+        tc_add_error("TYP0001",
+                     "task." + mname + " expects at most " +
+                     str(max_args) + " argument(s)", callee);
+      } else if (max_args == 1 && (arg_types).length() == 1) {
+        tc_require_node("int", arg_types[0], args[0], "");
+      }
+      return result;
+    }
     if (std.string.starts_with(target_ty, "type:")) {
       let tname = std.string.substr(target_ty, 5);
       if (mname == "new") {
@@ -1099,6 +1223,21 @@ package typecheck {
   }
 
   func tc_check_call(node) {
+    let result = tc_check_call_inner(node);
+    let fields = node["fields"];
+    if (std.dict.get(fields, "launch", false)) {
+      if (tc_is_task_type(result)) {
+        tc_add_error("TYP0001",
+                     "launch cannot start a call that already returns " +
+                     result + "; call it directly and use .wait()", node);
+        return "any";
+      }
+      return "task<" + result + ">";
+    }
+    return result;
+  }
+
+  func tc_check_call_inner(node) {
     let fields = node["fields"];
     let callee = fields["callee"];
     let args = fields["args"];
@@ -1237,6 +1376,16 @@ package typecheck {
     let target_ty = tc_check_node(fields["target"]);
     let name = fields["name"];
     if (target_ty == "any") { return "any"; }
+    if (tc_is_task_type(target_ty)) {
+      if (name == "wait" || name == "try_wait" || name == "detach" ||
+          name == "detached" || name == "done" || name == "cancel" ||
+          name == "catch") {
+        return "any";
+      }
+      tc_add_error("TYP0001",
+                   "type " + target_ty + " has no field '" + name + "'", node);
+      return "any";
+    }
     if (std.string.starts_with(target_ty, "type:")) {
       let tname = std.string.substr(target_ty, 5);
       let enum_info = tc_get_enum(tname);
@@ -1855,8 +2004,14 @@ package typecheck {
     if (kind == "export_package") { return "void"; }
     if (kind == "import") { tc_bind_import(node); return "void"; }
     if (kind == "error") {
-      tc_add_error("PAR0001",
-                   "unexpected token '" + node["fields"]["token"] + "'", node);
+      let efields = node["fields"];
+      let emsg = std.dict.get(efields, "message", "");
+      if (emsg == "") {
+        tc_add_error("PAR0001",
+                     "unexpected token '" + efields["token"] + "'", node);
+      } else {
+        tc_add_error("PAR0001", emsg, node);
+      }
       return "any";
     }
     return "any";

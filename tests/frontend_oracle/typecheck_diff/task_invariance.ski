@@ -1,0 +1,4 @@
+struct Dog { name: string; }
+struct Animal { name: string; }
+func make_dog(): Dog { return Dog { name: "d" }; }
+let t: task<Animal> = launch make_dog();
