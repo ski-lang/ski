@@ -201,6 +201,39 @@ def main():
         )
         ok &= compare(binary, "untyped-direct", untyped_direct)
 
+        local_structs = tmp_path / "local_structs.ski"
+        local_structs.write_text(
+            "import std;\n"
+            "struct LocalPoint { x: int; y: int; }\n"
+            "func read_sum(n) {\n"
+            "  let p = LocalPoint { x: 1, y: 2 };\n"
+            "  let total = 0;\n"
+            "  let i = 0;\n"
+            "  while (i < n) { total = total + p.x + p.y; i += 1; }\n"
+            "  return total;\n"
+            "}\n"
+            "func write_sum(n) {\n"
+            "  let p = LocalPoint { x: 1, y: 2 };\n"
+            "  let total = 0;\n"
+            "  let i = 0;\n"
+            "  while (i < n) {\n"
+            "    p.x += 1; p.y = p.y + 2;\n"
+            "    total = total + p.x + p.y; i += 1;\n"
+            "  }\n"
+            "  return total;\n"
+            "}\n"
+            "func make_point(n) {\n"
+            "  let p = LocalPoint { x: n, y: 2 };\n"
+            "  return p;\n"
+            "}\n"
+            "std.console.write_line(str(read_sum(5)));\n"
+            "std.console.write_line(str(write_sum(3)));\n"
+            "let q = make_point(7);\n"
+            'std.console.write_line(str(q.x) + ":" + str(q.y));\n',
+            encoding="utf-8",
+        )
+        ok &= compare(binary, "local-structs", local_structs)
+
         bad = tmp_path / "bad.ski"
         bad.write_text(
             "func fib(n) {\n"

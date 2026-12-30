@@ -1,5 +1,7 @@
 #include "compiler_optimize.h"
 
+#include "structtype.h"
+#include "structeval.h"
 #include "value_ops.h"
 #include "verifier.h"
 
@@ -9,6 +11,9 @@
 #include <cstring>
 #include <limits>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -630,6 +635,406 @@ void remove_nops(BytecodeIr &ir) {
     ir.locs = std::move(locs);
 }
 
+ski::bc::ScalarKind scalar_kind_from_value(const value_t *value) {
+    if (!value)
+        return ski::bc::ScalarKind::None;
+    switch (value->type) {
+        case T_int: return ski::bc::ScalarKind::Int;
+        case T_float: return ski::bc::ScalarKind::Float;
+        case T_bool: return ski::bc::ScalarKind::Bool;
+        case T_char: return ski::bc::ScalarKind::Char;
+        case T_byte: return ski::bc::ScalarKind::Byte;
+        default: return ski::bc::ScalarKind::None;
+    }
+}
+
+struct struct_slot_sroa {
+    uint32_t slot = 0;
+    uint32_t init_start = 0;
+    uint32_t new_struct_pc = 0;
+    uint32_t define_slot_pc = 0;
+    uint32_t pop_pc = 0;
+    std::vector<uint32_t> field_stack_positions;
+    std::vector<uint32_t> field_slots;
+    std::unordered_map<std::string, uint32_t> field_slot_by_name;
+};
+
+/*
+ * Scalarize read-only, non-escaping local structs whose fields are all
+ * closed scalar types and initialized from matching scalar constants.
+ *
+ * `let p = Point { x: 1, y: 2 }` becomes independent field slots; reads
+ * through `GET_INDEX_BASE_CACHED` become `LOAD_SLOT`.  Any slot/field escape,
+ * write, capture, or non-constant initializer leaves the struct untouched so
+ * the generic path keeps exact object/error semantics.
+ */
+bool scalarize_local_struct_slots(BytecodeIr &ir) {
+    const size_t count = ir.code.size();
+    if (count == 0 || ir.uses_defers || ir.has_closures ||
+        !ir.upvalues.empty() || ir.uses_handlers ||
+        !ir.param_patterns.empty() || !ir.patterns.empty() ||
+        ir.name.rfind("<top>", 0) == 0)
+        return false;
+
+    std::vector<uint8_t> jump_targets(count + 1, 0);
+    for (const Instr &ins : ir.code) {
+        const Op op = static_cast<Op>(ins.op);
+        if (op_has_jump_target(op) && ins.b <= count)
+            jump_targets[ins.b] = 1;
+    }
+
+    std::unordered_map<uint32_t, struct_slot_sroa> candidates;
+    for (size_t pc = 0; pc < count; ++pc) {
+        const Instr &ins = ir.code[pc];
+        if (static_cast<Op>(ins.op) != Op::NewStruct)
+            continue;
+        if (pc + 2 >= count || ins.b >= ir.constructs.size())
+            continue;
+        const Instr &define = ir.code[pc + 1];
+        const Instr &pop = ir.code[pc + 2];
+        if (static_cast<Op>(define.op) != Op::DefineSlot ||
+            (define.flags & 1) == 0 ||
+            static_cast<Op>(pop.op) != Op::Pop ||
+            define.b >= ir.slots.size())
+            continue;
+        const ski::bc::ConstructDesc &construct = ir.constructs[ins.b];
+        if (construct.is_ref || !construct.variant.empty() ||
+            !construct.type_args.empty() || construct.fields.empty())
+            continue;
+        bool spread = false;
+        for (bool item : construct.spread) {
+            if (item) {
+                spread = true;
+                break;
+            }
+        }
+        if (spread)
+            continue;
+        structtype_lookup_result lookup;
+        std::string lookup_error;
+        structtype_lookup_status status = structtype_lookup_type(
+            construct.source.c_str(), ir.package.c_str(),
+            construct.name.c_str(), lookup, lookup_error);
+        if (status != STRUCTTYPE_LOOKUP_FOUND ||
+            lookup.kind != STRUCTTYPE_LOOKUP_STRUCT ||
+            !lookup.structure || !lookup.structure->generic_params.empty())
+            continue;
+        struct_def *def = lookup.structure;
+        if (def->fields.empty() ||
+            def->fields.size() != construct.fields.size())
+            continue;
+        std::unordered_map<std::string, const field_def *> by_name;
+        bool fields_ok = true;
+        for (const field_def &field : def->fields) {
+            if (field.name.empty() ||
+                ski::bc::scalar_kind_from_constraint(&field.type) ==
+                    ski::bc::ScalarKind::None ||
+                !by_name.emplace(field.name, &field).second) {
+                fields_ok = false;
+                break;
+            }
+        }
+        if (!fields_ok)
+            continue;
+        const uint32_t nfields =
+            static_cast<uint32_t>(construct.fields.size());
+        if (pc < nfields)
+            continue;
+        const uint32_t init_start =
+            static_cast<uint32_t>(pc) - nfields;
+        std::vector<uint32_t> field_slots;
+        field_slots.reserve(nfields);
+        std::unordered_set<std::string> seen_fields;
+        std::unordered_map<std::string, uint32_t> slot_by_name;
+        for (uint32_t i = 0; i < nfields; ++i) {
+            const std::string &name = construct.fields[i];
+            auto field_it = by_name.find(name);
+            if (name.empty() || field_it == by_name.end() ||
+                !seen_fields.insert(name).second) {
+                fields_ok = false;
+                break;
+            }
+            const Instr &load = ir.code[init_start + i];
+            if (static_cast<Op>(load.op) != Op::LoadConst ||
+                load.b >= ir.consts.size() ||
+                ir.consts[load.b].kind != ConstantKind::Value ||
+                !ir.consts[load.b].value) {
+                fields_ok = false;
+                break;
+            }
+            const ski::bc::ScalarKind expected =
+                ski::bc::scalar_kind_from_constraint(&field_it->second->type);
+            if (expected == ski::bc::ScalarKind::None ||
+                scalar_kind_from_value(ir.consts[load.b].value.get()) !=
+                    expected) {
+                fields_ok = false;
+                break;
+            }
+            // Field slot index is patched after the candidate is accepted.
+            field_slots.push_back(i);
+            slot_by_name.emplace(name, i);
+        }
+        if (!fields_ok || field_slots.size() != nfields)
+            continue;
+        // Do not split a jump into the initialization sequence.
+        bool jump_inside = false;
+        for (uint32_t j = init_start; j <= pc + 2; ++j) {
+            if (jump_targets[j]) {
+                jump_inside = true;
+                break;
+            }
+        }
+        if (jump_inside || candidates.count(define.b))
+            continue;
+        struct_slot_sroa candidate;
+        candidate.slot = define.b;
+        candidate.init_start = init_start;
+        candidate.new_struct_pc = static_cast<uint32_t>(pc);
+        candidate.define_slot_pc = static_cast<uint32_t>(pc + 1);
+        candidate.pop_pc = static_cast<uint32_t>(pc + 2);
+        candidate.field_stack_positions = field_slots;
+        candidate.field_slots = std::move(field_slots);
+        for (uint32_t i = 0; i < nfields; ++i)
+            candidate.field_slot_by_name.emplace(
+                construct.fields[i], i);
+        candidates.emplace(candidate.slot, std::move(candidate));
+    }
+    if (candidates.empty())
+        return false;
+
+    // A field store / escape / alias disqualifies the candidate slot.
+    for (const ski::bc::StoreBackDesc &store_back : ir.store_back_descs) {
+        if (store_back.index_desc < ir.index_ops.size()) {
+            const ski::bc::IndexDesc &desc =
+                ir.index_ops[store_back.index_desc];
+            if (desc.base_kind == ski::bc::IndexBaseKind::Slot)
+                candidates.erase(desc.base_index);
+        }
+    }
+    for (size_t pc = 0; pc < count; ++pc) {
+        const Instr &ins = ir.code[pc];
+        const Op op = static_cast<Op>(ins.op);
+        auto reject_slot = [&](uint32_t slot) {
+            candidates.erase(slot);
+        };
+        switch (op) {
+            case Op::BinarySlots:
+                reject_slot(ins.a);
+                reject_slot(ins.b & 0xffffu);
+                reject_slot(ins.b >> 16);
+                break;
+            default:
+                break;
+        }
+        // Handle slot-referencing opcodes that are not the initial define.
+        if (op == Op::LoadSlot || op == Op::StoreSlot ||
+            op == Op::CompoundSlot || op == Op::IncDecSlot ||
+            op == Op::ClearSlot) {
+            reject_slot(ins.b);
+        } else if (op == Op::DefineSlot) {
+            for (auto it = candidates.begin(); it != candidates.end();) {
+                if (it->first == ins.b &&
+                    pc != it->second.define_slot_pc)
+                    it = candidates.erase(it);
+                else
+                    ++it;
+            }
+        } else if (op == Op::BindName && ins.a != UINT16_MAX) {
+            reject_slot(ins.a);
+        }
+        auto check_index_desc = [&](uint32_t desc_index, Op op_kind,
+                                    const Instr &instr) {
+            if (desc_index >= ir.index_ops.size())
+                return;
+            const ski::bc::IndexDesc &desc = ir.index_ops[desc_index];
+            if (desc.base_kind != ski::bc::IndexBaseKind::Slot)
+                return;
+            auto it = candidates.find(desc.base_index);
+            if (it == candidates.end())
+                return;
+            bool allowed = false;
+            if (op_kind == Op::GetIndexBaseCached &&
+                desc.fields.size() == 1 && desc.fields[0] &&
+                (desc.slices.empty() || !desc.slices[0]) &&
+                desc.const_key < ir.consts.size() &&
+                ir.consts[desc.const_key].kind == ConstantKind::Value &&
+                ir.consts[desc.const_key].value &&
+                ir.consts[desc.const_key].value->type == T_string) {
+                const std::string &field_name =
+                    ((const struct string_value_t *)
+                         ir.consts[desc.const_key].value.get())
+                        ->value;
+                allowed = it->second.field_slot_by_name.contains(field_name);
+                (void)instr;
+            }
+            if (!allowed)
+                candidates.erase(it);
+        };
+        if (op == Op::GetIndexBaseCached || op == Op::AssignIndex ||
+            op == Op::CompoundIndex || op == Op::IncDecIndex)
+            check_index_desc(ins.b, op, ins);
+    }
+    if (candidates.empty())
+        return false;
+
+    // Allocate scalar field slots and populate compiler slot hints.
+    for (auto &entry : candidates) {
+        struct_slot_sroa &candidate = entry.second;
+        const Instr &new_struct = ir.code[candidate.new_struct_pc];
+        const ski::bc::ConstructDesc &construct =
+            ir.constructs[new_struct.b];
+        structtype_lookup_result lookup;
+        std::string lookup_error;
+        if (structtype_lookup_type(construct.source.c_str(),
+                                   ir.package.c_str(),
+                                   construct.name.c_str(), lookup,
+                                   lookup_error) !=
+                STRUCTTYPE_LOOKUP_FOUND ||
+            lookup.kind != STRUCTTYPE_LOOKUP_STRUCT ||
+            !lookup.structure)
+            continue;
+        struct_def *def = lookup.structure;
+        std::unordered_map<std::string, uint32_t> slot_by_field;
+        for (const field_def &field : def->fields) {
+            ski::bc::SlotDesc slot;
+            slot.name = ir.slots[candidate.slot].name + "." + field.name;
+            slot.type = copy_type_constraint(&field.type);
+            slot.is_const = ir.slots[candidate.slot].is_const;
+            const uint32_t index = static_cast<uint32_t>(ir.slots.size());
+            ir.slots.push_back(std::move(slot));
+            slot_by_field.emplace(field.name, index);
+            while (ir.scalar_plan.slots.size() < ir.slots.size()) {
+                ski::bc::ScalarSlotInfo hint;
+                hint.index = static_cast<uint32_t>(
+                    ir.scalar_plan.slots.size());
+                ir.scalar_plan.slots.push_back(hint);
+            }
+            ir.scalar_plan.slots[index].kind =
+                ski::bc::scalar_kind_from_constraint(&field.type);
+            ir.scalar_plan.slots[index].immutable =
+                ir.slots[index].is_const;
+        }
+        candidate.field_slots.clear();
+        candidate.field_slot_by_name.clear();
+        for (const std::string &name : construct.fields) {
+            auto it = slot_by_field.find(name);
+            if (it == slot_by_field.end()) {
+                candidate.field_slots.clear();
+                break;
+            }
+            candidate.field_slots.push_back(it->second);
+            candidate.field_slot_by_name.emplace(name, it->second);
+        }
+    }
+    for (auto it = candidates.begin(); it != candidates.end();) {
+        if (it->second.field_slots.size() !=
+                it->second.field_stack_positions.size() ||
+            it->second.field_slot_by_name.empty())
+            it = candidates.erase(it);
+        else
+            ++it;
+    }
+    if (candidates.empty())
+        return false;
+
+    std::vector<uint32_t> old_to_new(count + 1, 0);
+    std::vector<std::pair<size_t, uint32_t>> jump_patches;
+    std::vector<Instr> new_code;
+    std::vector<ski::bc::SourceLoc> new_locs;
+    new_code.reserve(count + candidates.size() * 4);
+    new_locs.reserve(count + candidates.size() * 4);
+    for (size_t pc = 0; pc < count;) {
+        const Instr &ins = ir.code[pc];
+        const Op op = static_cast<Op>(ins.op);
+        const ski::bc::SourceLoc loc =
+            pc < ir.locs.size() ? ir.locs[pc] : ski::bc::SourceLoc{};
+        bool handled_init = false;
+        for (const auto &entry : candidates) {
+            const struct_slot_sroa &candidate = entry.second;
+            if (pc != candidate.init_start)
+                continue;
+            const uint32_t start_new =
+                static_cast<uint32_t>(new_code.size());
+            for (uint32_t i = 0; i < candidate.field_slots.size(); ++i) {
+                const Instr &load = ir.code[pc + i];
+                new_code.push_back(load);
+                new_locs.push_back(
+                    pc + i < ir.locs.size() ? ir.locs[pc + i]
+                                            : ski::bc::SourceLoc{});
+                Instr define;
+                define.op = static_cast<uint8_t>(Op::DefineSlot);
+                define.flags = 1;
+                define.a = 0;
+                define.b = candidate.field_slots[i];
+                new_code.push_back(define);
+                new_locs.push_back(loc);
+                Instr pop;
+                pop.op = static_cast<uint8_t>(Op::Pop);
+                pop.flags = 0;
+                pop.a = 0;
+                pop.b = 0;
+                new_code.push_back(pop);
+                new_locs.push_back(loc);
+            }
+            for (uint32_t j = candidate.init_start;
+                 j <= candidate.pop_pc; ++j)
+                old_to_new[j] = start_new;
+            pc = candidate.pop_pc + 1;
+            handled_init = true;
+            break;
+        }
+        if (handled_init)
+            continue;
+        old_to_new[pc] = static_cast<uint32_t>(new_code.size());
+        Instr rewritten = ins;
+        if (op == Op::GetIndexBaseCached && ins.b < ir.index_ops.size()) {
+            const ski::bc::IndexDesc &desc = ir.index_ops[ins.b];
+            if (desc.base_kind == ski::bc::IndexBaseKind::Slot) {
+                auto cand_it = candidates.find(desc.base_index);
+                if (cand_it != candidates.end() &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].kind ==
+                        ConstantKind::Value &&
+                    ir.consts[desc.const_key].value &&
+                    ir.consts[desc.const_key].value->type == T_string) {
+                    const std::string &field_name =
+                        ((const struct string_value_t *)
+                             ir.consts[desc.const_key].value.get())
+                            ->value;
+                    auto slot_it =
+                        cand_it->second.field_slot_by_name.find(field_name);
+                    if (slot_it !=
+                        cand_it->second.field_slot_by_name.end()) {
+                        rewritten.op =
+                            static_cast<uint8_t>(Op::LoadSlot);
+                        rewritten.flags = 0;
+                        rewritten.a = 0;
+                        rewritten.b = slot_it->second;
+                    }
+                }
+            }
+        }
+        const size_t new_index = new_code.size();
+        new_code.push_back(rewritten);
+        new_locs.push_back(loc);
+        if (op_has_jump_target(op))
+            jump_patches.emplace_back(new_index, ins.b);
+        ++pc;
+    }
+    old_to_new[count] = static_cast<uint32_t>(new_code.size());
+    for (const auto &patch : jump_patches) {
+        if (patch.second > count) {
+            // Leave malformed jumps to the verifier.
+            continue;
+        }
+        new_code[patch.first].b = old_to_new[patch.second];
+    }
+    ir.code = std::move(new_code);
+    ir.locs = std::move(new_locs);
+    ir.uses_slots = true;
+    return true;
+}
+
 void optimize_ir(BytecodeIr &ir) {
     if (!bytecode_optimization_enabled())
         return;
@@ -723,6 +1128,7 @@ bool bytecode_ir_inout_self_unchanged(const BytecodeIr &ir) {
 bool finalize_ir(ski::bc::BytecodeIr &ir, std::string &error) {
 
     optimize_ir(ir);
+    scalarize_local_struct_slots(ir);
     ir.call_method_ic.assign(ir.code.size(),
                                 ski::bc::MethodCallCacheEntry{});
     uint32_t max_stack = 0;

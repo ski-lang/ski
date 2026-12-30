@@ -1280,6 +1280,19 @@ bool run_from_source() {
             "}\ninferred_params\n",
             {newintval(2), newintval(3)}, T_int, 10,
             "inferred_params");
+        const bool struct_fields_ok = probe_scalar(
+            "struct LocalPoint { x: int; y: int; }\n"
+            "func struct_fields(n: int): int {\n"
+            "  let p = LocalPoint { x: 1, y: 2 };\n"
+            "  let total = 0;\n"
+            "  let i = 0;\n"
+            "  while (i < n) {\n"
+            "    total = total + p.x + p.y;\n"
+            "    i += 1;\n"
+            "  }\n"
+            "  return total;\n"
+            "}\nstruct_fields\n",
+            {newintval(4)}, T_int, 12, "struct_fields");
 
         auto generic_only = [&](const std::string &source,
                                 const char *label) -> bool {
@@ -1330,6 +1343,14 @@ bool run_from_source() {
             "func explicit_any(x: any): any { return x; }\n"
             "explicit_any\n",
             "explicit-any-boundary");
+        const bool struct_write_boundary_ok = generic_only(
+            "struct LocalWritePoint { x: int; y: int; }\n"
+            "func struct_write(n: int): int {\n"
+            "  let p = LocalWritePoint { x: 1, y: 2 };\n"
+            "  p.x = n;\n"
+            "  return p.x + p.y;\n"
+            "}\nstruct_write\n",
+            "struct-write-boundary");
         bool recursive_plan_ok = false;
         {
             struct value_t *fn = nullptr;
@@ -1429,10 +1450,11 @@ bool run_from_source() {
             !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
             !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
             !inferred_return_ok || !inferred_params_ok ||
+            !struct_fields_ok ||
             !recursive_plan_ok || !untyped_direct_plan_ok ||
             !defer_boundary_ok || !handler_boundary_ok ||
             !closure_boundary_ok || !mixed_return_boundary_ok ||
-            !explicit_any_boundary_ok) {
+            !explicit_any_boundary_ok || !struct_write_boundary_ok) {
             std::fprintf(stderr, "char/byte or boundary scalar probe failed\n");
             ok = false;
         }

@@ -572,3 +572,8 @@ CI 策略：
   - 递归自引用 / 互相调用的探测有线程局部 cycle guard，探测期间通过诊断 / `yyerror` suppression guard 保持用户诊断不变；跨 package / source 或诊断上下文不同的目标仅在函数体无自由名称（不依赖包全局）时允许探测，否则延迟到其所属上下文正常编译，避免调用方全局作用域污染导入模块函数 IR；探测限制为较小 AST（≤128 节点），并保留探测生成的 IR 供首次 VM / JIT / AOT 编译复用，避免重复编译和诊断副作用；探测失败缓存为 unavailable；`ScalarPlan::version`、序列化格式与 AOT helper 表不变；
   - `test_aot_probe` 新增未注解目标 `add_untyped` + 调用者 `calc_untyped` 的 guarded plan 与 direct-call descriptor 断言；`jit_smoke` 新增跨函数未注解 helper 直接调用与 int/float fallback 的 VM/JIT 差分；`call_bench` 的 `run` 现可生成 scalar plan 并直接调用未注解 `add`。
   - 同步修复 libuv 定时器使用过期缓存 loop 时间导致 `std.task.sleep` / async timeout 在长同步块后提前返回的问题：启动 timer 前调用 `uv_update_time()`；`runtime` 模块新增 busy-wait 后 `std.task.sleep` 最小持续时间回归，修复 LSan 并行 CI 中 `std.rpc pool circuit cooldown` 偶发 `cool=true` 的时序失败。
+- **局部结构体字段标量化 SROA P6 首批（2026-12-31）**
+  - `compiler_optimize` 新增保守 SROA pass：仅处理函数内非顶层、无闭包 / defer / handler / pattern 场景中，由 `NewStruct` 构造并通过 `DefineSlot` 绑定的局部结构体；要求结构体类型可解析、非 ref / 非枚举 / 非泛型，所有字段都有闭合标量类型且字面量字段全部显式给出并由匹配类型的标量 `LoadConst` 初始化；
+  - 以独立标量槽位替换结构体字段（保留字段名、类型与 const 属性，并清理所有字段初始化 / 控制流跳转映射），将只读常量字段读取 `GET_INDEX_BASE_CACHED` 重写为 `LOAD_SLOT`；任何槽位逃逸、别名、字段写入、IndexDesc / StoreBack 引用、跳入初始化序列或非标量字段都会拒绝该候选并保留原始通用路径；
+  - 重写发生在 `build_scalar_plan` 之前，因此流程槽位分析可自动证明字段槽位类型并让 `field_bench` 的 `sum` 进入共享 VM / JIT / AOT scalar plan；`ScalarPlan::version` / 序列化 / AOT helper 表不变；
+  - `aot_probe_test` 新增局部结构体字段循环 native probe（含 `struct_write` 写回边界保持 generic）；`jit_smoke` 新增结构体字段读取、字段写入和结构体逃逸返回的 VM/JIT 差分；`benchmarks/opt_stats_baseline.json` 同步更新 `field_bench` 指标。
