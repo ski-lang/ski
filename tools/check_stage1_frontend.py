@@ -2173,6 +2173,46 @@ println(str(r.x) + ":" + str(arr[0].x));
 ''',
         "[1, 2]:[(0, a)]\n[1, 2]:[2, 3]\n5.0:7.0\n",
     ),
+    (
+        "optional_chaining_and_nullable_ops",
+        '''
+import std;
+struct Node {
+  value: int;
+  next: Node?;
+  func add(self, d: int): int { return self.value + d; }
+}
+func bump(c: ref int): int {
+  c.* = c.* + 1;
+  return 1;
+}
+func make(v: int): Node {
+  return Node { value: v, next: null };
+}
+let n: Node? = null;
+let empty_val = n?.value;
+let empty_call = n?.add(1);
+let calls = ref(0);
+let skipped = n?.add(bump(calls));
+let live: Node? = make(5);
+let chain_node: Node = Node {
+  value: 7, next: Node { value: 9, next: null }
+};
+let chain = chain_node?.next?.value;
+let s: string? = null;
+let sl = s?.length();
+let ns: string? = "ab";
+let joined: string = ns + "c";
+let num: int? = 3;
+let powered: int = num ** 2;
+println(str(empty_val) + ":" + str(empty_call) + ":" +
+        str(skipped) + ":" + str(calls.*));
+println(str(live?.value) + ":" + str(live?.add(3)) + ":" +
+        str(chain) + ":" + str(sl));
+println(joined + ":" + str(powered));
+''',
+        "null:null:null:0\n5:8:9:null\nabc:9\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2628,6 +2668,15 @@ ERROR_CASES = [
         "ref_container_no_wrap",
         "struct Point { x: float; }\n"
         "let points: list<ref Point> = [Point { x: 1.0 }];\n",
+        "TYP0001",
+    ),
+    (
+        "optional_chain_narrowing",
+        "struct Point { x: int; }\n"
+        "func read(p: Point?): int {\n"
+        "  let v: int = p?.x;\n"
+        "  return v;\n"
+        "}\n",
         "TYP0001",
     ),
 ]

@@ -165,6 +165,9 @@ package bytecode {
       enc_u8(out, 1);
       enc_str(out, c["name"]);
       enc_u8(out, 0);
+    } else if (kind == 2) {
+      enc_u8(out, 2);
+      enc_type_constraint(out, c["type"]);
     } else if (kind == 3) {
       enc_u8(out, 3);
       out.push(c["payload"]);

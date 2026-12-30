@@ -1,0 +1,9 @@
+func f(g: (int) -> int?): int? {
+  let a = g(1);
+  return a;
+}
+func h(x: int): int? { return x; }
+let k: (int) -> int? = h;
+let nf: ((int) -> int)? = null;
+let gl: ((int) -> int)? = x -> x + 1;
+let hl: (int) -> int? = x -> null;

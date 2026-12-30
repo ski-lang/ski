@@ -25,10 +25,14 @@ package typecheck {
   let tc_gen_send_inferred = "";
   let tc_gen_yield_vars = {};
   let tc_warn_seen = {};
+  let tc_error_count = 0;
+  let tc_last_error_message = "";
   let tc_lambda_param_names = {};
   let tc_lambda_param_types = {};
 
   func tc_add_error(code, message, node) {
+    tc_error_count += 1;
+    tc_last_error_message = message;
     tc_diags.push({
       "severity": "error",
       "code": code,
@@ -345,67 +349,184 @@ package typecheck {
   func tc_function_type_info(ty) {
     if (ty == null) { return null; }
     let work = std.string.trim(tc_strip_opt_marker(ty));
-    if (std.string.starts_with(work, "(") == 0) { return null; }
-    if (std.string.ends_with(work, "?") == 1) {
-      work = std.string.trim(
-        std.string.substr(work, 0, (work).length() - 1));
-    }
-    let unwrapped = true;
-    while (unwrapped) {
-      unwrapped = false;
-      if (std.string.starts_with(work, "(") == 1 &&
-          std.string.ends_with(work, ")") == 1) {
-        let mc = tc_fn_matching_paren(work);
-        if (mc == (work).length() - 1) {
-          work = std.string.trim(
-            std.string.substr(work, 1, (work).length() - 2));
-          unwrapped = true;
+    let guard = 0;
+    while (guard < 16) {
+      guard += 1;
+      if (std.string.starts_with(work, "(") == 0) { return null; }
+      let close = tc_fn_matching_paren(work);
+      if (close < 0) { return null; }
+      let data = std.string.as_bytes(work);
+      let n = (data).length();
+      let after = close + 1;
+      while (after < n && (int(data[after]) == 32 ||
+                           int(data[after]) == 9)) {
+        after += 1;
+      }
+      if (after + 1 < n &&
+          int(data[after]) == 45 && int(data[after + 1]) == 62) {
+        let inner = std.string.trim(
+          std.string.substr(work, 1, close - 1));
+        let params = [];
+        let variadic = false;
+        let rest = "";
+        if (inner != "") {
+          let parts = tc_fn_split_top(inner, 44);
+          let pi = 0;
+          while (pi < (parts).length()) {
+            let part = parts[pi];
+            if (std.string.starts_with(part, "...") == 1) {
+              variadic = true;
+              rest = std.string.trim(
+                std.string.substr(part, 3, (part).length() - 3));
+            } else if (part != "") {
+              params.append_in_place(part);
+            }
+            pi += 1;
+          }
         }
+        let ret = std.string.trim(
+          std.string.substr(work, after + 2, n - after - 2));
+        if (ret == "") { return null; }
+        return {"params": params, "variadic": variadic, "rest": rest,
+                "ret": ret, "optional": tc_function_type_optional(ty)};
+      }
+      if (after == n ||
+          (after + 1 == n && int(data[after]) == 63)) {
+        work = std.string.trim(
+          std.string.substr(work, 1, close - 1));
+      } else {
+        return null;
       }
     }
-    if (std.string.starts_with(work, "(") == 0) { return null; }
-    let close = tc_fn_matching_paren(work);
-    if (close < 0) { return null; }
-    let data = std.string.as_bytes(work);
-    let n = (data).length();
-    let after = close + 1;
-    while (after < n && (int(data[after]) == 32 ||
-                         int(data[after]) == 9)) {
-      after += 1;
-    }
-    if (after + 1 >= n ||
-        int(data[after]) != 45 || int(data[after + 1]) != 62) {
-      return null;
-    }
-    let inner = std.string.trim(
-      std.string.substr(work, 1, close - 1));
-    let params = [];
-    let variadic = false;
-    let rest = "";
-    if (inner != "") {
-      let parts = tc_fn_split_top(inner, 44);
-      let pi = 0;
-      while (pi < (parts).length()) {
-        let part = parts[pi];
-        if (std.string.starts_with(part, "...") == 1) {
-          variadic = true;
-          rest = std.string.trim(
-            std.string.substr(part, 3, (part).length() - 3));
-        } else if (part != "") {
-          params.append_in_place(part);
-        }
-        pi += 1;
-      }
-    }
-    let ret = std.string.trim(
-      std.string.substr(work, after + 2, n - after - 2));
-    if (ret == "") { return null; }
-    return {"params": params, "variadic": variadic, "rest": rest,
-            "ret": ret, "optional": tc_function_type_optional(ty)};
+    return null;
   }
 
   func tc_is_function_type(ty) {
     return tc_function_type_info(ty) != null;
+  }
+
+  func tc_nullable_inner(ty): any {
+    if (ty == null) { return null; }
+    let text = str(ty);
+    if (std.string.ends_with(text, "?") == 0) { return null; }
+    let n = (text).length();
+    if (n < 2) { return null; }
+    if (std.string.starts_with(text, "(") == 1) {
+      let mc = tc_fn_matching_paren(text);
+      if (mc >= 0 && mc < n - 2) { return null; }
+    }
+    let body = std.string.trim(std.string.substr(text, 0, n - 1));
+    if (std.string.starts_with(body, "(") == 1 &&
+        std.string.ends_with(body, ")") == 1) {
+      let mc2 = tc_fn_matching_paren(body);
+      if (mc2 == (body).length() - 1) {
+        let inner = std.string.trim(
+          std.string.substr(body, 1, (body).length() - 2));
+        if (std.string.contains(inner, "->") == 1) {
+          return inner;
+        }
+      }
+    }
+    return body;
+  }
+
+  func tc_is_nullable_type(ty): bool {
+    if (ty == null) { return false; }
+    let text = str(ty);
+    if (text == "null") { return true; }
+    if (tc_nullable_inner(text) != null) { return true; }
+    if (std.string.contains(text, "|") == 1) {
+      let parts = std.string.split(text, "|");
+      let i = 0;
+      while (i < (parts).length()) {
+        let part = std.string.trim(parts[i]);
+        if (part == "null" || tc_is_nullable_type(part)) {
+          return true;
+        }
+        i += 1;
+      }
+    }
+    return false;
+  }
+
+  func tc_unwrap_ref_nullable(ty): string {
+    let out = str(ty);
+    let guard = 0;
+    let changed = true;
+    while (changed && guard < 16) {
+      guard += 1;
+      changed = false;
+      if (std.string.starts_with(out, "ref ") == 1) {
+        out = std.string.substr(out, 4, (out).length() - 4);
+        changed = true;
+      } else if (std.string.starts_with(out, "weak ") == 1) {
+        out = std.string.substr(out, 5, (out).length() - 5);
+        changed = true;
+      } else {
+        let inner = tc_nullable_inner(out);
+        if (inner != null) {
+          out = inner;
+          changed = true;
+        }
+      }
+    }
+    return out;
+  }
+
+  func tc_type_nullable(ty): any {
+    if (ty == null) { return null; }
+    let text = str(ty);
+    if (text == "" || text == "any" || text == "null") { return text; }
+    if (tc_nullable_inner(text) != null) { return text; }
+    if (std.string.contains(text, "|") == 1) {
+      if (tc_is_nullable_type(text)) { return text; }
+      return text + "|null";
+    }
+    if (tc_is_function_type(text)) { return "(" + text + ")?"; }
+    return text + "?";
+  }
+
+  func tc_union_parts(ty): any {
+    if (ty == null) { return []; }
+    let text = str(ty);
+    if (text == "") { return []; }
+    let inner = tc_nullable_inner(text);
+    if (inner != null) { return [inner, "null"]; }
+    if (text == "null") { return ["null"]; }
+    if (std.string.contains(text, "|") == 1) {
+      let parts = std.string.split(text, "|");
+      let out = [];
+      let i = 0;
+      while (i < (parts).length()) {
+        out.append_in_place(std.string.trim(parts[i]));
+        i += 1;
+      }
+      return out;
+    }
+    return [text];
+  }
+
+  func tc_add_possibly_null(ty, node, use, slot) {
+    if (node == null || ty == null) { return; }
+    let text = str(ty);
+    if (text == "any" || text == "invalid" || text == "void") { return; }
+    if (std.string.starts_with(text, "type:") == 1) { return; }
+    if (std.string.starts_with(text, "builtin:") == 1) { return; }
+    if (std.dict.has(tc_generic_vars, text) == 1) { return; }
+    if (!tc_is_nullable_type(text)) { return; }
+    let sp = node["span"];
+    let message = "possibly null value used as " + use +
+                  "; check for null or use ?.";
+    let key = str(sp["startOffset"]) + ":TYP0002:" + message + ":" + slot;
+    if (std.dict.has(tc_warn_seen, key) == 1) { return; }
+    tc_warn_seen[key] = true;
+    tc_diags.push({
+      "severity": "warning",
+      "code": "TYP0002",
+      "message": message,
+      "span": sp,
+      "notes": []
+    });
   }
 
   func tc_make_function_type(params, ret, variadic, rest) {
@@ -798,6 +919,20 @@ package typecheck {
                    "; use 'as " + tc_type_display(expected) +
                    "' if intentional", node);
       return;
+    }
+    if (tc_is_nullable_type(actual) &&
+        !tc_is_nullable_type(expected) &&
+        !tc_is_function_type(actual) &&
+        !tc_is_function_type(expected)) {
+      let base = tc_nullable_inner(actual);
+      if (base != null && tc_compatible(expected, base)) {
+        tc_add_error(
+          "TYP0001",
+          "implicit " + tc_type_display(actual) + " assigned to " +
+          tc_type_display(expected) + "; use 'as " +
+          tc_type_display(expected) + "' to narrow explicitly", node);
+        return;
+      }
     }
     if (!tc_compatible(expected, actual)) {
       let prefix = "";
@@ -1537,6 +1672,54 @@ package typecheck {
     return "list<" + elem + ">";
   }
 
+  func tc_binary_numeric_result(op, l, r): any {
+    if (l == "any" || r == "any") { return "any"; }
+    if (op == "*" &&
+        ((l == "string" && r == "int") ||
+         (l == "int" && r == "string"))) {
+      return "string";
+    }
+    let ln = l == "int" || l == "float" || l == "number" || l == "byte";
+    let rn = r == "int" || r == "float" || r == "number" || r == "byte";
+    if (ln && rn) {
+      if (l == "number" || r == "number") { return "number"; }
+      if (l == "float" || r == "float") { return "float"; }
+      if (l == "byte" && r == "byte") { return "byte"; }
+      return "int";
+    }
+    if (op == "+" &&
+        (l == "string" || l == "char" ||
+         r == "string" || r == "char")) {
+      return "string";
+    }
+    return "any";
+  }
+
+  func tc_nullable_arithmetic(op, left, right): any {
+    let lp = tc_union_parts(left);
+    let rp = tc_union_parts(right);
+    let out = "";
+    let i = 0;
+    while (i < (lp).length()) {
+      let j = 0;
+      while (j < (rp).length()) {
+        let res = tc_binary_numeric_result(op, lp[i], rp[j]);
+        if (res == "any") { return "any"; }
+        if (out == "") {
+          out = res;
+        } else if (out != res) {
+          let joined = tc_binary_numeric_result("+", out, res);
+          if (joined == "any") { return "any"; }
+          out = joined;
+        }
+        j += 1;
+      }
+      i += 1;
+    }
+    if (out == "") { return "any"; }
+    return out;
+  }
+
   func tc_check_unary(node) {
     let fields = node["fields"];
     let op = fields["op"];
@@ -1546,6 +1729,7 @@ package typecheck {
     }
     if (op == "-" || op == "+") {
       if (ty == "any") { return "any"; }
+      if (tc_is_nullable_type(ty)) { return "any"; }
       if (tc_is_numeric(ty)) { return ty; }
       tc_add_error("TYP0001",
                    "operator '" + op + "' is not defined for " + ty, node);
@@ -1553,6 +1737,7 @@ package typecheck {
     }
     if (op == "~") {
       if (ty == "any") { return "any"; }
+      if (tc_is_nullable_type(ty)) { return "any"; }
       if (ty == "int" || ty == "byte") { return ty; }
       tc_add_error("TYP0001",
                    "operator '~' is not defined for " + ty, node);
@@ -1620,9 +1805,15 @@ package typecheck {
       return "bool";
     }
     if (op == "<" || op == ">" || op == "<=" || op == ">=") {
-      if (left != "any" && right != "any" &&
-          (!(tc_is_numeric(left) && tc_is_numeric(right)) &&
-           !(left == "string" && right == "string"))) {
+      let lcmp = left;
+      let rcmp = right;
+      let linner = tc_nullable_inner(left);
+      if (linner != null) { lcmp = linner; }
+      let rinner = tc_nullable_inner(right);
+      if (rinner != null) { rcmp = rinner; }
+      if (lcmp != "any" && rcmp != "any" &&
+          (!(tc_is_numeric(lcmp) && tc_is_numeric(rcmp)) &&
+           !(lcmp == "string" && rcmp == "string"))) {
         tc_add_error("TYP0001",
                      "operator '" + op + "' is not defined for " +
                      left + " and " + right, node);
@@ -1633,10 +1824,18 @@ package typecheck {
       return "string";
     }
     if (op == "**") {
-      if (left == "any" || right == "any") { return "any"; }
-      if (tc_is_numeric(left) && tc_is_numeric(right)) {
-        if (left == "float" || right == "float") { return "float"; }
-        if (left == "int" || right == "int") { return "int"; }
+      tc_add_possibly_null(left, node, "a ** operand", "l");
+      tc_add_possibly_null(right, node, "a ** operand", "r");
+      let l = left;
+      let r = right;
+      let linner = tc_nullable_inner(l);
+      if (linner != null) { l = linner; }
+      let rinner = tc_nullable_inner(r);
+      if (rinner != null) { r = rinner; }
+      if (l == "any" || r == "any") { return "any"; }
+      if (tc_is_numeric(l) && tc_is_numeric(r)) {
+        if (l == "float" || r == "float") { return "float"; }
+        if (l == "int" || r == "int") { return "int"; }
         return "byte";
       }
       tc_add_error("TYP0001",
@@ -1645,6 +1844,11 @@ package typecheck {
       return "any";
     }
     if (op == "+" || op == "-" || op == "*" || op == "/" || op == "%") {
+      tc_add_possibly_null(left, node, "an arithmetic operand", "l");
+      tc_add_possibly_null(right, node, "an arithmetic operand", "r");
+      if (tc_is_nullable_type(left) || tc_is_nullable_type(right)) {
+        return tc_nullable_arithmetic(op, left, right);
+      }
       if (left == "any" || right == "any") { return "any"; }
       if (tc_is_numeric(left) && tc_is_numeric(right)) {
         if (left == "float" || right == "float") { return "float"; }
@@ -1657,6 +1861,9 @@ package typecheck {
       return "any";
     }
     if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
+      if (tc_is_nullable_type(left) || tc_is_nullable_type(right)) {
+        return "any";
+      }
       if (left == "any" || right == "any") { return "any"; }
       let l = 0;
       if (left == "int" || left == "byte") {
@@ -2184,6 +2391,11 @@ package typecheck {
       target_ty = std.string.substr(target_ty, 4,
                                     (target_ty).length() - 4);
     }
+    let nullable_target = tc_is_nullable_type(target_ty);
+    if (nullable_target) {
+      let inner = tc_nullable_inner(target_ty);
+      if (inner != null) { target_ty = inner; }
+    }
     let mname = cfields["name"];
     let args = fields["args"];
     let arg_types = tc_check_expr_list(args);
@@ -2454,6 +2666,11 @@ package typecheck {
     if (callee["kind"] == "member") {
       return tc_check_call_member(node);
     }
+    if (callee["kind"] == "optional_chain") {
+      tc_check_node(callee);
+      tc_check_expr_list(args);
+      return "any";
+    }
     if (callee["kind"] != "ident") {
       let cty = tc_check_node(callee);
       let arg_types = tc_check_expr_list(args);
@@ -2509,6 +2726,10 @@ package typecheck {
       if (bound != null) {
         let bty = str(bound);
         let arg_types = tc_check_expr_list(args);
+        if (tc_is_nullable_type(bty)) {
+          tc_add_possibly_null(bty, node, "a call target", "");
+          return "any";
+        }
         if (std.string.starts_with(bty, "builtin:std.iter.")) {
           let bpath = std.string.substr(bty, 8,
                                        (bty).length() - 8);
@@ -2684,6 +2905,8 @@ package typecheck {
       target_ty = std.string.substr(target_ty, 4,
                                     (target_ty).length() - 4);
     }
+    let minner = tc_nullable_inner(target_ty);
+    if (minner != null) { target_ty = minner; }
     let name = fields["name"];
     let mpath = tc_member_path(node);
     if (mpath == "std.iter.map" || mpath == "std.iter.filter" ||
@@ -2762,10 +2985,16 @@ package typecheck {
   func tc_check_index(node) {
     let fields = node["fields"];
     let target_ty = tc_check_node(fields["target"]);
+    let nullable_base = tc_is_nullable_type(target_ty);
+    if (nullable_base) {
+      tc_add_possibly_null(target_ty, node, "an index base", "");
+    }
     if (std.string.starts_with(target_ty, "ref ")) {
       target_ty = std.string.substr(target_ty, 4,
                                     (target_ty).length() - 4);
     }
+    let iinner = tc_nullable_inner(target_ty);
+    if (iinner != null) { target_ty = iinner; }
     let index_ty = tc_check_node(fields["index"]);
     if (target_ty == "any") {
       if (tc_gen_active && fields["target"] != null &&
@@ -2806,6 +3035,7 @@ package typecheck {
       return "int";
     }
     if (target_ty == "dict") { return "any"; }
+    if (nullable_base) { return "any"; }
     tc_require("int", index_ty, fields["index"], "index");
     tc_add_error("TYP0001", "cannot index type " + target_ty, node);
     return "any";
@@ -2866,6 +3096,92 @@ package typecheck {
       return std.string.substr(ty, 0, (ty).length() - 1);
     }
     return ty;
+  }
+
+  func tc_method_bound_type(sig, owner_gp, base_ty): any {
+    let params = sig["params"];
+    let ptypes = sig["param_types"];
+    let raw_ptypes = std.dict.get(sig, "raw_param_types", ptypes);
+    let offset = 0;
+    if ((params).length() > 0 && params[0] == "self") { offset = 1; }
+    let fixed = [];
+    let rest = "any";
+    let variadic = std.dict.get(sig, "variadic", false);
+    let vidx = std.dict.get(sig, "variadic_index", -1);
+    let dflags = std.dict.get(sig, "param_defaults", []);
+    let default_count = 0;
+    let i = offset;
+    while (i < (params).length()) {
+      let pt = "any";
+      if (i < (ptypes).length()) { pt = ptypes[i]; }
+      if ((owner_gp).length() > 0 && base_ty != null &&
+          i < (raw_ptypes).length()) {
+        let raw = raw_ptypes[i];
+        pt = tc_substitute_from_type(raw, pt, owner_gp, base_ty);
+      }
+      if (variadic && i == vidx) {
+        rest = pt;
+      } else {
+        fixed.append_in_place(pt);
+        if (i < (dflags).length() && dflags[i]) {
+          default_count += 1;
+        }
+      }
+      i += 1;
+    }
+    let ret = sig["return"];
+    if ((owner_gp).length() > 0 && base_ty != null) {
+      let raw_ret = std.dict.get(sig, "raw_return", ret);
+      ret = tc_substitute_from_type(raw_ret, ret, owner_gp, base_ty);
+    }
+    let ft = tc_make_function_type(fixed, ret, variadic, rest);
+    return tc_mark_function_optional(ft, default_count);
+  }
+
+  func tc_optional_member_type(base_ty, name): any {
+    let base = tc_unwrap_ref_nullable(base_ty);
+    if (base == "" || base == "any") { return "any"; }
+    if (std.string.starts_with(base, "type:") == 1) { return "any"; }
+    if (tc_is_task_type(base)) { return "any"; }
+    if (std.string.starts_with(base, "list<") ||
+        std.string.starts_with(base, "dict<") ||
+        base == "string" || base == "dict") {
+      return "any";
+    }
+    let lookup = tc_type_base_name(base);
+    let info = tc_get_struct(lookup);
+    if (info == null) { info = tc_get_enum(lookup); }
+    if (info == null) { info = tc_get_proto(lookup); }
+    if (info == null) { return "any"; }
+    let fmap = std.dict.get(info, "fields", null);
+    if (fmap != null) {
+      let fty = std.dict.get(fmap, name, null);
+      if (fty != null) {
+        let raw_fmap = std.dict.get(info, "raw_fields", null);
+        let gparams = std.dict.get(info, "generic_params", []);
+        if (raw_fmap != null && (gparams).length() > 0) {
+          let raw = std.dict.get(raw_fmap, name, null);
+          if (raw != null) {
+            fty = tc_substitute_from_type(raw, fty, gparams, base);
+          }
+        }
+        return fty;
+      }
+    }
+    let methods = std.dict.get(info, "methods", {});
+    let sig = std.dict.get(methods, name, null);
+    if (sig != null) {
+      let gparams = std.dict.get(info, "generic_params", []);
+      return tc_method_bound_type(sig, gparams, base);
+    }
+    return "any";
+  }
+
+  func tc_check_optional_chain(node): any {
+    let fields = node["fields"];
+    let target_ty = tc_check_node(fields["target"]);
+    let mty = tc_optional_member_type(target_ty, fields["name"]);
+    return tc_type_nullable(mty);
   }
 
   func tc_last_dot(text) {
@@ -3261,7 +3577,8 @@ package typecheck {
       }
       return;
     }
-    if (kind == "incdec" || kind == "member") {
+    if (kind == "incdec" || kind == "member" ||
+        kind == "optional_chain") {
       if (std.dict.get(fields, "target", null) != null) {
         tc_scan_do_returns(fields["target"]);
       } else if (std.dict.get(fields, "expr", null) != null) {
@@ -3672,6 +3989,9 @@ package typecheck {
     if (kind == "call") { return tc_check_call(node); }
     if (kind == "spread") { return tc_check_node(node["fields"]["value"]); }
     if (kind == "group") { return tc_check_node(node["fields"]["expr"]); }
+    if (kind == "optional_chain") {
+      return tc_check_optional_chain(node);
+    }
     if (kind == "member") { return tc_check_member(node); }
     if (kind == "index") { return tc_check_index(node); }
     if (kind == "unary") { return tc_check_unary(node); }
@@ -3737,21 +4057,29 @@ package typecheck {
         }
       }
       let actual = "any";
+      let err_before = tc_error_count;
       if (declared != null) {
         actual = tc_check_value(declared, fields["value"]);
       } else {
         actual = tc_check_node(fields["value"]);
       }
       let ty = actual;
+      let suppress_any_warning = false;
+      if (tc_error_count > err_before) {
+        let lerrm = tc_last_error_message;
+        let seed_only =
+          std.string.starts_with(lerrm, "undefined name ") == 1 ||
+          std.string.starts_with(lerrm, "undefined function ") == 1;
+        if (!seed_only) { suppress_any_warning = true; }
+      }
       if (declared != null) {
         tc_require_node(declared, actual, fields["value"], "");
         ty = declared;
       } else if (actual == "any" && fields["value"] != null &&
-                 fields["value"]["kind"] == "yield") {
+                 declared == null && !suppress_any_warning) {
         tc_add_warning(
           "TYP0002",
-          "cannot infer a type for " + name + "; annotate it",
-          fields["value"]);
+          "cannot infer a type for " + name + "; annotate it", node);
       }
       tc_define_var(name, ty, node, declared != null);
       return "void";
@@ -4918,6 +5246,8 @@ package typecheck {
     tc_gen_send_inferred = "";
     tc_gen_yield_vars = {};
     tc_warn_seen = {};
+    tc_error_count = 0;
+    tc_last_error_message = "";
     let items = program["fields"]["items"];
     tc_validate_defers(items);
     tc_defer_failed = false;

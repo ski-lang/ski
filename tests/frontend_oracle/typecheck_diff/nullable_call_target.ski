@@ -1,0 +1,4 @@
+func f(g: ((int) -> int)?, x: int?) {
+  let a = g(1);
+  let b = x();
+}

@@ -385,6 +385,12 @@ package parser {
         }
         out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
                    call_fields);
+      } else if (t["kind"] == "question_dot") {
+        let name = tok(toks, j + 1);
+        j += 2;
+        out = node("optional_chain",
+                   span_dict(out["span"], name["span"]),
+                   {"target": out, "name": name["text"]});
       } else if (t["kind"] == "dot") {
         if (tok(toks, j + 1)["kind"] == "star") {
           let star = tok(toks, j + 1);

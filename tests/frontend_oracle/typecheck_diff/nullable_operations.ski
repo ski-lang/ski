@@ -1,0 +1,7 @@
+func f(x: int?, s: string?) {
+  let y = x + 1;
+  let z = s + "a";
+  let i = x[0];
+  let p = x ** 2;
+  let q: int = p;
+}

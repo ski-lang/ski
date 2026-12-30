@@ -1,0 +1,13 @@
+struct Node {
+  v: int;
+  next: Node?;
+  func add(self, d: int): int { return self.v + d; }
+}
+func f(n: Node?) {
+  let a: int? = n?.v;
+  if (a != null) {}
+  let b = n?.next?.v;
+  let c: Node? = n;
+  let d = c?.add(1);
+  let e: int? = n?.v;
+}

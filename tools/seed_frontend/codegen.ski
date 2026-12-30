@@ -370,6 +370,11 @@ package codegen {
     return (cg_ir["consts"]).length() - 1;
   }
 
+  func cg_add_type_const(type_text) {
+    let desc = cg_type_from_text(type_text, cg_source);
+    return cg_add_const({"kind": 2, "type": desc});
+  }
+
   func cg_add_name(name) {
     return cg_add_const({"kind": 1, "name": name});
   }
@@ -2426,6 +2431,21 @@ package codegen {
       cg_compile_call(node);
       return;
     }
+    if (kind == "optional_chain") {
+      cg_compile_expr(fields["target"]);
+      cg_emit(30, 0, 0, 0);
+      let null_const = cg_add_type_const("null");
+      cg_emit(53, 0, 0, null_const);
+      let jump_null = cg_emit(57, 0, 0, 0);
+      let name_idx = cg_add_name(fields["name"]);
+      cg_emit(64, 0, 0, name_idx);
+      let jump_end = cg_emit(55, 0, 0, 0);
+      cg_patch(jump_null, cg_code_length());
+      cg_emit(29, 0, 0, 0);
+      cg_emit(1, 0, 0, 0);
+      cg_patch(jump_end, cg_code_length());
+      return;
+    }
     if (kind == "member") {
       let target = fields["target"];
       let member_name = fields["name"];
@@ -2709,6 +2729,27 @@ package codegen {
     let type_args = std.dict.get(fields, "type_args", null);
     let type_arg_list = [];
     if (type_args != null) { type_arg_list = type_args; }
+    if (callee["kind"] == "optional_chain" && call_flags == 0) {
+      cg_compile_expr(callee);
+      cg_emit(30, 0, 0, 0);
+      let null_const = cg_add_type_const("null");
+      cg_emit(53, 0, 0, null_const);
+      let jump_null = cg_emit(57, 0, 0, 0);
+      let spread_flags = cg_compile_spread_args(args);
+      let argc = (args).length();
+      if (has_spread) {
+        let desc = cg_add_call_desc(spread_flags, type_arg_list, "", 0);
+        cg_emit(99, call_flags, 0, desc);
+      } else {
+        cg_emit(102, call_flags, argc, argc);
+      }
+      let jump_end = cg_emit(55, 0, 0, 0);
+      cg_patch(jump_null, cg_code_length());
+      cg_emit(29, 0, 0, 0);
+      cg_emit(1, 0, 0, 0);
+      cg_patch(jump_end, cg_code_length());
+      return;
+    }
     let ctor_type = std.dict.get(cg_ctor_calls, cg_node_key(node), null);
     if (ctor_type != null) {
       let desc = cg_add_field_or_enum(cg_source, ctor_type, "new");
@@ -4182,6 +4223,10 @@ package codegen {
       return;
     }
     if (kind == "member") {
+      cg_scan_ref_names(fields["target"]);
+      return;
+    }
+    if (kind == "optional_chain") {
       cg_scan_ref_names(fields["target"]);
       return;
     }

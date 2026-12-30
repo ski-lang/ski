@@ -1,0 +1,4 @@
+struct Node { v: int; }
+func f(n: Node?) {
+  let a: int = n?.v;
+}
