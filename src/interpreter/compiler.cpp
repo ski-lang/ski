@@ -507,9 +507,61 @@ struct Compiler {
         return true;
     }
 
+    static const ast_type_fact *stored_type_fact(const ast *node) {
+        if (!node)
+            return nullptr;
+        switch (node->nodetype) {
+            case 'C':
+            case '+':
+            case '-':
+            case '*':
+            case '/':
+            case '%':
+            case '&':
+            case '|':
+            case '^':
+            case 's':
+            case 'r':
+            case NODE_BINARY_USHR:
+            case '1':
+            case '2':
+            case '3':
+            case '4':
+            case '5':
+            case '6':
+                return &((const struct ufncall *)node)->static_result;
+            case 'G':
+                return &((const struct index_node *)node)->static_result;
+            default:
+                return nullptr;
+        }
+    }
+
+    static const TypeNode *recorded_type_fact(const ast *node) {
+        const ast_type_fact *fact = stored_type_fact(node);
+        /* Only closed exact (Proven) facts may influence compiler control
+         * decisions such as receiver writeback/method resolution.  Hint
+         * facts are recorded for guarded consumers but never treated as
+         * static guarantees here. */
+        if (!fact || !fact->type ||
+            fact->confidence != AST_TYPE_FACT_PROVEN)
+            return nullptr;
+        return static_cast<const TypeNode *>(fact->type);
+    }
+
+    static bool recorded_type_constraint(const ast *node,
+                                         struct type_constraint &out) {
+        const TypeNode *fact = recorded_type_fact(node);
+        if (!fact || type_node_mentions_var(fact))
+            return false;
+        return constraint_from_type_node(fact, out);
+    }
+
     bool infer_decl_type(ast *value, struct type_constraint &out) {
         if (!value)
             return false;
+        if (recorded_type_constraint(value, out))
+            return true;
         if (value->nodetype == 'N' || value->nodetype == NODE_CAST ||
             value->nodetype == 'G' || value->nodetype == 'j' ||
             value->nodetype == NODE_REF_TARGET) {
@@ -4505,6 +4557,8 @@ struct Compiler {
     const TypeNode *receiver_type(ast *node) {
         if (!node)
             return nullptr;
+        if (const TypeNode *fact = recorded_type_fact(node))
+            return fact;
         if (node->nodetype == 'N') {
             const char *name = ((struct symref *)node)->name;
             const struct type_constraint *type = nullptr;

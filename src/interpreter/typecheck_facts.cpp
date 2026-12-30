@@ -2,6 +2,7 @@
 
 #include "ast.h"
 #include "ast_analysis.h"
+#include "opt_stats.h"
 #include "typecheck_narrow.h"
 
 namespace ski {
@@ -175,6 +176,57 @@ void merge_facts(NarrowFacts &target, const NarrowFacts &source) {
         if (target.originals.find(entry.first) == target.originals.end())
             target.originals[entry.first] = entry.second;
     }
+}
+
+namespace {
+
+struct ast_type_fact *writable_ast_type_fact(struct ast *expr) {
+    if (!expr)
+        return nullptr;
+    switch (expr->nodetype) {
+        case 'C':
+        case '+':
+        case '-':
+        case '*':
+        case '/':
+        case '%':
+        case '&':
+        case '|':
+        case '^':
+        case 's':
+        case 'r':
+        case NODE_BINARY_USHR:
+        case '1':
+        case '2':
+        case '3':
+        case '4':
+        case '5':
+        case '6':
+            return &((struct ufncall *)expr)->static_result;
+        case 'G':
+            return &((struct index_node *)expr)->static_result;
+        default:
+            return nullptr;
+    }
+}
+
+} // namespace
+
+void record_ast_type_fact(struct ast *expr, const TypeNode *type) {
+    struct ast_type_fact *fact = writable_ast_type_fact(expr);
+    if (!fact)
+        return;
+    if (!type || type->kind == TYPE_ANY || type->kind == TYPE_INVALID) {
+        *fact = ast_type_fact{};
+        return;
+    }
+    const bool proven =
+        type_is_exact_closed(type) && !type->nullable &&
+        !type_contains_vars(type);
+    fact->type = type;
+    fact->confidence = proven ? AST_TYPE_FACT_PROVEN
+                              : AST_TYPE_FACT_HINT;
+    ski::optstats::note_type_fact(proven);
 }
 
 } // namespace typecheck

@@ -1022,6 +1022,15 @@ const TypeNode *signature_result_type(const FunctionSig &sig) {
     return result;
 }
 
+const TypeNode *function_code_result_type(const struct function_code *code) {
+    if (!code)
+        return nullptr;
+    const struct type_constraint *ret =
+        code->ret_type ? code->ret_type.get()
+                       : code->inferred_ret_type.get();
+    return ret ? type_from_constraint(ret) : nullptr;
+}
+
 struct ast *find_single_return(struct ast *node, int &count) {
     if (!node)
         return NULL;
@@ -1045,10 +1054,8 @@ FunctionSig method_signature_from_code(const struct function_code *code) {
         return sig;
     sig = signature_from_symlist(code->sl, true);
     apply_inferred_param_types(code, sig, true);
-    const struct type_constraint *ret =
-        code->ret_type ? code->ret_type.get()
-                       : code->inferred_ret_type.get();
-    sig.result = ret ? type_from_constraint(ret) : type_any();
+    const TypeNode *ret = function_code_result_type(code);
+    sig.result = ret ? ret : type_any();
     sig.is_generator = code->is_generator;
     return sig;
 }

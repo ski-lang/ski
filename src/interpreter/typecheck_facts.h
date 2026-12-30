@@ -31,6 +31,12 @@ void apply_narrow_facts(detail::Env &target, const detail::Env &source,
                         const NarrowFacts &facts);
 void merge_facts(NarrowFacts &target, const NarrowFacts &source);
 
+/* Persist the checker's inferred result type onto AST expression nodes that
+ * the compiler reads for static slot/declaration hints.  `type` is an
+ * interned process-lifetime TypeNode pointer; passing any/null clears the
+ * stored fact so repeated checks never keep stale precision. */
+void record_ast_type_fact(struct ast *expr, const TypeNode *type);
+
 } // namespace typecheck
 } // namespace ski
 

@@ -519,6 +519,54 @@ bool run_from_source() {
                      error.c_str());
         ok = false;
     }
+    {
+        struct value_t *fact_fn = nullptr;
+        std::string fact_error;
+        const bool made = script_eval(
+            "struct FactPoint { x: int; y: int; }\n"
+            "struct FactHolder {\n"
+            "  func point(self): FactPoint {\n"
+            "    return FactPoint { x: 7, y: 9 };\n"
+            "  }\n"
+            "}\n"
+            "func read_point(h: FactHolder): int { return h.point().x; }\n"
+            "read_point\n",
+            options, fact_fn, fact_error);
+        bool fact_ok = made && fact_fn && fact_fn->type == T_func;
+        if (!fact_ok) {
+            std::fprintf(stderr,
+                         "type-fact compile probe failed: %s\n",
+                         fact_error.c_str());
+            ok = false;
+        } else {
+            ski::intrusive_ptr<function_def> fact_def =
+                ((struct func_value_t *)fact_fn)->def;
+            ski::bc::BytecodeIrPtr fact_ir =
+                ski_vm_prepare_function_body(fact_def);
+            bool found_hint = false;
+            if (fact_ir) {
+                for (const ski::bc::Instr &ins : fact_ir->code) {
+                    if (static_cast<ski::bc::Op>(ins.op) ==
+                            ski::bc::Op::GetFieldName &&
+                        ins.a == 1 &&
+                        ins.b < fact_ir->consts.size() &&
+                        fact_ir->consts[ins.b].kind ==
+                            ski::bc::ConstantKind::Name &&
+                        fact_ir->consts[ins.b].name == "x") {
+                        found_hint = true;
+                        break;
+                    }
+                }
+            }
+            if (!fact_ir || !found_hint) {
+                std::fprintf(stderr,
+                             "compiler did not consume method result type "
+                             "fact for field hint\n");
+                ok = false;
+            }
+            freeval(fact_fn);
+        }
+    }
     auto probe_expression =
         [&](const std::string &source,
             const std::vector<long long> &inputs,

@@ -235,6 +235,8 @@ void apply_implicit_generic_param_types(FunctionSig &sig,
 /* Type implied by an unannotated tuple parameter pattern, or null. */
 const TypeNode *tuple_pattern_param_type(struct symlist *item);
 const TypeNode *signature_result_type(const FunctionSig &sig);
+/* Declared return type, else the checker-inferred return type, else null. */
+const TypeNode *function_code_result_type(const struct function_code *code);
 FunctionSig method_signature_from_code(const struct function_code *code);
 FunctionSig method_signature_from_def(const struct funcdef *def);
 struct ast *find_single_return(struct ast *node, int &count);

@@ -58,6 +58,8 @@ struct TypeStats {
     std::atomic<unsigned long long> bindings_total{0};
     std::atomic<unsigned long long> bindings_annotated{0};
     std::atomic<unsigned long long> bindings_implicit_any{0};
+    std::atomic<unsigned long long> facts_total{0};
+    std::atomic<unsigned long long> facts_proven{0};
     std::atomic<unsigned long long> inferred_returns{0};
     ClassCounters return_classes;
     std::atomic<unsigned long long> generic_calls{0};
@@ -152,6 +154,12 @@ void note_binding_impl(bool annotated, bool implicit_any) {
             1, std::memory_order_relaxed);
 }
 
+void note_type_fact_impl(bool proven) {
+    g_type_stats.facts_total.fetch_add(1, std::memory_order_relaxed);
+    if (proven)
+        g_type_stats.facts_proven.fetch_add(1, std::memory_order_relaxed);
+}
+
 void note_return_inference_impl(TypeClass cls) {
     g_type_stats.inferred_returns.fetch_add(1, std::memory_order_relaxed);
     g_type_stats.return_classes.note(cls);
@@ -226,6 +234,15 @@ void report() {
             ? bindings_total - bindings_annotated
             : 0,
         g_type_stats.bindings_implicit_any.load(std::memory_order_relaxed));
+    const unsigned long long facts_total =
+        g_type_stats.facts_total.load(std::memory_order_relaxed);
+    const unsigned long long facts_proven =
+        g_type_stats.facts_proven.load(std::memory_order_relaxed);
+    std::fprintf(stderr,
+                 "[type-stats] facts total=%llu proven=%llu hint=%llu\n",
+                 facts_total, facts_proven,
+                 facts_total >= facts_proven ? facts_total - facts_proven
+                                             : 0);
     print_class_counts(
         "returns",
         g_type_stats.inferred_returns.load(std::memory_order_relaxed),

@@ -136,6 +136,34 @@ RETURN_CASES = [
         "string",
     ),
     (
+        "return-lambda-multibranch-map",
+        "import std;\n"
+        "func scale(xs: list<int>) {\n"
+        "  return std.list.map(xs, func(x) {\n"
+        "    if (x > 0) { return x * 2; }\n"
+        "    return -x;\n"
+        "  });\n"
+        "}\n"
+        "let result = scale([1, -2]);\n",
+        "list<int>",
+    ),
+    (
+        "return-custom-iterable-inferred-iter",
+        "import std;\n"
+        "struct PairBox {\n"
+        "  items: list<int>;\n"
+        "  func iter(self) {\n"
+        "    return std.list.iter(self.items);\n"
+        "  }\n"
+        "}\n"
+        "func first(b: PairBox) {\n"
+        "  for x in b { return x; }\n"
+        "  return 0;\n"
+        "}\n"
+        "let result = first(PairBox { items: [1, 2] });\n",
+        "int",
+    ),
+    (
         "return-open-any-fallback",
         "func f(v: any) { return v; }\n"
         "let result = f(1);\n",
@@ -336,11 +364,40 @@ def run_param_cases():
     return rejected, accepted
 
 
+def run_namespace_inference_case():
+    with tempfile.TemporaryDirectory() as temporary:
+        root = pathlib.Path(temporary)
+        (root / "infer_ns.ski").write_text(
+            "package infer_ns {\n"
+            "  export func twice(x: int) { return x * 2; }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        main = root / "main.ski"
+        main.write_text(
+            "import infer_ns;\n"
+            "let result: string = infer_ns.twice(2);\n",
+            encoding="utf-8",
+        )
+        proc = subprocess.run(
+            [harness.BIN, "lint", "--typecheck=strict", main.name],
+            cwd=temporary, capture_output=True, text=True, encoding="utf-8",
+            timeout=harness.DEFAULT_TIMEOUT,
+        )
+        assert proc.returncode == 1, (
+            "namespace inference baseline: expected type error\n"
+            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )
+        assert "expected string, got int" in proc.stderr, proc.stderr
+
+
 def run_cases():
     exact, fallback = run_return_cases()
     rejected, accepted = run_param_cases()
+    run_namespace_inference_case()
     print(
         "inference baseline: "
         f"return exact {exact}/{exact}, fallback {fallback}/{fallback}, "
-        f"param reject {rejected}/{rejected}, accept {accepted}/{accepted}"
+        f"param reject {rejected}/{rejected}, accept {accepted}/{accepted}, "
+        "namespace exact 1/1"
     )

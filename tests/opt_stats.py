@@ -95,6 +95,12 @@ def main():
         if find_value(bindings, "implicit-any") < 1:
             raise AssertionError(f"implicit-any missing: {bindings}")
 
+        facts = one("[type-stats] facts total=")
+        if find_value(facts, "total") <= 0:
+            raise AssertionError(f"missing recorded AST type facts: {facts}")
+        if find_value(facts, "proven") <= 0:
+            raise AssertionError(f"missing proven type facts: {facts}")
+
         returns = one("[type-stats] returns total=")
         if find_value(returns, "total") <= 0:
             raise AssertionError(f"missing return stats: {returns}")

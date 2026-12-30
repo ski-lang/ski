@@ -16,6 +16,11 @@
       },
       "eligible_function_ratio": 0.5,
       "eligible_instructions": 86,
+      "facts": {
+        "hint": 0,
+        "proven": 27,
+        "total": 27
+      },
       "generic_calls": {
         "any": 0,
         "concrete": 0,
@@ -93,6 +98,11 @@
       },
       "eligible_function_ratio": 0.0,
       "eligible_instructions": 0,
+      "facts": {
+        "hint": 0,
+        "proven": 12,
+        "total": 12
+      },
       "generic_calls": {
         "any": 0,
         "concrete": 3,
@@ -166,6 +176,11 @@
       },
       "eligible_function_ratio": 0.0,
       "eligible_instructions": 0,
+      "facts": {
+        "hint": 0,
+        "proven": 12,
+        "total": 12
+      },
       "generic_calls": {
         "any": 0,
         "concrete": 3,
@@ -241,6 +256,11 @@
       },
       "eligible_function_ratio": 0.0,
       "eligible_instructions": 0,
+      "facts": {
+        "hint": 0,
+        "proven": 7,
+        "total": 7
+      },
       "generic_calls": {
         "any": 4,
         "concrete": 0,
@@ -320,6 +340,11 @@
       },
       "eligible_function_ratio": 0.0,
       "eligible_instructions": 0,
+      "facts": {
+        "hint": 1,
+        "proven": 30,
+        "total": 31
+      },
       "generic_calls": {
         "any": 0,
         "concrete": 2,
@@ -402,6 +427,11 @@
       },
       "eligible_function_ratio": 0.5,
       "eligible_instructions": 20,
+      "facts": {
+        "hint": 0,
+        "proven": 14,
+        "total": 14
+      },
       "generic_calls": {
         "any": 0,
         "concrete": 0,
@@ -473,6 +503,11 @@
       },
       "eligible_function_ratio": 0.5,
       "eligible_instructions": 36,
+      "facts": {
+        "hint": 0,
+        "proven": 14,
+        "total": 14
+      },
       "generic_calls": {
         "any": 0,
         "concrete": 0,

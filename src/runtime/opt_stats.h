@@ -35,6 +35,12 @@ inline void note_binding(bool annotated, bool implicit_any) {
         note_binding_impl(annotated, implicit_any);
 }
 
+void note_type_fact_impl(bool proven);
+inline void note_type_fact(bool proven) {
+    if (enabled)
+        note_type_fact_impl(proven);
+}
+
 void note_return_inference_impl(TypeClass cls);
 inline void note_return_inference(TypeClass cls) {
     if (enabled)

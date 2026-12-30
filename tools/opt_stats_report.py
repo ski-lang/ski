@@ -44,6 +44,7 @@ def parse_stats(stderr):
     stats = {
         "infer": {},
         "bindings": {},
+        "facts": {},
         "returns": {},
         "generic_calls": {},
         "narrowing": {},
@@ -63,6 +64,9 @@ def parse_stats(stderr):
         elif line.startswith("[type-stats] bindings "):
             stats["bindings"] = parse_pairs(
                 line[len("[type-stats] bindings "):])
+        elif line.startswith("[type-stats] facts "):
+            stats["facts"] = parse_pairs(
+                line[len("[type-stats] facts "):])
         elif line.startswith("[type-stats] returns "):
             stats["returns"] = parse_pairs(
                 line[len("[type-stats] returns "):])
@@ -120,6 +124,7 @@ def summarize(stats):
         "infer_union": infer.get("union", 0),
         "infer_typevar": infer.get("typevar", 0),
         "bindings": stats["bindings"],
+        "facts": stats["facts"],
         "returns": stats["returns"],
         "generic_calls": stats["generic_calls"],
         "narrowing": stats["narrowing"],

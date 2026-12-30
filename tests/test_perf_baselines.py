@@ -366,6 +366,7 @@ def test_opt_stats_baseline():
         assert name in baseline["benchmarks"], name
         metrics = baseline["benchmarks"][name]
         assert metrics["infer_total"] > 0, name
+        assert metrics["facts"]["total"] > 0, name
         assert metrics["ir_units"]["functions"] > 0, name
         assert 0.0 <= metrics["infer_concrete_ratio"] <= 1.0, name
         assert 0.0 <= metrics["eligible_function_ratio"] <= 1.0, name
@@ -374,6 +375,7 @@ def test_opt_stats_baseline():
     sample = """\
 [type-stats] infer total=10 concrete=7 any=3 union=0 typevar=0 nullable=0 other=0
 [type-stats] bindings total=2 annotated=1 inferred=1 implicit-any=0
+[type-stats] facts total=4 proven=3 hint=1
 [type-stats] returns total=1 concrete=1 any=0 union=0 typevar=0 nullable=0 other=0
 [type-stats] generic-calls total=0 concrete=0 any=0 union=0 typevar=0 nullable=0 other=0
 [type-stats] narrowing include=1 exclude=1 changed=0
@@ -390,6 +392,7 @@ def test_opt_stats_baseline():
     assert summary["infer_total"] == 10, summary
     assert summary["infer_concrete_ratio"] == 0.7, summary
     assert summary["eligible_function_ratio"] == 1.0, summary
+    assert summary["facts"] == {"total": 4, "proven": 3, "hint": 1}, summary
     assert summary["any_by_kind"] == {"call": 3}, summary
 
 

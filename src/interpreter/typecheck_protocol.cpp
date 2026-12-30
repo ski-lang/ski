@@ -251,11 +251,11 @@ ProtocolMatch iterable_protocol_match(
     ski::intrusive_ptr<function_def> method = structtype_method(def, "iter");
     if (!method || !method->code || method->code->nparams != 1)
         return ProtocolMatch::No;
-    if (!method->code->ret_type)
-        return ProtocolMatch::Unknown;
     const TypeNode *result =
-        type_from_constraint(method->code->ret_type.get());
-    if (!result || result->kind != TYPE_GENERATOR || result->args.empty())
+        function_code_result_type(method->code.get());
+    if (!result || type_is_any(result) || result->kind == TYPE_VAR)
+        return ProtocolMatch::Unknown;
+    if (result->kind != TYPE_GENERATOR || result->args.empty())
         return ProtocolMatch::No;
     if (bindings) {
         const TypeNode *element = result->args[0];

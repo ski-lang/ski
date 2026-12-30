@@ -79,6 +79,22 @@ struct ast {
     struct ast *r;
 };
 
+/* Typechecker result attached to expression nodes that the compiler later
+ * inspects for static slot/declaration inference.  `type` is an interned
+ * ski::typecheck::TypeNode pointer (stored as void* to keep ast.h free of
+ * frontend header dependencies).  Proven is a closed exact static type;
+ * Hint is best-effort precision that must never remove runtime checks. */
+enum ast_type_fact_confidence : std::uint8_t {
+    AST_TYPE_FACT_NONE = 0,
+    AST_TYPE_FACT_HINT = 1,
+    AST_TYPE_FACT_PROVEN = 2,
+};
+
+struct ast_type_fact {
+    const void *type = nullptr;
+    std::uint8_t confidence = AST_TYPE_FACT_NONE;
+};
+
 struct source_span {
     int start_line;
     int start_column;
@@ -103,6 +119,7 @@ struct index_node {
     struct ast *l;
     struct ast *r;
     struct source_span span;
+    struct ast_type_fact static_result;
 };
 
 /* Explicit `f<T>` / `Type<T>` application.  Kept separate from indexing so
@@ -327,6 +344,10 @@ struct ufncall {
      * function.  The compiler embeds its scalar signature for guarded direct
      * scalar calls. */
     const struct function_code *scalar_direct_code = nullptr;
+    /* Static result type recorded by the type checker for compiler-side
+     * slot/declaration inference.  This is metadata only: runtime checks
+     * remain governed by the explicit type annotations and stores. */
+    struct ast_type_fact static_result;
 };
 
 struct flow {

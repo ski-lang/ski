@@ -960,7 +960,9 @@ struct ast *clone_pair(const struct ast *node, expansion_state &state,
     struct ast *r = clone_node(node->r, state, context);
     const int op = node->nodetype;
     const bool arithmetic = op == '+' || op == '-' || op == '*' ||
-                            op == '/' || op == '%';
+                            op == '/' || op == '%' || op == '&' ||
+                            op == '|' || op == '^' || op == 's' ||
+                            op == 'r' || op == NODE_BINARY_USHR;
     const bool comparison = op >= '1' && op <= '6';
     struct ast *copy = arithmetic    ? newarith(op, l, r)
                        : comparison ? newcmp(op - '0', l, r)
@@ -1237,6 +1239,7 @@ static struct ast *clone_index_node(const struct ast *node,
     struct index_node *copy = copy_node(source);
     copy->l = clone_node(node->l, state, clone_context::expr);
     copy->r = clone_node(node->r, state, clone_context::expr);
+    copy->static_result = {};
     return (struct ast *)copy;
 }
 
@@ -1463,6 +1466,7 @@ struct ast *clone_node(const struct ast *node, expansion_state &state,
             }
             const struct ufncall *source = (const struct ufncall *)node;
             struct ufncall *copy = copy_node(source);
+            copy->static_result = {};
             copy->callee = clone_node(source->callee, state,
                                       clone_context::expr);
             copy->args = clone_call_args(source->args, state);

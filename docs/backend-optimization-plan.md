@@ -527,3 +527,10 @@ CI 策略：
   - 新增 `tools/opt_stats_report.py`：以 `SKI_OPT_STATS=1` 固定运行 `scalar_loop_bench` / `scalar_call_bench` / `field_bench` / `index_bench` / `method_bench` / `compiler_state_bench` / `runtime_mixed_bench`，输出确定性 JSON（含 exact/any 比例、函数 eligible 比例、operand 覆盖率与 fallback 原因）；当前快照保存于 `benchmarks/opt_stats_baseline.json`；
   - 当前基线快照（VM，JIT 关闭）：各基准表达式 concrete 比例约 `49%–74%`、any 比例约 `26%–48%`；函数 ScalarPlan eligible 在数值 benchmark 为 `1/2`，`field` / `index` / `method` / `runtime_mixed` 为 `0`，主要 fallback 为 `return-type-unchecked`、`non-scalar-return`、`non-scalar-parameter`、`method-or-inout`、`closure-or-upvalue`；
   - 测试：新增 `opt_stats_test`（启用输出、字段非空、fallback 原因、关闭/`=0` 静默）并在 `perf_baseline_test` 校验 `opt_stats_baseline.json` schema 与解析器；现有推断精度、类型检查、AOT 标量、差分与诊断测试保持通过。
+- **类型推导与编译事实统一 P1 首批（2026-12-30）**
+  - 新增 `ast_type_fact`（`Proven` / `Hint` / `None`）并挂到可安全复用的表达式节点：`ufncall` 覆盖调用、算术/位运算/移位与比较结果，`index_node` 覆盖下标结果；无 side table / raw-pointer 生命周期问题，节点构造与宏 clone 均重置事实，decorator 下标与所有 `'G'` 节点统一使用 `index_node` 分配；
+  - 类型检查器在 `Checker::infer` 出口记录结果类型：闭合精确类型（非可空、非 union/var/容器）标为 `Proven`，其余非 `any` 结果标为 `Hint`，`any` / null 清除旧事实；`SKI_OPT_STATS=1` 新增 `[type-stats] facts total=... proven=... hint=...` 观测；
+  - 编译器 `infer_decl_type` 与 `receiver_type` 优先消费 AST 事实，但只接受 `Proven`（闭合精确类型、非可空、无类型变量）；`Hint` 仅用于观测，不参与会影响方法回写 / 接收者决策的编译控制流，旧有启发式推导保留为类型检查关闭或事实缺失时的 fallback；`aot_probe_test` 新增方法返回 struct 后字段访问的 `GetFieldName` field-index hint 断言，验证编译器确实消费方法结果类型事实；
+  - 修复推断链中仅看显式 `ret_type` 的缺口：新增 `function_code_result_type()` 统一回退到 `inferred_ret_type`，接入 namespace 调用、方法签名、`iter` 协议匹配、自定义 iterable 与 `infer_lambda_result`；多分支未注解 lambda 的返回类型现在可被 `std.list.map` / `iter.map` 等回调结果推导保留（不再因上下文重检被抹成 `any`）；
+  - `inference_accuracy` 扩充：多分支 lambda `map` 返回 `list<int>`、未注解 `iter` 自定义结构体 `for` 元素为 `int`、跨 package namespace 调用返回 `int`；当前基线 `return exact 18/18`、`fallback 2/2`、`param reject 5/5`、`accept 3/3`、`namespace exact 1/1`；
+  - `benchmarks/opt_stats_baseline.json` 重新采集：7 个核心 benchmark 均记录到类型事实（`proven` 为主，`runtime_mixed_bench` 另含 1 条 `hint`），既有推导 any 比例与 ScalarPlan eligible 计数保持稳定（P1 仅改静态事实与推导，不改快路径资格或运行语义）。

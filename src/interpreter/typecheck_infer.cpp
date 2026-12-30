@@ -58,6 +58,7 @@ const TypeNode *Checker::infer(struct ast *expr, Env &env) {
     if (!expr)
         return type_any();
     const TypeNode *type = infer_impl(expr, env);
+    record_ast_type_fact(expr, type);
     ski::optstats::note_infer(infer_node_kind_name(expr->nodetype),
                               metric_type_class(type));
     return type;
@@ -1274,11 +1275,29 @@ const TypeNode *Checker::infer_lambda_result(struct ast *function, const TypeNod
     if (!function || function->nodetype != 'Z')
         return type_any();
     struct funcdef *def = (struct funcdef *)function;
-    check_funcdef(def, env);
     if (def->is_generator)
         return type_any();
     if (def->ret_type)
         return type_from_constraint(def->ret_type);
+    /* The caller usually checked the lambda against an expected function
+     * signature already.  Reuse that result before a context-free recheck,
+     * which would replace unannotated parameter context with implicit
+     * generics and could widen multi-branch return inference to any. */
+    if (std::shared_ptr<function_code> code = get_function_code(def)) {
+        if (const TypeNode *result = function_code_result_type(code.get())) {
+            if (result->kind != TYPE_ANY &&
+                result->kind != TYPE_VOID)
+                return result;
+        }
+    }
+    check_funcdef(def, env);
+    if (std::shared_ptr<function_code> code = get_function_code(def)) {
+        if (const TypeNode *result = function_code_result_type(code.get())) {
+            if (result->kind != TYPE_ANY &&
+                result->kind != TYPE_VOID)
+                return result;
+        }
+    }
     if (!def->ast)
         return type_any();
     int return_count = 0;
@@ -1375,10 +1394,10 @@ const TypeNode *Checker::iterable_element(const TypeNode *iterable, bool value_p
             ski::intrusive_ptr<function_def> method =
                 structtype_method(def, "iter");
             if (!method || !method->code || method->code->variadic ||
-                method->code->nparams != 1 || !method->code->ret_type)
+                method->code->nparams != 1)
                 return type_any();
             const TypeNode *result =
-                type_from_constraint(method->code->ret_type.get());
+                function_code_result_type(method->code.get());
             if (!result)
                 return type_any();
             if (!iterable->args.empty() && !def->generic_params.empty() &&

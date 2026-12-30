@@ -539,10 +539,9 @@ bool Checker::user_iterable_element(const TypeNode *iterable, const type_def *de
         return false;
     *has_method = true;
     const function_code *code = method->code.get();
-    if (code->variadic || code->nparams != 1 || !code->ret_type)
+    if (code->variadic || code->nparams != 1)
         return false;
-    const TypeNode *result =
-        type_from_constraint(code->ret_type.get());
+    const TypeNode *result = function_code_result_type(code);
     if (!result)
         return false;
     if (iterable && iterable->kind == TYPE_NAMED &&

@@ -531,10 +531,9 @@ bool Checker::check_namespace_call(const std::string &path,
         degrade_inferred_value(args[0], env);
     FunctionSig sig = signature_from_symlist(function->def->code->sl);
     apply_inferred_param_types(function->def->code.get(), sig);
-    sig.result = function->def->code->ret_type
-                     ? type_from_constraint(
-                           function->def->code->ret_type.get())
-                     : type_any();
+    const TypeNode *callee_result =
+        function_code_result_type(function->def->code.get());
+    sig.result = callee_result ? callee_result : type_any();
     sig.is_generator = function->def->code->is_generator;
     adjust_generator_result(sig, NULL, function->def->code.get());
     if (!sig.is_generator) {
