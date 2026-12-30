@@ -14,6 +14,10 @@ package typecheck {
   let tc_return_inferred = "";
   let tc_self_readonly = false;
   let tc_generic_vars = {};
+  let tc_defer_sites = [];
+  let tc_defer_refs: list<any> = [];
+  let tc_defer_seen = {};
+  let tc_defer_failed = false;
 
   func tc_add_error(code, message, node) {
     tc_diags.push({
@@ -2165,6 +2169,516 @@ package typecheck {
     return "any";
   }
 
+  func tc_defer_record_site(name, node) {
+    if (name == null || name == "" || name == "_") { return; }
+    let sp = node["span"];
+    tc_defer_sites.append_in_place({
+      "name": name,
+      "line": sp["startLine"],
+      "col": sp["startCol"]
+    });
+  }
+
+  func tc_defer_record_pattern_sites(pat, node) {
+    if (pat == null) { return; }
+    let pk = pat["kind"];
+    let pf = pat["fields"];
+    if (pk == "match_binding" || pk == "match_rest") {
+      tc_defer_record_site(pf["name"], node);
+    } else if (pk == "match_as") {
+      tc_defer_record_pattern_sites(pf["pattern"], node);
+      tc_defer_record_site(pf["name"], node);
+    } else if (pk == "match_or" || pk == "match_list" ||
+               pk == "match_tuple") {
+      let items = pf["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_defer_record_pattern_sites(items[i], node);
+        i += 1;
+      }
+    } else if (pk == "match_struct") {
+      let list = pf["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        let f = list[i];
+        if (f["rest"]) {
+          tc_defer_record_site(f["rest_name"], node);
+        } else {
+          tc_defer_record_pattern_sites(f["pattern"], node);
+        }
+        i += 1;
+      }
+    }
+  }
+
+  func tc_defer_collect_sites(node) {
+    if (node == null) { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "func" || kind == "lambda") { return; }
+    if (kind == "let" || kind == "const") {
+      tc_defer_record_site(fields["name"], node);
+      tc_defer_collect_sites(fields["value"]);
+      return;
+    }
+    if (kind == "destructure") {
+      tc_defer_record_pattern_sites(fields["pattern"], node);
+      tc_defer_collect_sites(fields["value"]);
+      return;
+    }
+    if (kind == "forin") {
+      tc_defer_record_site(fields["name"], node);
+      tc_defer_record_site(fields["value_name"], node);
+      tc_defer_collect_sites(fields["iterable"]);
+      tc_defer_collect_sites(fields["body"]);
+      return;
+    }
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_defer_collect_sites(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "if") {
+      tc_defer_collect_sites(fields["cond"]);
+      tc_defer_collect_sites(fields["then"]);
+      if (fields["else"] != null) { tc_defer_collect_sites(fields["else"]); }
+      return;
+    }
+    if (kind == "while") {
+      tc_defer_collect_sites(fields["cond"]);
+      tc_defer_collect_sites(fields["body"]);
+      return;
+    }
+    if (kind == "for") {
+      if (fields["init"] != null) { tc_defer_collect_sites(fields["init"]); }
+      if (fields["cond"] != null) { tc_defer_collect_sites(fields["cond"]); }
+      if (fields["step"] != null) { tc_defer_collect_sites(fields["step"]); }
+      tc_defer_collect_sites(fields["body"]);
+      return;
+    }
+    if (kind == "switch") {
+      tc_defer_collect_sites(fields["expr"]);
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length()) {
+        let vals = cases[i]["values"];
+        if (vals != null) {
+          let vi = 0;
+          while (vi < (vals).length()) {
+            tc_defer_collect_sites(vals[vi]);
+            vi += 1;
+          }
+        }
+        tc_defer_collect_sites(cases[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      tc_defer_collect_sites(fields["expr"]);
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length()) {
+        let arm = arms[i];
+        let pat = arm["pattern"];
+        if (pat != null) {
+          tc_defer_record_pattern_sites(pat, pat);
+        }
+        if (arm["guard"] != null) {
+          tc_defer_collect_sites(arm["guard"]);
+        }
+        tc_defer_collect_sites(arm["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "defer") {
+      tc_defer_collect_sites(fields["expr"]);
+      return;
+    }
+  }
+
+  func tc_defer_note_ref(name) {
+    if (name == null || name == "") { return; }
+    if (std.dict.has(tc_defer_seen, name) == 1) { return; }
+    tc_defer_seen[name] = true;
+    tc_defer_refs.append_in_place(name);
+  }
+
+  func tc_defer_scan_ref_list(items) {
+    if (items == null) { return; }
+    let i = 0;
+    while (i < (items).length()) {
+      tc_defer_scan_refs(items[i]);
+      i += 1;
+    }
+  }
+
+  func tc_defer_scan_pattern(pat) {
+    if (pat == null) { return; }
+    let pk = pat["kind"];
+    let pf = pat["fields"];
+    if (pk == "match_lit") {
+      tc_defer_scan_refs(pf["value"]);
+    } else if (pk == "match_as") {
+      tc_defer_scan_pattern(pf["pattern"]);
+    } else if (pk == "match_or" || pk == "match_list" ||
+               pk == "match_tuple") {
+      tc_defer_scan_ref_list(pf["items"]);
+    } else if (pk == "match_struct") {
+      let list = pf["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        tc_defer_scan_pattern(list[i]["pattern"]);
+        i += 1;
+      }
+    }
+  }
+
+  func tc_defer_scan_refs(node) {
+    if (node == null) { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "ident") {
+      tc_defer_note_ref(fields["value"]);
+      return;
+    }
+    if (kind == "member") {
+      tc_defer_scan_refs(fields["target"]);
+      return;
+    }
+    if (kind == "call") {
+      tc_defer_scan_refs(fields["callee"]);
+      tc_defer_scan_ref_list(fields["args"]);
+      return;
+    }
+    if (kind == "binary") {
+      tc_defer_scan_refs(fields["left"]);
+      tc_defer_scan_refs(fields["right"]);
+      return;
+    }
+    if (kind == "unary" || kind == "cast" || kind == "group") {
+      tc_defer_scan_refs(fields["expr"]);
+      return;
+    }
+    if (kind == "incdec") {
+      tc_defer_scan_refs(fields["target"]);
+      return;
+    }
+    if (kind == "ternary") {
+      tc_defer_scan_refs(fields["cond"]);
+      tc_defer_scan_refs(fields["then"]);
+      tc_defer_scan_refs(fields["else"]);
+      return;
+    }
+    if (kind == "index") {
+      tc_defer_scan_refs(fields["target"]);
+      tc_defer_scan_refs(fields["index"]);
+      return;
+    }
+    if (kind == "list" || kind == "tuple") {
+      tc_defer_scan_ref_list(fields["items"]);
+      return;
+    }
+    if (kind == "dict" || kind == "struct_literal" ||
+        kind == "enum_literal") {
+      let list = fields["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        tc_defer_scan_refs(list[i]["value"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      tc_defer_scan_refs(fields["expr"]);
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length()) {
+        let arm = arms[i];
+        tc_defer_scan_pattern(arm["pattern"]);
+        if (arm["guard"] != null) { tc_defer_scan_refs(arm["guard"]); }
+        tc_defer_scan_refs(arm["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "lambda") {
+      tc_defer_scan_refs(fields["body"]);
+      return;
+    }
+    if (kind == "block") {
+      tc_defer_scan_ref_list(fields["items"]);
+      return;
+    }
+    if (kind == "let" || kind == "const") {
+      tc_defer_scan_refs(fields["value"]);
+      return;
+    }
+    if (kind == "destructure") {
+      tc_defer_scan_refs(fields["value"]);
+      return;
+    }
+    if (kind == "assign") {
+      tc_defer_note_ref(fields["name"]);
+      tc_defer_scan_refs(fields["value"]);
+      return;
+    }
+    if (kind == "assign_target") {
+      tc_defer_scan_refs(fields["target"]);
+      tc_defer_scan_refs(fields["value"]);
+      return;
+    }
+    if (kind == "expr_stmt") {
+      tc_defer_scan_refs(fields["expr"]);
+      return;
+    }
+    if (kind == "return") {
+      if (fields["value"] != null) { tc_defer_scan_refs(fields["value"]); }
+      return;
+    }
+    if (kind == "if") {
+      tc_defer_scan_refs(fields["cond"]);
+      tc_defer_scan_refs(fields["then"]);
+      if (fields["else"] != null) { tc_defer_scan_refs(fields["else"]); }
+      return;
+    }
+    if (kind == "while") {
+      tc_defer_scan_refs(fields["cond"]);
+      tc_defer_scan_refs(fields["body"]);
+      return;
+    }
+    if (kind == "forin") {
+      tc_defer_scan_refs(fields["iterable"]);
+      tc_defer_scan_refs(fields["body"]);
+      return;
+    }
+    if (kind == "for") {
+      if (fields["init"] != null) { tc_defer_scan_refs(fields["init"]); }
+      if (fields["cond"] != null) { tc_defer_scan_refs(fields["cond"]); }
+      if (fields["step"] != null) { tc_defer_scan_refs(fields["step"]); }
+      tc_defer_scan_refs(fields["body"]);
+      return;
+    }
+    if (kind == "defer") {
+      tc_defer_scan_refs(fields["expr"]);
+      return;
+    }
+  }
+
+  func tc_defer_validate_expr(node) {
+    if (node == null || tc_defer_failed) { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "defer") {
+      tc_defer_refs = [];
+      tc_defer_seen = {};
+      tc_defer_scan_refs(fields["expr"]);
+      let sp = node["span"];
+      let dline = sp["startLine"];
+      let dcol = sp["startCol"];
+      let later = [];
+      let ri = 0;
+      while (ri < (tc_defer_refs).length()) {
+        let rname = tc_defer_refs[ri];
+        let si = 0;
+        while (si < (tc_defer_sites).length()) {
+          let site = tc_defer_sites[si];
+          if (site["name"] == rname &&
+              (site["line"] > dline ||
+               (site["line"] == dline && site["col"] > dcol))) {
+            later.append_in_place(rname);
+            si = (tc_defer_sites).length();
+          } else {
+            si += 1;
+          }
+        }
+        ri += 1;
+      }
+      if ((later).length() > 0) {
+        let msg = "defer at " + str(dline) + ":" + str(dcol) +
+                  " references " + later[0];
+        let li = 1;
+        while (li < (later).length()) {
+          if (li + 1 == (later).length()) {
+            msg = msg + " and " + later[li];
+          } else {
+            msg = msg + ", " + later[li];
+          }
+          li += 1;
+        }
+        msg = msg + " before its declaration";
+        tc_add_error("RNT0001", msg, node);
+        tc_defer_failed = true;
+        return;
+      }
+      return;
+    }
+    if (kind == "func" || kind == "lambda") {
+      tc_defer_validate_body(fields["body"]);
+      return;
+    }
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length() && !tc_defer_failed) {
+        tc_defer_validate_expr(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "if") {
+      tc_defer_validate_expr(fields["cond"]);
+      tc_defer_validate_expr(fields["then"]);
+      if (fields["else"] != null) {
+        tc_defer_validate_expr(fields["else"]);
+      }
+      return;
+    }
+    if (kind == "while") {
+      tc_defer_validate_expr(fields["cond"]);
+      tc_defer_validate_expr(fields["body"]);
+      return;
+    }
+    if (kind == "forin") {
+      tc_defer_validate_expr(fields["iterable"]);
+      tc_defer_validate_expr(fields["body"]);
+      return;
+    }
+    if (kind == "for") {
+      if (fields["init"] != null) { tc_defer_validate_expr(fields["init"]); }
+      if (fields["cond"] != null) { tc_defer_validate_expr(fields["cond"]); }
+      if (fields["step"] != null) { tc_defer_validate_expr(fields["step"]); }
+      tc_defer_validate_expr(fields["body"]);
+      return;
+    }
+    if (kind == "switch") {
+      tc_defer_validate_expr(fields["expr"]);
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length() && !tc_defer_failed) {
+        tc_defer_validate_expr(cases[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      tc_defer_validate_expr(fields["expr"]);
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length() && !tc_defer_failed) {
+        if (arms[i]["guard"] != null) {
+          tc_defer_validate_expr(arms[i]["guard"]);
+        }
+        tc_defer_validate_expr(arms[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "let" || kind == "const" || kind == "destructure" ||
+        kind == "expr_stmt" || kind == "return" || kind == "assign") {
+      let val = std.dict.get(fields, "value", null);
+      if (val != null) {
+        tc_defer_validate_expr(val);
+      }
+      return;
+    }
+    if (kind == "assign_target") {
+      tc_defer_validate_expr(fields["target"]);
+      tc_defer_validate_expr(fields["value"]);
+      return;
+    }
+    if (kind == "call") {
+      tc_defer_validate_expr(fields["callee"]);
+      let args = fields["args"];
+      let i = 0;
+      while (i < (args).length() && !tc_defer_failed) {
+        tc_defer_validate_expr(args[i]);
+        i += 1;
+      }
+      return;
+    }
+  }
+
+  func tc_defer_validate_body(body) {
+    if (body == null) { return; }
+    tc_defer_sites = [];
+    tc_defer_collect_sites(body);
+    tc_defer_validate_expr(body);
+  }
+
+  func tc_defer_validate_item(node) {
+    if (node == null) { return; }
+    let n = tc_unwrap_export(node);
+    let kind = n["kind"];
+    let fields = n["fields"];
+    if (kind == "func") {
+      tc_defer_failed = false;
+      tc_defer_validate_body(fields["body"]);
+      return;
+    }
+    if (kind == "struct") {
+      let ms = fields["methods"];
+      let i = 0;
+      while (i < (ms).length()) {
+        tc_defer_failed = false;
+        tc_defer_validate_body(ms[i]["fields"]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "impl") {
+      let ms = fields["methods"];
+      let i = 0;
+      while (i < (ms).length()) {
+        tc_defer_failed = false;
+        tc_defer_validate_body(ms[i]["fields"]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "proto") {
+      let ms = fields["methods"];
+      let i = 0;
+      while (i < (ms).length()) {
+        let body = std.dict.get(ms[i]["fields"], "body", null);
+        if (body != null) {
+          tc_defer_failed = false;
+          tc_defer_validate_body(body);
+        }
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "package" || kind == "module") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_defer_validate_item(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "enum" || kind == "import" || kind == "export_package") {
+      return;
+    }
+    tc_defer_failed = false;
+    tc_defer_validate_body(n);
+  }
+
+  func tc_validate_defers(items) {
+    let i = 0;
+    while (i < (items).length()) {
+      tc_defer_validate_item(items[i]);
+      if (tc_defer_failed) { return; }
+      i += 1;
+    }
+  }
+
   func tc_check_function(node, owner) {
     let fields = node["fields"];
     let old_expect = tc_return_expect;
@@ -2301,7 +2815,13 @@ package typecheck {
     tc_return_inferred = "";
     tc_self_readonly = false;
     tc_generic_vars = {};
+    tc_defer_sites = [];
+    tc_defer_refs = [];
+    tc_defer_seen = {};
+    tc_defer_failed = false;
     let items = program["fields"]["items"];
+    tc_validate_defers(items);
+    tc_defer_failed = false;
     tc_collect(items);
     let i = 0;
     while (i < (items).length()) {

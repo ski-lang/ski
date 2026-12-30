@@ -1695,6 +1695,35 @@ ERROR_CASES = [
         "TYP0001",
     ),
     (
+        "defer_forward_reference",
+        'let x = 100;\n'
+        'func f() {\n'
+        '  defer println(str(x));\n'
+        '  let x = 5;\n'
+        '}\n'
+        'f();\n',
+        "RNT0001",
+    ),
+    (
+        "defer_later_shadow",
+        'func f() {\n'
+        '  let x = 1;\n'
+        '  { defer println(str(x)); let x = 2; }\n'
+        '}\n'
+        'f();\n',
+        "RNT0001",
+    ),
+    (
+        "defer_lambda_forward_reference",
+        'let x = 100;\n'
+        'let f = func() {\n'
+        '  defer println(str(x));\n'
+        '  let x = 5;\n'
+        '};\n'
+        'f();\n',
+        "RNT0001",
+    ),
+    (
         "launch_expects_call",
         "let x = launch 1;\n",
         "PAR0001",
