@@ -367,6 +367,9 @@ def test_opt_stats_baseline():
         metrics = baseline["benchmarks"][name]
         assert metrics["infer_total"] > 0, name
         assert metrics["facts"]["total"] > 0, name
+        assert metrics["ir_types"]["units"]["total"] > 0, name
+        assert metrics["ir_types"]["instructions"]["analyzed"] > 0, name
+        assert metrics["ir_types"]["operand_facts"]["exact"] > 0, name
         assert metrics["ir_units"]["functions"] > 0, name
         assert 0.0 <= metrics["infer_concrete_ratio"] <= 1.0, name
         assert 0.0 <= metrics["eligible_function_ratio"] <= 1.0, name
@@ -381,6 +384,10 @@ def test_opt_stats_baseline():
 [type-stats] narrowing include=1 exclude=1 changed=0
 [type-stats] infer-by-kind call=2 add=1
 [type-stats] any-by-kind call=3
+[ir-types] units total=1 complete=1 incomplete=0
+[ir-types] instructions total=3 analyzed=3 scalar-valid-ops=2
+[ir-types] operand-facts exact=2 dynamic=1 unknown=0
+[ir-types] fallback none
 [ir-stats] units total=2 top-level=1 functions=1
 [ir-stats] functions scalar-eligible=1 ineligible=0
 [ir-stats] instructions total=8 scalar-eligible=8
@@ -394,6 +401,7 @@ def test_opt_stats_baseline():
     assert summary["eligible_function_ratio"] == 1.0, summary
     assert summary["facts"] == {"total": 4, "proven": 3, "hint": 1}, summary
     assert summary["any_by_kind"] == {"call": 3}, summary
+    assert summary["ir_types"]["units"]["complete"] == 1, summary
 
 
 def test_bench_cli(binary):

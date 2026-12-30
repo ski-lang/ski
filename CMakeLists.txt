@@ -2347,6 +2347,21 @@ if(BUILD_TESTING)
   add_test(NAME bytecode_verifier_test COMMAND bytecode_verifier_test)
   set_tests_properties(bytecode_verifier_test PROPERTIES LABELS "core")
 
+  add_executable(ir_type_analysis_test
+    tests/test_ir_type_analysis.cpp
+  )
+  target_link_libraries(ir_type_analysis_test PRIVATE ski_bytecode)
+  target_include_directories(ir_type_analysis_test PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/interpreter
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/runtime
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform
+  )
+  if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(ir_type_analysis_test PRIVATE -Wall -Wextra)
+  endif()
+  add_test(NAME ir_type_analysis_test COMMAND ir_type_analysis_test)
+  set_tests_properties(ir_type_analysis_test PROPERTIES LABELS "core")
+
   add_executable(runtime_link_test
     tests/test_runtime_link.cpp
   )

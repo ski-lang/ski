@@ -545,3 +545,10 @@ CI 策略：
     - `std.regex.match` / `search` / `find_all` / `replace` / `split` 的结果类型与可选参数形状；
   - `inference_accuracy` 新增 time / json / regex / random 返回推导用例（当前 `return exact 22/22`、fallback `2/2`、param `5/5`+`3/3`、namespace `1/1`）；
   - 重新采集 `benchmarks/opt_stats_baseline.json`：核心 benchmark 的表达式 `any` 数较 P1 首批明显下降（例如 `scalar_loop_bench` 29→16、`field_bench` 33→20、`runtime_mixed_bench` 92→79），concrete 推导比例提升约 4–15 个百分点；`facts` 统计同步覆盖新增变量引用事实（`Proven` 为主，`Hint` 用于容器/union 等非闭合结果）。
+- **IR 操作数级类型分析 P2（2026-12-30）**
+  - 新增 `IrTypeState` / `IrTypeFact` / `IrOpTypeInfo` / `IrTypePlan` 与 `analyze_ir_types()`：按 CFG 数据流跟踪参数、槽位、操作数栈和返回值，输出每条指令的 lhs / rhs / result 抽象类型与 `scalar_valid`，类型格为 `Unknown`（无信息）、`Exact(ScalarKind)`（精确闭合标量）、`Dynamic`（非单一标量或分支冲突）、`Callable`（受保护的标量直接/自调用目标标记）；
+  - 控制流合流采用保守 join：相同精确 kind 保持，不同精确 kind 或 exact/dynamic 合并为 `Dynamic`；栈合并冲突保留原 `ScalarPlan` fallback 语义，槽位写入 / `ClearSlot` / `DefineSlot` 更新流程状态，非法或未初始化槽位拒绝标量推导；`TailCall`、条件分支、循环回边和跳转到代码末尾的 verifier epilogue 均按终止/可达路径处理；
+  - `ScalarPlan` 改为派生于 `IrTypePlan` 的视图：`compute_scalar_plan` 复用统一分析的 operand/result 事实，仅保留既有函数级资格条件与保守 `scalar_valid` 检查；`ScalarPlan::version` 维持 `1`，序列化 ABI / 缓存 key 不变，`IrTypePlan` 作为编译期派生计划不进入磁盘格式；
+  - 对通用（非标量）指令提供保守栈效应建模（`LoadName` / `StoreName`、字段/下标读写、列表/字典/struct 构造、方法调用、声明/导入、`Closure`、`LoadUpvalue` 等），这些指令在 `IrTypePlan` 中继续传播 `Dynamic` 以便后续分析，同时 `scalar_valid=false` 保持 `ScalarPlan` 保守回退；`CheckRedefine` 等标量不支持的指令也会继续通用分析而不会提前截断；
+  - `SKI_OPT_STATS=1` 新增 `[ir-types]`：unit complete/incomplete、已分析指令数、scalar-valid 指令数、操作数事实 exact/dynamic/unknown 统计与 fallback 原因；`tools/opt_stats_report.py` 与 `benchmarks/opt_stats_baseline.json` 同步记录；当前核心 benchmark 的 IR 分析全部 `complete`（7/7 基准中所有 19–30 个 IR 单元均完整分析），操作数事实与 scalar-valid 统计可比较；
+  - 新增 `tests/test_ir_type_analysis.cpp` / `ir_type_analysis_test`：覆盖直线标量、同 kind 分支合并、int/float 分支冲突保持通用分析但拒绝 ScalarPlan、未知动态 call 边界、槽位定义/读取流程、unsupported opcode 局部截断，并断言 `ScalarPlan` 派生结果、版本 1 与 opcode 元数据；完整 core 回归通过 58/58。

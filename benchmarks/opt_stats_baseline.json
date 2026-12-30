@@ -52,6 +52,24 @@
       "infer_typevar": 0,
       "infer_union": 0,
       "instructions": 179,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 179,
+          "scalar-valid-ops": 119,
+          "total": 179
+        },
+        "operand_facts": {
+          "dynamic": 96,
+          "exact": 112,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 19,
+          "incomplete": 0,
+          "total": 19
+        }
+      },
       "ir_units": {
         "functions": 2,
         "top-level": 17,
@@ -127,6 +145,24 @@
       "infer_typevar": 1,
       "infer_union": 0,
       "instructions": 110,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 110,
+          "scalar-valid-ops": 42,
+          "total": 110
+        },
+        "operand_facts": {
+          "dynamic": 111,
+          "exact": 16,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 19,
+          "incomplete": 0,
+          "total": 19
+        }
+      },
       "ir_units": {
         "functions": 2,
         "top-level": 17,
@@ -204,6 +240,24 @@
       "infer_typevar": 1,
       "infer_union": 0,
       "instructions": 106,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 106,
+          "scalar-valid-ops": 42,
+          "total": 106
+        },
+        "operand_facts": {
+          "dynamic": 105,
+          "exact": 15,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 19,
+          "incomplete": 0,
+          "total": 19
+        }
+      },
       "ir_units": {
         "functions": 2,
         "top-level": 17,
@@ -282,6 +336,24 @@
       "infer_typevar": 2,
       "infer_union": 0,
       "instructions": 114,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 114,
+          "scalar-valid-ops": 44,
+          "total": 114
+        },
+        "operand_facts": {
+          "dynamic": 115,
+          "exact": 16,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 22,
+          "incomplete": 0,
+          "total": 22
+        }
+      },
       "ir_units": {
         "functions": 3,
         "top-level": 19,
@@ -373,6 +445,24 @@
       "infer_typevar": 2,
       "infer_union": 0,
       "instructions": 309,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 309,
+          "scalar-valid-ops": 130,
+          "total": 309
+        },
+        "operand_facts": {
+          "dynamic": 276,
+          "exact": 82,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 30,
+          "incomplete": 0,
+          "total": 30
+        }
+      },
       "ir_units": {
         "functions": 5,
         "top-level": 25,
@@ -449,6 +539,24 @@
       "infer_typevar": 0,
       "infer_union": 0,
       "instructions": 97,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 97,
+          "scalar-valid-ops": 43,
+          "total": 97
+        },
+        "operand_facts": {
+          "dynamic": 88,
+          "exact": 25,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 17,
+          "incomplete": 0,
+          "total": 17
+        }
+      },
       "ir_units": {
         "functions": 2,
         "top-level": 15,
@@ -525,6 +633,24 @@
       "infer_typevar": 0,
       "infer_union": 0,
       "instructions": 128,
+      "ir_types": {
+        "fallback": {},
+        "instructions": {
+          "analyzed": 128,
+          "scalar-valid-ops": 68,
+          "total": 128
+        },
+        "operand_facts": {
+          "dynamic": 94,
+          "exact": 50,
+          "unknown": 0
+        },
+        "units": {
+          "complete": 18,
+          "incomplete": 0,
+          "total": 18
+        }
+      },
       "ir_units": {
         "functions": 2,
         "top-level": 16,

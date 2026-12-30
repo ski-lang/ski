@@ -50,6 +50,10 @@ def parse_stats(stderr):
         "narrowing": {},
         "infer_by_kind": {},
         "any_by_kind": {},
+        "ir_types_units": {},
+        "ir_types_instructions": {},
+        "ir_types_operand_facts": {},
+        "ir_types_fallback": {},
         "units": {},
         "functions": {},
         "instructions": {},
@@ -82,6 +86,18 @@ def parse_stats(stderr):
         elif line.startswith("[type-stats] any-by-kind "):
             stats["any_by_kind"] = parse_pairs(
                 line[len("[type-stats] any-by-kind "):])
+        elif line.startswith("[ir-types] units "):
+            stats["ir_types_units"] = parse_pairs(
+                line[len("[ir-types] units "):])
+        elif line.startswith("[ir-types] instructions "):
+            stats["ir_types_instructions"] = parse_pairs(
+                line[len("[ir-types] instructions "):])
+        elif line.startswith("[ir-types] operand-facts "):
+            stats["ir_types_operand_facts"] = parse_pairs(
+                line[len("[ir-types] operand-facts "):])
+        elif line.startswith("[ir-types] fallback "):
+            stats["ir_types_fallback"] = parse_pairs(
+                line[len("[ir-types] fallback "):])
         elif line.startswith("[ir-stats] units "):
             stats["units"] = parse_pairs(line[len("[ir-stats] units "):])
         elif line.startswith("[ir-stats] functions "):
@@ -130,6 +146,12 @@ def summarize(stats):
         "narrowing": stats["narrowing"],
         "infer_by_kind": stats["infer_by_kind"],
         "any_by_kind": stats["any_by_kind"],
+        "ir_types": {
+            "units": stats["ir_types_units"],
+            "instructions": stats["ir_types_instructions"],
+            "operand_facts": stats["ir_types_operand_facts"],
+            "fallback": stats["ir_types_fallback"],
+        },
         "ir_units": stats["units"],
         "scalar_functions": functions.get("scalar-eligible", 0),
         "ineligible_functions": functions.get("ineligible", 0),

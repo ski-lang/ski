@@ -95,6 +95,20 @@ def main():
         if find_value(bindings, "implicit-any") < 1:
             raise AssertionError(f"implicit-any missing: {bindings}")
 
+        ir_types_units = one("[ir-types] units total=")
+        if find_value(ir_types_units, "total") <= 0:
+            raise AssertionError(f"missing IR type analysis units: {ir_types_units}")
+        if find_value(ir_types_units, "complete") <= 0:
+            raise AssertionError(f"missing complete IR type plan: {ir_types_units}")
+        ir_types_instructions = one("[ir-types] instructions total=")
+        if find_value(ir_types_instructions, "analyzed") <= 0:
+            raise AssertionError(
+                f"missing analyzed IR type instructions: {ir_types_instructions}")
+        ir_types_facts = one("[ir-types] operand-facts exact=")
+        if find_value(ir_types_facts, "exact") <= 0:
+            raise AssertionError(
+                f"missing exact IR operand facts: {ir_types_facts}")
+
         facts = one("[type-stats] facts total=")
         if find_value(facts, "total") <= 0:
             raise AssertionError(f"missing recorded AST type facts: {facts}")
@@ -156,7 +170,9 @@ def main():
         if quiet.returncode != 0:
             sys.stderr.write(quiet.stderr)
             return 1
-        if "[type-stats]" in quiet.stderr or "[ir-stats]" in quiet.stderr:
+        if ("[type-stats]" in quiet.stderr or
+                "[ir-stats]" in quiet.stderr or
+                "[ir-types]" in quiet.stderr):
             sys.stderr.write("optimization stats emitted while disabled\n")
             return 1
 
@@ -168,7 +184,9 @@ def main():
         if disabled.returncode != 0:
             sys.stderr.write(disabled.stderr)
             return 1
-        if "[type-stats]" in disabled.stderr or "[ir-stats]" in disabled.stderr:
+        if ("[type-stats]" in disabled.stderr or
+                "[ir-stats]" in disabled.stderr or
+                "[ir-types]" in disabled.stderr):
             sys.stderr.write("optimization stats emitted with =0\n")
             return 1
 

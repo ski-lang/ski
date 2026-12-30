@@ -455,6 +455,63 @@ struct ScalarPlan {
     std::vector<ScalarOpInfo> ops;
 };
 
+/*
+ * Operand-level static type plan for IR analysis (P2).  It records the
+ * conservative lattice fact for each parameter, slot and stack operand while
+ * walking the CFG.  `Exact` is a proven closed scalar kind; `Dynamic` means
+ * the value is known not to be a single exact scalar (or control flow merged
+ * incompatible kinds); `Unknown` means no usable fact was available.
+ * `Callable` is an internal marker for a guarded scalar direct/self call
+ * target load.
+ */
+enum class IrTypeState : uint8_t {
+    Unknown = 0,
+    Exact,
+    Dynamic,
+    Callable,
+};
+
+struct IrTypeFact {
+    IrTypeState state = IrTypeState::Unknown;
+    ScalarKind scalar = ScalarKind::None;
+};
+
+inline bool ir_type_fact_equal(const IrTypeFact &a, const IrTypeFact &b) {
+    return a.state == b.state && a.scalar == b.scalar;
+}
+
+struct IrOpTypeInfo {
+    uint32_t pc = 0;
+    IrTypeFact lhs;
+    IrTypeFact rhs;
+    IrTypeFact result;
+    bool lhs_present = false;
+    bool rhs_present = false;
+    bool result_present = false;
+    bool scalar_valid = false;
+    bool analyzed = false;
+};
+
+/*
+ * Derived operand-level type facts for one BytecodeIr.  `ops` is indexed by
+ * pc and contains `Unknown`/absent facts for instructions that could not be
+ * analyzed.  `complete` is false when the dataflow stopped at an unsupported
+ * opcode or control-flow merge conflict; `failure_reason` describes the
+ * first conservative stop.  This plan stays derived/in-memory (ScalarPlan
+ * remains the serialized fast-path view), so it does not change the IR ABI.
+ */
+struct IrTypePlan {
+    uint32_t version = 1;
+    bool complete = false;
+    std::string failure_reason;
+    std::vector<IrTypeFact> params;
+    std::vector<IrTypeFact> slots;
+    std::vector<IrTypeFact> return_facts;
+    std::vector<IrOpTypeInfo> ops;
+    std::string scalar_failure_reason;
+    bool scalar_flow_conflict = false;
+};
+
 struct DeclDesc {
     std::string name;
     type_constraint type;
@@ -912,6 +969,14 @@ std::string disassemble(const BytecodeIr &ir);
 /* True when every return in the verified BytecodeIr is proven to carry the
  * function's closed exact return type. */
 bool bytecode_ir_returns_exact(const BytecodeIr &ir);
+
+/* Analyze operand/slot/stack types for a verified BytecodeIr without
+ * requiring the function to be scalar-specializable.  Hints are the compiler
+ * scalar-slot hints (same convention as build_scalar_plan). */
+void analyze_ir_types(const BytecodeIr &ir,
+                      const std::vector<ScalarSlotInfo> &hints,
+                      IrTypePlan &out);
+void analyze_ir_types(const BytecodeIr &ir, IrTypePlan &out);
 
 /* Rebuild `ir.scalar_plan` from current compiler hints, type constraints,
  * bytecode and slot initialization facts.  Always conservative: any

@@ -74,6 +74,17 @@ struct TypeStats {
 };
 
 struct IrStats {
+    std::atomic<unsigned long long> type_units{0};
+    std::atomic<unsigned long long> type_complete{0};
+    std::atomic<unsigned long long> type_instructions{0};
+    std::atomic<unsigned long long> type_analyzed{0};
+    std::atomic<unsigned long long> type_scalar_valid_ops{0};
+    std::atomic<unsigned long long> type_exact_facts{0};
+    std::atomic<unsigned long long> type_dynamic_facts{0};
+    std::atomic<unsigned long long> type_unknown_facts{0};
+    std::mutex type_reason_mutex;
+    std::unordered_map<std::string, unsigned long long> type_fallback_reasons;
+
     std::atomic<unsigned long long> units{0};
     std::atomic<unsigned long long> top_level{0};
     std::atomic<unsigned long long> functions{0};
@@ -179,6 +190,34 @@ void note_narrow_impl(bool include, bool changed) {
         g_type_stats.narrow_changed.fetch_add(1, std::memory_order_relaxed);
 }
 
+void note_ir_type_plan_impl(bool complete, const char *reason,
+                            std::uint64_t instructions,
+                            std::uint64_t analyzed,
+                            std::uint64_t scalar_valid_ops,
+                            std::uint64_t exact_facts,
+                            std::uint64_t dynamic_facts,
+                            std::uint64_t unknown_facts) {
+    g_ir_stats.type_units.fetch_add(1, std::memory_order_relaxed);
+    if (complete)
+        g_ir_stats.type_complete.fetch_add(1, std::memory_order_relaxed);
+    else {
+        const std::string key = reason ? reason : "unknown";
+        std::lock_guard<std::mutex> lock(g_ir_stats.type_reason_mutex);
+        ++g_ir_stats.type_fallback_reasons[key];
+    }
+    g_ir_stats.type_instructions.fetch_add(instructions,
+                                           std::memory_order_relaxed);
+    g_ir_stats.type_analyzed.fetch_add(analyzed, std::memory_order_relaxed);
+    g_ir_stats.type_scalar_valid_ops.fetch_add(
+        scalar_valid_ops, std::memory_order_relaxed);
+    g_ir_stats.type_exact_facts.fetch_add(exact_facts,
+                                          std::memory_order_relaxed);
+    g_ir_stats.type_dynamic_facts.fetch_add(dynamic_facts,
+                                            std::memory_order_relaxed);
+    g_ir_stats.type_unknown_facts.fetch_add(unknown_facts,
+                                            std::memory_order_relaxed);
+}
+
 void note_scalar_plan_impl(bool top_level, bool eligible, const char *reason,
                            std::uint64_t instructions,
                            std::uint64_t eligible_instructions,
@@ -268,10 +307,41 @@ void report() {
     print_sorted_map("type-stats", "infer-by-kind", infer_by_kind);
     print_sorted_map("type-stats", "any-by-kind", any_by_kind);
 
+    const unsigned long long type_units =
+        g_ir_stats.type_units.load(std::memory_order_relaxed);
+    const unsigned long long type_complete =
+        g_ir_stats.type_complete.load(std::memory_order_relaxed);
+    std::fprintf(
+        stderr,
+        "[ir-types] units total=%llu complete=%llu incomplete=%llu\n",
+        type_units, type_complete,
+        type_units >= type_complete ? type_units - type_complete : 0);
+    const unsigned long long type_instructions =
+        g_ir_stats.type_instructions.load(std::memory_order_relaxed);
+    const unsigned long long type_analyzed =
+        g_ir_stats.type_analyzed.load(std::memory_order_relaxed);
+    std::fprintf(
+        stderr,
+        "[ir-types] instructions total=%llu analyzed=%llu "
+        "scalar-valid-ops=%llu\n",
+        type_instructions, type_analyzed,
+        g_ir_stats.type_scalar_valid_ops.load(std::memory_order_relaxed));
+    std::fprintf(
+        stderr,
+        "[ir-types] operand-facts exact=%llu dynamic=%llu unknown=%llu\n",
+        g_ir_stats.type_exact_facts.load(std::memory_order_relaxed),
+        g_ir_stats.type_dynamic_facts.load(std::memory_order_relaxed),
+        g_ir_stats.type_unknown_facts.load(std::memory_order_relaxed));
+
     std::unordered_map<std::string, unsigned long long> reasons;
     {
         std::lock_guard<std::mutex> lock(g_ir_stats.reason_mutex);
         reasons = g_ir_stats.fallback_reasons;
+    }
+    std::unordered_map<std::string, unsigned long long> type_reasons;
+    {
+        std::lock_guard<std::mutex> lock(g_ir_stats.type_reason_mutex);
+        type_reasons = g_ir_stats.type_fallback_reasons;
     }
     std::fprintf(
         stderr,
@@ -299,6 +369,7 @@ void report() {
         "[ir-stats] scalar-ops total=%llu typed=%llu\n",
         g_ir_stats.plan_ops.load(std::memory_order_relaxed),
         g_ir_stats.typed_ops.load(std::memory_order_relaxed));
+    print_sorted_map("ir-types", "fallback", type_reasons);
     print_sorted_map("ir-stats", "scalar-fallback", reasons);
 }
 

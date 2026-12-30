@@ -59,6 +59,26 @@ inline void note_narrow(bool include, bool changed) {
         note_narrow_impl(include, changed);
 }
 
+void note_ir_type_plan_impl(bool complete, const char *reason,
+                            std::uint64_t instructions,
+                            std::uint64_t analyzed,
+                            std::uint64_t scalar_valid_ops,
+                            std::uint64_t exact_facts,
+                            std::uint64_t dynamic_facts,
+                            std::uint64_t unknown_facts);
+inline void note_ir_type_plan(bool complete, const char *reason,
+                              std::uint64_t instructions,
+                              std::uint64_t analyzed,
+                              std::uint64_t scalar_valid_ops,
+                              std::uint64_t exact_facts,
+                              std::uint64_t dynamic_facts,
+                              std::uint64_t unknown_facts) {
+    if (enabled)
+        note_ir_type_plan_impl(complete, reason, instructions, analyzed,
+                               scalar_valid_ops, exact_facts,
+                               dynamic_facts, unknown_facts);
+}
+
 void note_scalar_plan_impl(bool top_level, bool eligible, const char *reason,
                            std::uint64_t instructions,
                            std::uint64_t eligible_instructions,
