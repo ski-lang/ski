@@ -34,6 +34,14 @@ Known differences being tracked separately:
   still C++-only.
 - Parameter constraint propagation from user-declared imported protocol
   modules and some ambiguous protocol-method names still lags the C++ checker.
-- Full user macro definitions / expansions, complete generic callable
-  inference, and complete `ref` / `weak` writeback / container conversion
-  lowering remain future slices.
+- Full user macro definitions / expansions are now covered by the stage1
+  frontend tests (fragments, constraints, template placeholders, paste /
+  stringify, hygiene, `#join`, `#each`, postfix macros, recursive-macro
+  diagnostics and cross-package `export macro` / `import {name!}` resolution,
+  including cyclic macro imports); remaining gaps are expressions using
+  `is` (or `is` in macro expansions), generic function values (`id<int>`),
+  nested generic struct literals (`Box<list<T>>`), intersection type
+  annotations (`int & int`), `weak int? = null`, package-qualified struct
+  field access inside macro bodies, and built-in standard macros such as
+  `std.log.log!`. Complete generic callable inference and complete `ref` /
+  `weak` writeback / container conversion lowering remain future slices.

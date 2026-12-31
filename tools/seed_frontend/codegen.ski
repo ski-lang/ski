@@ -4684,6 +4684,7 @@ package codegen {
     let kind = node["kind"];
     let fields = node["fields"];
     if (kind == "empty") { return; }
+    if (kind == "macro") { return; }
     if (kind == "extern_lib") {
       cg_compile_extern_lib(node);
       return;
@@ -4714,6 +4715,8 @@ package codegen {
         cg_compile_impl_decl(item);
       } else if (item != null && item["kind"] == "extern_lib") {
         cg_compile_extern_lib(item);
+      } else if (item != null && item["kind"] == "macro") {
+        return;
       } else {
         cg_error("codegen does not support this export form", node);
       }
@@ -4888,14 +4891,34 @@ package codegen {
     cg_diags = [];
     cg_hidden_counter = 0;
     let items = program["fields"]["items"];
-    let pkg_node = null;
+    let bodies = [];
     let i = 0;
     while (i < (items).length()) {
       let it = items[i];
-      if (it != null && it["kind"] == "package") { pkg_node = it; }
+      if (it != null && it["kind"] == "package") {
+        let pkg_fields = it["fields"];
+        let local = pkg_fields["name"];
+        cg_ir = bytecode.new_ir("package " + local, dotted_name);
+        cg_scopes = [];
+        cg_loops = [];
+        cg_runtime_scopes = 0;
+        cg_handler_stack_depth = 0;
+        cg_handler_body_depth = 0;
+        cg_iters = [];
+        cg_pending_label = "";
+        cg_label_lists = [];
+        cg_in_function = false;
+        cg_enum_types = {};
+        cg_type_generic_params = {};
+        cg_module_aliases = [];
+        cg_collect_import_aliases(pkg_fields["items"]);
+        cg_collect_enum_decls(pkg_fields["items"]);
+        cg_compile_module_items(pkg_fields["items"]);
+        bodies.append_in_place({"name": local, "body": cg_ir});
+      }
       i += 1;
     }
-    if (pkg_node == null) {
+    if ((bodies).length() == 0) {
       cg_error("package module has no package block", program);
       let missing = {
         "ok": false,
@@ -4904,9 +4927,7 @@ package codegen {
       };
       return missing;
     }
-    let pkg_fields = pkg_node["fields"];
-    let local = pkg_fields["name"];
-    cg_ir = bytecode.new_ir("package " + local, dotted_name);
+    cg_ir = bytecode.new_ir("<top>", dotted_name);
     cg_scopes = [];
     cg_loops = [];
     cg_runtime_scopes = 0;
@@ -4919,14 +4940,16 @@ package codegen {
     cg_enum_types = {};
     cg_type_generic_params = {};
     cg_module_aliases = [];
-    cg_collect_import_aliases(pkg_fields["items"]);
-    cg_collect_enum_decls(pkg_fields["items"]);
-    cg_compile_module_items(pkg_fields["items"]);
-    let body = cg_ir;
-    cg_ir = bytecode.new_ir("<top>", dotted_name);
-    cg_ir["packages"].append_in_place({"name": local, "body": body});
-    cg_emit(100, 0, 0, 0);
-    cg_emit(1, 0, 0, 0);
+    cg_collect_import_aliases(items);
+    cg_collect_enum_decls(items);
+    cg_compile_labeled_items(items);
+    i = 0;
+    while (i < (bodies).length()) {
+      cg_ir["packages"].append_in_place(bodies[i]);
+      cg_emit(100, 0, 0, i);
+      cg_emit(1, 0, 0, 0);
+      i += 1;
+    }
     let diags = cg_diags;
     let result = {
       "ok": (diags).length() == 0,

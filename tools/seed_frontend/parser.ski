@@ -6,6 +6,26 @@ package parser {
   let parse_hidden_counter = 0;
   let parse_yield_counts = [];
   let parse_type_extra_gt = 0;
+  let parse_macros = {};
+  let parse_template_depth = 0;
+  let parse_block_ctx_seq = 0;
+  let parse_active_block_ctx = 0;
+  let parse_macro_expand_stack = [];
+  let parse_macro_expand_seq = 0;
+  let parse_macro_error = "";
+  let parse_macro_packages = {};
+  let parse_defer_block_calls_depth = 0;
+  let parse_block_ctx_depth = 0;
+  let parse_macro_import_seq = 0;
+  let parse_struct_methods = {};
+  let parse_proto_methods = {};
+
+  let mp_param_prefix = "$mp$p$";
+  let mp_arg_prefix = "$mp$a$";
+  let mp_str_prefix = "$mp$s$";
+  let mp_paste_prefix = "$mp$c$";
+  let mp_expand_prefix = "$mp$x$";
+  let mp_paste_sep = "$mp$|$";
 
   func parse_push_yield_frame() {
     parse_yield_counts.append_in_place(0);
@@ -28,6 +48,105 @@ package parser {
     return gen;
   }
 
+  func mp_tok(kind, text, span) {
+    return {"kind": kind, "text": text, "span": span};
+  }
+
+  func mp_placeholder_atom(t) {
+    if (t["kind"] == "ident" || t["kind"] == "keyword") {
+      return true;
+    }
+    let tx = t["text"];
+    return std.string.starts_with(tx, mp_param_prefix) == 1 ||
+           std.string.starts_with(tx, mp_arg_prefix) == 1;
+  }
+
+  func mp_normalize_tokens(toks) {
+    let pass1 = std.list.builder();
+    let i = 0;
+    while (i < (toks).length()) {
+      let t = toks[i];
+      if (t["kind"] == "hash") {
+        let nt = tok(toks, i + 1);
+        if ((nt["kind"] == "ident" || nt["kind"] == "keyword") &&
+            tok(toks, i + 2)["kind"] == "ellipsis") {
+          let sp = span_dict(t["span"], tok(toks, i + 2)["span"]);
+          pass1.push(mp_tok("ident", mp_expand_prefix + nt["text"], sp));
+          i += 3;
+        } else if (nt["kind"] == "ident" || nt["kind"] == "keyword") {
+          let sp = span_dict(t["span"], nt["span"]);
+          pass1.push(mp_tok("ident", mp_param_prefix + nt["text"], sp));
+          i += 2;
+        } else if (nt["kind"] == "int") {
+          let sp = span_dict(t["span"], nt["span"]);
+          pass1.push(mp_tok("ident", mp_arg_prefix + nt["text"], sp));
+          i += 2;
+        } else if (nt["kind"] == "lparen") {
+          let a = tok(toks, i + 2);
+          let b = tok(toks, i + 3);
+          if ((a["kind"] == "ident" || a["kind"] == "keyword") &&
+              b["kind"] == "rparen") {
+            let sp = span_dict(t["span"], b["span"]);
+            pass1.push(mp_tok("ident", mp_str_prefix + a["text"], sp));
+            i += 4;
+          } else {
+            pass1.push(t);
+            i += 1;
+          }
+        } else if (nt["kind"] == "question") {
+          let sp = span_dict(t["span"], nt["span"]);
+          pass1.push(mp_tok("macro_nullable", "#?", sp));
+          i += 2;
+        } else if (nt["kind"] == "hash") {
+          let sp = span_dict(t["span"], nt["span"]);
+          pass1.push(mp_tok("paste", "##", sp));
+          i += 2;
+        } else {
+          pass1.push(t);
+          i += 1;
+        }
+      } else {
+        pass1.push(t);
+        i += 1;
+      }
+    }
+    let list1 = pass1.build();
+    let pass2 = std.list.builder();
+    let k = 0;
+    while (k < (list1).length()) {
+      let t = list1[k];
+      if (mp_placeholder_atom(t) && tok(list1, k + 1)["kind"] == "paste" &&
+          mp_placeholder_atom(tok(list1, k + 2))) {
+        let segs = std.list.builder();
+        segs.push(t["text"]);
+        let kk = k + 1;
+        let lastt = t;
+        while (tok(list1, kk)["kind"] == "paste" &&
+               mp_placeholder_atom(tok(list1, kk + 1))) {
+          lastt = tok(list1, kk + 1);
+          segs.push(lastt["text"]);
+          kk += 2;
+        }
+        let joined = "";
+        let seg_list = segs.build();
+        let si = 0;
+        while (si < (seg_list).length()) {
+          if (si > 0) { joined = joined + mp_paste_sep; }
+          joined = joined + seg_list[si];
+          si += 1;
+        }
+        pass2.push(mp_tok("ident",
+                          mp_paste_prefix + "{" + joined + "}",
+                          span_dict(t["span"], lastt["span"])));
+        k = kk;
+      } else {
+        pass2.push(t);
+        k += 1;
+      }
+    }
+    return pass2.build();
+  }
+
   export func lex_parse_tokens(source_name, text) {
     let all = lexer.lex_all(source_name, text);
     let out = std.list.builder();
@@ -39,7 +158,7 @@ package parser {
       }
       i += 1;
     }
-    return out.build();
+    return mp_normalize_tokens(out.build());
   }
 
   func tok(toks, i) {
@@ -266,7 +385,8 @@ package parser {
         }
       }
     }
-    if (tok(toks, j)["kind"] == "question") {
+    while (tok(toks, j)["kind"] == "question" ||
+           tok(toks, j)["kind"] == "macro_nullable") {
       if (std.string.contains(out, "->") == 1) {
         out = "(" + out + ")?";
       } else {
@@ -342,7 +462,16 @@ package parser {
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "lt") {
+      let is_post = false;
+      if (t["kind"] == "ident" && tok(toks, j + 1)["kind"] == "bang") {
+        is_post = mp_postfix_candidate(t, out);
+      }
+      if (is_post) {
+        let r = parse_macro_site(toks, j + 1, out, t["text"], true,
+                                 out["span"], t["span"]);
+        out = r[0];
+        j = r[1];
+      } else if (t["kind"] == "lt") {
         let gr = parse_generic_call_args(toks, j);
         if (gr["ok"]) {
           pending_types = gr["types"];
@@ -351,6 +480,12 @@ package parser {
           done = true;
         }
       } else if (t["kind"] == "lparen") {
+        if (out["kind"] == "ident" &&
+            out["fields"]["value"] == mp_param_prefix + "each") {
+          let er = parse_macro_each(toks, out["span"], j);
+          out = er[0];
+          j = er[1];
+        } else {
         j += 1;
         let args = std.list.builder();
         if (tok(toks, j)["kind"] != "rparen") {
@@ -385,6 +520,7 @@ package parser {
         }
         out = node("call", span_dict(out["span"], tok(toks, j - 1)["span"]),
                    call_fields);
+        }
       } else if (t["kind"] == "question_dot") {
         let name = tok(toks, j + 1);
         j += 2;
@@ -559,7 +695,10 @@ package parser {
                      {"op": op, "value": value});
           j = k;
         } else {
-          done = true;
+          let r = parse_macro_site(toks, j, out, mpath, false,
+                                   out["span"], t["span"]);
+          out = r[0];
+          j = r[1];
         }
       } else if (t["kind"] == "ident" && t["text"] == "on" &&
                  tok(toks, j + 1)["kind"] == "ident" &&
@@ -1324,6 +1463,18 @@ package parser {
       return parse_postfix(toks, r[1], r[0]);
     }
     if (t["kind"] == "ident") {
+      if (std.string.starts_with(t["text"], mp_arg_prefix) == 1 &&
+          parse_template_depth == 0 && parse_block_ctx_depth == 0) {
+        let vn = std.string.substr(
+          t["text"], (mp_arg_prefix).length(),
+          (t["text"]).length() - (mp_arg_prefix).length());
+        let en = node("error", t["span"],
+                      {"message":
+                       "macro argument placeholder #" + vn +
+                       " is only valid in a macro block",
+                       "token": "#" + vn});
+        return parse_postfix(toks, i + 1, en);
+      }
       if (t["text"] == "ref" && !parse_no_struct) {
         let nt = tok(toks, i + 1);
         if ((nt["kind"] == "ident" || nt["kind"] == "keyword") &&
@@ -1821,18 +1972,33 @@ package parser {
     return r;
   }
 
+  func parse_append_item(builder, n) {
+    if (n != null && n["kind"] == "stmts") {
+      let its = n["fields"]["items"];
+      let k = 0;
+      while (k < (its).length()) {
+        builder.push(its[k]);
+        k += 1;
+      }
+    } else {
+      builder.push(n);
+    }
+  }
+
   func parse_block(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] != "lbrace") {
       let s = parse_stmt(toks, i);
-      return [node("block", s[0]["span"], {"items": [s[0]]}), s[1]];
+      let single = std.list.builder();
+      parse_append_item(single, s[0]);
+      return [node("block", s[0]["span"], {"items": single.build()}), s[1]];
     }
     let j = i + 1;
     let items = std.list.builder();
     while (tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
       let r = parse_stmt(toks, j);
-      items.push(r[0]);
+      parse_append_item(items, r[0]);
       if (r[1] == j) { j = j + 1; } else { j = r[1]; }
     }
     if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
@@ -2030,6 +2196,7 @@ package parser {
       "fields": fields.build(),
       "methods": methods.build()
     };
+    mp_record_methods(false, name["text"], sfields["methods"]);
     if (ginfo["has"]) {
       sfields["generic_params"] = ginfo["names"];
       sfields["generic_constraints"] = ginfo["constraints"];
@@ -2269,6 +2436,7 @@ package parser {
       "name": name["text"],
       "methods": methods.build()
     };
+    mp_record_methods(true, name["text"], pfields["methods"]);
     if (ginfo["has"]) {
       pfields["generic_params"] = ginfo["names"];
       pfields["generic_constraints"] = ginfo["constraints"];
@@ -2305,6 +2473,7 @@ package parser {
       }
       if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
     }
+    mp_add_impl_methods(type_name[0], methods.build());
     return [node("impl", span_dict(t["span"], tok(toks, j - 1)["span"]), {
       "type_name": type_name[0],
       "methods": methods.build()
@@ -2314,6 +2483,48 @@ package parser {
   func parse_import_decl(toks, i) {
     let t = tok(toks, i);
     let j = i + 1;
+    if (tok(toks, j)["kind"] == "lbrace") {
+      let selectors = [];
+      j += 1;
+      while (tok(toks, j)["kind"] != "rbrace" &&
+             tok(toks, j)["kind"] != "eof") {
+        let sel_name = tok(toks, j);
+        let sel_is_macro = false;
+        let sel_alias = null;
+        j += 1;
+        if (tok(toks, j)["kind"] == "bang") {
+          sel_is_macro = true;
+          j += 1;
+        }
+        if ((tok(toks, j)["kind"] == "ident" ||
+             tok(toks, j)["kind"] == "keyword") &&
+            tok(toks, j)["text"] == "as") {
+          sel_alias = tok(toks, j + 1)["text"];
+          j += 2;
+        }
+        selectors.append_in_place({
+          "name": sel_name["text"],
+          "is_macro": sel_is_macro,
+          "alias": sel_alias
+        });
+        if (tok(toks, j)["kind"] == "comma") { j += 1; }
+      }
+      if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+      if (tok(toks, j)["kind"] == "ident" &&
+          tok(toks, j)["text"] == "from") {
+        j += 1;
+      }
+      let path = "";
+      while (tok(toks, j)["kind"] != "semi" &&
+             tok(toks, j)["kind"] != "eof") {
+        let it = tok(toks, j);
+        path = path + it["text"];
+        j += 1;
+      }
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      let sp = span_dict(t["span"], tok(toks, j - 1)["span"]);
+      return parse_build_selector_import(t, sp, path, selectors, j);
+    }
     let path = "";
     let alias = null;
     while (tok(toks, j)["kind"] != "semi" &&
@@ -2337,6 +2548,131 @@ package parser {
     }), j];
   }
 
+  func parse_build_selector_import(t, sp, path, selectors, next_j) {
+    let seen = {};
+    let i = 0;
+    while (i < (selectors).length()) {
+      let sel = selectors[i];
+      let binding = sel["name"];
+      if (sel["alias"] != null) { binding = sel["alias"]; }
+      if (std.dict.has(seen, binding) == 1) {
+        return [node("error", sp,
+                     {"message": "duplicate import alias",
+                      "token": binding}), next_j];
+      }
+      seen[binding] = true;
+      i += 1;
+    }
+    let err_msg = "";
+    i = 0;
+    while (i < (selectors).length()) {
+      let sel = selectors[i];
+      if (sel["is_macro"]) {
+        let key = t["span"]["file"] + "\x1f" + path;
+        let table = null;
+        if (std.dict.has(parse_macro_packages, key) == 1) {
+          table = parse_macro_packages[key];
+        }
+        let exports_ok = false;
+        if (table != null && std.dict.has(table["exports"], sel["name"]) == 1) {
+          exports_ok = true;
+        }
+        if (!exports_ok) {
+          if (err_msg == "") {
+            let has_any = false;
+            if (table != null) {
+              if ((std.dict.keys(table["exports"])).length() > 0) {
+                has_any = true;
+              }
+            }
+            if (!has_any) {
+              err_msg = "package has no macro exports: " + path;
+            } else {
+              err_msg = "macro not exported by package: " + sel["name"];
+            }
+          }
+        } else {
+          let visible = table["visible"];
+          let vk = std.dict.keys(visible);
+          let vi = 0;
+          while (vi < (vk).length()) {
+            let vn = vk[vi];
+            if (std.dict.has(parse_macros, vn) == 0) {
+              let vnode = visible[vn];
+              parse_macros[vn] = {
+                "node": vnode,
+                "postfix": vnode["fields"]["postfix"],
+                "imported": true,
+                "exported": false
+              };
+            }
+            vi += 1;
+          }
+          let binding = sel["name"];
+          if (sel["alias"] != null) { binding = sel["alias"]; }
+          if (std.dict.has(parse_macros, binding) == 0) {
+            let enode = table["exports"][sel["name"]];
+            parse_macros[binding] = {
+              "node": enode,
+              "postfix": enode["fields"]["postfix"],
+              "imported": true,
+              "exported": false
+            };
+          }
+        }
+      }
+      i += 1;
+    }
+    if (err_msg != "") {
+      return [node("error", sp, {"message": err_msg, "token": path}),
+              next_j];
+    }
+    let has_value = false;
+    i = 0;
+    while (i < (selectors).length()) {
+      if (!selectors[i]["is_macro"]) { has_value = true; }
+      i += 1;
+    }
+    if (!has_value) {
+      return [node("empty", sp, {}), next_j];
+    }
+    let items = [];
+    let alias = "";
+    let need_import = false;
+    i = 0;
+    while (i < (selectors).length()) {
+      if (!selectors[i]["is_macro"]) {
+        need_import = true;
+        i = (selectors).length();
+      } else {
+        i += 1;
+      }
+    }
+    if (need_import) {
+      parse_macro_import_seq += 1;
+      alias = "__sel" + str(parse_macro_import_seq);
+      items.append_in_place(node("import", sp, {
+        "path": path,
+        "alias": alias
+      }));
+      i = 0;
+      while (i < (selectors).length()) {
+        let sel = selectors[i];
+        if (!sel["is_macro"]) {
+          let binding = sel["name"];
+          if (sel["alias"] != null) { binding = sel["alias"]; }
+          let alias_ident = node("ident", sp, {"value": alias});
+          let member = node("member", sp,
+                            {"target": alias_ident, "name": sel["name"]});
+          items.append_in_place(node("let", sp,
+                                     {"name": binding, "value": member}));
+        }
+        i += 1;
+      }
+    }
+    return [node("stmts", sp, {"items": items}), next_j];
+  }
+
   func parse_export_decl(toks, i) {
     let t = tok(toks, i);
     let next = tok(toks, i + 1);
@@ -2354,6 +2690,13 @@ package parser {
                    {"name": name, "alias": alias}), j];
     }
     let r = parse_stmt(toks, i + 1);
+    if (r[0]["kind"] == "macro") {
+      r[0]["fields"]["exported"] = true;
+      let exname = r[0]["fields"]["name"];
+      if (std.dict.has(parse_macros, exname) == 1) {
+        parse_macros[exname]["exported"] = true;
+      }
+    }
     return [node("export", span_dict(t["span"], r[0]["span"]), {"item": r[0]}), r[1]];
   }
 
@@ -2363,7 +2706,7 @@ package parser {
     while (tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
       let r = parse_stmt(toks, j);
-      items.push(r[0]);
+      parse_append_item(items, r[0]);
       if (r[1] == j) { j = j + 1; } else { j = r[1]; }
     }
     if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
@@ -3528,6 +3871,18 @@ package parser {
     if (t["kind"] == "keyword" && t["text"] == "export") {
       return parse_export_decl(toks, i);
     }
+    if (t["kind"] == "ident" && t["text"] == "macro" &&
+        tok(toks, i + 1)["kind"] == "ident" &&
+        tok(toks, i + 2)["kind"] == "lparen") {
+      return parse_macro_decl(toks, i, i, false);
+    }
+    if (t["kind"] == "ident" && t["text"] == "postfix" &&
+        tok(toks, i + 1)["kind"] == "ident" &&
+        tok(toks, i + 1)["text"] == "macro" &&
+        tok(toks, i + 2)["kind"] == "ident" &&
+        tok(toks, i + 3)["kind"] == "lparen") {
+      return parse_macro_decl(toks, i, i + 1, true);
+    }
     if (t["kind"] == "keyword" && t["text"] == "package") {
       return parse_package_decl(toks, i, "package");
     }
@@ -3568,18 +3923,3101 @@ package parser {
     return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
   }
 
+  func mp_record_methods(is_proto, tname, methods) {
+    let names = {};
+    if (methods != null) {
+      let i = 0;
+      while (i < (methods).length()) {
+        let m = methods[i];
+        if (m != null && m["kind"] == "func") {
+          names[m["fields"]["name"]] = true;
+        }
+        i += 1;
+      }
+    }
+    if (is_proto) {
+      parse_proto_methods[tname] = names;
+    } else {
+      parse_struct_methods[tname] = names;
+    }
+  }
+
+  func mp_add_impl_methods(tname, methods) {
+    if (std.dict.has(parse_struct_methods, tname) == 0) {
+      parse_struct_methods[tname] = {};
+    }
+    if (methods != null) {
+      let i = 0;
+      while (i < (methods).length()) {
+        let m = methods[i];
+        if (m != null && m["kind"] == "func") {
+          parse_struct_methods[tname][m["fields"]["name"]] = true;
+        }
+        i += 1;
+      }
+    }
+  }
+
   export func parse_program(toks) {
     parse_hidden_counter = 0;
     parse_type_extra_gt = 0;
+    parse_macros = {};
+    parse_template_depth = 0;
+    parse_defer_block_calls_depth = 0;
+    parse_block_ctx_depth = 0;
+    parse_macro_expand_stack = [];
+    parse_macro_error = "";
+    parse_struct_methods = {};
+    parse_proto_methods = {};
     let i = 0;
     let items = std.list.builder();
     while (tok(toks, i)["kind"] != "eof") {
       let r = parse_stmt(toks, i);
-      items.push(r[0]);
+      parse_append_item(items, r[0]);
       if (r[1] == i) { i = i + 1; } else { i = r[1]; }
     }
     let start = tok(toks, 0)["span"];
     let end = tok(toks, (toks).length() - 1)["span"];
     return node("program", span_dict(start, end), {"items": items.build()});
+  }
+
+  export func register_macro_package(key, table) {
+    parse_macro_packages[key] = table;
+  }
+
+  export func macro_export_table() {
+    let exports = {};
+    let visible = {};
+    let ks = std.dict.keys(parse_macros);
+    let i = 0;
+    while (i < (ks).length()) {
+      let n = ks[i];
+      let e = parse_macros[n];
+      visible[n] = e["node"];
+      if (e["exported"]) { exports[n] = e["node"]; }
+      i += 1;
+    }
+    return {"exports": exports, "visible": visible};
+  }
+
+  func mp_dummy_span() {
+    return {"file": "", "startOffset": 0, "startCol": 1, "startLine": 1,
+            "endOffset": 0, "endCol": 1, "endLine": 1};
+  }
+
+  func mp_dict_copy(d) {
+    let out = {};
+    if (d == null) { return out; }
+    let ks = std.dict.keys(d);
+    let i = 0;
+    while (i < (ks).length()) {
+      out[ks[i]] = d[ks[i]];
+      i += 1;
+    }
+    return out;
+  }
+
+  let mp_env_store = [];
+
+  func mp_env_alloc(d) {
+    mp_env_store.append_in_place(d);
+    return (mp_env_store).length() - 1;
+  }
+
+  func mp_eget(id, key) {
+    return mp_env_store[id][key];
+  }
+
+  func mp_eset(id, key, val) {
+    mp_env_store[id][key] = val;
+  }
+
+  func mp_env_copy_dict(id) {
+    return mp_dict_copy(mp_env_store[id]);
+  }
+
+  func mp_env_fail(env, span, message) {
+    if (!mp_env_store[env]["failed"]) {
+      mp_env_store[env]["failed"] = true;
+      mp_env_store[env]["error"] = message;
+      mp_env_store[env]["error_span"] = span;
+    }
+    return node("error", span, {"message": message, "token": ""});
+  }
+
+  func mp_env_merge_fail(env, sub) {
+    if (mp_env_store[sub]["failed"] && !mp_env_store[env]["failed"]) {
+      mp_env_store[env]["failed"] = true;
+      mp_env_store[env]["error"] = mp_env_store[sub]["error"];
+      mp_env_store[env]["error_span"] = mp_env_store[sub]["error_span"];
+    }
+  }
+
+  func mp_error_dummy(span) {
+    return node("ident", span, {"value": "__macro_error__"});
+  }
+
+  func mp_frag_env(env) {
+    let out = {
+      "validate": mp_eget(env, "validate"),
+      "values": mp_eget(env, "values"),
+      "positional": mp_eget(env, "positional"),
+      "declared": {},
+      "expansion_id": 0,
+      "block_clone": true,
+      "template": false,
+      "preserve": false,
+      "loop_scopes": mp_eget(env, "loop_scopes"),
+      "recv": null,
+      "failed": false,
+      "error": "",
+      "error_span": null
+    };
+    return mp_env_alloc(out);
+  }
+
+  func mp_preserve_env(env) {
+    let out = mp_env_copy_dict(env);
+    out["preserve"] = true;
+    out["failed"] = false;
+    out["error"] = "";
+    out["error_span"] = null;
+    return mp_env_alloc(out);
+  }
+
+  func mp_find_frag(env, name) {
+    let ls = mp_eget(env, "loop_scopes");
+    let i = (ls).length() - 1;
+    while (i >= 0) {
+      if (std.dict.has(ls[i], name) == 1) { return ls[i][name]; }
+      i -= 1;
+    }
+    if (mp_eget(env, "values") != null &&
+        std.dict.has(mp_eget(env, "values"), name) == 1) {
+      return mp_eget(env, "values")[name];
+    }
+    return null;
+  }
+
+  func mp_is_internal_ident(text) {
+    if (std.string.starts_with(text, "$mp$") == 1) { return true; }
+    if (std.string.starts_with(text, "#") == 1) { return true; }
+    return false;
+  }
+
+  func mp_resolve_ident_text(text, env, span) {
+    if (std.string.starts_with(text, mp_arg_prefix) == 1) {
+      let digits = std.string.substr(
+        text, (mp_arg_prefix).length(),
+        (text).length() - (mp_arg_prefix).length());
+      if (!mp_eget(env, "block_clone")) {
+        mp_env_fail(env, span,
+          "macro argument placeholder #" + digits +
+          " is only valid in a macro block");
+        return "";
+      }
+      if (mp_eget(env, "preserve")) { return ""; }
+      let idx = mp_parse_pos_index(digits);
+      if (idx <= 0) {
+        mp_env_fail(env, span,
+          "invalid macro argument placeholder #" + digits);
+        return "";
+      }
+      let pos = mp_eget(env, "positional");
+      if (idx > (pos).length()) {
+        mp_env_fail(env, span,
+          "macro argument placeholder #" + digits + " is out of range");
+        return "";
+      }
+      let entry = pos[idx - 1];
+      if (entry["kind"] != "ident") {
+        mp_env_fail(env, span,
+          "macro argument #" + digits + " cannot be used as a name");
+        return "";
+      }
+      return entry["ident"];
+    }
+    if (std.string.starts_with(text, mp_param_prefix) == 1) {
+      let name = std.string.substr(
+        text, (mp_param_prefix).length(),
+        (text).length() - (mp_param_prefix).length());
+      let frag = mp_find_frag(env, name);
+      if (frag == null) {
+        mp_env_fail(env, span, "unknown macro placeholder: " + name);
+        return "";
+      }
+      let kind = frag["kind"];
+      if (kind == "ident") { return frag["ident"]; }
+      if (kind == "type") {
+        mp_env_fail(env, span,
+          "type fragment cannot be used as a value or name: " + name);
+        return "";
+      }
+      mp_env_fail(env, span,
+        "macro fragment cannot be used here: " + name);
+      return "";
+    }
+    if (std.string.starts_with(text, mp_str_prefix) == 1) {
+      let name = std.string.substr(
+        text, (mp_str_prefix).length(),
+        (text).length() - (mp_str_prefix).length());
+      mp_env_fail(env, span,
+        "macro stringify cannot be used as a type or name: " + name);
+      return "";
+    }
+    if (std.string.starts_with(text, mp_paste_prefix) == 1) {
+      return mp_paste_text(text, env, span);
+    }
+    if (std.string.starts_with(text, mp_expand_prefix) == 1) {
+      let name = std.string.substr(
+        text, (mp_expand_prefix).length(),
+        (text).length() - (mp_expand_prefix).length());
+      mp_env_fail(env, span,
+        "expr... fragment must be used in an argument list: " + name);
+      return "";
+    }
+    if (mp_eget(env, "template") && mp_eget(env, "expansion_id") > 0 &&
+        std.dict.has(mp_eget(env, "declared"), text) == 1) {
+      return "#m" + str(mp_eget(env, "expansion_id")) + "_" + text;
+    }
+    return text;
+  }
+
+  func mp_parse_pos_index(digits) {
+    let n = (digits).length();
+    if (n == 0) { return -1; }
+    if (n > 1 && int(std.string.as_bytes(digits)[0]) == 48) { return -1; }
+    let i = 0;
+    let val = 0;
+    let data = std.string.as_bytes(digits);
+    while (i < n) {
+      let c = int(data[i]);
+      if (c < 48 || c > 57) { return -1; }
+      val = val * 10 + (c - 48);
+      i += 1;
+    }
+    return val;
+  }
+
+  func mp_paste_text(text, env, span) {
+    let start = (mp_paste_prefix).length() + 1;
+    let inner = std.string.substr(
+      text, start, (text).length() - start - 1);
+    let segs = std.string.split(inner, mp_paste_sep);
+    let sb = std.string.builder();
+    let i = 0;
+    while (i < (segs).length()) {
+      let seg = segs[i];
+      if (std.string.starts_with(seg, mp_param_prefix) == 1) {
+        let name = std.string.substr(
+          seg, (mp_param_prefix).length(),
+          (seg).length() - (mp_param_prefix).length());
+        let frag = mp_find_frag(env, name);
+        if (frag == null) {
+          mp_env_fail(env, span, "unknown macro placeholder: " + name);
+          return "";
+        }
+        if (frag["kind"] != "ident") {
+          mp_env_fail(env, span,
+            "identifier paste requires an ident fragment: " + name);
+          return "";
+        }
+        sb.push(frag["ident"]);
+      } else if (std.string.starts_with(seg, mp_arg_prefix) == 1) {
+        let digits = std.string.substr(
+          seg, (mp_arg_prefix).length(),
+          (seg).length() - (mp_arg_prefix).length());
+        let resolved = mp_resolve_ident_text(seg, env, span);
+        if (mp_eget(env, "failed")) { return ""; }
+        sb.push(resolved);
+      } else if (mp_starts_placeholder(seg)) {
+        let nm = mp_placeholder_name(seg);
+        mp_env_fail(env, span,
+          "identifier paste requires an ident fragment: " + nm);
+        return "";
+      } else {
+        sb.push(seg);
+      }
+      i += 1;
+    }
+    return sb.build();
+  }
+
+  func mp_starts_placeholder(text) {
+    return std.string.starts_with(text, "$mp$") == 1;
+  }
+
+  func mp_placeholder_name(text) {
+    let prefixes = [mp_param_prefix, mp_arg_prefix, mp_str_prefix,
+                    mp_expand_prefix, mp_paste_prefix];
+    let i = 0;
+    while (i < (prefixes).length()) {
+      let p = prefixes[i];
+      if (std.string.starts_with(text, p) == 1) {
+        return std.string.substr(text, (p).length(),
+                                 (text).length() - (p).length());
+      }
+      i += 1;
+    }
+    return text;
+  }
+
+  func mp_stringify_value(name, env, span) {
+    if (mp_eget(env, "block_clone") && !mp_eget(env, "preserve")) {
+      mp_env_fail(env, span,
+        "macro stringify is not valid in a macro block; use #N");
+      return "";
+    }
+    let frag = mp_find_frag(env, name);
+    if (frag == null) {
+      mp_env_fail(env, span, "unknown macro placeholder: " + name);
+      return "";
+    }
+    if (frag["kind"] != "ident") {
+      mp_env_fail(env, span,
+        "macro stringify requires an ident fragment: " + name);
+      return "";
+    }
+    return frag["ident"];
+  }
+
+  func mp_macro_word_char(c) {
+    return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
+           (c >= 97 && c <= 122) || c == 95;
+  }
+
+  func mp_type_path_fragment_error(text) {
+    let n = (text).length();
+    let data = std.string.as_bytes(text);
+    let i = 0;
+    while (i < n) {
+      if (int(data[i]) == 46) {
+        if (i > 0 && i + 1 < n) {
+          let before = std.string.substr(text, 0, i);
+          let after = std.string.substr(text, i + 1, n - i - 1);
+          let pb = std.string.ends_with(before, "$mp$") == 1 ||
+                   mp_last_is_placeholder(before);
+          if (pb && (std.string.starts_with(after, mp_param_prefix) == 1 ||
+                     std.string.starts_with(after, mp_arg_prefix) == 1 ||
+                     std.string.starts_with(after, mp_str_prefix) == 1 ||
+                     std.string.starts_with(after, mp_expand_prefix) == 1 ||
+                     std.string.starts_with(after, mp_paste_prefix) == 1)) {
+            return true;
+          }
+        }
+      }
+      i += 1;
+    }
+    return false;
+  }
+
+  func mp_last_is_placeholder(text) {
+    // Check whether the text ends with a placeholder token.
+    let bytes = std.string.as_bytes(text);
+    let n = (bytes).length();
+    let i = n - 1;
+    while (i >= 0) {
+      let c = int(bytes[i]);
+      if (mp_macro_word_char(c) || c == 125 || c == 36) {
+        i -= 1;
+      } else {
+        break;
+      }
+    }
+    let tail = std.string.substr(text, i + 1, n - i - 1);
+    if (std.string.contains(tail, "$mp$") == 1) { return true; }
+    if (i >= 4) {
+      let maybe = std.string.substr(text, i - 4, 5);
+      if (maybe == "$mp$c") { return true; }
+    }
+    return false;
+  }
+
+  func mp_subst_type(text, env, span) {
+    if (text == null) { return null; }
+    if (std.string.contains(text, "$mp$") == 0) { return text; }
+    if (mp_type_path_fragment_error(text)) {
+      mp_env_fail(env, span,
+        "type path cannot be assembled from macro fragments");
+      return "";
+    }
+    let data = std.string.as_bytes(text);
+    let n = (data).length();
+    let sb = std.string.builder();
+    let i = 0;
+    while (i < n) {
+      let rest = std.string.substr(text, i, n - i);
+      if (std.string.starts_with(rest, mp_param_prefix) == 1) {
+        let start = i + (mp_param_prefix).length();
+        let e = start;
+        while (e < n && mp_macro_word_char(int(data[e]))) { e += 1; }
+        let name = std.string.substr(text, start, e - start);
+        let frag = mp_find_frag(env, name);
+        if (frag == null) {
+          mp_env_fail(env, span, "unknown macro placeholder: " + name);
+          return "";
+        }
+        if (frag["kind"] != "type") {
+          mp_env_fail(env, span,
+            "macro fragment cannot be used here: " + name);
+          return "";
+        }
+        sb.push(frag["type"]);
+        i = e;
+      } else if (std.string.starts_with(rest, mp_arg_prefix) == 1) {
+        let start = i + (mp_arg_prefix).length();
+        let e = start;
+        while (e < n && mp_macro_word_char(int(data[e]))) { e += 1; }
+        let digits = std.string.substr(text, start, e - start);
+        if (!mp_eget(env, "block_clone")) {
+          mp_env_fail(env, span,
+            "macro argument placeholder #" + digits +
+            " is only valid in a macro block");
+          return "";
+        }
+        if (mp_eget(env, "preserve")) {
+          sb.push("#" + digits);
+          i = e;
+        } else {
+          let idx = mp_parse_pos_index(digits);
+          if (idx <= 0) {
+            mp_env_fail(env, span,
+              "invalid macro argument placeholder #" + digits);
+            return "";
+          }
+          let pos = mp_eget(env, "positional");
+          if (idx > (pos).length()) {
+            mp_env_fail(env, span,
+              "macro argument placeholder #" + digits + " is out of range");
+            return "";
+          }
+          let entry = pos[idx - 1];
+          if (entry["kind"] != "type") {
+            mp_env_fail(env, span,
+              "macro argument #" + digits + " cannot be used as a type");
+            return "";
+          }
+          sb.push(entry["type"]);
+          i = e;
+        }
+      } else if (std.string.starts_with(rest, mp_str_prefix) == 1) {
+        let start = i + (mp_str_prefix).length();
+        let e = start;
+        while (e < n && mp_macro_word_char(int(data[e]))) { e += 1; }
+        let name = std.string.substr(text, start, e - start);
+        mp_env_fail(env, span,
+          "macro stringify cannot be used as a type or name: " + name);
+        return "";
+      } else if (std.string.starts_with(rest, mp_paste_prefix) == 1) {
+        // read balanced { ... }
+        let open = i + (mp_paste_prefix).length();
+        if (open >= n || int(data[open]) != 123) {
+          mp_env_fail(env, span,
+            "identifier paste produced an invalid name: " + rest);
+          return "";
+        }
+        let e = open + 1;
+        while (e < n && int(data[e]) != 125) { e += 1; }
+        if (e >= n) {
+          mp_env_fail(env, span,
+            "identifier paste produced an invalid name: " + rest);
+          return "";
+        }
+        let ptoken = std.string.substr(text, i, e - i + 1);
+        let resolved = mp_paste_text(ptoken, env, span);
+        if (mp_eget(env, "failed")) { return ""; }
+        sb.push(resolved);
+        i = e + 1;
+      } else if (std.string.starts_with(rest, mp_expand_prefix) == 1) {
+        let start = i + (mp_expand_prefix).length();
+        let e = start;
+        while (e < n && mp_macro_word_char(int(data[e]))) { e += 1; }
+        let name = std.string.substr(text, start, e - start);
+        mp_env_fail(env, span,
+          "macro fragment cannot be used here: " + name);
+        return "";
+      } else {
+        sb.push(std.string.substr(text, i, 1));
+        i += 1;
+      }
+    }
+    return sb.build();
+  }
+
+  func mp_is_join_call(node) {
+    if (node == null || node["kind"] != "call") { return false; }
+    let callee = node["fields"]["callee"];
+    if (callee == null || callee["kind"] != "ident") { return false; }
+    return callee["fields"]["value"] == mp_param_prefix + "join";
+  }
+
+  func mp_unquote_raw(raw) {
+    let n = (raw).length();
+    if (n < 2) { return raw; }
+    let data = std.string.as_bytes(raw);
+    let open = int(data[0]);
+    let close = int(data[n - 1]);
+    if ((open == 34 && close == 34) || (open == 39 && close == 39)) {
+      if (open == 34) {
+        return parse_unquote(raw);
+      }
+      return std.string.substr(raw, 1, n - 2);
+    }
+    return raw;
+  }
+
+  func mp_join_sep_from_frag(frag, env, span) {
+    if (frag["kind"] == "ident") {
+      return {"ok": true, "text": frag["ident"]};
+    }
+    if (frag["kind"] == "expr") {
+      if (mp_eget(env, "validate")) {
+        return {"ok": true, "text": "+"};
+      }
+      return mp_join_sep_info(frag["expr"], env, span);
+    }
+    if (frag["kind"] == "type" || frag["kind"] == "block" ||
+        frag["kind"] == "exprs") {
+      mp_env_fail(env, span,
+        "#join separator must be a literal character or string");
+      return {"ok": false, "text": ""};
+    }
+    return {"ok": true, "text": "+"};
+  }
+
+  func mp_join_sep_info(sep_node, env, span) {
+    if (sep_node != null && sep_node["kind"] == "ident") {
+      let txt = sep_node["fields"]["value"];
+      if (std.string.starts_with(txt, mp_param_prefix) == 1) {
+        let name = std.string.substr(
+          txt, (mp_param_prefix).length(),
+          (txt).length() - (mp_param_prefix).length());
+        let frag = mp_find_frag(env, name);
+        if (frag == null) {
+          mp_env_fail(env, span, "unknown macro placeholder: " + name);
+          return {"ok": false, "text": ""};
+        }
+        return mp_join_sep_from_frag(frag, env, span);
+      }
+      if (std.string.starts_with(txt, "$mp$") == 1) {
+        if (mp_eget(env, "validate")) { return {"ok": true, "text": "+"}; }
+        mp_env_fail(env, span, "unknown macro placeholder: " + txt);
+        return {"ok": false, "text": ""};
+      }
+      let bfrag = mp_find_frag(env, txt);
+      if (bfrag != null) {
+        return mp_join_sep_from_frag(bfrag, env, span);
+      }
+    }
+    if (sep_node != null &&
+        (sep_node["kind"] == "string" || sep_node["kind"] == "char")) {
+      return {"ok": true, "text": mp_unquote_raw(sep_node["fields"]["value"])};
+    }
+    if (mp_eget(env, "validate")) {
+      return {"ok": true, "text": "+"};
+    }
+    mp_env_fail(env, span,
+      "#join separator must be a literal character or string");
+    return {"ok": false, "text": ""};
+  }
+
+  func mp_join_op_list_text() {
+    return ",+,-,*,/,%,&,|,^,<<,>>,>>>,**,&&,||,|>,>,<,<>,!=,==,>=,<=,=,+=,-=,*=,/=,%=,&=,|=,^=,<<=,>>=,>>>=,**=,";
+  }
+
+  func mp_join_classify(sep) {
+    let s = std.string.trim(sep);
+    if (s == ",") { return {"kind": "comma", "op": ","}; }
+    if (s == ";" || s == "\n") { return {"kind": "semi", "op": ";"}; }
+    let known = mp_join_op_list_text();
+    let probe = "," + s + ",";
+    if (std.string.contains(known, probe) == 1) {
+      return {"kind": "binary", "op": s};
+    }
+    return {"kind": "invalid", "op": s};
+  }
+
+  func mp_join_non_assoc(op) {
+    return op == "==" || op == "!=" || op == "<>" || op == "<" ||
+           op == ">" || op == "<=" || op == ">=";
+  }
+
+  func mp_join_right_assoc(op) {
+    if (op == "**") { return true; }
+    let tail = (op).length() - 1;
+    if (tail > 0 && std.string.ends_with(op, "=") == 1) {
+      let last2 = std.string.substr(op, tail - 1, 2);
+      if (last2 == "==" || last2 == "!=" || last2 == ">=" ||
+          last2 == "<=") {
+        return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  func mp_fold_items(items, op, span, env) {
+    let n = (items).length();
+    if (n == 0) {
+      mp_env_fail(env, span, "#join cannot combine an empty list: " + op);
+      return mp_error_dummy(span);
+    }
+    if (n == 1) { return items[0]; }
+    if (mp_join_non_assoc(op) && n > 2) {
+      mp_env_fail(env, span,
+        "#join operator is non-associative: " + op);
+      return mp_error_dummy(span);
+    }
+    if (mp_join_right_assoc(op)) {
+      let acc = items[n - 1];
+      let i = n - 2;
+      while (i >= 0) {
+        acc = node("binary", span, {"op": op, "left": items[i],
+                                    "right": acc});
+        i -= 1;
+      }
+      return acc;
+    }
+    let acc = items[0];
+    let i = 1;
+    while (i < n) {
+      acc = node("binary", span, {"op": op, "left": acc,
+                                  "right": items[i]});
+      i += 1;
+    }
+    return acc;
+  }
+
+  func mp_make_join_item(n, spread) {
+    return {"node": n, "spread": spread};
+  }
+
+  func mp_clone_frag_expr(expr_node, env) {
+    let sub = mp_frag_env(env);
+    let cloned = mp_clone(expr_node, sub);
+    mp_env_merge_fail(env, sub);
+    return cloned;
+  }
+
+  func mp_join_collect_target(target, env, mode, runtime_spread, span) {
+    let out = [];
+    if (target == null) {
+      mp_env_fail(env, span,
+        "#join target must be an expression or expr... fragment");
+      return out;
+    }
+    let kind = target["kind"];
+    if (kind == "list") {
+      let items = target["fields"]["items"];
+      let i = 0;
+      while (i < (items).length() && !mp_eget(env, "failed")) {
+        let c = mp_clone(items[i], env);
+        if (!mp_eget(env, "failed")) { out.append_in_place(mp_make_join_item(c, false)); }
+        i += 1;
+      }
+      return out;
+    }
+    if (kind == "ident") {
+      let txt = target["fields"]["value"];
+      if (std.string.starts_with(txt, mp_expand_prefix) == 1) {
+        let name = std.string.substr(
+          txt, (mp_expand_prefix).length(),
+          (txt).length() - (mp_expand_prefix).length());
+        let frag = mp_find_frag(env, name);
+        if (frag == null) {
+          mp_env_fail(env, span, "unknown macro placeholder: " + name);
+          return out;
+        }
+        if (frag["kind"] != "exprs") {
+          mp_env_fail(env, span,
+            "expr... placeholder is not valid here: " + name);
+          return out;
+        }
+        let els = frag["exprs"];
+        let i = 0;
+        while (i < (els).length() && !mp_eget(env, "failed")) {
+          let c = mp_clone_frag_expr(els[i], env);
+          if (!mp_eget(env, "failed")) { out.append_in_place(mp_make_join_item(c, false)); }
+          i += 1;
+        }
+        return out;
+      }
+      let is_pf = std.string.starts_with(txt, mp_param_prefix) == 1;
+      let is_bare_frag = false;
+      if (!is_pf && std.string.starts_with(txt, "$mp$") == 0) {
+        if (mp_find_frag(env, txt) != null) { is_bare_frag = true; }
+      }
+      if (is_pf || is_bare_frag) {
+        let name = txt;
+        if (is_pf) {
+          name = std.string.substr(
+            txt, (mp_param_prefix).length(),
+            (txt).length() - (mp_param_prefix).length());
+        }
+        let frag = mp_find_frag(env, name);
+        if (frag == null) {
+          mp_env_fail(env, span, "unknown macro placeholder: " + name);
+          return out;
+        }
+        let fk = frag["kind"];
+        if (fk == "exprs") {
+          let els = frag["exprs"];
+          let i = 0;
+          while (i < (els).length() && !mp_eget(env, "failed")) {
+            let c = mp_clone_frag_expr(els[i], env);
+            if (!mp_eget(env, "failed")) { out.append_in_place(mp_make_join_item(c, false)); }
+            i += 1;
+          }
+          return out;
+        }
+        if (fk == "expr") {
+          let fe = frag["expr"];
+          if (fe != null && fe["kind"] == "list") {
+            let items = fe["fields"]["items"];
+            let i = 0;
+            while (i < (items).length() && !mp_eget(env, "failed")) {
+              let c = mp_clone_frag_expr(items[i], env);
+              if (!mp_eget(env, "failed")) { out.append_in_place(mp_make_join_item(c, false)); }
+              i += 1;
+            }
+            return out;
+          }
+          if (mp_eget(env, "validate")) {
+            out.append_in_place(mp_make_join_item(
+              node("ident", span, {"value": "x"}), false));
+            return out;
+          }
+          let c = mp_clone_frag_expr(fe, env);
+          if (!mp_eget(env, "failed")) {
+            out.append_in_place(mp_make_join_item(c, runtime_spread));
+          }
+          return out;
+        }
+        if (fk == "ident") {
+          if (mp_eget(env, "validate")) {
+            out.append_in_place(mp_make_join_item(
+              node("ident", span, {"value": "x"}), false));
+            return out;
+          }
+          out.append_in_place(mp_make_join_item(
+            node("ident", span, {"value": frag["ident"]}), false));
+          return out;
+        }
+        if (fk == "block") {
+          mp_env_fail(env, span,
+            "block fragment must be used as a statement: " + name);
+          return out;
+        }
+        mp_env_fail(env, span,
+          "type fragment cannot be used as a value or name: " + name);
+        return out;
+      }
+      if (mp_eget(env, "validate") && std.string.starts_with(txt, "$mp$") == 1) {
+        out.append_in_place(mp_make_join_item(
+          node("ident", span, {"value": "x"}), false));
+        return out;
+      }
+      let c = mp_clone(target, env);
+      if (!mp_eget(env, "failed")) {
+        out.append_in_place(mp_make_join_item(c, runtime_spread));
+      }
+      return out;
+    }
+    let c = mp_clone(target, env);
+    if (!mp_eget(env, "failed")) {
+      out.append_in_place(mp_make_join_item(c, runtime_spread));
+    }
+    return out;
+  }
+
+  func mp_join_nodes(items) {
+    let out = [];
+    let i = 0;
+    while (i < (items).length()) {
+      out.append_in_place(items[i]["node"]);
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_expand_join_list(call_node, env, mode, runtime_spread) {
+    let span = call_node["span"];
+    let out = [];
+    let fargs = call_node["fields"]["args"];
+    if ((fargs).length() != 2) {
+      mp_env_fail(env, span, "#join expects (values, separator)");
+      return out;
+    }
+    if (mp_eget(env, "validate")) {
+      let target = fargs[0];
+      let tkind = target["kind"];
+      if (tkind == "ident") {
+        let tval = target["fields"]["value"];
+        let is_tp = std.string.starts_with(tval, mp_param_prefix) == 1;
+        let is_tbare = !is_tp &&
+          std.string.starts_with(tval, "$mp$") == 0 &&
+          mp_find_frag(env, tval) != null;
+        if (is_tp || is_tbare) {
+          let nm = tval;
+          if (is_tp) {
+            nm = std.string.substr(tval, (mp_param_prefix).length(),
+                                   (tval).length() - (mp_param_prefix).length());
+          }
+          let frag = mp_find_frag(env, nm);
+          if (frag == null) {
+            mp_env_fail(env, span, "unknown macro placeholder: " + nm);
+            return out;
+          }
+          if (frag["kind"] == "type") {
+            mp_env_fail(env, span,
+              "type fragment cannot be used as a value or name: " + nm);
+            return out;
+          }
+        } else if (std.string.starts_with(tval, "$mp$") == 0) {
+          let c = mp_clone(target, env);
+          if (mp_eget(env, "failed")) { return out; }
+        }
+      } else {
+        let c = mp_clone(target, env);
+        if (mp_eget(env, "failed")) { return out; }
+      }
+      let sepn = fargs[1];
+      if (sepn["kind"] == "ident") {
+        let sval = sepn["fields"]["value"];
+        let is_sp = std.string.starts_with(sval, mp_param_prefix) == 1;
+        let is_sbare = !is_sp &&
+          std.string.starts_with(sval, "$mp$") == 0 &&
+          mp_find_frag(env, sval) != null;
+        if (is_sp || is_sbare) {
+          let nm = sval;
+          if (is_sp) {
+            nm = std.string.substr(sval, (mp_param_prefix).length(),
+                                   (sval).length() - (mp_param_prefix).length());
+          }
+          let frag = mp_find_frag(env, nm);
+          if (frag == null) {
+            mp_env_fail(env, span, "unknown macro placeholder: " + nm);
+            return out;
+          }
+        }
+      } else if (sepn["kind"] == "string" || sepn["kind"] == "char") {
+        let sinfo = mp_join_sep_info(sepn, env, span);
+        if (mp_eget(env, "failed")) { return out; }
+        let cls = mp_join_classify(sinfo["text"]);
+        if (cls["kind"] == "invalid") {
+          mp_env_fail(env, span,
+            "#join separator is not valid syntax: " + cls["op"]);
+          return out;
+        }
+      }
+      if (mode == "expr") {
+        out.append_in_place(node("ident", span, {"value": "x"}));
+      }
+      return out;
+    }
+    let sinfo = mp_join_sep_info(fargs[1], env, span);
+    if (mp_eget(env, "failed")) { return out; }
+    let cls = mp_join_classify(sinfo["text"]);
+    if (cls["kind"] == "invalid") {
+      mp_env_fail(env, span,
+        "#join separator is not valid syntax: " + cls["op"]);
+      return out;
+    }
+    let entries = mp_join_collect_target(fargs[0], env, mode,
+                                         runtime_spread, span);
+    if (mp_eget(env, "failed")) { return out; }
+    let count = (entries).length();
+    if (mode == "arg") {
+      if (count == 0) { return out; }
+      if (cls["kind"] == "semi") {
+        if (count > 1) {
+          mp_env_fail(env, span,
+            "#join with ';' cannot splice multiple items into an argument list");
+          return out;
+        }
+        out.append_in_place(entries[0]["node"]);
+        return out;
+      }
+      if (cls["kind"] == "binary") {
+        let folded = mp_fold_items(mp_join_nodes(entries), cls["op"],
+                                   span, env);
+        if (mp_eget(env, "failed")) { return out; }
+        out.append_in_place(folded);
+        return out;
+      }
+      let i = 0;
+      while (i < count) {
+        let e = entries[i];
+        if (e["spread"]) {
+          out.append_in_place(node("spread", span, {"value": e["node"]}));
+        } else {
+          out.append_in_place(e["node"]);
+        }
+        i += 1;
+      }
+      return out;
+    }
+    if (mode == "stmt") {
+      if (count == 0) {
+        if (cls["kind"] == "binary") {
+          mp_env_fail(env, span,
+            "#join cannot combine an empty list: " + cls["op"]);
+        }
+        return out;
+      }
+      if (cls["kind"] == "binary") {
+        let folded = mp_fold_items(mp_join_nodes(entries), cls["op"],
+                                   span, env);
+        if (mp_eget(env, "failed")) { return out; }
+        out.append_in_place(node("expr_stmt", span, {"expr": folded}));
+        return out;
+      }
+      if (cls["kind"] == "comma" && count > 1) {
+        mp_env_fail(env, span,
+          "#join with ',' cannot splice multiple statements");
+        return out;
+      }
+      if (count > 1) {
+        let i = 0;
+        while (i < count) {
+          out.append_in_place(node("expr_stmt", span,
+                                   {"expr": entries[i]["node"]}));
+          i += 1;
+        }
+        return out;
+      }
+      out.append_in_place(node("expr_stmt", span,
+                               {"expr": entries[0]["node"]}));
+      return out;
+    }
+    if (count == 0) {
+      if (cls["kind"] == "binary") {
+        mp_env_fail(env, span,
+          "#join cannot combine an empty list: " + cls["op"]);
+      } else {
+        mp_env_fail(env, span, "#join expands to an empty expression");
+      }
+      return out;
+    }
+    if (cls["kind"] == "binary") {
+      let folded = mp_fold_items(mp_join_nodes(entries), cls["op"],
+                                 span, env);
+      if (mp_eget(env, "failed")) { return out; }
+      out.append_in_place(folded);
+      return out;
+    }
+    if (count > 1) {
+      mp_env_fail(env, span,
+        "#join cannot splice multiple values here: " + cls["op"]);
+      return out;
+    }
+    out.append_in_place(entries[0]["node"]);
+    return out;
+  }
+
+  func mp_each_insert_scope(env, name, frag) {
+    let scope = {};
+    scope[name] = frag;
+    mp_env_store[env]["loop_scopes"].append_in_place(scope);
+  }
+
+  func mp_each_check_target(node, env) {
+    let frag_name = node["fields"]["frag"];
+    let frag = null;
+    let ls = mp_eget(env, "loop_scopes");
+    let i = (ls).length() - 1;
+    while (i >= 0) {
+      if (std.dict.has(ls[i], frag_name) == 1) {
+        frag = ls[i][frag_name];
+        i = -1;
+      } else {
+        i -= 1;
+      }
+    }
+    if (frag == null && std.dict.has(mp_eget(env, "values"), frag_name) == 1) {
+      frag = mp_eget(env, "values")[frag_name];
+    }
+    if (frag == null) {
+      mp_env_fail(env, node["span"], "unknown macro placeholder: " + frag_name);
+      return null;
+    }
+    if (frag["kind"] != "exprs") {
+      mp_env_fail(env, node["span"],
+        "macro repetition expects an expr... fragment: " + frag_name);
+      return null;
+    }
+    return frag;
+  }
+
+  func mp_frag_env_validate(env) {
+    let sub = mp_env_copy_dict(env);
+    sub["declared"] = {};
+    sub["expansion_id"] = 0;
+    sub["block_clone"] = false;
+    sub["template"] = mp_eget(env, "template");
+    sub["failed"] = false;
+    sub["error"] = "";
+    sub["error_span"] = null;
+    return mp_env_alloc(sub);
+  }
+
+  func mp_expand_each_stmts(nd, env) {
+    let out = [];
+    let frag = mp_each_check_target(nd, env);
+    if (mp_eget(env, "failed") || frag == null) { return out; }
+    let lname = nd["fields"]["name"];
+    let body = nd["fields"]["body"];
+    if (mp_eget(env, "validate")) {
+      let dummy = {"kind": "expr",
+                   "expr": node("ident", nd["span"], {"value": "x"})};
+      mp_each_insert_scope(env, lname, dummy);
+      let sub = mp_frag_env_validate(env);
+      mp_clone_items(body["fields"]["items"], sub);
+      mp_env_merge_fail(env, sub);
+      mp_env_store[env]["loop_scopes"].remove_at_in_place(
+        (mp_eget(env, "loop_scopes")).length() - 1);
+      return out;
+    }
+    let els = frag["exprs"];
+    let i = 0;
+    while (i < (els).length() && !mp_eget(env, "failed")) {
+      mp_each_insert_scope(env, lname,
+                           {"kind": "expr", "expr": els[i]});
+      let subd = mp_env_copy_dict(env);
+      subd["failed"] = false;
+      subd["error"] = "";
+      subd["error_span"] = null;
+      let sub = mp_env_alloc(subd);
+      let sitems = mp_clone_items(body["fields"]["items"], sub);
+      mp_env_merge_fail(env, sub);
+      mp_env_store[env]["loop_scopes"].remove_at_in_place(
+        (mp_eget(env, "loop_scopes")).length() - 1);
+      if (!mp_eget(env, "failed")) {
+        out.append_in_place(node("block", body["span"], {"items": sitems}));
+      }
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_expand_each_args(nd, env) {
+    let out = [];
+    let frag = mp_each_check_target(nd, env);
+    if (mp_eget(env, "failed") || frag == null) { return out; }
+    let lname = nd["fields"]["name"];
+    let body = nd["fields"]["body"];
+    if (mp_eget(env, "validate")) {
+      let dummy = {"kind": "expr",
+                   "expr": node("ident", nd["span"], {"value": "x"})};
+      mp_each_insert_scope(env, lname, dummy);
+      let sub = mp_frag_env_validate(env);
+      mp_clone_items(body["fields"]["items"], sub);
+      mp_env_merge_fail(env, sub);
+      mp_env_store[env]["loop_scopes"].remove_at_in_place(
+        (mp_eget(env, "loop_scopes")).length() - 1);
+      out.append_in_place(node("ident", nd["span"], {"value": "x"}));
+      return out;
+    }
+    let els = frag["exprs"];
+    let i = 0;
+    while (i < (els).length() && !mp_eget(env, "failed")) {
+      mp_each_insert_scope(env, lname,
+                           {"kind": "expr", "expr": els[i]});
+      let subd = mp_env_copy_dict(env);
+      subd["failed"] = false;
+      subd["error"] = "";
+      subd["error_span"] = null;
+      let sub = mp_env_alloc(subd);
+      let sitems = mp_clone_items(body["fields"]["items"], sub);
+      mp_env_merge_fail(env, sub);
+      mp_env_store[env]["loop_scopes"].remove_at_in_place(
+        (mp_eget(env, "loop_scopes")).length() - 1);
+      if (!mp_eget(env, "failed")) {
+        if ((sitems).length() == 1 &&
+            sitems[0]["kind"] == "expr_stmt") {
+          out.append_in_place(sitems[0]["fields"]["expr"]);
+        } else {
+          let blk = node("block", body["span"], {"items": sitems});
+          out.append_in_place(node("do_block", body["span"], {"block": blk}));
+        }
+      }
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_clone_ident(nd, env) {
+    let span = nd["span"];
+    let text = nd["fields"]["value"];
+    if (std.string.starts_with(text, mp_param_prefix) == 1) {
+      let name = std.string.substr(
+        text, (mp_param_prefix).length(),
+        (text).length() - (mp_param_prefix).length());
+      if (mp_eget(env, "block_clone") && !mp_eget(env, "preserve")) {
+        return mp_env_fail(env, span,
+          "named macro placeholder #" + name +
+          " is not valid in a macro block; use #N");
+      }
+      let frag = mp_find_frag(env, name);
+      if (frag == null) {
+        return mp_env_fail(env, span, "unknown macro placeholder: " + name);
+      }
+      let fk = frag["kind"];
+      if (fk == "ident") {
+        return node("ident", span, {"value": frag["ident"]});
+      }
+      if (fk == "expr") {
+        if (mp_eget(env, "validate")) {
+          return node("ident", span, {"value": "x"});
+        }
+        return mp_clone_frag_expr(frag["expr"], env);
+      }
+      if (fk == "type") {
+        return mp_env_fail(env, span,
+          "type fragment cannot be used as a value or name: " + name);
+      }
+      if (fk == "block") {
+        return mp_env_fail(env, span, "unexpected macro block fragment");
+      }
+      if (fk == "exprs") {
+        return mp_env_fail(env, span,
+          "expr... fragment must be used in an argument list: " + name);
+      }
+      return mp_env_fail(env, span, "unknown macro placeholder: " + name);
+    }
+    if (std.string.starts_with(text, mp_arg_prefix) == 1) {
+      if (mp_eget(env, "preserve")) {
+        return node("ident", span, {"value": text});
+      }
+      let digits = std.string.substr(
+        text, (mp_arg_prefix).length(),
+        (text).length() - (mp_arg_prefix).length());
+      if (!mp_eget(env, "block_clone")) {
+        return mp_env_fail(env, span,
+          "macro argument placeholder #" + digits +
+          " is only valid in a macro block");
+      }
+      let idx = mp_parse_pos_index(digits);
+      if (idx <= 0) {
+        return mp_env_fail(env, span,
+          "invalid macro argument placeholder #" + digits);
+      }
+      let pos = mp_eget(env, "positional");
+      if (idx > (pos).length()) {
+        return mp_env_fail(env, span,
+          "macro argument placeholder #" + digits + " is out of range");
+      }
+      let entry = pos[idx - 1];
+      let ek = entry["kind"];
+      if (ek == "expr") {
+        return mp_clone_frag_expr(entry["expr"], env);
+      }
+      if (ek == "ident") {
+        return node("ident", span, {"value": entry["ident"]});
+      }
+      return mp_env_fail(env, span,
+        "macro argument #" + digits + " cannot be used as a value");
+    }
+    if (std.string.starts_with(text, mp_str_prefix) == 1) {
+      let name = std.string.substr(
+        text, (mp_str_prefix).length(),
+        (text).length() - (mp_str_prefix).length());
+      let val = mp_stringify_value(name, env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("string", span, {"value": "\"" + val + "\""});
+    }
+    if (std.string.starts_with(text, mp_paste_prefix) == 1) {
+      if (mp_eget(env, "block_clone") && !mp_eget(env, "preserve")) {
+        return mp_env_fail(env, span,
+          "identifier paste is not valid in a macro block; use #N");
+      }
+      let p = mp_paste_text(text, env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("ident", span, {"value": p});
+    }
+    if (std.string.starts_with(text, mp_expand_prefix) == 1) {
+      let name = std.string.substr(
+        text, (mp_expand_prefix).length(),
+        (text).length() - (mp_expand_prefix).length());
+      return mp_env_fail(env, span,
+        "expr... fragment must be used in an argument list: " + name);
+    }
+    if (mp_eget(env, "template") && mp_eget(env, "expansion_id") > 0 &&
+        std.dict.has(mp_eget(env, "declared"), text) == 1) {
+      return node("ident", span,
+                  {"value": "#m" + str(mp_eget(env, "expansion_id")) + "_" + text});
+    }
+    return node("ident", span, {"value": text});
+  }
+
+  func mp_clone_member_name(name, env, span) {
+    if (std.string.starts_with(name, mp_param_prefix) == 1) {
+      let pname = std.string.substr(
+        name, (mp_param_prefix).length(),
+        (name).length() - (mp_param_prefix).length());
+      let frag = mp_find_frag(env, pname);
+      if (frag == null) {
+        mp_env_fail(env, span, "unknown macro placeholder: " + pname);
+        return "";
+      }
+      if (frag["kind"] != "ident") {
+        mp_env_fail(env, span,
+          "macro fragment cannot name a member: " + pname);
+        return "";
+      }
+      return frag["ident"];
+    }
+    if (std.string.starts_with(name, "$mp$") == 1) {
+      return mp_resolve_ident_text(name, env, span);
+    }
+    return name;
+  }
+
+  func mp_clone_typed_fields(raw_fields, env, span) {
+    let out = [];
+    let i = 0;
+    while (i < (raw_fields).length() && !mp_eget(env, "failed")) {
+      let f = raw_fields[i];
+      let copy = mp_dict_copy(f);
+      if (std.dict.has(f, "name") == 1 && f["name"] != "") {
+        let fn = f["name"];
+        if (std.string.starts_with(fn, "$mp$") == 1) {
+          let resolved = mp_resolve_ident_text(fn, env, span);
+          if (mp_eget(env, "failed")) { return out; }
+          copy["name"] = resolved;
+        }
+      }
+      if (std.dict.has(f, "value") == 1) {
+        let c = mp_clone(f["value"], env);
+        if (mp_eget(env, "failed")) { return out; }
+        copy["value"] = c;
+      }
+      out.append_in_place(copy);
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_clone_type_list(raw_list, env, span) {
+    let out = [];
+    let i = 0;
+    while (i < (raw_list).length() && !mp_eget(env, "failed")) {
+      let t = mp_subst_type(raw_list[i], env, span);
+      out.append_in_place(t);
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_clone_items(items, env) {
+    let out = std.list.builder();
+    let i = 0;
+    while (i < (items).length()) {
+      if (mp_eget(env, "failed")) { return out.build(); }
+      let it = items[i];
+      if (it != null) {
+        let kind = it["kind"];
+        let span = it["span"];
+        if (kind == "expr_stmt") {
+          let ex = it["fields"]["expr"];
+          let handled = false;
+          if (ex != null && ex["kind"] == "ident") {
+            let txt = ex["fields"]["value"];
+            if (std.string.starts_with(txt, mp_param_prefix) == 1) {
+              let nm = std.string.substr(
+                txt, (mp_param_prefix).length(),
+                (txt).length() - (mp_param_prefix).length());
+              let frag = mp_find_frag(env, nm);
+              if (frag != null && frag["kind"] == "block") {
+                let sub = mp_frag_env(env);
+                let sitems = mp_clone_items(
+                  frag["block"]["fields"]["items"], sub);
+                mp_env_merge_fail(env, sub);
+                if (!mp_eget(env, "failed")) {
+                  let k = 0;
+                  while (k < (sitems).length()) {
+                    out.push(sitems[k]);
+                    k += 1;
+                  }
+                }
+                handled = true;
+              }
+            }
+          }
+          if (!handled && !mp_eget(env, "failed")) {
+            if (ex != null && ex["kind"] == "call" &&
+                mp_is_join_call(ex)) {
+              let stmts = mp_expand_join_list(ex, env, "stmt", false);
+              if (!mp_eget(env, "failed")) {
+                let k = 0;
+                while (k < (stmts).length()) {
+                  out.push(stmts[k]);
+                  k += 1;
+                }
+              }
+            } else if (ex != null && ex["kind"] == "macro_each") {
+              let stmts = mp_expand_each_stmts(ex, env);
+              if (!mp_eget(env, "failed")) {
+                let k = 0;
+                while (k < (stmts).length()) {
+                  out.push(stmts[k]);
+                  k += 1;
+                }
+              }
+            } else {
+              let c = mp_clone(ex, env);
+              if (!mp_eget(env, "failed")) {
+                out.push(node("expr_stmt", span, {"expr": c}));
+              }
+            }
+          }
+        } else {
+          let c = mp_clone(it, env);
+          if (!mp_eget(env, "failed") && c != null) { out.push(c); }
+        }
+      }
+      i += 1;
+    }
+    return out.build();
+  }
+
+  func mp_clone_args(raw_args, env, macro_args) {
+    let out = [];
+    let i = 0;
+    while (i < (raw_args).length() && !mp_eget(env, "failed")) {
+      let a = raw_args[i];
+      if (a != null) {
+        let kind = a["kind"];
+        let converted = false;
+        if (macro_args && kind == "ident") {
+          let av = a["fields"]["value"];
+          if (std.string.starts_with(av, mp_param_prefix) == 1) {
+            let pn = std.string.substr(
+              av, (mp_param_prefix).length(),
+              (av).length() - (mp_param_prefix).length());
+            let frag = mp_find_frag(env, pn);
+            if (frag != null && frag["kind"] == "type") {
+              out.append_in_place(node("type_arg", a["span"],
+                                       {"text": frag["type"]}));
+              converted = true;
+            }
+          } else if (std.string.starts_with(av, mp_arg_prefix) == 1 &&
+                     !mp_eget(env, "preserve")) {
+            let digits = std.string.substr(
+              av, (mp_arg_prefix).length(),
+              (av).length() - (mp_arg_prefix).length());
+            if (mp_eget(env, "block_clone")) {
+              let idx = mp_parse_pos_index(digits);
+              let pos = mp_eget(env, "positional");
+              if (idx > 0 && idx <= (pos).length()) {
+                let entry = pos[idx - 1];
+                if (entry["kind"] == "type") {
+                  out.append_in_place(node("type_arg", a["span"],
+                                           {"text": entry["type"]}));
+                  converted = true;
+                } else if (entry["kind"] == "ident") {
+                  out.append_in_place(node("ident", a["span"],
+                                           {"value": entry["ident"]}));
+                  converted = true;
+                }
+              }
+            }
+          }
+        }
+        if (converted) {
+          // already appended
+        } else if (kind == "type_arg") {
+          let tt = mp_subst_type(a["fields"]["text"], env, a["span"]);
+          if (!mp_eget(env, "failed")) {
+            out.append_in_place(node("type_arg", a["span"], {"text": tt}));
+          }
+        } else if (kind == "macro_each") {
+          let lst = mp_expand_each_args(a, env);
+          if (!mp_eget(env, "failed")) {
+            let k = 0;
+            while (k < (lst).length()) {
+              out.append_in_place(lst[k]);
+              k += 1;
+            }
+          }
+        } else if (kind == "call" && mp_is_join_call(a)) {
+          let lst = mp_expand_join_list(a, env, "arg", true);
+          if (!mp_eget(env, "failed")) {
+            let k = 0;
+            while (k < (lst).length()) {
+              out.append_in_place(lst[k]);
+              k += 1;
+            }
+          }
+        } else if (kind == "ident" &&
+                   std.string.starts_with(a["fields"]["value"],
+                                          mp_expand_prefix) == 1) {
+          let txt = a["fields"]["value"];
+          let name = std.string.substr(
+            txt, (mp_expand_prefix).length(),
+            (txt).length() - (mp_expand_prefix).length());
+          let frag = mp_find_frag(env, name);
+          if (frag == null) {
+            mp_env_fail(env, a["span"], "unknown macro placeholder: " + name);
+          } else if (frag["kind"] != "exprs") {
+            mp_env_fail(env, a["span"],
+              "expr... placeholder is not valid here: " + name);
+          } else {
+            let els = frag["exprs"];
+            let k = 0;
+            while (k < (els).length() && !mp_eget(env, "failed")) {
+              let c = mp_clone_frag_expr(els[k], env);
+              if (!mp_eget(env, "failed")) { out.append_in_place(c); }
+              k += 1;
+            }
+          }
+        } else {
+          let c = mp_clone(a, env);
+          if (!mp_eget(env, "failed")) { out.append_in_place(c); }
+        }
+      }
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_generic_clone_value(value, env) {
+    if (mp_eget(env, "failed")) { return null; }
+    if (value == null) { return null; }
+    let tk = std.type.kind_of(value);
+    if (tk == "list") {
+      let out = [];
+      let i = 0;
+      while (i < (value).length() && !mp_eget(env, "failed")) {
+        let item = value[i];
+        if (item == null) {
+          out.append_in_place(null);
+        } else {
+          let itk = std.type.kind_of(item);
+          if (itk == "dict") {
+            if (std.dict.has(item, "kind") == 1 &&
+                std.dict.has(item, "fields") == 1) {
+              out.append_in_place(mp_clone(item, env));
+            } else {
+              out.append_in_place(mp_generic_clone_value(item, env));
+            }
+          } else {
+            out.append_in_place(item);
+          }
+        }
+        i += 1;
+      }
+      return out;
+    }
+    if (tk == "dict") {
+      if (std.dict.has(value, "kind") == 1 &&
+          std.dict.has(value, "fields") == 1) {
+        return mp_clone(value, env);
+      }
+      let out = {};
+      let ks = std.dict.keys(value);
+      let i = 0;
+      while (i < (ks).length()) {
+        let k = ks[i];
+        if (k == "span") {
+          out[k] = value[k];
+        } else {
+          out[k] = mp_generic_clone_value(value[k], env);
+        }
+        i += 1;
+      }
+      return out;
+    }
+    return value;
+  }
+
+  func mp_generic_clone_node(nd, env) {
+    let fields = nd["fields"];
+    let out = {};
+    let ks = std.dict.keys(fields);
+    let i = 0;
+    while (i < (ks).length() && !mp_eget(env, "failed")) {
+      let k = ks[i];
+      out[k] = mp_generic_clone_value(fields[k], env);
+      i += 1;
+    }
+    return node(nd["kind"], nd["span"], out);
+  }
+
+  func mp_clone(nd, env) {
+    if (nd == null) { return null; }
+    if (mp_eget(env, "failed")) { return mp_error_dummy(nd["span"]); }
+    let kind = nd["kind"];
+    let fields = nd["fields"];
+    let span = nd["span"];
+    if (kind == "call" && mp_is_join_call(nd)) {
+      let lst = mp_expand_join_list(nd, env, "expr", false);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      if ((lst).length() == 0) { return mp_error_dummy(span); }
+      return lst[0];
+    }
+    if (kind == "macro_each") {
+      return mp_env_fail(env, span,
+        "macro repetition must be used in a statement or argument list");
+    }
+    if (kind == "macro_call") {
+      return mp_expand_delayed(nd, env);
+    }
+    if (kind == "ident") {
+      return mp_clone_ident(nd, env);
+    }
+    if (kind == "member") {
+      let target = mp_clone(fields["target"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let nm = mp_clone_member_name(fields["name"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("member", span, {"target": target, "name": nm});
+    }
+    if (kind == "call") {
+      let callee = mp_clone(fields["callee"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let args = mp_clone_args(fields["args"], env, false);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let cf = {"callee": callee, "args": args};
+      if (std.dict.has(fields, "type_args") == 1) {
+        cf["type_args"] = mp_clone_type_list(fields["type_args"], env, span);
+      }
+      if (mp_generic_flag(fields, "wait_sugar")) { cf["wait_sugar"] = true; }
+      if (mp_generic_flag(fields, "launch")) { cf["launch"] = true; }
+      return node("call", span, cf);
+    }
+    if (kind == "type_arg") {
+      let tt = mp_subst_type(fields["text"], env, span);
+      return node("type_arg", span, {"text": tt});
+    }
+    if (kind == "struct_literal") {
+      let nm = fields["name"];
+      if (std.string.starts_with(nm, "$mp$") == 1) {
+        nm = mp_resolve_ident_text(nm, env, span);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      }
+      let nf = mp_clone_typed_fields(fields["fields"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let sf = {"name": nm, "fields": nf};
+      if (std.dict.has(fields, "type_args") == 1) {
+        sf["type_args"] = mp_clone_type_list(fields["type_args"], env, span);
+      }
+      return node("struct_literal", span, sf);
+    }
+    if (kind == "enum_literal") {
+      let ty = mp_subst_type(fields["type"], env, span);
+      let variant = fields["variant"];
+      if (std.string.starts_with(variant, "$mp$") == 1) {
+        variant = mp_resolve_ident_text(variant, env, span);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      }
+      let nf = mp_clone_typed_fields(fields["fields"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let ef = {"type": ty, "variant": variant, "fields": nf};
+      if (std.dict.has(fields, "type_args") == 1) {
+        ef["type_args"] = mp_clone_type_list(fields["type_args"], env, span);
+      }
+      return node("enum_literal", span, ef);
+    }
+    if (kind == "generic_type") {
+      let nm = fields["name"];
+      if (std.string.starts_with(nm, "$mp$") == 1) {
+        nm = mp_resolve_ident_text(nm, env, span);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      }
+      let ts = mp_clone_type_list(fields["types"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("generic_type", span, {"name": nm, "types": ts});
+    }
+    if (kind == "cast") {
+      let ex = mp_clone(fields["expr"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let ty = mp_subst_type(fields["type"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("cast", span, {"expr": ex, "type": ty});
+    }
+    if (kind == "let" || kind == "const") {
+      let nm = mp_resolve_ident_text(fields["name"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let val = mp_clone(fields["value"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let lf = mp_dict_copy(fields);
+      lf["name"] = nm;
+      lf["value"] = val;
+      if (std.dict.has(fields, "type") == 1) {
+        lf["type"] = mp_subst_type(fields["type"], env, span);
+      }
+      return node(kind, span, lf);
+    }
+    if (kind == "assign") {
+      let raw_nm = fields["name"];
+      if (std.string.starts_with(raw_nm, "$mp$") == 1) {
+        let idn = node("ident", span, {"value": raw_nm});
+        let tg = mp_clone_ident(idn, env);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+        let val = mp_clone(fields["value"], env);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+        let af = mp_dict_copy(fields);
+        af["value"] = val;
+        if (tg["kind"] == "ident") {
+          af["name"] = tg["fields"]["value"];
+          return node("assign", span, af);
+        }
+        af["target"] = tg;
+        return node("assign_target", span, af);
+      }
+      let nm = mp_resolve_ident_text(raw_nm, env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let val = mp_clone(fields["value"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let af = mp_dict_copy(fields);
+      af["name"] = nm;
+      af["value"] = val;
+      return node("assign", span, af);
+    }
+    if (kind == "assign_target") {
+      let tg = mp_clone(fields["target"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let val = mp_clone(fields["value"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let af = mp_dict_copy(fields);
+      af["target"] = tg;
+      af["value"] = val;
+      return node("assign_target", span, af);
+    }
+    if (kind == "lambda") {
+      let lf = mp_dict_copy(fields);
+      let params = fields["params"];
+      let new_params = [];
+      let i = 0;
+      while (i < (params).length()) {
+        let pn = mp_resolve_ident_text(params[i], env, span);
+        new_params.append_in_place(pn);
+        i += 1;
+      }
+      lf["params"] = new_params;
+      if (std.dict.has(fields, "param_types") == 1) {
+        lf["param_types"] = mp_clone_type_list(fields["param_types"], env,
+                                               span);
+      }
+      if (std.dict.has(fields, "param_defaults") == 1) {
+        let defs = fields["param_defaults"];
+        let ndefs = [];
+        let di = 0;
+        while (di < (defs).length() && !mp_eget(env, "failed")) {
+          if (defs[di] == null) {
+            ndefs.append_in_place(null);
+          } else {
+            ndefs.append_in_place(mp_clone(defs[di], env));
+          }
+          di += 1;
+        }
+        lf["param_defaults"] = ndefs;
+      }
+      if (std.dict.has(fields, "return_type") == 1) {
+        lf["return_type"] = mp_subst_type(fields["return_type"], env, span);
+      }
+      if (fields["body"] != null) {
+        lf["body"] = mp_clone(fields["body"], env);
+      }
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("lambda", span, lf);
+    }
+    if (kind == "block") {
+      let its = mp_clone_items(fields["items"], env);
+      return node("block", span, {"items": its});
+    }
+    if (kind == "do_block") {
+      let blk = mp_clone(fields["block"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("do_block", span, {"block": blk});
+    }
+    if (kind == "if") {
+      let cond = mp_clone(fields["cond"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let thenb = mp_clone(fields["then"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let elseb = null;
+      if (fields["else"] != null) {
+        elseb = mp_clone(fields["else"], env);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      }
+      return node("if", span, {"cond": cond, "then": thenb, "else": elseb});
+    }
+    if (kind == "while") {
+      let cond = mp_clone(fields["cond"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let body = mp_clone(fields["body"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("while", span, {"cond": cond, "body": body});
+    }
+    if (kind == "do_while") {
+      let body = mp_clone(fields["body"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let cond = mp_clone(fields["cond"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("do_while", span, {"body": body, "cond": cond});
+    }
+    if (kind == "forin") {
+      let nm = mp_resolve_ident_text(fields["name"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let vn = null;
+      if (std.dict.has(fields, "value_name") == 1 &&
+          fields["value_name"] != null) {
+        vn = mp_resolve_ident_text(fields["value_name"], env, span);
+      }
+      let iterable = mp_clone(fields["iterable"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let body = mp_clone(fields["body"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let ff = mp_dict_copy(fields);
+      ff["name"] = nm;
+      if (vn != null) { ff["value_name"] = vn; }
+      ff["iterable"] = iterable;
+      ff["body"] = body;
+      return node("forin", span, ff);
+    }
+    if (kind == "return") {
+      if (fields["value"] == null) {
+        return node("return", span, mp_dict_copy(fields));
+      }
+      let val = mp_clone(fields["value"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let rf = mp_dict_copy(fields);
+      rf["value"] = val;
+      return node("return", span, rf);
+    }
+    if (kind == "expr_stmt") {
+      let ex = mp_clone(fields["expr"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("expr_stmt", span, {"expr": ex});
+    }
+    if (kind == "label") {
+      let nm = mp_resolve_ident_text(fields["name"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let st = mp_clone(fields["stmt"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("label", span, {"name": nm, "stmt": st});
+    }
+    if (kind == "goto") {
+      let nm = mp_resolve_ident_text(fields["name"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("goto", span, {"name": nm});
+    }
+    if (kind == "break" || kind == "continue" || kind == "empty") {
+      return node(kind, span, mp_dict_copy(fields));
+    }
+    if (kind == "list" || kind == "tuple") {
+      let items = fields["items"];
+      let out_items = [];
+      let i = 0;
+      while (i < (items).length() && !mp_eget(env, "failed")) {
+        let it = items[i];
+        if (it != null && it["kind"] == "call" && mp_is_join_call(it)) {
+          let lst = mp_expand_join_list(it, env, "arg", false);
+          if (!mp_eget(env, "failed")) {
+            let k = 0;
+            while (k < (lst).length()) {
+              out_items.append_in_place(lst[k]);
+              k += 1;
+            }
+          }
+        } else {
+          let c = mp_clone(it, env);
+          if (!mp_eget(env, "failed")) { out_items.append_in_place(c); }
+        }
+        i += 1;
+      }
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node(kind, span, {"items": out_items});
+    }
+    if (kind == "dict") {
+      let rfields = fields["fields"];
+      let out_fields = [];
+      let i = 0;
+      while (i < (rfields).length() && !mp_eget(env, "failed")) {
+        let f = rfields[i];
+        let nm = f["name"];
+        if (std.string.starts_with(nm, "$mp$") == 1) {
+          nm = mp_resolve_ident_text(nm, env, span);
+          if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+        }
+        let val = mp_clone(f["value"], env);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+        out_fields.append_in_place({"name": nm, "value": val});
+        i += 1;
+      }
+      return node("dict", span, {"fields": out_fields});
+    }
+    if (kind == "switch") {
+      let ex = mp_clone(fields["expr"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let cases = fields["cases"];
+      let out_cases = [];
+      let i = 0;
+      while (i < (cases).length() && !mp_eget(env, "failed")) {
+        let c = cases[i];
+        let vals = c["values"];
+        let nvals = [];
+        let vi = 0;
+        while (vi < (vals).length() && !mp_eget(env, "failed")) {
+          nvals.append_in_place(mp_clone(vals[vi], env));
+          vi += 1;
+        }
+        let body = mp_clone(c["body"], env);
+        if (!mp_eget(env, "failed")) {
+          out_cases.append_in_place({"values": nvals, "body": body});
+        }
+        i += 1;
+      }
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("switch", span, {"expr": ex, "cases": out_cases});
+    }
+    if (kind == "match") {
+      let ex = mp_clone(fields["expr"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let arms = fields["arms"];
+      let out_arms = [];
+      let i = 0;
+      while (i < (arms).length() && !mp_eget(env, "failed")) {
+        let a = arms[i];
+        let pat = mp_generic_clone_value(a["pattern"], env);
+        let guard = null;
+        if (std.dict.has(a, "guard") == 1 && a["guard"] != null) {
+          guard = mp_clone(a["guard"], env);
+        }
+        let body = mp_clone(a["body"], env);
+        if (!mp_eget(env, "failed")) {
+          out_arms.append_in_place({"pattern": pat, "guard": guard,
+                                    "body": body});
+        }
+        i += 1;
+      }
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("match", span, {"expr": ex, "arms": out_arms});
+    }
+    if (kind == "on_error") {
+      let call = mp_clone(fields["call"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let nm = "";
+      if (fields["name"] != null) {
+        nm = mp_resolve_ident_text(fields["name"], env, span);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      }
+      let body = mp_clone(fields["body"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("on_error", span, {"call": call, "name": nm,
+                                     "body": body});
+    }
+    if (kind == "func" || kind == "struct" || kind == "enum" ||
+        kind == "proto" || kind == "impl") {
+      if (std.dict.has(fields, "generic_params") == 1 ||
+          std.dict.has(fields, "generic_defaults") == 1) {
+        return mp_env_fail(env, span,
+          "macro template cannot generate generic syntax");
+      }
+      return mp_env_fail(env, span,
+        "macro template cannot generate declarations");
+    }
+    if (kind == "error") {
+      let msg = std.dict.get(fields, "message", "");
+      if (msg == "") {
+        msg = "unexpected token '" + std.dict.get(fields, "token", "") + "'";
+      }
+      mp_env_fail(env, span, msg);
+      return mp_error_dummy(span);
+    }
+    return mp_generic_clone_node(nd, env);
+  }
+
+  func mp_generic_flag(fields, key) {
+    if (std.dict.has(fields, key) == 1) {
+      if (fields[key] == true) { return true; }
+    }
+    return false;
+  }
+
+  func mp_expr_is_literal(node) {
+    if (node == null) { return false; }
+    let k = node["kind"];
+    if (k == "int" || k == "float" || k == "string" || k == "char" ||
+        k == "byte_char" || k == "literal" || k == "enum_literal") {
+      return true;
+    }
+    if (k == "list" || k == "tuple") {
+      let items = node["fields"]["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        if (!mp_expr_is_literal(items[i])) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    if (k == "dict") {
+      let fs = node["fields"]["fields"];
+      let i = 0;
+      while (i < (fs).length()) {
+        if (!mp_expr_is_literal(fs[i]["value"])) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  func mp_expr_is_const(node) {
+    if (node == null) { return false; }
+    if (mp_expr_is_literal(node)) { return true; }
+    let k = node["kind"];
+    if (k == "unary") {
+      let op = node["fields"]["op"];
+      if (op == "-" || op == "+" || op == "!" || op == "~") {
+        return mp_expr_is_const(node["fields"]["expr"]);
+      }
+      return false;
+    }
+    if (k == "binary") {
+      let op = node["fields"]["op"];
+      let ops = ",+,-,*,/,%,&,|,^,&&,||,<<,>>,>>>,**,";
+      if (std.string.contains(ops, "," + op + ",") == 0) {
+        return false;
+      }
+      return mp_expr_is_const(node["fields"]["left"]) &&
+             mp_expr_is_const(node["fields"]["right"]);
+    }
+    if (k == "list" || k == "tuple") {
+      let items = node["fields"]["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        if (!mp_expr_is_const(items[i])) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    if (k == "dict") {
+      let fs = node["fields"]["fields"];
+      let i = 0;
+      while (i < (fs).length()) {
+        if (!mp_expr_is_const(fs[i]["value"])) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  func mp_expr_is_lvalue(node) {
+    if (node == null) { return false; }
+    let k = node["kind"];
+    if (k == "ident" || k == "ref_target") { return true; }
+    if (k == "index" || k == "member" || k == "optional_chain") {
+      let base = node["fields"]["target"];
+      return mp_expr_is_lvalue(base);
+    }
+    if (k == "group") {
+      return mp_expr_is_lvalue(node["fields"]["expr"]);
+    }
+    return false;
+  }
+
+  func mp_type_split_top(text, sep_byte) {
+    let out = [];
+    let data = std.string.as_bytes(text);
+    let n = (data).length();
+    let depth = 0;
+    let start = 0;
+    let i = 0;
+    while (i < n) {
+      let c = int(data[i]);
+      if (c == 60 || c == 40) {
+        depth += 1;
+      } else if (c == 62 || c == 41) {
+        if (depth > 0) { depth -= 1; }
+      } else if (c == sep_byte && depth == 0) {
+        out.append_in_place(std.string.trim(
+          std.string.substr(text, start, i - start)));
+        start = i + 1;
+      }
+      i += 1;
+    }
+    out.append_in_place(std.string.trim(
+      std.string.substr(text, start, n - start)));
+    return out;
+  }
+
+  func mp_type_base_name(text) {
+    let t = std.string.trim(text);
+    let lt = std.string.find(t, "<");
+    if (lt >= 0) { t = std.string.substr(t, 0, lt); }
+    let lp = std.string.find(t, "(");
+    if (lp >= 0) { t = std.string.substr(t, 0, lp); }
+    t = std.string.trim(t);
+    if (t == "str") { return "string"; }
+    return t;
+  }
+
+  func mp_type_matches_one(actual, constraint) {
+    let ab = mp_type_base_name(actual);
+    let cb = mp_type_base_name(constraint);
+    if (ab == cb) { return true; }
+    if (std.dict.has(parse_proto_methods, cb) == 1 &&
+        std.dict.has(parse_struct_methods, ab) == 1) {
+      let pm = parse_proto_methods[cb];
+      let sm = parse_struct_methods[ab];
+      let ks = std.dict.keys(pm);
+      let i = 0;
+      while (i < (ks).length()) {
+        if (std.dict.has(sm, ks[i]) == 0) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    if (std.dict.has(parse_proto_methods, cb) == 1 &&
+        std.dict.has(parse_proto_methods, ab) == 1) {
+      let pm = parse_proto_methods[cb];
+      let sm = parse_proto_methods[ab];
+      let ks = std.dict.keys(pm);
+      let i = 0;
+      while (i < (ks).length()) {
+        if (std.dict.has(sm, ks[i]) == 0) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  func mp_type_constraint_ok(actual, constraint) {
+    let inter = mp_type_split_top(constraint, 38);
+    let i = 0;
+    while (i < (inter).length()) {
+      let parts = mp_type_split_top(inter[i], 124);
+      let matched = false;
+      let j = 0;
+      while (j < (parts).length()) {
+        if (mp_type_matches_one(actual, parts[j])) {
+          matched = true;
+          j = (parts).length();
+        } else {
+          j += 1;
+        }
+      }
+      if (!matched) { return false; }
+      i += 1;
+    }
+    return true;
+  }
+
+  let mp_decl_store = [];
+
+  func mp_decl_new() {
+    mp_decl_store.append_in_place({});
+    return (mp_decl_store).length() - 1;
+  }
+
+  func mp_decl_add(oid, nm) {
+    mp_decl_store[oid][nm] = true;
+  }
+
+  func mp_decl_get(oid) {
+    return mp_decl_store[oid];
+  }
+
+  func mp_collect_declared_value(value, oid) {
+    if (value == null) { return; }
+    let tk = std.type.kind_of(value);
+    if (tk == "list") {
+      let i = 0;
+      while (i < (value).length()) {
+        mp_collect_declared_value(value[i], oid);
+        i += 1;
+      }
+      return;
+    }
+    if (tk == "dict") {
+      if (std.dict.has(value, "kind") == 1 &&
+          std.dict.has(value, "fields") == 1) {
+        mp_collect_declared(value, oid);
+        return;
+      }
+      let ks = std.dict.keys(value);
+      let i = 0;
+      while (i < (ks).length()) {
+        mp_collect_declared_value(value[ks[i]], oid);
+        i += 1;
+      }
+    }
+  }
+
+  func mp_collect_declared(node, oid) {
+    if (node == null) { return; }
+    let kind = std.dict.get(node, "kind", "");
+    if (kind == "" || node["fields"] == null) {
+      mp_collect_declared_value(node, oid);
+      return;
+    }
+    let fields = node["fields"];
+    if (kind == "let" || kind == "const") {
+      let nm = fields["name"];
+      if (!mp_is_internal_ident(nm)) { mp_decl_add(oid, nm); }
+    } else if (kind == "func") {
+      let nm = fields["name"];
+      if (nm != null && !mp_is_internal_ident(nm)) { mp_decl_add(oid, nm); }
+      let ps = fields["params"];
+      if (ps != null) {
+        let i = 0;
+        while (i < (ps).length()) {
+          if (!mp_is_internal_ident(ps[i])) { mp_decl_add(oid, ps[i]); }
+          i += 1;
+        }
+      }
+    } else if (kind == "lambda") {
+      let ps = fields["params"];
+      if (ps != null) {
+        let i = 0;
+        while (i < (ps).length()) {
+          if (!mp_is_internal_ident(ps[i])) { mp_decl_add(oid, ps[i]); }
+          i += 1;
+        }
+      }
+    } else if (kind == "forin") {
+      let nm = fields["name"];
+      if (!mp_is_internal_ident(nm)) { mp_decl_add(oid, nm); }
+      if (std.dict.has(fields, "value_name") == 1 &&
+          fields["value_name"] != null) {
+        let vn = fields["value_name"];
+        if (!mp_is_internal_ident(vn)) { mp_decl_add(oid, vn); }
+      }
+    } else if (kind == "on_error") {
+      let nm = fields["name"];
+      if (nm != null && nm != "" && !mp_is_internal_ident(nm)) {
+        mp_decl_add(oid, nm);
+      }
+    } else if (kind == "label") {
+      let nm = fields["name"];
+      if (!mp_is_internal_ident(nm)) { mp_decl_add(oid, nm); }
+    }
+    let ks = std.dict.keys(fields);
+    let i = 0;
+    while (i < (ks).length()) {
+      let key = ks[i];
+      if (key != "name" && key != "value_name") {
+        mp_collect_declared_value(fields[key], oid);
+      } else if (kind != "let" && kind != "const" && kind != "assign" &&
+                 kind != "forin" && kind != "on_error" &&
+                 kind != "label" && kind != "goto" &&
+                 kind != "break" && kind != "continue") {
+        mp_collect_declared_value(fields[key], oid);
+      }
+      i += 1;
+    }
+  }
+
+  func mp_new_expand_env() {
+    let out = {
+      "validate": false,
+      "values": {},
+      "positional": [],
+      "declared": {},
+      "expansion_id": 0,
+      "block_clone": false,
+      "template": true,
+      "preserve": false,
+      "loop_scopes": [],
+      "recv": null,
+      "failed": false,
+      "error": "",
+      "error_span": null
+    };
+    return mp_env_alloc(out);
+  }
+
+  func mp_check_expr_constraint(p, ent, env) {
+    let cs = p["constraints"];
+    let i = 0;
+    while (i < (cs).length()) {
+      let c = cs[i];
+      if (c == "lvalue") {
+        if (!mp_expr_is_lvalue(ent)) {
+          mp_env_fail(env, ent["span"], "expr argument must be an lvalue");
+          return false;
+        }
+      } else if (c == "const") {
+        if (!mp_expr_is_const(ent)) {
+          mp_env_fail(env, ent["span"], "expr argument must be constant");
+          return false;
+        }
+      } else if (c == "literal") {
+        if (!mp_expr_is_literal(ent)) {
+          mp_env_fail(env, ent["span"], "expr argument must be a literal");
+          return false;
+        }
+      } else {
+        mp_env_fail(env, ent["span"], "macro expr constraint failed: " + c);
+        return false;
+      }
+      i += 1;
+    }
+    return true;
+  }
+
+  func mp_apply_macro(name, decl, receiver_node, args_entries, block_node,
+                      span) {
+    let params = decl["fields"]["params"];
+    let postfix = decl["fields"]["postfix"];
+    let env = mp_new_expand_env();
+    if (receiver_node != null && !postfix) {
+      return mp_env_fail(env, span,
+        "macro " + name + " is not a postfix macro");
+    }
+    if (receiver_node == null && postfix) {
+      return mp_env_fail(env, span,
+        "postfix macro " + name + " requires a receiver");
+    }
+    let st = parse_macro_expand_stack;
+    let si = 0;
+    while (si < (st).length()) {
+      if (st[si] == name) {
+        return mp_env_fail(env, span,
+          "recursive user macro calls are not allowed");
+      }
+      si += 1;
+    }
+    if ((st).length() >= 64) {
+      return mp_env_fail(env, span, "macro expansion nesting is too deep");
+    }
+    let expects_block = false;
+    if ((params).length() > 0 &&
+        params[(params).length() - 1]["kind"] == "block") {
+      expects_block = true;
+    }
+    if (expects_block && block_node == null) {
+      return mp_env_fail(env, span, "macro expects a block argument");
+    }
+    if (!expects_block && block_node != null) {
+      return mp_env_fail(env, span, "macro does not accept a block");
+    }
+    let nonblock = (params).length();
+    if (expects_block) { nonblock -= 1; }
+    let variadic = false;
+    if (nonblock > 0 &&
+        params[nonblock - 1]["kind"] == "expr" &&
+        params[nonblock - 1]["variadic"] == true) {
+      variadic = true;
+    }
+    let required = nonblock;
+    if (variadic) { required -= 1; }
+    let actual = (args_entries).length();
+    if (variadic) {
+      if (actual < required) {
+        return mp_env_fail(env, span,
+          "macro expects more expression arguments");
+      }
+    } else if (actual != nonblock) {
+      return mp_env_fail(env, span,
+        "macro expects a different number of arguments");
+    }
+    let pos_entries = [];
+    let ai = 0;
+    let pi = 0;
+    while (pi < nonblock && !mp_eget(env, "failed")) {
+      let p = params[pi];
+      if (p["kind"] == "expr" && p["variadic"] == true) {
+        let exprs = [];
+        let ei = ai;
+        while (ei < actual && !mp_eget(env, "failed")) {
+          let ent = args_entries[ei];
+          let ek = ent["kind"];
+          if (ek == "type_arg") {
+            mp_env_fail(env, ent["span"],
+              "type argument cannot be used as an expression");
+          } else if (ek == "spread") {
+            mp_env_fail(env, ent["span"],
+              "macro does not accept spread arguments");
+          } else if (ek == "error") {
+            mp_env_fail(env, ent["span"],
+              std.dict.get(ent["fields"], "message", ""));
+          } else {
+            exprs.append_in_place(ent);
+            pos_entries.append_in_place({"kind": "expr", "expr": ent});
+          }
+          ei += 1;
+        }
+        if (!mp_eget(env, "failed")) {
+          mp_env_store[env]["values"][p["name"]] = {"kind": "exprs", "exprs": exprs};
+        }
+        ai = actual;
+      } else {
+        if (ai >= actual) {
+          mp_env_fail(env, span,
+            "macro expects a different number of arguments");
+        } else {
+          let ent = args_entries[ai];
+          ai += 1;
+          let ek = ent["kind"];
+          if (ek == "error") {
+            mp_env_fail(env, ent["span"],
+              std.dict.get(ent["fields"], "message", ""));
+          } else if (p["kind"] == "expr") {
+            if (ek == "type_arg") {
+              mp_env_fail(env, ent["span"],
+                "type argument cannot be used as an expression");
+            } else if (ek == "spread") {
+              mp_env_fail(env, ent["span"],
+                "macro does not accept spread arguments");
+            } else if (mp_check_expr_constraint(p, ent, env)) {
+              mp_env_store[env]["values"][p["name"]] = {"kind": "expr", "expr": ent};
+              pos_entries.append_in_place({"kind": "expr", "expr": ent});
+            }
+          } else if (p["kind"] == "ident") {
+            if (ek == "type_arg") {
+              mp_env_fail(env, ent["span"],
+                "type argument cannot be used as an expression");
+            } else if (ek == "spread") {
+              mp_env_fail(env, ent["span"],
+                "macro does not accept spread arguments");
+            } else if (ek != "ident") {
+              mp_env_fail(env, ent["span"],
+                "ident fragment expects a plain identifier: " + p["name"]);
+            } else {
+              let iv = ent["fields"]["value"];
+              if (iv == "" || mp_is_internal_ident(iv)) {
+                mp_env_fail(env, ent["span"],
+                  "ident fragment expects a plain identifier: " + p["name"]);
+              } else {
+                let ok = true;
+                let cs = p["constraints"];
+                if ((cs).length() > 0) {
+                  let matched = false;
+                  let ci = 0;
+                  while (ci < (cs).length()) {
+                    if (cs[ci] == iv) { matched = true; }
+                    ci += 1;
+                  }
+                  if (!matched) {
+                    mp_env_fail(env, ent["span"],
+                      "unknown macro ident value: " + iv);
+                    ok = false;
+                  }
+                }
+                if (ok) {
+                  mp_env_store[env]["values"][p["name"]] = {"kind": "ident", "ident": iv};
+                  pos_entries.append_in_place({"kind": "ident", "ident": iv});
+                }
+              }
+            }
+          } else if (p["kind"] == "type") {
+            let ttext = "";
+            if (ek == "type_arg") {
+              ttext = ent["fields"]["text"];
+            } else if (ek == "ident" &&
+                       !mp_is_internal_ident(ent["fields"]["value"])) {
+              ttext = ent["fields"]["value"];
+            }
+            if (ttext == "") {
+              mp_env_fail(env, ent["span"],
+                "type fragment expects a type name");
+            } else {
+              let ok = true;
+              let cs = p["constraints"];
+              if ((cs).length() > 0) {
+                let matched = false;
+                let ci = 0;
+                while (ci < (cs).length()) {
+                  if (mp_type_constraint_ok(ttext, cs[ci])) { matched = true; }
+                  ci += 1;
+                }
+                if (!matched) {
+                  mp_env_fail(env, ent["span"],
+                    "macro type constraint failed: " + ttext);
+                  ok = false;
+                }
+              }
+              if (ok) {
+                mp_env_store[env]["values"][p["name"]] = {"kind": "type", "type": ttext};
+                pos_entries.append_in_place({"kind": "type", "type": ttext});
+              }
+            }
+          } else {
+            mp_env_fail(env, ent["span"], "unknown macro fragment: " +
+                        p["kind"]);
+          }
+        }
+      }
+      pi += 1;
+    }
+    if (mp_eget(env, "failed")) {
+      let esp = mp_eget(env, "error_span");
+      if (esp == null) { esp = span; }
+      return node("error", esp,
+                  {"message": mp_eget(env, "error"), "token": ""});
+    }
+    if (expects_block && block_node != null) {
+      mp_env_store[env]["values"][params[(params).length() - 1]["name"]] =
+        {"kind": "block", "block": block_node};
+    }
+    if (receiver_node != null) {
+      mp_env_store[env]["values"]["recv"] =
+        {"kind": "expr", "expr": receiver_node};
+    }
+    mp_eset(env, "positional", pos_entries);
+    let did = mp_decl_new();
+    mp_collect_declared(decl["fields"]["body"], did);
+    mp_eset(env, "declared", mp_decl_get(did));
+    parse_macro_expand_seq += 1;
+    mp_eset(env, "expansion_id", parse_macro_expand_seq);
+    parse_macro_expand_stack.append_in_place(name);
+    let items = mp_clone_items(decl["fields"]["body"]["fields"]["items"], env);
+    parse_macro_expand_stack.remove_at_in_place(
+      (parse_macro_expand_stack).length() - 1);
+    if (mp_eget(env, "failed")) {
+      let esp = mp_eget(env, "error_span");
+      if (esp == null) { esp = span; }
+      return node("error", esp,
+                  {"message": mp_eget(env, "error"), "token": ""});
+    }
+    let blk = node("block", span, {"items": items});
+    return node("do_block", span, {"block": blk});
+  }
+
+  func mp_expand_delayed(nd, env) {
+    let span = nd["span"];
+    let name = nd["fields"]["name"];
+    let raw_args = nd["fields"]["args"];
+    if (mp_eget(env, "validate")) {
+      let i = 0;
+      while (i < (raw_args).length() && !mp_eget(env, "failed")) {
+        let a = raw_args[i];
+        if (a != null) {
+          let ak = a["kind"];
+          if (ak == "type_arg") {
+            mp_subst_type(a["fields"]["text"], env, a["span"]);
+          } else if (ak == "macro_each") {
+            mp_expand_each_args(a, env);
+          } else if (ak == "call" && mp_is_join_call(a)) {
+            mp_expand_join_list(a, env, "arg", true);
+          } else if (ak == "error") {
+            mp_env_fail(env, a["span"],
+              std.dict.get(a["fields"], "message", ""));
+          } else if (ak == "ident" &&
+                     std.string.starts_with(a["fields"]["value"],
+                                            mp_param_prefix) == 1) {
+            let txt = a["fields"]["value"];
+            let pn = std.string.substr(
+              txt, (mp_param_prefix).length(),
+              (txt).length() - (mp_param_prefix).length());
+            let frag = mp_find_frag(env, pn);
+            if (frag == null) {
+              mp_env_fail(env, a["span"],
+                "unknown macro placeholder: " + pn);
+            }
+          } else {
+            mp_clone(a, env);
+          }
+        }
+        i += 1;
+      }
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let blk = nd["fields"]["block"];
+      if (blk != null) {
+        let sub = mp_preserve_env(env);
+        mp_clone(blk, sub);
+        mp_env_merge_fail(env, sub);
+      }
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("ident", span, {"value": "x"});
+    }
+    let decl_e = null;
+    if (std.dict.has(parse_macros, name) == 1) {
+      decl_e = parse_macros[name]["node"];
+    }
+    if (decl_e == null) {
+      return mp_env_fail(env, span,
+        "macro " + name + " is not a known built-in or user-defined macro");
+    }
+    let args = mp_clone_args(raw_args, env, true);
+    if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+    let receiver = null;
+    if (nd["fields"]["receiver"] != null) {
+      receiver = mp_clone(nd["fields"]["receiver"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+    }
+    let cblock = null;
+    let blk = nd["fields"]["block"];
+    if (blk != null) {
+      let sub = mp_preserve_env(env);
+      cblock = mp_clone(blk, sub);
+      mp_env_merge_fail(env, sub);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+    }
+    return mp_apply_macro(name, decl_e, receiver, args, cblock, span);
+  }
+
+  func mp_make_validate_env(params, postfix) {
+    let values = {};
+    let i = 0;
+    while (i < (params).length()) {
+      let p = params[i];
+      let nm = p["name"];
+      let pk = p["kind"];
+      if (pk == "block") {
+        let blk = node("block", mp_dummy_span(), {"items": []});
+        values[nm] = {"kind": "block", "block": blk};
+      } else if (pk == "type") {
+        values[nm] = {"kind": "type", "type": "int"};
+      } else if (pk == "ident") {
+        values[nm] = {"kind": "ident", "ident": "x"};
+      } else if (p["variadic"] == true) {
+        values[nm] = {"kind": "exprs", "exprs": []};
+      } else {
+        values[nm] = {"kind": "expr",
+                      "expr": node("ident", mp_dummy_span(), {"value": "x"})};
+      }
+      i += 1;
+    }
+    if (postfix) {
+      values["recv"] = {"kind": "expr",
+                        "expr": node("ident", mp_dummy_span(), {"value": "x"})};
+    }
+    let envd = {
+      "validate": true,
+      "values": values,
+      "positional": [],
+      "declared": {},
+      "expansion_id": 0,
+      "block_clone": false,
+      "template": true,
+      "preserve": false,
+      "loop_scopes": [],
+      "recv": null,
+      "failed": false,
+      "error": "",
+      "error_span": null
+    };
+    return mp_env_alloc(envd);
+  }
+
+  func mp_postfix_candidate(t, out) {
+    if (out == null || out["span"] == null || t["span"] == null) {
+      return false;
+    }
+    if (out["span"]["endLine"] != t["span"]["startLine"]) { return false; }
+    if (std.string.starts_with(t["text"], "$mp$") == 1) { return false; }
+    return true;
+  }
+
+  func mp_parse_call_args(toks, lparen_j, decl_node) {
+    let entries = [];
+    let j = lparen_j + 1;
+    let params = null;
+    let nonblock = 0;
+    if (decl_node != null) {
+      params = decl_node["fields"]["params"];
+      nonblock = (params).length();
+      if (nonblock > 0 &&
+          params[nonblock - 1]["kind"] == "block") {
+        nonblock -= 1;
+      }
+    }
+    let arg_index = 0;
+    if (tok(toks, j)["kind"] != "rparen") {
+      let done = false;
+      while (!done && tok(toks, j)["kind"] != "eof") {
+        let kind = "expr";
+        if (decl_node != null && arg_index < nonblock) {
+          kind = params[arg_index]["kind"];
+        }
+        if (kind == "type" && decl_node != null) {
+          let t0 = tok(toks, j);
+          let bad = false;
+          if (t0["kind"] == "ident" &&
+              std.string.starts_with(t0["text"], "$mp$") == 1) {
+            if (std.string.starts_with(t0["text"], mp_param_prefix) == 1) {
+              if (tok(toks, j + 1)["kind"] == "lparen") { bad = true; }
+            } else {
+              bad = true;
+            }
+          }
+          if (bad) {
+            let start_span = t0["span"];
+            let depth = 0;
+            while (tok(toks, j)["kind"] != "eof") {
+              let kk = tok(toks, j)["kind"];
+              if (depth == 0 && (kk == "comma" || kk == "rparen")) {
+                break;
+              }
+              if (kk == "lparen" || kk == "lbracket" || kk == "lbrace") {
+                depth += 1;
+              } else if (kk == "rparen" || kk == "rbracket" ||
+                         kk == "rbrace") {
+                if (depth > 0) { depth -= 1; }
+              }
+              j += 1;
+            }
+            let end_span = start_span;
+            if (j > 0) { end_span = tok(toks, j - 1)["span"]; }
+            entries.append_in_place(node("error",
+              span_dict(start_span, end_span),
+              {"message": "type arguments cannot contain template syntax",
+               "token": ""}));
+          } else {
+            let tr = parse_type_name(toks, j);
+            if (tr[0] == "") {
+              let start_span = t0["span"];
+              let sj = j;
+              if (parse_token_starts_expr(tok(toks, j)["kind"])) {
+                let er = parse_expr(toks, j);
+                j = er[1];
+              }
+              if (j == sj) { j += 1; }
+              let end_span = tok(toks, j - 1)["span"];
+              entries.append_in_place(node(
+                "type_arg", span_dict(start_span, end_span), {"text": ""}));
+            } else {
+              let end_span = tok(toks, tr[1] - 1)["span"];
+              entries.append_in_place(node(
+                "type_arg", span_dict(t0["span"], end_span),
+                {"text": tr[0]}));
+              j = tr[1];
+            }
+          }
+        } else {
+          let sj = j;
+          let at = tok(toks, j);
+          if (at["kind"] == "ellipsis") {
+            let sp = at["span"];
+            j += 1;
+            let ar = parse_expr(toks, j);
+            entries.append_in_place(node(
+              "spread", span_dict(sp, ar[0]["span"]), {"value": ar[0]}));
+            j = ar[1];
+          } else {
+            let ar = parse_expr(toks, j);
+            entries.append_in_place(ar[0]);
+            j = ar[1];
+          }
+          if (j == sj) { j += 1; }
+        }
+        arg_index += 1;
+        if (tok(toks, j)["kind"] == "comma") {
+          j += 1;
+        } else {
+          done = true;
+        }
+      }
+    }
+    if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+    return [entries, j];
+  }
+
+  func parse_call_block(toks, k, defer_inner) {
+    parse_block_ctx_depth += 1;
+    if (defer_inner) { parse_defer_block_calls_depth += 1; }
+    let br = parse_block(toks, k);
+    if (defer_inner) { parse_defer_block_calls_depth -= 1; }
+    parse_block_ctx_depth -= 1;
+    return br;
+  }
+
+  func parse_macro_site(toks, bang_j, callee, name, is_postfix,
+                        start_span, bang_span) {
+    let k = bang_j + 1;
+    let delayed = parse_template_depth > 0 ||
+                  parse_defer_block_calls_depth > 0;
+    let decl_node = null;
+    if (std.dict.has(parse_macros, name) == 1) {
+      decl_node = parse_macros[name]["node"];
+    }
+    let entries = [];
+    if (tok(toks, k)["kind"] == "lparen") {
+      if (decl_node == null) {
+        k = skip_balanced(toks, k, "lparen", "rparen");
+      } else {
+        let r = mp_parse_call_args(toks, k, decl_node);
+        entries = r[0];
+        k = r[1];
+      }
+    } else if (tok(toks, k)["kind"] == "ident" &&
+               tok(toks, k)["span"]["startLine"] ==
+               bang_span["endLine"]) {
+      let nt = tok(toks, k);
+      if (std.string.starts_with(nt["text"], "$mp$") == 0) {
+        entries = [node("ident", nt["span"], {"value": nt["text"]})];
+        k += 1;
+      }
+    }
+    let block_node = null;
+    if (tok(toks, k)["kind"] == "lbrace") {
+      let defer_inner = false;
+      if (!delayed && decl_node != null) { defer_inner = true; }
+      let br = parse_call_block(toks, k, defer_inner);
+      block_node = br[0];
+      k = br[1];
+    }
+    let end_span = tok(toks, k - 1)["span"];
+    let sp = span_dict(start_span, end_span);
+    if (delayed) {
+      let df = {"name": name, "receiver": null, "args": entries,
+                "block": block_node};
+      if (is_postfix) { df["receiver"] = callee; }
+      return [node("macro_call", sp, df), k];
+    }
+    if (decl_node == null) {
+      return [node("error", sp,
+                   {"message": "macro " + name +
+                    " is not a known built-in or user-defined macro",
+                    "token": name}), k];
+    }
+    let receiver = null;
+    if (is_postfix) { receiver = callee; }
+    let res = mp_apply_macro(name, decl_node, receiver, entries,
+                             block_node, sp);
+    return [res, k];
+  }
+
+  func parse_macro_each(toks, start_span, lparen_j) {
+    if (parse_template_depth == 0) {
+      let j = skip_balanced(toks, lparen_j, "lparen", "rparen");
+      if (tok(toks, j)["kind"] == "lbrace") {
+        let br = parse_block(toks, j);
+        j = br[1];
+      }
+      return [node("error", span_dict(start_span, tok(toks, j - 1)["span"]),
+                   {"message":
+                    "macro repetition is only valid inside a macro template",
+                    "token": "#each"}), j];
+    }
+    let j = lparen_j + 1;
+    let ok = true;
+    let nm = "";
+    let frag = "";
+    if (tok(toks, j)["kind"] == "ident") {
+      nm = tok(toks, j)["text"];
+      j += 1;
+    } else {
+      ok = false;
+    }
+    if (tok(toks, j)["kind"] == "comma") { j += 1; } else { ok = false; }
+    if (tok(toks, j)["kind"] == "ident") {
+      frag = tok(toks, j)["text"];
+      j += 1;
+    } else {
+      ok = false;
+    }
+    if (tok(toks, j)["kind"] == "rparen") { j += 1; } else { ok = false; }
+    let body = null;
+    if (ok && tok(toks, j)["kind"] == "lbrace") {
+      let br = parse_block(toks, j);
+      body = br[0];
+      j = br[1];
+    }
+    if (!ok || body == null) {
+      if (tok(toks, j)["kind"] == "lbrace") {
+        let br2 = parse_block(toks, j);
+        j = br2[1];
+      }
+      return [node("error", span_dict(start_span, tok(toks, j - 1)["span"]),
+                   {"message": "macro repetition expects (name, fragment)",
+                    "token": "#each"}), j];
+    }
+    if (mp_is_internal_ident(nm) || mp_is_internal_ident(frag)) {
+      return [node("error", span_dict(start_span, tok(toks, j - 1)["span"]),
+                   {"message": "macro repetition expects plain names",
+                    "token": "#each"}), j];
+    }
+    return [node("macro_each", span_dict(start_span, tok(toks, j - 1)["span"]),
+                 {"name": nm, "frag": frag, "body": body}), j];
+  }
+
+  func parse_macro_decl(toks, start_i, macro_i, postfix) {
+    let t = tok(toks, start_i);
+    let name_tok = tok(toks, macro_i + 1);
+    let name = name_tok["text"];
+    let j = macro_i + 2;
+    let params = [];
+    let err = "";
+    if (std.dict.has(parse_macros, name) == 1 &&
+        parse_macros[name]["imported"] == false) {
+      err = "duplicate macro definition";
+    }
+    if (tok(toks, j)["kind"] == "lparen") {
+      j += 1;
+      if (tok(toks, j)["kind"] != "rparen") {
+        let pdone = false;
+        while (!pdone && tok(toks, j)["kind"] != "eof") {
+          let pn = tok(toks, j);
+          let pname = pn["text"];
+          let pkind = "";
+          if (pn["kind"] == "ident" || pn["kind"] == "keyword") {
+            j += 1;
+          } else {
+            j += 1;
+          }
+          if (tok(toks, j)["kind"] == "colon") {
+            j += 1;
+            pkind = tok(toks, j)["text"];
+            j += 1;
+          }
+          let variadic = false;
+          let constraints = [];
+          if (tok(toks, j)["kind"] == "ellipsis") {
+            variadic = true;
+            j += 1;
+          }
+          if (tok(toks, j)["kind"] == "lbracket") {
+            j += 1;
+            while (tok(toks, j)["kind"] != "rbracket" &&
+                   tok(toks, j)["kind"] != "eof") {
+              let ct = tok(toks, j);
+              let ctxt = "";
+              if (ct["kind"] == "keyword" && ct["text"] == "const") {
+                ctxt = "const";
+                j += 1;
+              } else {
+                let tr = parse_type_name(toks, j);
+                if (tr[0] == "") {
+                  ctxt = ct["text"];
+                  j += 1;
+                } else {
+                  ctxt = tr[0];
+                  j = tr[1];
+                }
+              }
+              constraints.append_in_place(ctxt);
+              if (tok(toks, j)["kind"] == "comma") {
+                j += 1;
+              } else {
+                if (tok(toks, j)["kind"] != "rbracket") {
+                  j += 1;
+                }
+              }
+            }
+            if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
+          }
+          params.append_in_place({
+            "name": pname, "kind": pkind,
+            "constraints": constraints, "variadic": variadic
+          });
+          if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+          } else {
+            pdone = true;
+          }
+        }
+      }
+      if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+    }
+    if (err == "") {
+      err = mp_validate_macro_params(params);
+    }
+    let body = null;
+    if (tok(toks, j)["kind"] == "lbrace") {
+      parse_template_depth += 1;
+      let br = parse_block(toks, j);
+      parse_template_depth -= 1;
+      body = br[0];
+      j = br[1];
+    } else {
+      parse_template_depth += 1;
+      let br = parse_block(toks, j);
+      parse_template_depth -= 1;
+      body = br[0];
+      j = br[1];
+    }
+    if (err == "") {
+      let env = mp_make_validate_env(params, postfix);
+      mp_clone_items(body["fields"]["items"], env);
+      if (mp_eget(env, "failed")) { err = mp_eget(env, "error"); }
+    }
+    if (err == "") {
+      let calls = mp_collect_calls(body);
+      if (mp_macro_call_reaches(name, body, calls)) {
+        err = "recursive user macro calls are not allowed";
+      }
+    }
+    let sp = span_dict(t["span"], tok(toks, j - 1)["span"]);
+    if (err != "") {
+      return [node("error", sp, {"message": err, "token": name}), j];
+    }
+    let mnode = node("macro", sp, {
+      "name": name,
+      "postfix": postfix,
+      "params": params,
+      "body": body,
+      "exported": false
+    });
+    parse_macros[name] = {
+      "node": mnode,
+      "postfix": postfix,
+      "imported": false,
+      "exported": false
+    };
+    return [mnode, j];
+  }
+
+  func mp_collect_calls_value(value) {
+    let out = [];
+    if (value == null) { return out; }
+    let tk = std.type.kind_of(value);
+    if (tk == "list") {
+      let i = 0;
+      while (i < (value).length()) {
+        let sub = mp_collect_calls_value(value[i]);
+        let k = 0;
+        while (k < (sub).length()) {
+          out.append_in_place(sub[k]);
+          k += 1;
+        }
+        i += 1;
+      }
+      return out;
+    }
+    if (tk == "dict") {
+      if (std.dict.has(value, "kind") == 1 &&
+          std.dict.has(value, "fields") == 1) {
+        return mp_collect_calls(value);
+      }
+      let ks = std.dict.keys(value);
+      let i = 0;
+      while (i < (ks).length()) {
+        let sub = mp_collect_calls_value(value[ks[i]]);
+        let k = 0;
+        while (k < (sub).length()) {
+          out.append_in_place(sub[k]);
+          k += 1;
+        }
+        i += 1;
+      }
+    }
+    return out;
+  }
+
+  func mp_collect_calls(nd) {
+    let out = [];
+    if (nd == null) { return out; }
+    if (std.dict.has(nd, "kind") == 0 ||
+        std.dict.has(nd, "fields") == 0) {
+      return mp_collect_calls_value(nd);
+    }
+    if (nd["kind"] == "macro_call") {
+      out.append_in_place(nd["fields"]["name"]);
+    }
+    let fields = nd["fields"];
+    let ks = std.dict.keys(fields);
+    let i = 0;
+    while (i < (ks).length()) {
+      let key = ks[i];
+      if (key != "span") {
+        let sub = mp_collect_calls_value(fields[key]);
+        let k = 0;
+        while (k < (sub).length()) {
+          out.append_in_place(sub[k]);
+          k += 1;
+        }
+      }
+      i += 1;
+    }
+    return out;
+  }
+
+  func mp_macro_call_reaches(target_name, body, start_calls) {
+    let visited = {};
+    let stack = [];
+    let i = 0;
+    while (i < (start_calls).length()) {
+      stack.append_in_place(start_calls[i]);
+      i += 1;
+    }
+    while ((stack).length() > 0) {
+      let last = (stack).length() - 1;
+      let cn = stack[last];
+      stack.remove_at_in_place(last);
+      if (cn == target_name) { return true; }
+      if (std.dict.has(visited, cn) == 1) { continue; }
+      visited[cn] = true;
+      let mbody = null;
+      if (std.dict.has(parse_macros, cn) == 1) {
+        mbody = parse_macros[cn]["node"]["fields"]["body"];
+      }
+      if (mbody != null) {
+        let nc = mp_collect_calls(mbody);
+        let k = 0;
+        while (k < (nc).length()) {
+          stack.append_in_place(nc[k]);
+          k += 1;
+        }
+      }
+    }
+    return false;
+  }
+
+  func mp_validate_macro_params(params) {
+    let names = {};
+    let i = 0;
+    while (i < (params).length()) {
+      let p = params[i];
+      let nm = p["name"];
+      let pk = p["kind"];
+      if (std.dict.has(names, nm) == 1) {
+        return "duplicate macro parameter: " + nm;
+      }
+      names[nm] = true;
+      if (nm == "recv") {
+        return "macro parameter 'recv' is reserved for postfix receivers";
+      }
+      if (pk != "ident" && pk != "expr" && pk != "block" && pk != "type") {
+        return "unknown macro fragment: " + pk;
+      }
+      if (p["variadic"] == true && pk != "expr") {
+        return "only expr parameters support '...'";
+      }
+      let cs = p["constraints"];
+      if ((cs).length() > 0 && pk != "ident" && pk != "expr" &&
+          pk != "type") {
+        return "only expr, ident and type parameters support constraints";
+      }
+      let seen = {};
+      let ci = 0;
+      while (ci < (cs).length()) {
+        let c = cs[ci];
+        if (std.dict.has(seen, c) == 1) {
+          return "duplicate macro constraint value: " + c;
+        }
+        seen[c] = true;
+        if (pk == "expr") {
+          if (c != "lvalue" && c != "const" && c != "literal") {
+            return "unknown macro expr constraint: " + c;
+          }
+        }
+        ci += 1;
+      }
+      i += 1;
+    }
+    let block_idx = -1;
+    let variadic_idx = -1;
+    i = 0;
+    while (i < (params).length()) {
+      let pk = params[i]["kind"];
+      if (pk == "block" && block_idx < 0) { block_idx = i; }
+      if (params[i]["variadic"] == true && variadic_idx < 0) {
+        variadic_idx = i;
+      }
+      i += 1;
+    }
+    if (block_idx >= 0 && block_idx != (params).length() - 1) {
+      return "block fragment must be the last parameter";
+    }
+    if (variadic_idx >= 0) {
+      let last = (params).length() - 1;
+      let ok = variadic_idx == last;
+      if (!ok && variadic_idx == last - 1 &&
+          params[last]["kind"] == "block") {
+        ok = true;
+      }
+      if (!ok) {
+        return "expr... fragment must be the last parameter";
+      }
+    }
+    return "";
   }
 }

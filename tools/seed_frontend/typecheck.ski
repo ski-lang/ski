@@ -5582,7 +5582,10 @@ package typecheck {
         let var_ty = tc_lookup_var(n);
         if (var_ty != null) { result = var_ty; } else { result = "any"; }
       } else if (i + 1 == (items).length() && it != null &&
-                 (it["kind"] == "return" || it["kind"] == "break" ||
+                 it["kind"] == "return") {
+        result = tc_check_node(it);
+      } else if (i + 1 == (items).length() && it != null &&
+                 (it["kind"] == "break" ||
                   it["kind"] == "continue" || it["kind"] == "goto")) {
         tc_check_node(it);
         result = "any";
@@ -5900,7 +5903,7 @@ package typecheck {
       } else {
         tc_return_inferred = tc_join_types(tc_return_inferred, ty);
       }
-      return "void";
+      return ty;
     }
     if (kind == "if") {
       let fields = node["fields"];

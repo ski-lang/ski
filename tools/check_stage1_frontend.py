@@ -2270,6 +2270,346 @@ println(str(inc(2)) + ":" + choose("a") + ":" +
 ''',
         "3:a!:3:5\n",
     ),
+    (
+        "macro_expr_and_zero_args",
+        '''import std;
+macro twice(x: expr) { #x * 2; }
+macro forty_two() { 42; }
+macro plus_one(x: expr) { #x + 1; }
+func test(): int { return twice!(1 + 2); }
+let x = 5;
+std.console.write_line(str(test()));
+std.console.write_line(str(forty_two!()));
+std.console.write_line(str(plus_one! x));
+''',
+        "6\n42\n6\n",
+    ),
+    (
+        "macro_ident_paste_and_stringify",
+        '''import std;
+macro make(a: ident, b: ident) {
+  let #a ## #b = 9;
+  println(#(a));
+  return #a ## #b;
+}
+func test(): int { return make!(user, count); }
+std.console.write_line(str(test()));
+''',
+        "user\n9\n",
+    ),
+    (
+        "macro_ident_and_expr_constraints",
+        '''import std;
+macro emit_level(level: ident[fast, safe], msg: expr) {
+  println(#(level) + ": " + #msg);
+}
+let safe_mode = 4;
+macro mode(n: ident[fast, safe]) { #n ## _mode; }
+macro setv(x: expr[lvalue], v: expr) { #x = #v; }
+macro twice_const(x: expr[const]) { #x * 2; }
+macro keep_literal(x: expr[literal]) { #x; }
+func test(): int {
+  let a = 1;
+  setv!(a, 7);
+  return a + twice_const!(-1 + 2) + keep_literal!(3) + mode!(safe);
+}
+emit_level!(fast, "hi");
+std.console.write_line(str(test()));
+''',
+        "fast: hi\n16\n",
+    ),
+    (
+        "macro_type_fragments_and_constraints",
+        '''import std;
+macro zero(T: type[int, float]) { let v: #T = 0; return v; }
+macro val(T: type[str]) { let v: #T = "ok"; return v; }
+macro take(T: type[int | string]) { return 1; }
+macro listish(T: type[list]) { return 1; }
+macro maybe(T: type) { let v: #T#? = null; return v; }
+macro make(T: type, v: expr) { let x = #v as #T; return x; }
+macro wrappers(T: type) { let r: ref #T? = null; return 1; }
+proto A { func a(self); }
+proto B { func b(self); }
+struct Both { func a(self) { } func b(self) { } }
+macro both(T: type[A & B]) { return 1; }
+func test_zero(): int { return zero!(int); }
+func test_val(): string { return val!(string); }
+func test_take(): int { return take!(string); }
+func test_listish(): int { return listish!(list<int>); }
+func test_maybe(): int? { return maybe!(int); }
+func test_make(): list<int> { return make!(list<int>, [1, 2, 3]); }
+func test_wrappers(): int { return wrappers!(int); }
+func test_both(): int { return both!(Both); }
+std.console.write_line(str(test_zero()));
+std.console.write_line(test_val());
+std.console.write_line(str(test_take()));
+std.console.write_line(str(test_listish()));
+std.console.write_line(str(test_maybe()));
+std.console.write_line(str(test_make()[1]));
+std.console.write_line(str(test_wrappers()));
+std.console.write_line(str(test_both()));
+''',
+        "0\nok\n1\n1\nnull\n2\n1\n1\n",
+    ),
+    (
+        "macro_expr_list_and_join_args",
+        '''import std;
+func add3(a: int, b: int, c: int): int { return a + b + c; }
+macro call_all(f: expr, args: expr...) { return #f(#args...); }
+macro call_join_items(f: expr, args: expr...) {
+  return #f(#join(args, ','));
+}
+macro call_join_list(f: expr, args: expr) {
+  return #f(#join(args, ','));
+}
+func test(): int { return call_all!(add3, 1, 2, 3); }
+func test2(): int {
+  let args = [4, 5, 6];
+  return call_join_list!(add3, args);
+}
+func test3(): int {
+  return call_join_items!(add3, 7, 8, 9);
+}
+func test4(): int {
+  return call_join_list!(add3, [1, 2, 3]);
+}
+std.console.write_line(str(test()));
+std.console.write_line(str(test2()));
+std.console.write_line(str(test3()));
+std.console.write_line(str(test4()));
+''',
+        "6\n15\n24\n6\n",
+    ),
+    (
+        "macro_join_statements_and_fold",
+        '''import std;
+macro emit(xs: expr...) {
+  std.console.write_line("before");
+  #join(xs, ';');
+  std.console.write_line("after");
+}
+macro sum(xs: expr...) { return #join(xs, '+'); }
+macro total() { return #join([4, 5, 6], '+'); }
+macro fold(sep: expr, xs: expr...) { #join(xs, sep); }
+macro make_list() { [#join([1, 2, 3], ',')]; }
+func run_sum(): int { return sum!(1, 2, 3); }
+func run_total(): int { return total!(); }
+func run_fold(): int { return fold!('+', 2, 3, 4); }
+func run_list(): list<int> { return make_list!(); }
+std.console.write_line(str(run_sum()));
+std.console.write_line(str(run_total()));
+std.console.write_line(str(run_fold()));
+std.console.write_line(str(run_list()));
+emit!(std.console.write_line("a"), std.console.write_line("b"));
+''',
+        "6\n15\n9\n[1, 2, 3]\nbefore\na\nb\nafter\n",
+    ),
+    (
+        "macro_each_repetition",
+        '''import std;
+func add3(a: int, b: int, c: int): int { return a + b + c; }
+macro emit(xs: expr...) {
+  #each(x, xs) { std.console.write_line(str(#x)); };
+}
+macro sum3(xs: expr...) { return add3(#each(x, xs) { #x; }); }
+macro pairs(xs: expr...) {
+  #each(x, xs) {
+    #each(y, xs) { std.console.write(str(#x) + str(#y)); };
+  };
+}
+macro pick(x: expr, xs: expr...) {
+  #each(x, xs) { std.console.write(str(#x)); };
+}
+macro none(xs: expr...) {
+  #each(x, xs) { std.console.write("never"); };
+  std.console.write("done");
+}
+func run_sum3(): int { return sum3!(1, 2, 3); }
+emit!(1, 2, 3);
+std.console.write_line(str(run_sum3()));
+pairs!(1, 2);
+std.console.write_line("");
+pick!(99, 7, 8);
+std.console.write_line("");
+none!();
+std.console.write_line("");
+''',
+        "1\n2\n3\n6\n11122122\n78\ndone\n",
+    ),
+    (
+        "macro_blocks_hygiene_positional",
+        '''import std;
+macro wrap(value: expr, body: block) {
+  let tmp = #value;
+  #body
+  return tmp;
+}
+macro with_value(value: expr, body: block) { #body }
+macro outer(value: expr, body: block) { #body }
+macro inner(value: expr, body: block) { #body }
+func test_hygiene(): int {
+  let tmp = 100;
+  return wrap!(2) { std.console.write_line(str(tmp)); };
+}
+func test_positional(): int {
+  let value = "outer";
+  return with_value!(42) {
+    println(str(value));
+    println(str(#1));
+    return #1;
+  };
+}
+func test_nested(): int {
+  return outer!(10) {
+    return inner!(#1 + 5) {
+      return #1;
+    };
+  };
+}
+std.console.write_line(str(test_hygiene()));
+std.console.write_line(str(test_positional()));
+std.console.write_line(str(test_nested()));
+''',
+        "100\n2\nouter\n42\n42\n15\n",
+    ),
+    (
+        "macro_positional_above_nine",
+        '''import std;
+macro many(a1: expr, a2: expr, a3: expr, a4: expr, a5: expr,
+           a6: expr, a7: expr, a8: expr, a9: expr, a10: expr,
+           a11: expr, body: block) { #body }
+func test(): int {
+  return many!(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11) {
+    println(str(#11));
+    return #2;
+  };
+}
+println(str(test()));
+''',
+        "11\n2\n",
+    ),
+    (
+        "macro_positional_ident_type_exprlist",
+        '''import std;
+func add4(a: int, b: int, c: int, d: int): int {
+  return a + b + c + d;
+}
+macro call_all(f: expr, args: expr..., body: block) { #body }
+macro set_name(name: ident, value: expr, body: block) { #body }
+macro make(T: type, v: expr, body: block) { #body }
+func test_list(): int {
+  return call_all!(add4, 1, 2, 3, 4) { return #2 + #3 + #4 + #5; };
+}
+func test_names(): int {
+  let named = 0;
+  let typed = 0;
+  set_name!(answer, 42) {
+    let #1 = #2;
+    named = #1;
+  };
+  make!(int, 7) {
+    let x: #1 = #2;
+    typed = x;
+  };
+  return named + typed;
+}
+std.console.write_line(str(test_list()));
+std.console.write_line(str(test_names()));
+''',
+        "10\n49\n",
+    ),
+    (
+        "macro_trailing_block_expression",
+        '''import std;
+macro m(v: expr, body: block) { #body #v; }
+macro noop(v: expr, body: block) { #body }
+func test_expr(): int {
+  let x = m!(2) { let z = 0; } + 3;
+  return x;
+}
+func test_stmt(): int {
+  let x = 0;
+  noop!(1) { x = x + 1; }
+  x = x + 10;
+  return x;
+}
+println(str(test_expr()));
+println(str(test_stmt()));
+''',
+        "5\n11\n",
+    ),
+    (
+        "macro_postfix_chain_receiver_once",
+        '''import std;
+func tick(): int {
+  std.console.write_line("tick");
+  return 2;
+}
+postfix macro once() { (#recv) + 0; }
+postfix macro twice() { (#recv) + (#recv); }
+postfix macro inc() { (#recv) + 1; }
+postfix macro neg() { -(#recv); }
+std.console.write_line(str(tick() once!()));
+std.console.write_line(str(tick() twice!()));
+std.console.write_line(str(1 inc!() inc!() inc!()));
+std.console.write_line(str(1 + 2 neg!()));
+''',
+        "tick\n2\ntick\ntick\n4\n4\n-1\n",
+    ),
+    (
+        "macro_postfix_shorthand_and_export",
+        '''import std;
+postfix macro add(x: expr) { (#recv) + #x; }
+postfix macro with_block(x: expr, body: block) { #body }
+postfix macro wrap(x: expr) { [#recv, #x]; }
+postfix macro zero() { #recv + 1; }
+export postfix macro twice() { (#recv) + (#recv); }
+export macro plus_one(x: expr) { #x + 1; }
+std.console.write_line(str(4 add!(3)));
+let r = 4 with_block!(3) { #1 + 0; };
+std.console.write_line(str(r));
+std.console.write_line(str(1 wrap!(2)));
+let n = 9;
+std.console.write_line(str(1 wrap! n));
+std.console.write_line(str(5 zero!()));
+std.console.write_line(str(5 zero!));
+std.console.write_line(str(4 twice!()));
+std.console.write_line(str(plus_one!(8)));
+''',
+        "7\n3\n[1, 2]\n[1, 9]\n6\n6\n8\n9\n",
+    ),
+    (
+        "macro_nested_calls_and_field_fragments",
+        '''import std;
+struct Point { x: int; }
+enum Kind { A; B; }
+enum Opt<T any> { Some { value: T; } None; }
+macro inc(x: expr) { #x + 1; }
+macro twice(x: expr) { inc!(#x) * 2; }
+func add2(a: int, b: int): int { return a + b; }
+macro call2(a: expr, b: expr) { return add2(#a, #b); }
+macro mk(name: ident) { return Point { #name: 1 }; }
+macro mk_type(N: ident) { return #N { x: 1 }; }
+macro pick(E: ident, v: ident) { return #E.#v; }
+macro pick_opt(v: ident) { return Opt<int>.#v; }
+macro ternary(c: expr, a: expr, b: expr) { return #c ? #a : #b; }
+func test_nested(): int { return twice!(5); }
+func test_call2(): int { return call2!(20, 22); }
+func make_member() { return mk!(x); }
+func make_type() { return mk_type!(Point); }
+func test_points(): int { return make_member().x + make_type().x; }
+func pick_a() { return pick!(Kind, A); }
+func pick_none() { return pick_opt!(None); }
+func test_ternary(): int { return ternary!(true, 1, 2); }
+std.console.write_line(str(test_nested()));
+std.console.write_line(str(test_call2()));
+std.console.write_line(str(test_points()));
+std.console.write_line(str(pick_a()));
+std.console.write_line(str(pick_none()));
+std.console.write_line(str(test_ternary()));
+''',
+        "12\n42\n2\nKind.A\nOpt.None\n1\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2755,6 +3095,286 @@ ERROR_CASES = [
         "cat(1);\n",
         "TYP0001",
     ),
+    (
+        "macro_duplicate_definition",
+        'macro a(x: expr) { #x; }\nmacro a(x: expr) { #x; }\n',
+        "PAR0001",
+        "duplicate macro definition",
+    ),
+    (
+        "macro_duplicate_parameter",
+        'macro a(x: expr, x: expr) { 1; }\n',
+        "PAR0001",
+        "duplicate macro parameter: x",
+    ),
+    (
+        "macro_reserved_recv_parameter",
+        'macro a(recv: expr) { #recv; }\n',
+        "PAR0001",
+        "macro parameter 'recv' is reserved for postfix receivers",
+    ),
+    (
+        "macro_block_parameter_not_last",
+        'macro a(body: block, x: expr) { #body }\n',
+        "PAR0001",
+        "block fragment must be the last parameter",
+    ),
+    (
+        "macro_expr_list_not_last",
+        'macro a(xs: expr..., y: expr) { return #y; }\n',
+        "PAR0001",
+        "expr... fragment must be the last parameter",
+    ),
+    (
+        "macro_unknown_fragment_kind",
+        'macro a(x: wat) { 1; }\n',
+        "PAR0001",
+        "unknown macro fragment: wat",
+    ),
+    (
+        "macro_variadic_requires_expr",
+        'macro a(xs: ident...) { 1; }\n',
+        "PAR0001",
+        "only expr parameters support '...'",
+    ),
+    (
+        "macro_block_constraint_rejected",
+        'macro a(b: block[fast]) { #b }\n',
+        "PAR0001",
+        "only expr, ident and type parameters support constraints",
+    ),
+    (
+        "macro_unknown_expr_constraint",
+        'macro a(x: expr[fast]) { return 1; }\n',
+        "PAR0001",
+        "unknown macro expr constraint: fast",
+    ),
+    (
+        "macro_unknown_ident_constraint_value",
+        'macro a(n: ident[fast, safe]) { 1; }\na!(slow);\n',
+        "PAR0001",
+        "unknown macro ident value: slow",
+    ),
+    (
+        "macro_type_constraint_rejected",
+        'macro a(T: type[int, float]) { 1; }\na!(bool);\n',
+        "PAR0001",
+        "macro type constraint failed: bool",
+    ),
+    (
+        "macro_lvalue_argument_required",
+        'macro setv(x: expr[lvalue], v: expr) { #x = #v; }\n'
+        'func f(): int { setv!(1 + 2, 7); return 1; }\n',
+        "PAR0001",
+        "expr argument must be an lvalue",
+    ),
+    (
+        "macro_const_argument_required",
+        'macro twice_const(x: expr[const]) { return #x * 2; }\n'
+        'func f(): int { let n = 2; return twice_const!(n); }\n',
+        "PAR0001",
+        "expr argument must be constant",
+    ),
+    (
+        "macro_literal_argument_required",
+        'macro keep(x: expr[literal]) { return #x; }\n'
+        'func f(): int { return keep!(1 + 2); }\n',
+        "PAR0001",
+        "expr argument must be a literal",
+    ),
+    (
+        "macro_stringify_requires_ident",
+        'macro label(x: expr) { println(#(x)); }\n'
+        'func f() { label!(1); }\n',
+        "PAR0001",
+        "macro stringify requires an ident fragment",
+    ),
+    (
+        "macro_paste_requires_ident",
+        'macro bad(a: expr) { let #a ## _count = 1; return 0; }\n'
+        'func f(): int { return bad!(1); }\n',
+        "PAR0001",
+        "identifier paste requires an ident fragment",
+    ),
+    (
+        "macro_recursive_direct",
+        'macro a(x: expr) { a!(#x); }\n',
+        "PAR0001",
+        "recursive user macro calls are not allowed",
+    ),
+    (
+        "macro_recursive_indirect",
+        'macro a(x: expr) { b!(#x); }\nmacro b(x: expr) { a!(#x); }\n',
+        "PAR0001",
+        "recursive user macro calls are not allowed",
+    ),
+    (
+        "macro_wrong_arity",
+        'macro a(x: expr, y: expr) { return #x; }\n'
+        'func f(): int { return a!(1); }\n',
+        "PAR0001",
+        "macro expects a different number of arguments",
+    ),
+    (
+        "macro_extra_expr_arguments",
+        'macro a(x: expr, y: expr, z: expr...) { #x; }\n'
+        'a!(1);\n',
+        "PAR0001",
+        "macro expects more expression arguments",
+    ),
+    (
+        "macro_unexpected_block",
+        'macro a(x: expr) { #x; }\n'
+        'func f(): int { return a!(1) { 2; }; }\n',
+        "PAR0001",
+        "macro does not accept a block",
+    ),
+    (
+        "macro_spread_argument_rejected",
+        'macro a(x: expr) { #x; }\n'
+        'func f(xs: list<int>): int { return a!(...xs); }\n',
+        "PAR0001",
+        "macro does not accept spread arguments",
+    ),
+    (
+        "macro_unknown_macro_call",
+        'func f(): int { return foo!(1); }\n',
+        "PAR0001",
+        "macro foo is not a known built-in or user-defined macro",
+    ),
+    (
+        "macro_prefix_used_as_postfix",
+        'macro plain(x: expr) { #x + 1; }\n'
+        'std.console.write_line(str(1 plain!()));\n',
+        "PAR0001",
+        "macro plain is not a postfix macro",
+    ),
+    (
+        "macro_postfix_requires_receiver",
+        'postfix macro inc() { (#recv) + 1; }\n'
+        'func f(): int { return inc!(); }\n',
+        "PAR0001",
+        "postfix macro inc requires a receiver",
+    ),
+    (
+        "macro_template_declaration_rejected",
+        'macro bad() { enum E { A; } return 1; }\n'
+        'func f(): int { return bad!(); }\n',
+        "PAR0001",
+        "macro template cannot generate declarations",
+    ),
+    (
+        "macro_expr_list_as_value",
+        'macro bad(xs: expr...) { return #xs; }\n',
+        "PAR0001",
+        "expr... fragment must be used in an argument list",
+    ),
+    (
+        "macro_block_fragment_as_expr",
+        'macro bad(b: block) { let x = #b; return 1; }\n',
+        "PAR0001",
+        "unexpected macro block fragment",
+    ),
+    (
+        "macro_join_invalid_separator",
+        'macro bad(xs: expr...) { return #join(xs, "??"); }\n'
+        'func f(): int { return bad!(1, 2); }\n',
+        "PAR0001",
+        "#join separator is not valid syntax: ??",
+    ),
+    (
+        "macro_join_semicolon_in_args",
+        'func add(a: int, b: int): int { return a + b; }\n'
+        'macro bad(f: expr, xs: expr) { return #f(#join(xs, \';\')); }\n'
+        'func f(): int { return bad!(add, [1, 2]); }\n',
+        "PAR0001",
+        "#join with ';' cannot splice multiple items into an argument list",
+    ),
+    (
+        "macro_join_comma_in_statements",
+        'macro bad(xs: expr...) { #join(xs, \',\'); }\n'
+        'bad!(1, 2);\n',
+        "PAR0001",
+        "#join with ',' cannot splice multiple statements",
+    ),
+    (
+        "macro_each_in_expression",
+        'macro a(xs: expr...) { let v = #each(x, xs) { #x; }; return v; }\n'
+        'func f(): int { return a!(1); }\n',
+        "PAR0001",
+        "macro repetition must be used in a statement or argument list",
+    ),
+    (
+        "macro_each_outside_template",
+        '#each(x, xs) { 1; }\n',
+        "PAR0001",
+        "macro repetition is only valid inside a macro template",
+    ),
+    (
+        "macro_each_requires_expr_list",
+        'macro a(x: expr) { #each(y, x) { #y; }; }\n',
+        "PAR0001",
+        "macro repetition expects an expr... fragment",
+    ),
+    (
+        "macro_positional_zero",
+        'macro m(v: expr, body: block) { #body }\n'
+        'func f(): int { return m!(1) { return #0; }; }\n',
+        "PAR0001",
+        "invalid macro argument placeholder #0",
+    ),
+    (
+        "macro_positional_out_of_range",
+        'macro m(v: expr, body: block) { #body }\n'
+        'func f(): int { return m!(1) { return #2; }; }\n',
+        "PAR0001",
+        "macro argument placeholder #2 is out of range",
+    ),
+    (
+        "macro_named_placeholder_in_block",
+        'macro m(v: expr, body: block) { #body }\n'
+        'func f(): int { return m!(1) { return #v; }; }\n',
+        "PAR0001",
+        "named macro placeholder #v is not valid in a macro block",
+    ),
+    (
+        "macro_positional_in_template",
+        'macro m(v: expr) { return #1; }\n'
+        'func f(): int { return m!(1); }\n',
+        "PAR0001",
+        "macro argument placeholder #1 is only valid in a macro block",
+    ),
+    (
+        "macro_positional_outside_block",
+        'println(str(#1));\n',
+        "PAR0001",
+        "macro argument placeholder #1 is only valid in a macro block",
+    ),
+    (
+        "macro_type_argument_template_syntax",
+        'macro m(T: type) { let x: #T = null; return x; }\n'
+        'macro outer(T: type) { return m!(#join([T], \',\')); }\n'
+        'func f() { return outer!(int); }\n',
+        "PAR0001",
+        "type arguments cannot contain template syntax",
+    ),
+    (
+        "macro_type_path_fragments",
+        'import std.config;\n'
+        'macro mk(b: ident, n: ident) {\n'
+        '  let x: #b.#n = std.config.Format.Json;\n'
+        '  return x;\n'
+        '}\n'
+        'func run() { return mk!(config, Format); }\n',
+        "PAR0001",
+        "type path cannot be assembled from macro fragments",
+    ),
+    (
+        "macro_unknown_placeholder",
+        'macro m(x: expr) { return #y; }\n',
+        "PAR0001",
+        "unknown macro placeholder",
+    ),
 ]
 
 # (name, source, expected runtime error message)
@@ -3169,6 +3789,126 @@ INCLUDE_CASES = [
         "expected": "22:20\n",
         "check_direct": False,
     },
+    {
+        "name": "macro_cross_package_mixed_import",
+        "files": {
+            "util.ski": (
+                "import std;\n"
+                'std.console.write_line("UTIL RAN");\n'
+                "package util {\n"
+                "  export func twice() { return 7; }\n"
+                "  export macro twice(x: expr) { #x * 2; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {twice, twice! as t} from util;\n"
+                "func test(): int { return t!(21) + twice(); }\n"
+                "std.console.write_line(str(test()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "UTIL RAN\n49\n",
+        "check_direct": True,
+    },
+    {
+        "name": "macro_cross_package_pure_import",
+        "files": {
+            "util.ski": (
+                "import std;\n"
+                'std.console.write_line("UTIL RAN");\n'
+                "package util {\n"
+                "  export macro twice(x: expr) { #x * 2; }\n"
+                "  macro scale(x: expr) { #x * 3; }\n"
+                "  export macro triple(x: expr) { scale!(#x); }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {triple!} from util;\n"
+                "func test(): int { return triple!(7); }\n"
+                "std.console.write_line(str(test()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "21\n",
+        "check_direct": True,
+    },
+    {
+        "name": "macro_cross_package_postfix_hygiene",
+        "files": {
+            "util.ski": (
+                "import std;\n"
+                'std.console.write_line("UTIL RAN");\n'
+                "package util {\n"
+                "  export macro wrap2(value: expr, body: block) {\n"
+                "    let tmp = #value;\n"
+                "    #body\n"
+                "    return tmp;\n"
+                "  }\n"
+                "  export postfix macro inc() { (#recv) + 1; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {wrap2!, inc!} from util;\n"
+                "func test(): int {\n"
+                "  let tmp = 100;\n"
+                "  return wrap2!(1 + 2) { tmp = 999; };\n"
+                "}\n"
+                "std.console.write_line(str(4 inc!()));\n"
+                "std.console.write_line(str(test()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "5\n3\n",
+        "check_direct": True,
+    },
+    {
+        "name": "macro_cross_package_chain",
+        "files": {
+            "helpers.ski": (
+                "package helpers {\n"
+                "  export macro scale(x: expr) { #x * 3; }\n"
+                "}\n"
+            ),
+            "chain.ski": (
+                "package chain {\n"
+                "  import {scale!} from helpers;\n"
+                "  export macro six(x: expr) { scale!(#x) * 2; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {six!} from chain;\n"
+                "func test(): int { return six!(7); }\n"
+                "std.console.write_line(str(test()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "42\n",
+        "check_direct": True,
+    },
+    {
+        "name": "macro_cross_package_local_override",
+        "files": {
+            "util.ski": (
+                "package util {\n"
+                "  export macro twice(x: expr) { #x * 2; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {twice!} from util;\n"
+                "macro twice(x: expr) { #x * 3; }\n"
+                "func test(): int { return twice!(7); }\n"
+                "std.console.write_line(str(test()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "21\n",
+        "check_direct": True,
+    },
 ]
 
 INCLUDE_ERROR_CASES = [
@@ -3248,6 +3988,85 @@ INCLUDE_ERROR_CASES = [
         "entry": "main.ski",
         "code": "TYP0001",
         "message": "",
+    },
+    {
+        "name": "macro_missing_export",
+        "files": {
+            "util.ski": (
+                "package util {\n"
+                "  export macro twice(x: expr) { #x * 2; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {missing!} from util;\n"
+                "std.console.write_line(1);\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "PAR0001",
+        "message": "macro not exported by package: missing",
+    },
+    {
+        "name": "macro_no_exports",
+        "files": {
+            "util.ski": (
+                "package util {\n"
+                "  macro private_only(x: expr) { #x * 2; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {private_only!} from util;\n"
+                "std.console.write_line(1);\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "PAR0001",
+        "message": "package has no macro exports: util",
+    },
+    {
+        "name": "macro_duplicate_import_alias",
+        "files": {
+            "util.ski": (
+                "package util {\n"
+                "  export macro twice(x: expr) { #x * 2; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {twice!, twice! as twice} from util;\n"
+                "std.console.write_line(1);\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "PAR0001",
+        "message": "duplicate import alias",
+    },
+    {
+        "name": "macro_cyclic_import",
+        "files": {
+            "a.ski": (
+                "package a {\n"
+                "  import {bm!} from b;\n"
+                "  export macro am(x: expr) { bm!(#x); }\n"
+                "}\n"
+            ),
+            "b.ski": (
+                "package b {\n"
+                "  import {am!} from a;\n"
+                "  export macro bm(x: expr) { am!(#x); }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {am!} from a;\n"
+                "std.console.write_line(1);\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "cyclic macro import",
     },
 ]
 
@@ -3528,7 +4347,8 @@ def check_case(ski: str, name: str, source: str, expected: str) -> None:
 
 
 def check_error_case(ski: str, name: str, source: str,
-                     expected_code: str) -> None:
+                     expected_code: str,
+                     expected_message: str | None = None) -> None:
     with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
         temp = Path(raw)
         src = temp / f"{name}.ski"
@@ -3550,6 +4370,12 @@ def check_error_case(ski: str, name: str, source: str,
         if expected_code not in codes:
             raise AssertionError(
                 f"{name}: expected {expected_code}, got {codes}: {diags}")
+        if expected_message is not None:
+            messages = [d.get("message", "") for d in diags]
+            if not any(expected_message in m for m in messages):
+                raise AssertionError(
+                    f"{name}: expected message {expected_message!r}, "
+                    f"got {messages}: {diags}")
     print(f"ok: stage1 error {name}")
 
 
@@ -3814,10 +4640,12 @@ def main() -> int:
         if selected and name not in selected:
             continue
         check_case(args.bin, name, source, expected)
-    for name, source, code in ERROR_CASES:
+    for case in ERROR_CASES:
+        name, source, code = case[0], case[1], case[2]
         if selected and name not in selected:
             continue
-        check_error_case(args.bin, name, source, code)
+        message = case[3] if len(case) > 3 else None
+        check_error_case(args.bin, name, source, code, message)
     for name, source, message in RUNTIME_ERROR_CASES:
         if selected and name not in selected:
             continue

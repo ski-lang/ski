@@ -16,6 +16,7 @@ let drv_ctor_calls = {};
 let drv_inc_once = {};
 let drv_inc_stack = [];
 let drv_inc_dotted = "";
+let drv_macro_stack = [];
 
 func drv_last_separator(path) {
   let data = std.string.as_bytes(path);
@@ -266,6 +267,7 @@ func drv_expand_include(node, current_file, current_dotted) {
   }
   let text = std.fs.read_text(resolved);
   let toks = parser.lex_parse_tokens(resolved, text);
+  drv_preload_macro_imports(resolved, toks, current_dotted);
   let program = parser.parse_program(toks);
   let items = program["fields"]["items"];
   let errors_before = (drv_diags).length();
@@ -418,12 +420,19 @@ func drv_resolve_import(current_path, base_dir, current_dotted,
   let module_dir = drv_entry_dir + "/" + module_name;
   drv_record_manifest(module_dir, module_name);
   let file_name = drv_manifest_package_file(module_dir, package_name);
+  let module_file = module_dir + "/" + file_name;
+  if (!std.fs.exists(module_file) && first_dot < 0) {
+    let sibling = base_dir + "/" + package_name + ".ski";
+    if (std.fs.exists(sibling)) {
+      return {"file": sibling, "dotted": package_name};
+    }
+  }
   let stem = file_name;
   if (std.string.ends_with(file_name, ".ski") == 1) {
     stem = drv_slice_text(file_name, 0, (file_name).length() - 4);
   }
   return {
-    "file": module_dir + "/" + file_name,
+    "file": module_file,
     "dotted": module_name + "." + stem
   };
 }
@@ -452,11 +461,88 @@ func drv_collect_imports(items, current_path, current_dotted, out) {
   }
 }
 
+func drv_macro_scan_imports(toks) {
+  let out = [];
+  let n = (toks).length();
+  let i = 0;
+  while (i < n) {
+    let t = toks[i];
+    if ((t["kind"] == "ident" || t["kind"] == "keyword") &&
+        t["text"] == "import" &&
+        i + 1 < n && toks[i + 1]["kind"] == "lbrace") {
+      let j = i + 2;
+      let has_macro = false;
+      while (j < n && toks[j]["kind"] != "rbrace" &&
+             toks[j]["kind"] != "eof") {
+        if (toks[j]["kind"] == "bang") { has_macro = true; }
+        j += 1;
+      }
+      if (j < n && toks[j]["kind"] == "rbrace") { j += 1; }
+      if (j < n && toks[j]["kind"] == "ident" &&
+          toks[j]["text"] == "from") { j += 1; }
+      let path = "";
+      while (j < n && toks[j]["kind"] != "semi" &&
+             toks[j]["kind"] != "eof") {
+        let it = toks[j];
+        path = path + it["text"];
+        j += 1;
+      }
+      if (has_macro) {
+        out.append_in_place({"path": path, "node": t});
+      }
+      i = j;
+    } else {
+      i += 1;
+    }
+  }
+  return out;
+}
+
+func drv_preload_macro_imports(path, toks, dotted) {
+  let reqs = drv_macro_scan_imports(toks);
+  let ri = 0;
+  while (ri < (reqs).length()) {
+    let req = reqs[ri];
+    let ipath = req["path"];
+    let target = drv_resolve_import(path, drv_dir_name(path), dotted, ipath);
+    let tfile = target["file"];
+    if (tfile != "") {
+      let key = path + "\x1f" + ipath;
+      let in_cycle = false;
+      let si = 0;
+      while (si < (drv_macro_stack).length()) {
+        if (drv_macro_stack[si] == tfile) {
+          in_cycle = true;
+          si = (drv_macro_stack).length();
+        } else {
+          si += 1;
+        }
+      }
+      if (in_cycle) {
+        drv_include_error(req["node"], "cyclic macro import: " + ipath);
+      } else if (!std.fs.exists(tfile)) {
+        drv_include_error(req["node"], "package file not found: " + ipath);
+      } else {
+        drv_macro_stack.append_in_place(tfile);
+        let ptext = std.fs.read_text(tfile);
+        let ptoks = parser.lex_parse_tokens(tfile, ptext);
+        drv_preload_macro_imports(tfile, ptoks, target["dotted"]);
+        parser.parse_program(ptoks);
+        let table = parser.macro_export_table();
+        parser.register_macro_package(key, table);
+        drv_macro_stack.remove_at_in_place((drv_macro_stack).length() - 1);
+      }
+    }
+    ri += 1;
+  }
+}
+
 func drv_collect_file(path, dotted) {
   if (std.dict.has(drv_seen, path) == 1) { return; }
   drv_seen[path] = true;
   let text = std.fs.read_text(path);
   let toks = parser.lex_parse_tokens(path, text);
+  drv_preload_macro_imports(path, toks, dotted);
   let program = parser.parse_program(toks);
   drv_inc_once = {};
   drv_inc_stack = [];

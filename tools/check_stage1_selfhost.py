@@ -353,8 +353,9 @@ def main() -> int:
         stage2, _ = check_fixed_point(args.bin, temp)
         for name, source, expected in stage1.CASES:
             check_stage2_case(args.bin, stage2, name, source, expected, temp)
-        for name, source, code in stage1.ERROR_CASES:
-            check_stage2_error(args.bin, stage2, name, source, code, temp)
+        for case in stage1.ERROR_CASES:
+            check_stage2_error(args.bin, stage2, case[0], case[1], case[2],
+                               temp)
         for name, source, message in stage1.RUNTIME_ERROR_CASES:
             check_stage2_runtime_error(
                 args.bin, stage2, name, source, message, temp)
