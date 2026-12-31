@@ -10322,7 +10322,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
             a.test(rdi, rdi);
             a.jz(fallback_label);
             a.mov(rsi, asmjit::imm(
-                           reinterpret_cast<uint64_t>(
+                           static_cast<uint64_t>(
                                reinterpret_cast<uintptr_t>(&ir))));
             a.lea(rdx, ptr(rbp, w_raw_base));
             call_addr(fn_address(&ski_jit_scalar_method_receiver));
@@ -11077,7 +11077,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                     frame_store(stack_off(depth), rax);
                     break;
                 }
-                a.mov(rdi, asmjit::imm(reinterpret_cast<uint64_t>(
+                a.mov(rdi, asmjit::imm(static_cast<uint64_t>(
                               reinterpret_cast<uintptr_t>(&ir))));
                 a.mov(esi, asmjit::imm(ins.b));
                 a.mov(edx, asmjit::imm(static_cast<int>(kind)));
@@ -17657,7 +17657,11 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
     const bool recursive = true;
     const asmjit::Label internal_entry = a.new_label();
 
-    const uint32_t nparams = ir.nparams;
+    uint32_t method_fields = 0;
+    const bool flattened_method =
+        ski::bc::scalar_plan_flattened_method(
+            ir, plan, method_fields);
+    const uint32_t nparams = static_cast<uint32_t>(plan.params.size());
     const uint32_t nslots =
         static_cast<uint32_t>(ir.slots.size());
     const uint32_t max_stack = ir.max_stack;
@@ -17855,7 +17859,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
             a.ldr(x0, ptr(x9, 0));
             a.cbz(x0, fallback_label);
             a.mov(x1, asmjit::imm(
-                           reinterpret_cast<uint64_t>(
+                           static_cast<uint64_t>(
                                reinterpret_cast<uintptr_t>(&ir))));
             w_addr(x2, w_raw_base);
             call_addr(fn_address(&ski_jit_scalar_method_receiver));
@@ -18511,7 +18515,7 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                     frame_store(stack_off(depth), x9);
                     break;
                 }
-                a.mov(x0, asmjit::imm(reinterpret_cast<uint64_t>(
+                a.mov(x0, asmjit::imm(static_cast<uint64_t>(
                              reinterpret_cast<uintptr_t>(&ir))));
                 a.mov(x1, asmjit::imm(ins.b));
                 a.mov(x2, asmjit::imm(static_cast<int>(kind)));
