@@ -2842,10 +2842,507 @@ package parser {
     return [decorators.build(), j];
   }
 
+  func parse_ffi_int_value(raw) {
+    let data = std.string.as_bytes(raw);
+    let n = (data).length();
+    let i = 0;
+    let neg = false;
+    if (i < n && int(data[i]) == 45) {
+      neg = true;
+      i += 1;
+    }
+    let value = 0;
+    let hex = false;
+    if (i + 1 < n && int(data[i]) == 48) {
+      let nx = int(data[i + 1]);
+      if (nx == 120 || nx == 88) {
+        hex = true;
+        i += 2;
+      }
+    }
+    if (hex) {
+      while (i < n) {
+        let d = parse_hex_digit(int(data[i]));
+        if (d >= 0) { value = value * 16 + d; }
+        i += 1;
+      }
+    } else {
+      while (i < n) {
+        let c = int(data[i]);
+        if (c >= 48 && c <= 57) { value = value * 10 + (c - 48); }
+        i += 1;
+      }
+    }
+    if (neg) { return -value; }
+    return value;
+  }
+
+  func parse_ffi_type(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "star") {
+      let inner = parse_ffi_type(toks, i + 1);
+      if (!inner["ok"]) { return inner; }
+      return {"ok": true,
+              "value": {"kind": "pointer", "to": inner["value"]},
+              "next": inner["next"], "message": "",
+              "error_at": inner["next"]};
+    }
+    if (t["kind"] == "lbracket") {
+      let inner = parse_ffi_type(toks, i + 1);
+      if (!inner["ok"]) { return inner; }
+      let j = inner["next"];
+      if (tok(toks, j)["kind"] != "semi") {
+        return {"ok": false, "value": null, "next": j,
+                "message": "expected ';' in ffi array type",
+                "error_at": j};
+      }
+      let ct = tok(toks, j + 1);
+      if (ct["kind"] != "int") {
+        return {"ok": false, "value": null, "next": j + 1,
+                "message": "expected integer array length in ffi type",
+                "error_at": j + 1};
+      }
+      if (tok(toks, j + 2)["kind"] != "rbracket") {
+        return {"ok": false, "value": null, "next": j + 2,
+                "message": "expected ']' in ffi array type",
+                "error_at": j + 2};
+      }
+      let count = parse_ffi_int_value(ct["text"]);
+      return {"ok": true,
+              "value": {"kind": "array", "element": inner["value"],
+                        "count": count},
+              "next": j + 3, "message": "", "error_at": j + 3};
+    }
+    if (t["kind"] == "ident") {
+      return {"ok": true, "value": t["text"], "next": i + 1,
+              "message": "", "error_at": i + 1};
+    }
+    return {"ok": false, "value": null, "next": i,
+            "message": "expected ffi type", "error_at": i};
+  }
+
+  func parse_ffi_params(toks, i) {
+    if (tok(toks, i)["kind"] != "lparen") {
+      return {"ok": false, "types": [], "names": [], "next": i,
+              "message": "expected '(' in ffi declaration",
+              "error_at": i};
+    }
+    let j = i + 1;
+    let types = std.list.builder();
+    let names = std.list.builder();
+    if (tok(toks, j)["kind"] == "rparen") {
+      return {"ok": true, "types": types.build(), "names": names.build(),
+              "next": j + 1, "message": "", "error_at": j + 1};
+    }
+    let done = false;
+    while (!done) {
+      let pname = "";
+      let t = tok(toks, j);
+      let tr = null;
+      if (t["kind"] == "ident" && tok(toks, j + 1)["kind"] == "colon") {
+        pname = t["text"];
+        tr = parse_ffi_type(toks, j + 2);
+      } else {
+        tr = parse_ffi_type(toks, j);
+      }
+      if (!tr["ok"]) { return tr; }
+      types.push(tr["value"]);
+      names.push(pname);
+      j = tr["next"];
+      if (tok(toks, j)["kind"] == "comma") {
+        j += 1;
+        if (tok(toks, j)["kind"] == "rparen") { done = true; }
+      } else if (tok(toks, j)["kind"] == "rparen") {
+        done = true;
+      } else {
+        return {"ok": false, "types": [], "names": [], "next": j,
+                "message": "expected ',' or ')' in ffi parameter list",
+                "error_at": j};
+      }
+    }
+    if (tok(toks, j)["kind"] != "rparen") {
+      return {"ok": false, "types": [], "names": [], "next": j,
+              "message": "expected ')' in ffi parameter list",
+              "error_at": j};
+    }
+    return {"ok": true, "types": types.build(), "names": names.build(),
+            "next": j + 1, "message": "", "error_at": j + 1};
+  }
+
+  func ffi_item_error(error_at, message) {
+    return {"ok": false, "section": "", "name": "", "decl": null,
+            "next": error_at, "message": message, "error_at": error_at};
+  }
+
+  func parse_ffi_item(toks, i) {
+    let t = tok(toks, i);
+    if (t["kind"] == "ident" && t["text"] == "type") {
+      let name_tok = tok(toks, i + 1);
+      if (name_tok["kind"] != "ident") {
+        return ffi_item_error(i + 1, "expected type NAME { ... }");
+      }
+      let name = name_tok["text"];
+      let j = i + 2;
+      if (tok(toks, j)["kind"] == "lbrace") {
+        j += 1;
+        let fields = {};
+        while (tok(toks, j)["kind"] != "rbrace" &&
+               tok(toks, j)["kind"] != "eof") {
+          let ft = tok(toks, j);
+          if (ft["kind"] != "ident") {
+            return ffi_item_error(j, "expected ffi struct field name");
+          }
+          let fn = ft["text"];
+          if (tok(toks, j + 1)["kind"] != "colon") {
+            return ffi_item_error(j + 1,
+                                  "expected ':' after ffi struct field");
+          }
+          let tr = parse_ffi_type(toks, j + 2);
+          if (!tr["ok"]) {
+            return ffi_item_error(tr["error_at"], tr["message"]);
+          }
+          let k = tr["next"];
+          if (tok(toks, k)["kind"] != "semi") {
+            return ffi_item_error(k,
+                                  "expected ';' after ffi struct field");
+          }
+          fields[fn] = tr["value"];
+          j = k + 1;
+        }
+        if (tok(toks, j)["kind"] != "rbrace") {
+          return ffi_item_error(j, "expected '}' to close ffi struct");
+        }
+        j += 1;
+        return {"ok": true, "section": "type", "name": name,
+                "decl": {"kind": "struct", "fields": fields},
+                "next": j, "message": "", "error_at": j};
+      }
+      if (tok(toks, j)["kind"] == "eq") {
+        let tr = parse_ffi_type(toks, j + 1);
+        if (!tr["ok"]) {
+          return ffi_item_error(tr["error_at"], tr["message"]);
+        }
+        let k = tr["next"];
+        if (tok(toks, k)["kind"] != "semi") {
+          return ffi_item_error(k, "expected ';' after ffi type alias");
+        }
+        return {"ok": true, "section": "type", "name": name,
+                "decl": tr["value"], "next": k + 1,
+                "message": "", "error_at": k + 1};
+      }
+      return ffi_item_error(
+        j, "expected type NAME { ... } or type NAME = TYPE;");
+    }
+    if (t["kind"] == "ident" && t["text"] == "callback") {
+      let name_tok = tok(toks, i + 1);
+      if (name_tok["kind"] != "ident") {
+        return ffi_item_error(i + 1,
+                              "expected callback NAME(...) -> TYPE;");
+      }
+      let name = name_tok["text"];
+      let pr = parse_ffi_params(toks, i + 2);
+      if (!pr["ok"]) {
+        return ffi_item_error(pr["error_at"], pr["message"]);
+      }
+      let j = pr["next"];
+      if (tok(toks, j)["kind"] != "fat_arrow") {
+        return ffi_item_error(j, "expected '=>' in ffi callback");
+      }
+      let tr = parse_ffi_type(toks, j + 1);
+      if (!tr["ok"]) {
+        return ffi_item_error(tr["error_at"], tr["message"]);
+      }
+      j = tr["next"];
+      if (tok(toks, j)["kind"] != "semi") {
+        return ffi_item_error(j, "expected ';' after ffi callback");
+      }
+      return {"ok": true, "section": "type", "name": name,
+              "decl": {"kind": "callback", "result": tr["value"],
+                       "args": pr["types"]},
+              "next": j + 1, "message": "", "error_at": j + 1};
+    }
+    if (t["kind"] == "keyword" && t["text"] == "func") {
+      let name_tok = tok(toks, i + 1);
+      if (name_tok["kind"] != "ident") {
+        return ffi_item_error(i + 1, "expected func NAME(...) in ffi block");
+      }
+      let name = name_tok["text"];
+      let pr = parse_ffi_params(toks, i + 2);
+      if (!pr["ok"]) {
+        return ffi_item_error(pr["error_at"], pr["message"]);
+      }
+      let j = pr["next"];
+      let result = "void";
+      if (tok(toks, j)["kind"] == "fat_arrow") {
+        let tr = parse_ffi_type(toks, j + 1);
+        if (!tr["ok"]) {
+          return ffi_item_error(tr["error_at"], tr["message"]);
+        }
+        result = tr["value"];
+        j = tr["next"];
+      }
+      let owns = null;
+      let consumes = std.list.builder();
+      let retains = std.list.builder();
+      let has_ann = false;
+      let done = false;
+      while (!done) {
+        let at = tok(toks, j);
+        if (at["kind"] == "semi") {
+          done = true;
+        } else {
+          if (has_ann) {
+            if (at["kind"] == "comma") {
+              j += 1;
+              at = tok(toks, j);
+            } else {
+              return ffi_item_error(
+                j, "expected ',' or ';' after ffi annotation");
+            }
+          }
+          if (at["kind"] != "ident") {
+            return ffi_item_error(j, "expected ffi annotation");
+          }
+          let kind = at["text"];
+          let arg = tok(toks, j + 1);
+          if (kind == "owns") {
+            if (arg["kind"] == "string") {
+              owns = parse_unquote(arg["text"]);
+            } else if (arg["kind"] == "ident") {
+              owns = arg["text"];
+            } else {
+              return ffi_item_error(
+                j + 1, "ffi binding: owns expects a free function name");
+            }
+          } else if (kind == "consumes" || kind == "retains") {
+            let found = -1;
+            if (arg["kind"] == "int") {
+              found = parse_ffi_int_value(arg["text"]);
+            } else if (arg["kind"] == "ident" ||
+                       arg["kind"] == "string") {
+              let aname = arg["text"];
+              if (arg["kind"] == "string") {
+                aname = parse_unquote(aname);
+              }
+              let names_list = pr["names"];
+              let ni = 0;
+              while (ni < (names_list).length()) {
+                if (aname != "" && names_list[ni] == aname) {
+                  found = ni;
+                }
+                ni += 1;
+              }
+            } else {
+              return ffi_item_error(
+                j + 1,
+                "ffi binding: annotation refers to an unknown parameter");
+            }
+            if (found < 0 || found >= (pr["types"]).length()) {
+              return ffi_item_error(
+                j + 1,
+                "ffi binding: annotation refers to an unknown parameter");
+            }
+            if (kind == "consumes") {
+              consumes.push(found);
+            } else {
+              retains.push(found);
+            }
+          } else {
+            return ffi_item_error(j, "ffi binding: unknown annotation");
+          }
+          j += 2;
+          has_ann = true;
+          if (tok(toks, j)["kind"] == "semi") { done = true; }
+        }
+      }
+      if (tok(toks, j)["kind"] != "semi") {
+        return ffi_item_error(j, "expected ';' after ffi function");
+      }
+      j += 1;
+      let fdecl = {"result": result, "args": pr["types"]};
+      if (owns != null) {
+        fdecl["returns_owned"] = {"free": owns};
+      }
+      let cl = consumes.build();
+      if ((cl).length() > 0) { fdecl["consumes"] = cl; }
+      let rl = retains.build();
+      if ((rl).length() > 0) { fdecl["retains"] = rl; }
+      return {"ok": true, "section": "function", "name": name,
+              "decl": fdecl, "next": j, "message": "", "error_at": j};
+    }
+    if (t["kind"] == "keyword" && t["text"] == "const") {
+      let name_tok = tok(toks, i + 1);
+      if (name_tok["kind"] != "ident") {
+        return ffi_item_error(i + 1,
+                              "expected const NAME : TYPE = VALUE;");
+      }
+      let name = name_tok["text"];
+      let j = i + 2;
+      if (tok(toks, j)["kind"] != "colon") {
+        return ffi_item_error(j, "expected ':' in ffi constant");
+      }
+      let tr = parse_ffi_type(toks, j + 1);
+      if (!tr["ok"]) {
+        return ffi_item_error(tr["error_at"], tr["message"]);
+      }
+      j = tr["next"];
+      if (tok(toks, j)["kind"] != "eq") {
+        return ffi_item_error(j, "expected '=' in ffi constant");
+      }
+      j += 1;
+      let vt = tok(toks, j);
+      let value = null;
+      if (vt["kind"] == "keyword" && vt["text"] == "true") {
+        value = true;
+        j += 1;
+      } else if (vt["kind"] == "keyword" && vt["text"] == "false") {
+        value = false;
+        j += 1;
+      } else if (vt["kind"] == "string") {
+        value = parse_unquote(vt["text"]);
+        j += 1;
+      } else if (vt["kind"] == "int") {
+        value = parse_ffi_int_value(vt["text"]);
+        j += 1;
+      } else if (vt["kind"] == "float") {
+        value = float(vt["text"]);
+        j += 1;
+      } else if (vt["kind"] == "minus") {
+        let nt = tok(toks, j + 1);
+        if (nt["kind"] == "int") {
+          value = -parse_ffi_int_value(nt["text"]);
+          j += 2;
+        } else if (nt["kind"] == "float") {
+          value = -float(nt["text"]);
+          j += 2;
+        } else {
+          return ffi_item_error(j + 1,
+                                "expected numeric ffi constant value");
+        }
+      } else {
+        return ffi_item_error(j, "expected ffi constant value");
+      }
+      if (tok(toks, j)["kind"] != "semi") {
+        return ffi_item_error(j, "expected ';' after ffi constant");
+      }
+      return {"ok": true, "section": "constant", "name": name,
+              "decl": value, "next": j + 1, "message": "",
+              "error_at": j + 1};
+    }
+    return ffi_item_error(
+      i, "expected type, callback, func or const in extern lib block");
+  }
+
+  func parse_ffi_skip_decl(toks, i) {
+    let n = (toks).length();
+    let j = i;
+    while (j < n) {
+      let k = tok(toks, j)["kind"];
+      if (k == "eof") { return j; }
+      if (k == "semi") { return j + 1; }
+      if (k == "lbrace") {
+        return skip_balanced(toks, j, "lbrace", "rbrace");
+      }
+      j += 1;
+    }
+    return j;
+  }
+
+  func ffi_decl_error(toks, i, error_at, message) {
+    let next = parse_ffi_skip_decl(toks, i);
+    let end_i = i;
+    if (next - 1 > i) { end_i = next - 1; }
+    let sp = span_dict(tok(toks, i)["span"], tok(toks, end_i)["span"]);
+    return [node("error", sp, {"message": message,
+                               "token": tok(toks, error_at)["text"],
+                               "code": "RNT0001"}), next];
+  }
+
+  func parse_ffi_decl(toks, i) {
+    let start = tok(toks, i);
+    let want = "expected: extern \"c\" lib NAME from \"path\" { ... }";
+    let j = i + 1;
+    if (tok(toks, j)["kind"] != "string" ||
+        parse_unquote(tok(toks, j)["text"]) != "c") {
+      return ffi_decl_error(toks, i, j, want);
+    }
+    j += 1;
+    if (!(tok(toks, j)["kind"] == "ident" &&
+          tok(toks, j)["text"] == "lib")) {
+      return ffi_decl_error(toks, i, j, want);
+    }
+    j += 1;
+    let name_tok = tok(toks, j);
+    if (name_tok["kind"] != "ident") {
+      return ffi_decl_error(toks, i, j, want);
+    }
+    let binding_name = name_tok["text"];
+    j += 1;
+    if (!(tok(toks, j)["kind"] == "ident" &&
+          tok(toks, j)["text"] == "from")) {
+      return ffi_decl_error(toks, i, j, want);
+    }
+    j += 1;
+    let path_tok = tok(toks, j);
+    if (path_tok["kind"] != "string") {
+      return ffi_decl_error(toks, i, j, want);
+    }
+    let path = parse_unquote(path_tok["text"]);
+    j += 1;
+    if (tok(toks, j)["kind"] != "lbrace") {
+      return ffi_decl_error(toks, i, j, want);
+    }
+    j += 1;
+    let types = {};
+    let functions = {};
+    let constants = {};
+    while (tok(toks, j)["kind"] != "rbrace" &&
+           tok(toks, j)["kind"] != "eof") {
+      let item = parse_ffi_item(toks, j);
+      if (!item["ok"]) {
+        return ffi_decl_error(toks, i, item["error_at"], item["message"]);
+      }
+      let sec = item["section"];
+      if (sec == "type") {
+        types[item["name"]] = item["decl"];
+      } else if (sec == "function") {
+        functions[item["name"]] = item["decl"];
+      } else if (sec == "constant") {
+        constants[item["name"]] = item["decl"];
+      }
+      let nextj = item["next"];
+      if (nextj <= j) { j += 1; } else { j = nextj; }
+    }
+    if (tok(toks, j)["kind"] != "rbrace") {
+      return ffi_decl_error(
+        toks, i, j, "expected '}' to close extern lib declaration");
+    }
+    j += 1;
+    let manifest = {"ffi": 1, "library": binding_name,
+                    "types": types, "functions": functions,
+                    "constants": constants};
+    return [node("extern_lib",
+                 span_dict(start["span"], tok(toks, j - 1)["span"]),
+                 {"name": binding_name, "path": path,
+                  "manifest": manifest}), j];
+  }
+
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] == "semi") {
       return [node("empty", t["span"], {}), i + 1];
+    }
+    if (t["kind"] == "ident" && t["text"] == "extern" &&
+        tok(toks, i + 1)["kind"] == "string") {
+      return parse_ffi_decl(toks, i);
+    }
+    if (t["kind"] == "ident" && t["text"] == "include" &&
+        tok(toks, i + 1)["kind"] == "string") {
+      let raw = tok(toks, i + 1);
+      let j = i + 2;
+      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      return [node("include", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"path": parse_unquote(raw["text"])}), j];
     }
     if (t["kind"] == "at") {
       let dr = parse_decorators(toks, i);

@@ -1453,7 +1453,7 @@ package typecheck {
     let kind = node["kind"];
     if (kind == "let" || kind == "const" ||
         kind == "destructure" || kind == "func" ||
-        kind == "lambda") {
+        kind == "lambda" || kind == "extern_lib") {
       return true;
     }
     let fields = node["fields"];
@@ -6003,6 +6003,14 @@ package typecheck {
       return "void";
     }
     if (kind == "empty") { return "void"; }
+    if (kind == "extern_lib") {
+      let name = node["fields"]["name"];
+      tc_add_warning(
+        "TYP0002",
+        "cannot infer a type for " + name + "; annotate it", node);
+      tc_define_var(name, "any", node, false);
+      return "void";
+    }
     if (kind == "program") {
       let items = node["fields"]["items"];
       tc_collect(items);
@@ -6035,11 +6043,12 @@ package typecheck {
     if (kind == "error") {
       let efields = node["fields"];
       let emsg = std.dict.get(efields, "message", "");
+      let ecode = std.dict.get(efields, "code", "PAR0001");
       if (emsg == "") {
-        tc_add_error("PAR0001",
+        tc_add_error(ecode,
                      "unexpected token '" + efields["token"] + "'", node);
       } else {
-        tc_add_error("PAR0001", emsg, node);
+        tc_add_error(ecode, emsg, node);
       }
       return "any";
     }

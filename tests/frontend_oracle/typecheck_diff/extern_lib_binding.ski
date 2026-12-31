@@ -1,0 +1,5 @@
+extern "c" lib sample from "x.so" {
+  type Point { x: f64; y: f64; }
+  func point_len(p: Point) => f64;
+  const POINT_MAX: i32 = 16;
+}

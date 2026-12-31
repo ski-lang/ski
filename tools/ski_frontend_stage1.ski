@@ -13,6 +13,9 @@ let drv_diags = [];
 let drv_entry_dir = ".";
 let drv_char_literals = {};
 let drv_ctor_calls = {};
+let drv_inc_once = {};
+let drv_inc_stack = [];
+let drv_inc_dotted = "";
 
 func drv_last_separator(path) {
   let data = std.string.as_bytes(path);
@@ -57,6 +60,282 @@ func drv_last_dot(text) {
 func drv_slice_text(text, start, length) {
   let data = std.string.as_bytes(text);
   return std.bytes.to_string(std.bytes.slice(data, start, length));
+}
+
+func drv_path_slashes(text) {
+  let data = std.string.as_bytes(text);
+  let out = std.bytes.builder();
+  let i = 0;
+  while (i < (data).length()) {
+    let c = int(data[i]);
+    if (c == 92) {
+      out.push(47);
+    } else {
+      out.push(c);
+    }
+    i += 1;
+  }
+  return std.bytes.to_string(out.build());
+}
+
+func drv_path_is_absolute(path) {
+  let s = drv_path_slashes(path);
+  let data = std.string.as_bytes(s);
+  let n = (data).length();
+  if (n == 0) { return false; }
+  if (int(data[0]) == 47) { return true; }
+  if (n >= 3 && int(data[1]) == 58 && int(data[2]) == 47) {
+    let c = int(data[0]);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+func drv_path_normalize(text) {
+  let s = drv_path_slashes(text);
+  let data = std.string.as_bytes(s);
+  let n = (data).length();
+  let prefix = "";
+  let start = 0;
+  if (n >= 3 && int(data[1]) == 58 && int(data[2]) == 47) {
+    prefix = drv_slice_text(s, 0, 2);
+    start = 2;
+  }
+  let absolute = false;
+  if (n > start && int(data[start]) == 47) { absolute = true; }
+  let segs = [];
+  let seg_start = start;
+  let i = start;
+  while (i <= n) {
+    if (i == n || int(data[i]) == 47) {
+      if (i > seg_start) {
+        let seg = drv_slice_text(s, seg_start, i - seg_start);
+        if (seg == "..") {
+          if ((segs).length() > 0 &&
+              segs[(segs).length() - 1] != "..") {
+            segs.remove_at_in_place((segs).length() - 1);
+          } else if (!absolute) {
+            segs.append_in_place(seg);
+          }
+        } else if (seg != ".") {
+          segs.append_in_place(seg);
+        }
+      }
+      seg_start = i + 1;
+    }
+    i += 1;
+  }
+  let joined = "";
+  let si = 0;
+  while (si < (segs).length()) {
+    if (si > 0) { joined = joined + "/"; }
+    joined = joined + segs[si];
+    si += 1;
+  }
+  if (prefix != "") {
+    if (absolute) { return prefix + "/" + joined; }
+    return prefix + joined;
+  }
+  if (absolute) { return "/" + joined; }
+  if (joined == "") { return "."; }
+  return joined;
+}
+
+func drv_path_join(base, child) {
+  if (drv_path_is_absolute(child)) {
+    return drv_path_normalize(child);
+  }
+  return drv_path_normalize(base + "/" + child);
+}
+
+func drv_include_error(node, message) {
+  drv_diags.append_in_place({
+    "severity": "error",
+    "code": "RNT0001",
+    "message": message,
+    "span": node["span"],
+    "notes": []
+  });
+}
+
+func drv_walk_include_positions(root_value, root_decl) {
+  let values = [root_value];
+  let levels = [root_decl];
+  while ((values).length() > 0) {
+    let last = (values).length() - 1;
+    let value = values[last];
+    let decl_level = levels[last];
+    values.remove_at_in_place(last);
+    levels.remove_at_in_place(last);
+    if (value != null) {
+      let tk = std.type.kind_of(value);
+      if (tk == "list") {
+        let i = 0;
+        while (i < (value).length()) {
+          values.append_in_place(value[i]);
+          levels.append_in_place(false);
+          i += 1;
+        }
+      } else if (tk == "dict") {
+        if (std.dict.has(value, "kind") == 1 &&
+            std.dict.has(value, "fields") == 1) {
+          let kind = value["kind"];
+          if (kind == "include") {
+            if (!decl_level) {
+              drv_include_error(
+                value, "include is only allowed at declaration level");
+            }
+          } else {
+            let fields = value["fields"];
+            if (kind == "program" || kind == "package" ||
+                kind == "module") {
+              let items = fields["items"];
+              let i = 0;
+              while (i < (items).length()) {
+                values.append_in_place(items[i]);
+                levels.append_in_place(true);
+                i += 1;
+              }
+            } else {
+              let keys = std.dict.keys(fields);
+              let i = 0;
+              while (i < (keys).length()) {
+                let key = keys[i];
+                if (key != "span") {
+                  values.append_in_place(fields[key]);
+                  levels.append_in_place(false);
+                }
+                i += 1;
+              }
+            }
+          }
+        } else {
+          let keys = std.dict.keys(value);
+          let i = 0;
+          while (i < (keys).length()) {
+            values.append_in_place(value[keys[i]]);
+            levels.append_in_place(false);
+            i += 1;
+          }
+        }
+      }
+    }
+  }
+}
+
+func drv_include_decl_allowed(item) {
+  if (item == null) { return false; }
+  let kind = item["kind"];
+  if (kind == "import" || kind == "include" || kind == "func" ||
+      kind == "struct" || kind == "enum" || kind == "proto" ||
+      kind == "impl" || kind == "let" || kind == "const" ||
+      kind == "destructure" || kind == "extern_lib") {
+    return true;
+  }
+  return false;
+}
+
+func drv_expand_include(node, current_file, current_dotted) {
+  let raw = node["fields"]["path"];
+  let resolved = drv_path_join(drv_dir_name(current_file), raw);
+  let out = std.list.builder();
+  if (!std.fs.exists(resolved)) {
+    drv_include_error(node, "include " + raw +
+                      ": include file not found: " + raw);
+    return out.build();
+  }
+  let key = current_dotted + "\x1f" + resolved;
+  if (std.dict.has(drv_inc_once, key) == 1) {
+    return out.build();
+  }
+  let st = 0;
+  while (st < (drv_inc_stack).length()) {
+    if (drv_inc_stack[st] == resolved) {
+      drv_include_error(node, "include " + raw +
+                        ": cyclic include: " + resolved);
+      return out.build();
+    }
+    st += 1;
+  }
+  if ((drv_inc_stack).length() >= 64) {
+    drv_include_error(node, "include " + raw +
+                      ": include depth limit exceeded");
+    return out.build();
+  }
+  let text = std.fs.read_text(resolved);
+  let toks = parser.lex_parse_tokens(resolved, text);
+  let program = parser.parse_program(toks);
+  let items = program["fields"]["items"];
+  let errors_before = (drv_diags).length();
+  let vi = 0;
+  while (vi < (items).length()) {
+    drv_walk_include_positions(items[vi], true);
+    vi += 1;
+  }
+  if ((drv_diags).length() != errors_before) {
+    drv_include_error(node, "include " + raw + ": include failed");
+    return out.build();
+  }
+  let ai = 0;
+  let invalid = false;
+  while (ai < (items).length()) {
+    if (!drv_include_decl_allowed(items[ai])) {
+      drv_include_error(items[ai],
+                        "include file may only contain declarations");
+      invalid = true;
+      ai = (items).length();
+    } else {
+      ai += 1;
+    }
+  }
+  if (invalid) {
+    drv_include_error(node, "include " + raw + ": include failed");
+    return out.build();
+  }
+  drv_inc_stack.append_in_place(resolved);
+  let expanded = drv_expand_items(items, resolved, current_dotted, true);
+  drv_inc_stack.remove_at_in_place((drv_inc_stack).length() - 1);
+  if ((drv_diags).length() != errors_before) {
+    drv_include_error(node, "include " + raw + ": include failed");
+    return out.build();
+  }
+  drv_inc_once[key] = true;
+  return expanded;
+}
+
+func drv_expand_items(items, current_file, current_dotted, annotate_base) {
+  let out = std.list.builder();
+  let i = 0;
+  while (i < (items).length()) {
+    let it = items[i];
+    if (it != null) {
+      let kind = it["kind"];
+      if (kind == "package" || kind == "module") {
+        it["fields"]["items"] = drv_expand_items(
+          it["fields"]["items"], current_file, current_dotted, annotate_base);
+        out.push(it);
+      } else if (kind == "include") {
+        let expanded = drv_expand_include(
+          it, current_file, current_dotted);
+        let ei = 0;
+        while (ei < (expanded).length()) {
+          out.push(expanded[ei]);
+          ei += 1;
+        }
+      } else {
+        if (kind == "import" && annotate_base) {
+          if (std.dict.has(it["fields"], "base_dir") == 0) {
+            it["fields"]["base_dir"] = drv_dir_name(current_file);
+          }
+        }
+        out.push(it);
+      }
+    }
+    i += 1;
+  }
+  return out.build();
 }
 
 func drv_is_std_import(path) {
@@ -109,14 +388,15 @@ func drv_record_manifest(module_dir, module_name) {
   });
 }
 
-func drv_resolve_import(current_path, current_dotted, import_path) {
+func drv_resolve_import(current_path, base_dir, current_dotted,
+                        import_path) {
   if (drv_is_std_import(import_path)) {
     return {"file": "", "dotted": ""};
   }
   let n = (import_path).length();
   if (n > 0 && int(std.string.as_bytes(import_path)[0]) == 46) {
     let relative = drv_slice_text(import_path, 1, n - 1);
-    let file = drv_dir_name(current_path) + "/" + relative + ".ski";
+    let file = base_dir + "/" + relative + ".ski";
     let dotted = relative;
     let at = drv_last_dot(current_dotted);
     if (at >= 0) {
@@ -155,8 +435,13 @@ func drv_collect_imports(items, current_path, current_dotted, out) {
     if (it != null) {
       let kind = it["kind"];
       if (kind == "import") {
+        let fields = it["fields"];
+        let base = drv_dir_name(current_path);
+        if (std.dict.has(fields, "base_dir") == 1) {
+          base = fields["base_dir"];
+        }
         let target = drv_resolve_import(
-          current_path, current_dotted, it["fields"]["path"]);
+          current_path, base, current_dotted, fields["path"]);
         if (target["file"] != "") { out.push(target); }
       } else if (kind == "package" || kind == "module") {
         drv_collect_imports(
@@ -173,6 +458,18 @@ func drv_collect_file(path, dotted) {
   let text = std.fs.read_text(path);
   let toks = parser.lex_parse_tokens(path, text);
   let program = parser.parse_program(toks);
+  drv_inc_once = {};
+  drv_inc_stack = [];
+  drv_inc_dotted = dotted;
+  drv_inc_stack.append_in_place(drv_path_normalize(path));
+  let root_items = program["fields"]["items"];
+  let vi = 0;
+  while (vi < (root_items).length()) {
+    drv_walk_include_positions(root_items[vi], true);
+    vi += 1;
+  }
+  program["fields"]["items"] = drv_expand_items(
+    root_items, path, dotted, false);
   let import_builder = std.list.builder();
   drv_collect_imports(
     program["fields"]["items"], path, dotted, import_builder);

@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -3025,17 +3027,470 @@ RUNTIME_ERROR_CASES = [
 ]
 
 
-def run(cmd: list[str], env: dict | None = None):
+def _depth_include_files():
+    files = {}
+    for i in range(69):
+        files[f"d{i}.ski"] = f'include "d{i + 1}.ski";\n'
+    files["d69.ski"] = "func deep_value() { return 7; }\n"
+    files["main.ski"] = 'include "d0.ski";\n'
+    return files
+
+
+INCLUDE_CASES = [
+    {
+        "name": "include_declarations",
+        "files": {
+            "shared/dep.ski": (
+                "package dep {\n"
+                "  export func twice(x) { return x * 2; }\n"
+                "}\n"
+            ),
+            "shared/helpers.ski": (
+                "import std;\n"
+                "import .dep;\n"
+                "let header_value = 5;\n"
+                "func greet(name) {\n"
+                '  return "hi " + name + " " + str(dep.twice(header_value));\n'
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                'include "shared/helpers.ski";\n'
+                'include "shared/helpers.ski";\n'
+                'std.console.write_line(greet("main"));\n'
+                "std.console.write_line(str(header_value));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "hi main 10\n5\n",
+        "check_direct": True,
+    },
+    {
+        "name": "include_package_identity_and_relative_import",
+        "files": {
+            "proj/module.ski": (
+                "module proj {\n"
+                "  export package pkg as pkg;\n"
+                "}\n"
+            ),
+            "proj/shared/dep.ski": (
+                "package dep {\n"
+                "  export func twice(x) { return x * 2; }\n"
+                "}\n"
+            ),
+            "proj/shared/helpers.ski": (
+                "import std;\n"
+                "import .dep;\n"
+                "let header_value = 5;\n"
+                "struct Box { x: int; }\n"
+                "func describe(name) {\n"
+                '  return std.type.package_name(Box { x: 1 }) + ":" + name +'
+                ' ":" + str(dep.twice(header_value));\n'
+                "}\n"
+            ),
+            "proj/pkg.ski": (
+                "package pkg {\n"
+                '  include "shared/helpers.ski";\n'
+                '  export func info() { return describe("pkg"); }\n'
+                "}\n"
+            ),
+            "shared/entry.ski": (
+                "import std;\n"
+                "struct EntryBox { x: int; }\n"
+                "func entry_desc() {\n"
+                '  return std.type.package_name(EntryBox { x: 2 }) + ":entry";\n'
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import proj.pkg as pkg;\n"
+                'include "shared/entry.ski";\n'
+                "std.console.write_line(pkg.info());\n"
+                "std.console.write_line(entry_desc());\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "proj.pkg:pkg:10\nmain:entry\n",
+        "check_direct": True,
+    },
+    {
+        "name": "include_absolute_path",
+        "files": {
+            "shared/value.ski": "let shared_value = 9;\n",
+            "main.ski": (
+                "import std;\n"
+                'include "{{ABS:shared/value.ski}}";\n'
+                "std.console.write_line(str(shared_value));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "9\n",
+        "check_direct": True,
+    },
+    {
+        "name": "include_impl_from_fragment",
+        "files": {
+            "frag.ski": "struct Box { x: int = 3; }\n",
+            "main.ski": (
+                "import std;\n"
+                'include "frag.ski";\n'
+                "impl Box {\n"
+                "  func twice(self): int { return self.x * 2; }\n"
+                "}\n"
+                "let b = Box {};\n"
+                "std.console.write_line(str(b.twice()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "6\n",
+        "check_direct": True,
+    },
+    {
+        "name": "include_nested_relative",
+        "files": {
+            "shared/three.ski": "func three() { return 20; }\n",
+            "shared/inner/two.ski": (
+                'include "../three.ski";\n'
+                "func two() { return three() + 1; }\n"
+            ),
+            "shared/one.ski": (
+                'include "inner/two.ski";\n'
+                "func one() { return two() + 1; }\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                'include "shared/one.ski";\n'
+                'include "shared/three.ski";\n'
+                'include "shared/one.ski";\n'
+                "std.console.write_line(str(one()) + \":\" + str(three()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "22:20\n",
+        "check_direct": False,
+    },
+]
+
+INCLUDE_ERROR_CASES = [
+    {
+        "name": "include_cycle",
+        "files": {
+            "a.ski": 'include "b.ski";\n',
+            "b.ski": 'include "a.ski";\n',
+            "main.ski": 'include "a.ski";\n',
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "cyclic include",
+    },
+    {
+        "name": "include_missing",
+        "files": {
+            "main.ski": 'include "missing.ski";\n',
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "include file not found",
+    },
+    {
+        "name": "include_rejects_executable_statement",
+        "files": {
+            "bad.ski": (
+                "import std;\n"
+                'std.console.write_line("nope");\n'
+            ),
+            "main.ski": 'include "bad.ski";\n',
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "include file may only contain declarations",
+    },
+    {
+        "name": "include_rejects_package_declaration",
+        "files": {
+            "bad.ski": "package bad { export func f() { return 1; } }\n",
+            "main.ski": 'include "bad.ski";\n',
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "include file may only contain declarations",
+    },
+    {
+        "name": "include_rejects_function_include",
+        "files": {
+            "ok.ski": "func ok() { return 1; }\n",
+            "main.ski": (
+                "import std;\n"
+                "func outer() {\n"
+                '  include "ok.ski";\n'
+                "  return 1;\n"
+                "}\n"
+                "std.console.write_line(str(outer()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "include is only allowed at declaration level",
+    },
+    {
+        "name": "include_depth_limit",
+        "files": _depth_include_files(),
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "include depth limit exceeded",
+    },
+    {
+        "name": "include_type_error_in_fragment",
+        "files": {
+            "frag.ski": 'func bad(): int { return "oops"; }\n',
+            "main.ski": 'include "frag.ski";\n',
+        },
+        "entry": "main.ski",
+        "code": "TYP0001",
+        "message": "",
+    },
+]
+
+
+FFI_CASES = [
+    {
+        "name": "ffi_decl_basic",
+        "files": {
+            "main.ski": (
+                "import std;\n"
+                'extern "c" lib sample from "{{SHIM}}" {\n'
+                "  type Point { x: f64; y: f64; }\n"
+                "  type PointPtr = *Point;\n"
+                "  const ANSWER: i32 = 42;\n"
+                "  func shim_point_sum(p: Point) => f64;\n"
+                "  func shim_point_make(x: f64, y: f64) => Point;\n"
+                '  func shim_alloc_point() => PointPtr owns "shim_free_point";\n'
+                "  func shim_free_count() => i32;\n"
+                "}\n"
+                'std.console.write_line(str(sample.shim_point_sum('
+                '{"x": 1.0, "y": 2.0})));\n'
+                "let made = sample.shim_point_make(3.0, 4.0);\n"
+                'std.console.write_line(str(made.x) + ":" + str(made.y));\n'
+                "std.console.write_line(str(sample.ANSWER));\n"
+                "let owned = sample.shim_alloc_point();\n"
+                "std.console.write_line(str(std.ffi.deref(owned).x) + "
+                '":" + str(std.ffi.deref(owned).y));\n'
+                "owned = null;\n"
+                "std.console.write_line(str(sample.shim_free_count()));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "3.0\n3.0:4.0\n42\n1.0:2.0\n1\n",
+        "check_direct": True,
+    },
+    {
+        "name": "ffi_callback_and_retains",
+        "files": {
+            "main.ski": (
+                "import std;\n"
+                'extern "c" lib sample from "{{SHIM}}" {\n'
+                "  callback Cmp(a: i32, b: i32) => i32;\n"
+                "  func shim_apply_cmp(cmp: Cmp, a: i32, b: i32) => i32;\n"
+                "  func shim_save_cmp(cb: Cmp) retains cb;\n"
+                "  func shim_call_saved(a: i32, b: i32) => i32;\n"
+                "}\n"
+                'let Cmp = std.ffi.type(sample, "Cmp");\n'
+                "let cb = std.ffi.callback(Cmp, func(a, b) { return a + b; });\n"
+                "std.console.write_line(str(sample.shim_apply_cmp(cb, 9, 4)));\n"
+                "sample.shim_save_cmp(cb);\n"
+                "cb = null;\n"
+                "std.console.write_line(str(sample.shim_call_saved(3, 4)));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "13\n7\n",
+        "check_direct": True,
+    },
+    {
+        "name": "ffi_consumes_parameter",
+        "files": {
+            "main.ski": (
+                "import std;\n"
+                'extern "c" lib sample from "{{SHIM}}" {\n'
+                "  type Point { x: f64; y: f64; }\n"
+                "  type PointPtr = *Point;\n"
+                "  func shim_consume_point(p: PointPtr) consumes p;\n"
+                "}\n"
+                'let Point = std.ffi.type(sample, "Point");\n'
+                "let raw = std.ffi.alloc(Point);\n"
+                "sample.shim_consume_point(raw);\n"
+                'std.console.write_line("consumed");\n'
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "consumed\n",
+        "check_direct": True,
+    },
+    {
+        "name": "ffi_package_binding",
+        "files": {
+            "extlib/module.ski": (
+                "module extlib {\n"
+                "  export package bind as bind;\n"
+                "}\n"
+            ),
+            "extlib/bind.ski": (
+                "package bind {\n"
+                '  extern "c" lib sample from "{{SHIM}}" {\n'
+                "    type Point { x: f64; y: f64; }\n"
+                "    func shim_point_sum(p: Point) => f64;\n"
+                "  }\n"
+                "  export func sum() {\n"
+                '    return sample.shim_point_sum({"x": 1.0, "y": 2.0});\n'
+                "  }\n"
+                "}\n"
+            ),
+            "main_ext.ski": (
+                "import std;\n"
+                "import extlib.bind as bind;\n"
+                "std.console.write_line(str(bind.sum()));\n"
+            ),
+        },
+        "entry": "main_ext.ski",
+        "expected": "3.0\n",
+        "check_direct": True,
+        "allow_native": True,
+    },
+    {
+        "name": "ffi_include_declaration",
+        "files": {
+            "shared/decl.ski": (
+                'extern "c" lib sample from "{{SHIM}}" {\n'
+                "  type Point { x: f64; y: f64; }\n"
+                "  func shim_point_sum(p: Point) => f64;\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                'include "shared/decl.ski";\n'
+                'std.console.write_line(str(sample.shim_point_sum('
+                '{"x": 5.0, "y": 6.0})));\n'
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "11.0\n",
+        "check_direct": True,
+    },
+]
+
+FFI_ERROR_CASES = [
+    {
+        "name": "ffi_error_header",
+        "source": (
+            'extern "C" lib sample from "x.so" {\n'
+            "  func f() => i32;\n"
+            "}\n"
+        ),
+        "code": "RNT0001",
+        "message": 'expected: extern "c" lib NAME from "path" { ... }',
+    },
+    {
+        "name": "ffi_error_missing_path",
+        "source": (
+            'extern "c" lib sample from {\n'
+            "  func f() => i32;\n"
+            "}\n"
+        ),
+        "code": "RNT0001",
+        "message": 'expected: extern "c" lib NAME from "path" { ... }',
+    },
+    {
+        "name": "ffi_error_unknown_annotation",
+        "source": (
+            'extern "c" lib sample from "x.so" {\n'
+            "  func f(a: i32) bogus a;\n"
+            "}\n"
+        ),
+        "code": "RNT0001",
+        "message": "ffi binding: unknown annotation",
+    },
+    {
+        "name": "ffi_error_unknown_parameter",
+        "source": (
+            'extern "c" lib sample from "x.so" {\n'
+            "  func f(a: i32) consumes missing;\n"
+            "}\n"
+        ),
+        "code": "RNT0001",
+        "message": "ffi binding: annotation refers to an unknown parameter",
+    },
+]
+
+FFI_RUNTIME_ERROR_CASES = [
+    {
+        "name": "ffi_runtime_empty_struct",
+        "source": (
+            'extern "c" lib sample from "{{SHIM}}" {\n'
+            "  type Empty { }\n"
+            "}\n"
+        ),
+        "message": "ffi.open: struct Empty must have at least one field",
+    },
+    {
+        "name": "ffi_runtime_consumed_pointer",
+        "source": (
+            "import std;\n"
+            'extern "c" lib sample from "{{SHIM}}" {\n'
+            "  type Point { x: f64; y: f64; }\n"
+            "  type PointPtr = *Point;\n"
+            "  func shim_consume_point(p: PointPtr) consumes p;\n"
+            "}\n"
+            'let Point = std.ffi.type(sample, "Point");\n'
+            "let raw = std.ffi.alloc(Point);\n"
+            "sample.shim_consume_point(raw);\n"
+            "std.ffi.deref(raw);\n"
+        ),
+        "message": "ffi pointer was consumed by C",
+    },
+]
+
+
+def default_ffi_shim(ski: str) -> str | None:
+    base = Path(ski).resolve().parent
+    for name in ("libski_ffi_shim.dll", "libski_ffi_shim.so"):
+        candidate = base / name
+        if candidate.is_file():
+            return str(candidate).replace("\\", "/")
+    return None
+
+
+def _render_source(text: str, root: Path, shim: str | None = None) -> str:
+    def repl(match):
+        rel = match.group(1)
+        return str((root / rel).resolve()).replace("\\", "/")
+
+    out = re.sub(r"\{\{ABS:([^}]+)\}\}", repl, text)
+    if shim is not None:
+        out = out.replace("{{SHIM}}", shim)
+    return out
+
+
+def write_include_files(root: Path, files: dict[str, str],
+                        shim: str | None = None) -> None:
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(_render_source(text, root, shim), encoding="utf-8")
+
+
+def run(cmd: list[str], env: dict | None = None, cwd: Path | None = None):
     proc = subprocess.run(
-        [str(part) for part in cmd], cwd=ROOT, env=env,
+        [str(part) for part in cmd], cwd=cwd or ROOT, env=env,
         capture_output=True, text=True, timeout=120)
     return proc.returncode, proc.stdout, proc.stderr
 
 
-def driver_env() -> dict:
+def driver_env(allow_native: bool = False) -> dict:
     env = dict(os.environ)
     env.pop("SKI_JIT", None)
     env.pop("SKI_VM", None)
+    if allow_native:
+        env["SKI_ALLOW_NATIVE"] = "1"
     return env
 
 
@@ -3135,10 +3590,224 @@ def check_runtime_error_case(ski: str, name: str, source: str,
     print(f"ok: stage1 runtime error {name}")
 
 
+def check_include_case(ski: str, case: dict) -> None:
+    name = case["name"]
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        write_include_files(temp, case["files"])
+        src = temp / case["entry"]
+        image = temp / f"{name}.skim"
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc != 0:
+            raise AssertionError(
+                f"{name}: stage1 include compile failed ({rc})\n{out}\n{err}")
+        if out.strip() != "[]":
+            raise AssertionError(
+                f"{name}: unexpected compile diagnostics: {out!r}")
+        if not image.is_file() or image.stat().st_size == 0:
+            raise AssertionError(f"{name}: no image produced")
+        rc_img, out_img, err_img = run([ski, image], env=driver_env())
+        if rc_img != 0 or out_img != case["expected"]:
+            raise AssertionError(
+                f"{name}: image output mismatch ({rc_img})\n"
+                f"expected={case['expected']!r}\nactual  ={out_img!r}\n"
+                f"{err_img}")
+        if case.get("check_direct", True):
+            rc_src, out_src, err_src = run([ski, src], env=driver_env())
+            if rc_src != 0 or out_src != case["expected"]:
+                raise AssertionError(
+                    f"{name}: direct source mismatch ({rc_src})\n"
+                    f"expected={case['expected']!r}\nactual  ={out_src!r}\n"
+                    f"{err_src}")
+    print(f"ok: stage1 include {name}")
+
+
+def check_include_error_case(ski: str, case: dict) -> None:
+    name = case["name"]
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        write_include_files(temp, case["files"])
+        src = temp / case["entry"]
+        image = temp / f"{name}.skim"
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc == 0:
+            raise AssertionError(f"{name}: expected compile failure")
+        if image.exists():
+            raise AssertionError(f"{name}: image written despite diagnostics")
+        line = out.strip().splitlines()[-1] if out.strip() else ""
+        try:
+            diags = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise AssertionError(
+                f"{name}: invalid diagnostics JSON: {out!r}\n{err}") from exc
+        matched = any(
+            diag.get("code") == case["code"] and
+            case.get("message", "") in diag.get("message", "")
+            for diag in diags)
+        if not matched:
+            raise AssertionError(
+                f"{name}: expected {case['code']} containing "
+                f"{case.get('message')!r}, got {diags}")
+    print(f"ok: stage1 include error {name}")
+
+
+def check_include_image_isolation(ski: str) -> None:
+    files = {
+        "shared/dep.ski": (
+            "package dep {\n"
+            "  export func twice(x) { return x * 2; }\n"
+            "}\n"
+        ),
+        "shared/helper.ski": (
+            "import .dep;\n"
+            "let base_value = 20;\n"
+            "func included_sum(x) { return base_value + dep.twice(x); }\n"
+        ),
+        "main.ski": (
+            "import std;\n"
+            'include "shared/helper.ski";\n'
+            "std.console.write_line(str(included_sum(11)));\n"
+        ),
+    }
+    with tempfile.TemporaryDirectory(prefix="ski-inc-src-") as src_raw, \
+            tempfile.TemporaryDirectory(prefix="ski-inc-run-") as run_raw:
+        project = Path(src_raw) / "project"
+        write_include_files(project, files)
+        src = project / "main.ski"
+        image = Path(src_raw) / "isolated.skim"
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc != 0 or out.strip() != "[]":
+            raise AssertionError(
+                f"include isolation compile failed ({rc}): {out!r}\n{err}")
+        if not image.is_file():
+            raise AssertionError("include isolation: no image produced")
+        run_dir = Path(run_raw)
+        moved = run_dir / "app.skim"
+        shutil.copyfile(image, moved)
+        shutil.rmtree(project)
+        rc_run, out_run, err_run = run(
+            [ski, moved], env=driver_env(), cwd=run_dir)
+        if rc_run != 0 or out_run != "42\n":
+            raise AssertionError(
+                f"include isolation run mismatch ({rc_run}): "
+                f"out={out_run!r}\n{err_run}")
+    print("ok: stage1 include image isolation")
+
+
+def check_ffi_case(ski: str, case: dict, shim: str) -> None:
+    name = case["name"]
+    env = driver_env(case.get("allow_native", False))
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        write_include_files(temp, case["files"], shim)
+        src = temp / case["entry"]
+        image = temp / f"{name}.skim"
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=env)
+        if rc != 0:
+            raise AssertionError(
+                f"{name}: stage1 ffi compile failed ({rc})\n{out}\n{err}")
+        if out.strip() != "[]":
+            raise AssertionError(
+                f"{name}: unexpected compile diagnostics: {out!r}")
+        if not image.is_file() or image.stat().st_size == 0:
+            raise AssertionError(f"{name}: no image produced")
+        rc_img, out_img, err_img = run([ski, image], env=env)
+        if rc_img != 0 or out_img != case["expected"]:
+            raise AssertionError(
+                f"{name}: image output mismatch ({rc_img})\n"
+                f"expected={case['expected']!r}\nactual  ={out_img!r}\n"
+                f"{err_img}")
+        if case.get("check_direct", True):
+            rc_src, out_src, err_src = run([ski, src], env=env)
+            if rc_src != 0 or out_src != case["expected"]:
+                raise AssertionError(
+                    f"{name}: direct source mismatch ({rc_src})\n"
+                    f"expected={case['expected']!r}\nactual  ={out_src!r}\n"
+                    f"{err_src}")
+    print(f"ok: stage1 ffi {name}")
+
+
+def check_ffi_error_case(ski: str, case: dict, shim: str) -> None:
+    name = case["name"]
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        src = temp / f"{name}.ski"
+        image = temp / f"{name}.skim"
+        src.write_text(_render_source(case["source"], temp, shim),
+                       encoding="utf-8")
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=driver_env())
+        if rc == 0:
+            raise AssertionError(f"{name}: expected compile failure")
+        if image.exists():
+            raise AssertionError(f"{name}: image written despite diagnostics")
+        line = out.strip().splitlines()[-1] if out.strip() else ""
+        try:
+            diags = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise AssertionError(
+                f"{name}: invalid diagnostics JSON: {out!r}\n{err}") from exc
+        matched = any(
+            diag.get("code") == case["code"] and
+            case.get("message", "") in diag.get("message", "")
+            for diag in diags)
+        if not matched:
+            raise AssertionError(
+                f"{name}: expected {case['code']} containing "
+                f"{case.get('message')!r}, got {diags}")
+    print(f"ok: stage1 ffi error {name}")
+
+
+def check_ffi_runtime_error_case(ski: str, case: dict, shim: str) -> None:
+    name = case["name"]
+    env = driver_env()
+    with tempfile.TemporaryDirectory(prefix=f"ski-stage1-{name}-") as raw:
+        temp = Path(raw)
+        src = temp / f"{name}.ski"
+        image = temp / f"{name}.skim"
+        src.write_text(_render_source(case["source"], temp, shim),
+                       encoding="utf-8")
+        rc, out, err = run(
+            [ski, STAGE1_SOURCE, src, image], env=env)
+        if rc != 0:
+            raise AssertionError(
+                f"{name}: stage1 ffi compile failed ({rc})\n{out}\n{err}")
+        if out.strip() != "[]":
+            raise AssertionError(
+                f"{name}: unexpected compile diagnostics: {out!r}")
+        if not image.is_file() or image.stat().st_size == 0:
+            raise AssertionError(f"{name}: no image produced")
+        rc_img, out_img, err_img = run([ski, image], env=env)
+        if rc_img == 0:
+            raise AssertionError(f"{name}: image unexpectedly succeeded")
+        if case["message"] not in err_img:
+            raise AssertionError(
+                f"{name}: image missing runtime error {case['message']!r}\n"
+                f"{err_img}")
+        rc_src, out_src, err_src = run([ski, src], env=env)
+        if rc_src == 0:
+            raise AssertionError(
+                f"{name}: direct source unexpectedly succeeded")
+        if case["message"] not in err_src:
+            raise AssertionError(
+                f"{name}: direct source missing runtime error "
+                f"{case['message']!r}\n{err_src}")
+        if out_img != out_src:
+            raise AssertionError(
+                f"{name}: runtime stdout mismatch\n"
+                f"image  ={out_img!r}\nsource ={out_src!r}")
+    print(f"ok: stage1 ffi runtime error {name}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default=str(ROOT / "build-wsl-jit" / "ski"))
     parser.add_argument("--case", action="append", default=None)
+    parser.add_argument("--shim", default=None)
     args = parser.parse_args()
     selected = set(args.case or [])
     for name, source, expected in CASES:
@@ -3153,9 +3822,42 @@ def main() -> int:
         if selected and name not in selected:
             continue
         check_runtime_error_case(args.bin, name, source, message)
+    for case in INCLUDE_CASES:
+        if selected and case["name"] not in selected:
+            continue
+        check_include_case(args.bin, case)
+    for case in INCLUDE_ERROR_CASES:
+        if selected and case["name"] not in selected:
+            continue
+        check_include_error_case(args.bin, case)
+    shim = args.shim or default_ffi_shim(args.bin)
+    if shim is None:
+        print("skip: ffi cases (no libski_ffi_shim next to --bin)")
+    else:
+        for case in FFI_CASES:
+            if selected and case["name"] not in selected:
+                continue
+            check_ffi_case(args.bin, case, shim)
+        for case in FFI_ERROR_CASES:
+            if selected and case["name"] not in selected:
+                continue
+            check_ffi_error_case(args.bin, case, shim)
+        for case in FFI_RUNTIME_ERROR_CASES:
+            if selected and case["name"] not in selected:
+                continue
+            check_ffi_runtime_error_case(args.bin, case, shim)
+    if not selected or "include_image_isolation" in selected:
+        check_include_image_isolation(args.bin)
+    ffi_suffix = ""
+    if shim is not None:
+        ffi_suffix = (f", {len(FFI_CASES)} ffi, "
+                      f"{len(FFI_ERROR_CASES)} ffi-error, "
+                      f"{len(FFI_RUNTIME_ERROR_CASES)} ffi-runtime-error")
     print(f"stage1 frontend closure: {len(CASES)} programs, "
-          f"{len(ERROR_CASES)} error and "
-          f"{len(RUNTIME_ERROR_CASES)} runtime-error cases passed")
+          f"{len(ERROR_CASES)} error, "
+          f"{len(RUNTIME_ERROR_CASES)} runtime-error, "
+          f"{len(INCLUDE_CASES)} include and "
+          f"{len(INCLUDE_ERROR_CASES)} include-error{ffi_suffix} cases passed")
     return 0
 
 

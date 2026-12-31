@@ -195,9 +195,155 @@ def check_stage2_runtime_error(ski: str, stage2: Path, name: str,
     print(f"ok: stage2 runtime error {name}")
 
 
+def check_stage2_include_case(ski: str, stage2: Path, case: dict,
+                              temp: Path) -> None:
+    name = case["name"]
+    work = temp / f"inc_{name}"
+    work.mkdir(parents=True, exist_ok=True)
+    stage1.write_include_files(work, case["files"])
+    src = work / case["entry"]
+    image = work / "out.skim"
+    rc, out, err = run(
+        [ski, str(stage2), str(src), str(image)], env=driver_env())
+    if rc != 0 or out.strip() != "[]":
+        raise AssertionError(
+            f"stage2 include compile {name} failed ({rc}): "
+            f"out={out!r}\n{err}")
+    if not image.is_file():
+        raise AssertionError(f"stage2 include {name}: no image produced")
+    rc, out, err = run([ski, str(image)], env=driver_env())
+    if rc != 0 or out != case["expected"]:
+        raise AssertionError(
+            f"stage2 include {name} mismatch ({rc}): "
+            f"expected={case['expected']!r} actual={out!r}\n{err}")
+    print(f"ok: stage2 include {name}")
+
+
+def check_stage2_include_error(ski: str, stage2: Path, case: dict,
+                               temp: Path) -> None:
+    name = case["name"]
+    work = temp / f"incerr_{name}"
+    work.mkdir(parents=True, exist_ok=True)
+    stage1.write_include_files(work, case["files"])
+    src = work / case["entry"]
+    image = work / "out.skim"
+    rc, out, err = run(
+        [ski, str(stage2), str(src), str(image)], env=driver_env())
+    if rc == 0:
+        raise AssertionError(f"stage2 include error {name} unexpectedly passed")
+    if image.exists():
+        raise AssertionError(
+            f"stage2 include error {name} wrote an image")
+    line = out.strip().splitlines()[-1] if out.strip() else ""
+    try:
+        diags = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(
+            f"stage2 include error {name} invalid JSON: "
+            f"{out!r}\n{err}") from exc
+    matched = any(
+        diag.get("code") == case["code"] and
+        case.get("message", "") in diag.get("message", "")
+        for diag in diags)
+    if not matched:
+        raise AssertionError(
+            f"stage2 include error {name}: expected {case['code']} "
+            f"containing {case.get('message')!r}, got {diags}")
+    print(f"ok: stage2 include error {name}")
+
+
+def check_stage2_ffi_case(ski: str, stage2: Path, case: dict, shim: str,
+                          temp: Path) -> None:
+    name = case["name"]
+    work = temp / f"ffi_{name}"
+    work.mkdir(parents=True, exist_ok=True)
+    stage1.write_include_files(work, case["files"], shim)
+    src = work / case["entry"]
+    image = work / "out.skim"
+    env = driver_env()
+    if case.get("allow_native"):
+        env["SKI_ALLOW_NATIVE"] = "1"
+    rc, out, err = run(
+        [ski, str(stage2), str(src), str(image)], env=env)
+    if rc != 0 or out.strip() != "[]":
+        raise AssertionError(
+            f"stage2 ffi compile {name} failed ({rc}): "
+            f"out={out!r}\n{err}")
+    if not image.is_file():
+        raise AssertionError(f"stage2 ffi {name}: no image produced")
+    rc, out, err = run([ski, str(image)], env=env)
+    if rc != 0 or out != case["expected"]:
+        raise AssertionError(
+            f"stage2 ffi {name} mismatch ({rc}): "
+            f"expected={case['expected']!r} actual={out!r}\n{err}")
+    print(f"ok: stage2 ffi {name}")
+
+
+def check_stage2_ffi_error(ski: str, stage2: Path, case: dict, shim: str,
+                           temp: Path) -> None:
+    name = case["name"]
+    work = temp / f"ffierr_{name}"
+    work.mkdir(parents=True, exist_ok=True)
+    src = work / f"{name}.ski"
+    image = work / "out.skim"
+    src.write_text(stage1._render_source(case["source"], work, shim),
+                   encoding="utf-8")
+    rc, out, err = run(
+        [ski, str(stage2), str(src), str(image)], env=driver_env())
+    if rc == 0:
+        raise AssertionError(f"stage2 ffi error {name} unexpectedly passed")
+    if image.exists():
+        raise AssertionError(f"stage2 ffi error {name} wrote an image")
+    line = out.strip().splitlines()[-1] if out.strip() else ""
+    try:
+        diags = json.loads(line)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(
+            f"stage2 ffi error {name} invalid JSON: {out!r}\n{err}") from exc
+    matched = any(
+        diag.get("code") == case["code"] and
+        case.get("message", "") in diag.get("message", "")
+        for diag in diags)
+    if not matched:
+        raise AssertionError(
+            f"stage2 ffi error {name}: expected {case['code']} "
+            f"containing {case.get('message')!r}, got {diags}")
+    print(f"ok: stage2 ffi error {name}")
+
+
+def check_stage2_ffi_runtime_error(ski: str, stage2: Path, case: dict,
+                                   shim: str, temp: Path) -> None:
+    name = case["name"]
+    work = temp / f"ffirerr_{name}"
+    work.mkdir(parents=True, exist_ok=True)
+    src = work / f"{name}.ski"
+    image = work / "out.skim"
+    src.write_text(stage1._render_source(case["source"], work, shim),
+                   encoding="utf-8")
+    rc, out, err = run(
+        [ski, str(stage2), str(src), str(image)], env=driver_env())
+    if rc != 0 or out.strip() != "[]":
+        raise AssertionError(
+            f"stage2 ffi runtime-error compile {name} failed ({rc}): "
+            f"out={out!r}\n{err}")
+    if not image.is_file():
+        raise AssertionError(
+            f"stage2 ffi runtime-error {name}: no image produced")
+    rc, out, err = run([ski, str(image)], env=driver_env())
+    if rc == 0:
+        raise AssertionError(
+            f"stage2 ffi runtime-error {name} unexpectedly succeeded")
+    if case["message"] not in err:
+        raise AssertionError(
+            f"stage2 ffi runtime-error {name} missing "
+            f"{case['message']!r}: err={err!r}")
+    print(f"ok: stage2 ffi runtime error {name}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default=default_bin())
+    parser.add_argument("--shim", default=None)
     args = parser.parse_args()
     for path in REQUIRED_SOURCES:
         if not path.is_file():
@@ -212,9 +358,34 @@ def main() -> int:
         for name, source, message in stage1.RUNTIME_ERROR_CASES:
             check_stage2_runtime_error(
                 args.bin, stage2, name, source, message, temp)
+        for case in stage1.INCLUDE_CASES:
+            check_stage2_include_case(args.bin, stage2, case, temp)
+        for case in stage1.INCLUDE_ERROR_CASES:
+            check_stage2_include_error(args.bin, stage2, case, temp)
+        shim = args.shim or stage1.default_ffi_shim(args.bin)
+        if shim is None:
+            print("skip: stage2 ffi cases "
+                  "(no libski_ffi_shim next to --bin)")
+        else:
+            for case in stage1.FFI_CASES:
+                check_stage2_ffi_case(args.bin, stage2, case, shim, temp)
+            for case in stage1.FFI_ERROR_CASES:
+                check_stage2_ffi_error(args.bin, stage2, case, shim, temp)
+            for case in stage1.FFI_RUNTIME_ERROR_CASES:
+                check_stage2_ffi_runtime_error(
+                    args.bin, stage2, case, shim, temp)
+    ffi_suffix = ""
+    if shim is not None:
+        ffi_suffix = (f" + {len(stage1.FFI_CASES)} ffi + "
+                      f"{len(stage1.FFI_ERROR_CASES)} ffi-error + "
+                      f"{len(stage1.FFI_RUNTIME_ERROR_CASES)} "
+                      f"ffi-runtime-error")
     print(f"stage1 self-host: fixed point + {len(stage1.CASES)} programs + "
           f"{len(stage1.ERROR_CASES)} error + "
-          f"{len(stage1.RUNTIME_ERROR_CASES)} runtime-error cases passed")
+          f"{len(stage1.RUNTIME_ERROR_CASES)} runtime-error + "
+          f"{len(stage1.INCLUDE_CASES)} include + "
+          f"{len(stage1.INCLUDE_ERROR_CASES)} include-error"
+          f"{ffi_suffix} cases passed")
     return 0
 
 

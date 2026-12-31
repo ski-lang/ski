@@ -1,0 +1,18 @@
+extern "c" lib shape from "./libshape.so" {
+  type Point {
+    x: f64;
+    y: f64;
+  }
+  type PointPtr = *Point;
+  type Pair = [i32; 2];
+  callback Compare(a: i32, b: i32) => i32;
+  func point_len(p: Point) => f64;
+  func point_new(x: f64, y: f64) => PointPtr owns "point_free";
+  func point_destroy(p: PointPtr) consumes p;
+  func point_sort(base: *Point, n: usize, cmp: Compare) retains cmp;
+  const POINT_MAX: i32 = 16;
+  const SCALE: f64 = 1.5;
+  const NEG: i32 = -3;
+  const LABEL: string = "shape";
+  const ENABLED: bool = true;
+}

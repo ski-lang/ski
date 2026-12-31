@@ -1,0 +1,5 @@
+let include: int = 3;
+
+func add_include(x: int): int {
+  return x + include;
+}

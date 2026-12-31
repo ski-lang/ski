@@ -3876,6 +3876,82 @@ package codegen {
     }
   }
 
+  func cg_compile_manifest_value(value) {
+    if (value == null) {
+      cg_emit(1, 0, 0, 0);
+      return;
+    }
+    let tk = std.type.kind_of(value);
+    if (tk == "string") {
+      let idx = cg_add_const({"kind": 0, "tag": 6, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (tk == "bool") {
+      let b = 0;
+      if (value) { b = 1; }
+      let idx = cg_add_const({"kind": 0, "tag": 1, "value": b});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (tk == "int") {
+      let idx = cg_add_const({"kind": 0, "tag": 2, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (tk == "float") {
+      let idx = cg_add_const({"kind": 0, "tag": 3, "value": value});
+      cg_emit(2, 0, 0, idx);
+      return;
+    }
+    if (tk == "list") {
+      let i = 0;
+      while (i < (value).length()) {
+        cg_compile_manifest_value(value[i]);
+        i += 1;
+      }
+      cg_emit(58, 0, 0, (value).length());
+      return;
+    }
+    if (tk == "dict") {
+      let keys = std.dict.keys(value);
+      let i = 0;
+      while (i < (keys).length()) {
+        let key = keys[i];
+        let kidx = cg_add_const({"kind": 0, "tag": 6, "value": key});
+        cg_emit(2, 0, 0, kidx);
+        cg_compile_manifest_value(value[key]);
+        i += 1;
+      }
+      cg_emit(59, 0, 0, (keys).length());
+      return;
+    }
+    cg_emit(1, 0, 0, 0);
+  }
+
+  func cg_compile_extern_lib(node) {
+    let fields = node["fields"];
+    let name = fields["name"];
+    // B_ffi_bind: open the library with the lowered manifest, like C++.
+    let bind_idx = cg_add_const({"kind": 0, "tag": 14, "value": 194});
+    cg_emit(2, 0, 0, bind_idx);
+    let path_idx = cg_add_const(
+      {"kind": 0, "tag": 6, "value": fields["path"]});
+    cg_emit(2, 0, 0, path_idx);
+    cg_compile_manifest_value(fields["manifest"]);
+    cg_emit(102, 0, 2, 2);
+    if (cg_in_function || (cg_scopes).length() > 0) {
+      let slot = cg_add_slot(name, false);
+      cg_bind_local(name, "slot", slot);
+      cg_emit(17, 1, 0, slot);
+      cg_emit(29, 0, 0, 0);
+    } else {
+      let decl = cg_add_decl(name, false, false);
+      cg_emit(11, 1, 0, decl);
+      cg_emit(29, 0, 0, 0);
+    }
+  }
+
   func cg_compile_binding(node, is_const, exported) {
     let fields = node["fields"];
     let name = fields["name"];
@@ -4588,10 +4664,14 @@ package codegen {
     let path = fields["path"];
     let alias = fields["alias"];
     if (alias == null) { alias = ""; }
+    let base = cg_base_dir;
+    if (std.dict.has(fields, "base_dir") == 1) {
+      base = fields["base_dir"];
+    }
     cg_ir["imports"].append_in_place({
       "path": path,
       "alias": alias,
-      "base": cg_base_dir,
+      "base": base,
       "selections": []
     });
     let idx = (cg_ir["imports"]).length() - 1;
@@ -4604,6 +4684,10 @@ package codegen {
     let kind = node["kind"];
     let fields = node["fields"];
     if (kind == "empty") { return; }
+    if (kind == "extern_lib") {
+      cg_compile_extern_lib(node);
+      return;
+    }
     if (kind == "import") {
       cg_emit_import(node);
       return;
@@ -4628,6 +4712,8 @@ package codegen {
         cg_compile_enum_decl(item, true);
       } else if (item != null && item["kind"] == "impl") {
         cg_compile_impl_decl(item);
+      } else if (item != null && item["kind"] == "extern_lib") {
+        cg_compile_extern_lib(item);
       } else {
         cg_error("codegen does not support this export form", node);
       }
