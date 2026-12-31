@@ -819,6 +819,10 @@ bool pipe_stream_ready(void *data, bool &readable, bool &writable,
         closed = true;
         return true;
     }
+#ifdef _WIN32
+    error = "stream readiness is not supported on this platform";
+    return false;
+#else
     uv_os_fd_t fd = 0;
     if (uv_fileno((uv_handle_t *)&pipe->handle, &fd) != 0) {
         error = "process pipe has no file descriptor";
@@ -833,6 +837,7 @@ bool pipe_stream_ready(void *data, bool &readable, bool &writable,
         writable = false;
     }
     return true;
+#endif
 }
 
 const stream_ops kPipeStreamOps = {

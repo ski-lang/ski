@@ -135,6 +135,10 @@ bool net_stream_ready(void *data, bool &readable, bool &writable,
         closed = true;
         return true;
     }
+#ifdef _WIN32
+    error = "stream readiness is not supported on this platform";
+    return false;
+#else
     uv_os_fd_t fd = 0;
     if (uv_fileno((uv_handle_t *)socket->handle, &fd) != 0) {
         error = "tcp socket has no file descriptor";
@@ -142,6 +146,7 @@ bool net_stream_ready(void *data, bool &readable, bool &writable,
     }
     return stream_fd_ready(static_cast<std::intptr_t>(fd), readable,
                            writable, closed, error);
+#endif
 }
 
 const struct stream_ops net_stream_ops = {
