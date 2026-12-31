@@ -799,6 +799,39 @@ value_t *pipe_stream_write_async(void *data,
                             error);
 }
 
+#ifdef _WIN32
+static bool windows_pipe_ready(uv_os_fd_t raw, int kind, bool &readable,
+                               bool &writable, bool &closed,
+                               std::string &error) {
+    HANDLE handle = (HANDLE)raw;
+    if (!handle || handle == INVALID_HANDLE_VALUE) {
+        closed = true;
+        return true;
+    }
+    if (kind == 0) {
+        /* Child stdin: a named-pipe write end has no portable readiness
+         * probe; report it writable while open. */
+        writable = true;
+        return true;
+    }
+    DWORD available = 0;
+    if (!PeekNamedPipe(handle, NULL, 0, NULL, &available, NULL)) {
+        const DWORD code = GetLastError();
+        if (code == ERROR_BROKEN_PIPE || code == ERROR_PIPE_NOT_CONNECTED ||
+            code == ERROR_NO_DATA) {
+            closed = true;
+            return true;
+        }
+        error = "process pipe readiness failed (windows error " +
+                std::to_string((unsigned long long)code) + ")";
+        return false;
+    }
+    if (available > 0)
+        readable = true;
+    return true;
+}
+#endif
+
 bool pipe_stream_ready(void *data, bool &readable, bool &writable,
                        bool &closed, std::string &error) {
     readable = false;
@@ -819,15 +852,15 @@ bool pipe_stream_ready(void *data, bool &readable, bool &writable,
         closed = true;
         return true;
     }
-#ifdef _WIN32
-    error = "stream readiness is not supported on this platform";
-    return false;
-#else
-    uv_os_fd_t fd = 0;
+    uv_os_fd_t fd{};
     if (uv_fileno((uv_handle_t *)&pipe->handle, &fd) != 0) {
         error = "process pipe has no file descriptor";
         return false;
     }
+#ifdef _WIN32
+    return windows_pipe_ready(fd, pipe->kind, readable, writable, closed,
+                              error);
+#else
     if (!stream_fd_ready(static_cast<std::intptr_t>(fd), readable, writable,
                          closed, error))
         return false;

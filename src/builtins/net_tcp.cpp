@@ -14,6 +14,10 @@
 #include <limits>
 #include "control_runtime.h"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#endif
+
 namespace ski {
 namespace net_internal {
 
@@ -116,6 +120,57 @@ value_t *net_stream_write_async(void *data,
                                 const std::string &bytes,
                                 long long timeout_ms, std::string &error);
 
+#ifdef _WIN32
+static bool windows_socket_ready(uv_os_fd_t raw, bool &readable,
+                                 bool &writable, bool &closed,
+                                 std::string &error) {
+    SOCKET sock = (SOCKET)raw;
+    if (sock == INVALID_SOCKET) {
+        closed = true;
+        return true;
+    }
+    fd_set readfds;
+    fd_set writefds;
+    fd_set exceptfds;
+    FD_ZERO(&readfds);
+    FD_ZERO(&writefds);
+    FD_ZERO(&exceptfds);
+    FD_SET(sock, &readfds);
+    FD_SET(sock, &writefds);
+    FD_SET(sock, &exceptfds);
+    timeval timeout{0, 0};
+    const int rc = ::select(0, &readfds, &writefds, &exceptfds, &timeout);
+    if (rc == SOCKET_ERROR) {
+        error = "socket readiness failed (windows error " +
+                std::to_string((long long)::WSAGetLastError()) + ")";
+        return false;
+    }
+    if (rc == 0)
+        return true;
+    if (FD_ISSET(sock, &exceptfds)) {
+        closed = true;
+        return true;
+    }
+    if (FD_ISSET(sock, &readfds)) {
+        char byte = 0;
+        const int peeked = ::recv(sock, &byte, 1, MSG_PEEK);
+        if (peeked > 0) {
+            readable = true;
+        } else if (peeked == 0) {
+            closed = true;
+        } else {
+            const int code = ::WSAGetLastError();
+            if (code != WSAEWOULDBLOCK) {
+                closed = true;
+            }
+        }
+    }
+    if (FD_ISSET(sock, &writefds))
+        writable = true;
+    return true;
+}
+#endif
+
 bool net_stream_ready(void *data, bool &readable, bool &writable,
                       bool &closed, std::string &error) {
     readable = false;
@@ -135,15 +190,14 @@ bool net_stream_ready(void *data, bool &readable, bool &writable,
         closed = true;
         return true;
     }
-#ifdef _WIN32
-    error = "stream readiness is not supported on this platform";
-    return false;
-#else
-    uv_os_fd_t fd = 0;
+    uv_os_fd_t fd{};
     if (uv_fileno((uv_handle_t *)socket->handle, &fd) != 0) {
         error = "tcp socket has no file descriptor";
         return false;
     }
+#ifdef _WIN32
+    return windows_socket_ready(fd, readable, writable, closed, error);
+#else
     return stream_fd_ready(static_cast<std::intptr_t>(fd), readable,
                            writable, closed, error);
 #endif
