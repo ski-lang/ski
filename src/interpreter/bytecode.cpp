@@ -1455,15 +1455,46 @@ void analyze_ir_types_impl(
             case Op::GetFieldName:
                 generic_stack_op(2, 1);
                 break;
-            case Op::GetIndexBaseCached:
+            case Op::GetIndexBaseCached: {
                 if (ins.b >= ir.index_ops.size()) {
                     fail_analysis("missing-index-descriptor");
                     break;
                 }
-                generic_stack_op(
-                    ir.index_ops[ins.b].const_key != UINT32_MAX ? 0 : 1,
-                    1);
+                const ski::bc::IndexDesc &desc =
+                    ir.index_ops[ins.b];
+                const bool const_key =
+                    desc.const_key != UINT32_MAX &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].kind ==
+                        ConstantKind::Value &&
+                    ir.consts[desc.const_key].value != nullptr;
+                const value_t *index_key =
+                    const_key ? ir.consts[desc.const_key].value.get()
+                              : nullptr;
+                const bool scalar_key =
+                    index_key &&
+                    (index_key->type == T_int ||
+                     index_key->type == T_float ||
+                     index_key->type == T_bool ||
+                     index_key->type == T_char ||
+                     index_key->type == T_byte ||
+                     index_key->type == T_string);
+                if (desc.base_kind == ski::bc::IndexBaseKind::Global &&
+                    desc.fields.size() == 1 && !desc.fields[0] &&
+                    (desc.slices.empty() || !desc.slices[0]) &&
+                    scalar_key && desc.scalar_result_kind >= 1 &&
+                    desc.scalar_result_kind <= 5) {
+                    const ScalarKind kind =
+                        static_cast<ScalarKind>(
+                            desc.scalar_result_kind);
+                    const IrTypeFact fact = fact_exact(kind);
+                    push(fact);
+                    set_result(fact);
+                } else {
+                    generic_stack_op(const_key ? 0 : 1, 1);
+                }
                 break;
+            }
             case Op::NewStruct:
             case Op::NewEnum:
                 if (ins.b >= ir.constructs.size()) {

@@ -305,7 +305,7 @@ class scalar_lowerer {
 
     void load_helper_fields(const std::vector<std::pair<const char *, int>> &fields) {
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 166; ++i)
+        for (int i = 0; i < 167; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (const auto &field : fields) {
@@ -818,7 +818,7 @@ class scalar_lowerer {
         const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
                                       113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 166; ++i)
+        for (int i = 0; i < 167; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -926,6 +926,7 @@ class scalar_lowerer {
             {"scalar_tail_request", 127},
             {"scalar_tail_take_entry", 128},
             {"scalar_tail_args", 129},
+            {"scalar_index_global", 167},
         });
         for (uint32_t i = 0; i < proto_.nparams; ++i) {
             const ScalarParamInfo *param = param_info(i);
@@ -1708,6 +1709,110 @@ class scalar_lowerer {
                          std::to_string(argc) + ")");
                     line("ret i32 2");
                     falls_through = false;
+                    break;
+                }
+                case ski::bc::Op::GetIndexBaseCached: {
+                    if (!internal_ || ins.b >= proto_.index_ops.size())
+                        return false;
+                    const ski::bc::IndexDesc &desc =
+                        proto_.index_ops[ins.b];
+                    const ScalarKind out_kind = info.result_kind;
+                    if (out_kind == ScalarKind::None ||
+                        desc.base_kind !=
+                            ski::bc::IndexBaseKind::Global ||
+                        desc.fields.size() != 1 || desc.fields[0] ||
+                        (!desc.slices.empty() && desc.slices[0]) ||
+                        desc.const_key >= proto_.consts.size() ||
+                        proto_.consts[desc.const_key].kind !=
+                            ski::bc::ConstantKind::Value ||
+                        !proto_.consts[desc.const_key].value)
+                        return false;
+                    const value_t *key =
+                        proto_.consts[desc.const_key].value.get();
+                    long long key_kind = 0;
+                    long long key_bits = 0;
+                    std::string key_text;
+                    bool key_is_string = false;
+                    switch (key->type) {
+                        case T_int:
+                            key_kind = 1;
+                            key_bits = ((const int_value_t *)key)->value;
+                            break;
+                        case T_float: {
+                            key_kind = 2;
+                            const double number =
+                                ((const float_value_t *)key)->value;
+                            uint64_t bits = 0;
+                            std::memcpy(&bits, &number, sizeof(bits));
+                            key_bits = static_cast<long long>(bits);
+                            break;
+                        }
+                        case T_bool:
+                            key_kind = 3;
+                            key_bits =
+                                ((const bool_value_t *)key)->value ? 1 : 0;
+                            break;
+                        case T_char:
+                            key_kind = 4;
+                            key_bits = ((const char_value_t *)key)->value;
+                            break;
+                        case T_byte:
+                            key_kind = 5;
+                            key_bits = ((const byte_value_t *)key)->value;
+                            break;
+                        case T_string:
+                            key_kind = 6;
+                            key_is_string = true;
+                            key_text = ((const string_value_t *)key)->value
+                                           ? ((const string_value_t *)key)
+                                                 ->value
+                                           : "";
+                            break;
+                        default:
+                            return false;
+                    }
+                    const std::string id = std::to_string(next_++);
+                    const std::string base_gname =
+                        "@" + symbol_ + "_scalar_idx_base_" + id;
+                    globals_ += base_gname +
+                                " = private unnamed_addr constant [" +
+                                std::to_string(desc.base_name.size() + 1) +
+                                " x i8] c\"" +
+                                scalar_llvm_string(desc.base_name) +
+                                "\\00\"\n";
+                    std::string key_ptr = "null";
+                    long long key_len = 0;
+                    if (key_is_string) {
+                        const std::string key_gname =
+                            "@" + symbol_ + "_scalar_idx_key_" + id;
+                        globals_ += key_gname +
+                                    " = private unnamed_addr constant [" +
+                                    std::to_string(key_text.size() + 1) +
+                                    " x i8] c\"" +
+                                    scalar_llvm_string(key_text) +
+                                    "\\00\"\n";
+                        key_ptr = key_gname;
+                        key_len = static_cast<long long>(key_text.size());
+                    }
+                    set_location(loc);
+                    const std::string ok = fresh("idxok");
+                    line(ok + " = call i64 %h_scalar_index_global(i64 " +
+                         std::to_string(desc.base_index) + ", ptr " +
+                         base_gname + ", i64 " +
+                         std::to_string(key_kind) + ", i64 " +
+                         std::to_string(key_bits) + ", ptr " + key_ptr +
+                         ", i64 " + std::to_string(key_len) + ", i64 " +
+                         std::to_string(static_cast<int>(out_kind)) +
+                         ", ptr %st_" + std::to_string(depth) + ")");
+                    const std::string failed = fresh("idxfail");
+                    line(failed + " = icmp eq i64 " + ok + ", 0");
+                    const std::string fail_label = label("Lidxfail");
+                    const std::string ok_label = label("Lidxok");
+                    line("br i1 " + failed + ", label %" + fail_label +
+                         ", label %" + ok_label);
+                    label_line(fail_label);
+                    emit_failure_return();
+                    label_line(ok_label);
                     break;
                 }
                 case ski::bc::Op::LoadConst: {

@@ -1379,6 +1379,38 @@ bool run_from_source() {
             }
             freeval(fn);
         }
+        bool global_index_plan_ok = false;
+        {
+            struct value_t *fn = nullptr;
+            std::string index_error;
+            script_eval_options p7_options = options;
+            p7_options.isolated_scope = false;
+            global_index_plan_ok = script_eval(
+                "let p7_mapping = {\"key\": 3, \"other\": 5};\n"
+                "let p7_xs = [10, 20, 30];\n"
+                "func p7_read(n: int): int {\n"
+                "  let total = 0;\n"
+                "  let i = 0;\n"
+                "  while (i < n) {\n"
+                "    total = total + p7_mapping[\"key\"] + p7_xs[1];\n"
+                "    i += 1;\n"
+                "  }\n"
+                "  return total;\n"
+                "}\nlet p7_warm = p7_read(1);\np7_read\n",
+                p7_options, fn, index_error) && fn && fn->type == T_func;
+            if (global_index_plan_ok) {
+                ski::intrusive_ptr<function_def> def =
+                    ((struct func_value_t *)fn)->def;
+                ski::bc::BytecodeIrPtr ir =
+                    ski_vm_prepare_function_body(def);
+                global_index_plan_ok =
+                    ir && ir->scalar_plan.eligible;
+                if (!global_index_plan_ok)
+                    std::fprintf(stderr,
+                                 "global index scalar plan missing\n");
+            }
+            freeval(fn);
+        }
         bool untyped_direct_plan_ok = false;
         {
             struct value_t *pair = nullptr;
@@ -1450,7 +1482,7 @@ bool run_from_source() {
             !byte_shift_ok || !byte_neg_ok || !byte_not_ok ||
             !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
             !inferred_return_ok || !inferred_params_ok ||
-            !struct_fields_ok ||
+            !struct_fields_ok || !global_index_plan_ok ||
             !recursive_plan_ok || !untyped_direct_plan_ok ||
             !defer_boundary_ok || !handler_boundary_ok ||
             !closure_boundary_ok || !mixed_return_boundary_ok ||

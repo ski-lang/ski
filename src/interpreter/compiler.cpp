@@ -3101,6 +3101,27 @@ struct Compiler {
                                     add_index_read_cache();
                                 ir.index_ops[desc].const_key =
                                     add_value(key);
+                                if (kind == ski::bc::IndexBaseKind::Global) {
+                                    struct type_constraint hint{};
+                                    if (recorded_type_constraint(node, hint)) {
+                                        const ski::bc::ScalarKind scalar =
+                                            ski::bc::scalar_kind_from_constraint(
+                                                &hint);
+                                        const bool scalar_key =
+                                            key->type == T_int ||
+                                            key->type == T_float ||
+                                            key->type == T_bool ||
+                                            key->type == T_char ||
+                                            key->type == T_byte ||
+                                            key->type == T_string;
+                                        if (scalar !=
+                                                ski::bc::ScalarKind::None &&
+                                            scalar_key)
+                                            ir.index_ops[desc]
+                                                .scalar_result_kind =
+                                                static_cast<uint8_t>(scalar);
+                                    }
+                                }
                                 freeval(key);
                                 emit(Op::GetIndexBaseCached, 0, 0, desc,
                                      here);

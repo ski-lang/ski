@@ -274,9 +274,13 @@ struct ski_aot_helpers {
     /* Return a diagnostic-stack token that preserves all currently active
      * frames when passed to scalar_call_leave. */
     long long (*scalar_diag_base)();
+    /* Constant-key global container read for unboxed scalar functions. */
+    long long (*scalar_index_global)(long long, const char *, long long,
+                                     long long, const char *, long long,
+                                     long long, void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 83;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 84;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

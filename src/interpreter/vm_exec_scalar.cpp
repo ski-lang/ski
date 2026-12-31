@@ -1233,6 +1233,36 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 pc_ = 0;
                 break;
             }
+            case Op::GetIndexBaseCached: {
+                if (ins.b >= p->index_ops.size() ||
+                    info.result_kind == SK::None) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar index descriptor");
+                    return abort_now();
+                }
+                const ski::bc::IndexDesc &desc = p->index_ops[ins.b];
+                if (desc.base_kind != ski::bc::IndexBaseKind::Global ||
+                    desc.fields.size() != 1 || desc.fields[0] ||
+                    (!desc.slices.empty() && desc.slices[0]) ||
+                    desc.const_key >= p->consts.size() ||
+                    p->consts[desc.const_key].kind !=
+                        ski::bc::ConstantKind::Value ||
+                    !p->consts[desc.const_key].value) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar index descriptor");
+                    return abort_now();
+                }
+                scalar_set_location(loc);
+                uint64_t bits = 0;
+                if (!ski::scalar::read_global_const_index_value(
+                        static_cast<long long>(desc.base_index),
+                        desc.base_name.c_str(),
+                        p->consts[desc.const_key].value.get(),
+                        static_cast<uint8_t>(info.result_kind), bits))
+                    return abort_now();
+                stack[depth] = bits;
+                break;
+            }
             case Op::LoadConst: {
                 uint64_t bits = 0;
                 if (!scalar_constant_bits(p->consts[ins.b], info.result_kind,

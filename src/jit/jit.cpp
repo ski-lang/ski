@@ -75,6 +75,9 @@ SKI_JIT_SYSV int ski_jit_scalar_binary_bits(uint64_t lhs_bits,
 SKI_JIT_SYSV int ski_jit_scalar_negate_bits(uint64_t bits,
                                             uint64_t *out_bits, int kind,
                                             int line, int column);
+SKI_JIT_SYSV int ski_jit_scalar_index_global_bits(
+    const ski::bc::BytecodeIr *ir, uint32_t desc_index, int out_kind,
+    uint64_t *out_bits, int line, int column);
 SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
 SKI_JIT_SYSV int ski_jit_scalar_self_guard(
     function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
@@ -2193,6 +2196,27 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &ir, bool top_level,
                 uint64_t bits = 0;
                 if (!scalar_constant_bits(ir.consts[ins.b],
                                           info.result_kind, bits))
+                    return false;
+                break;
+            }
+            case ski::bc::Op::GetIndexBaseCached: {
+                if (ins.b >= ir.index_ops.size() ||
+                    info.result_kind == ski::bc::ScalarKind::None)
+                    return false;
+                const ski::bc::IndexDesc &desc = ir.index_ops[ins.b];
+                if (desc.base_kind != ski::bc::IndexBaseKind::Global ||
+                    desc.fields.size() != 1 || desc.fields[0] ||
+                    (!desc.slices.empty() && desc.slices[0]) ||
+                    desc.const_key >= ir.consts.size() ||
+                    ir.consts[desc.const_key].kind !=
+                        ski::bc::ConstantKind::Value ||
+                    !ir.consts[desc.const_key].value)
+                    return false;
+                const value_t *key = ir.consts[desc.const_key].value.get();
+                if (!key ||
+                    (key->type != T_int && key->type != T_float &&
+                     key->type != T_bool && key->type != T_char &&
+                     key->type != T_byte && key->type != T_string))
                     return false;
                 break;
             }
@@ -10991,6 +11015,22 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 frame_store(stack_off(depth), rax);
                 break;
             }
+            case ski::bc::Op::GetIndexBaseCached: {
+                const SK kind = info.result_kind;
+                if (kind == SK::None)
+                    return -1;
+                a.mov(rdi, asmjit::imm(reinterpret_cast<uint64_t>(
+                              reinterpret_cast<uintptr_t>(&ir))));
+                a.mov(esi, asmjit::imm(ins.b));
+                a.mov(edx, asmjit::imm(static_cast<int>(kind)));
+                a.lea(rcx, ptr(rbp, stack_off(depth)));
+                a.mov(r8d, asmjit::imm(loc.line));
+                a.mov(r9d, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_scalar_index_global_bits));
+                a.test(eax, eax);
+                a.jz(abort_label);
+                break;
+            }
             case ski::bc::Op::Call: {
                 if (!recursive)
                     return -1;
@@ -11422,6 +11462,8 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
             case ski::bc::Op::LoadGlobal:
                 return 0;
             case ski::bc::Op::LoadName:
+                return 0;
+            case ski::bc::Op::GetIndexBaseCached:
                 return 0;
             case ski::bc::Op::Call:
                 return 0;
@@ -18351,6 +18393,21 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 frame_store(stack_off(depth), xzr);
                 break;
             }
+            case ski::bc::Op::GetIndexBaseCached: {
+                const SK kind = info.result_kind;
+                if (kind == SK::None)
+                    return -1;
+                a.mov(x0, asmjit::imm(reinterpret_cast<uint64_t>(
+                             reinterpret_cast<uintptr_t>(&ir))));
+                a.mov(x1, asmjit::imm(ins.b));
+                a.mov(x2, asmjit::imm(static_cast<int>(kind)));
+                address_of(x3, stack_off(depth));
+                a.mov(x4, asmjit::imm(loc.line));
+                a.mov(x5, asmjit::imm(loc.column));
+                call_addr(fn_address(&ski_jit_scalar_index_global_bits));
+                a.cbz(w0, abort_label);
+                break;
+            }
             case ski::bc::Op::Call: {
                 if (!recursive)
                     return -1;
@@ -18776,6 +18833,8 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
             case ski::bc::Op::LoadGlobal:
                 return 0;
             case ski::bc::Op::LoadName:
+                return 0;
+            case ski::bc::Op::GetIndexBaseCached:
                 return 0;
             case ski::bc::Op::Call:
                 return 0;

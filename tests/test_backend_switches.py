@@ -72,6 +72,24 @@ PROGRAMS = [
         ["31", "55", "300"],
     ),
     (
+        "global-const-index",
+        "import std;\n"
+        "let m = {\"key\": 3, \"other\": 5};\n"
+        "let xs = [10, 20, 30];\n"
+        "func read(n: int): int {\n"
+        "  let total: int = 0;\n"
+        "  let i: int = 0;\n"
+        "  while (i < n) {\n"
+        "    total = total + m[\"key\"] + xs[1];\n"
+        "    i += 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        'std.console.write_line(str(read(4)));\n'
+        'std.console.write_line(str(m["other"]));\n',
+        ["92", "5"],
+    ),
+    (
         "containers-dynamic-calls",
         "import std;\n"
         "func apply(fn, x) { return fn(x); }\n"

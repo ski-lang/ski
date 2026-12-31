@@ -5459,6 +5459,24 @@ void scalar_call_leave_op(long long token) {
         diag_pop_call();
 }
 
+long long scalar_index_global_op(long long base_slot,
+                                 const char *base_name, long long key_kind,
+                                 long long key_bits, const char *key_string,
+                                 long long key_len, long long out_kind,
+                                 void *out_bits) {
+    if (!out_bits || out_kind < 1 || out_kind > 5)
+        return 0;
+    std::uint64_t bits = 0;
+    if (!ski::scalar::read_global_const_index(
+            base_slot, base_name, static_cast<std::uint8_t>(key_kind),
+            static_cast<std::uint64_t>(key_bits), key_string,
+            static_cast<std::size_t>(key_len),
+            static_cast<std::uint8_t>(out_kind), bits))
+        return 0;
+    *reinterpret_cast<std::uint64_t *>(out_bits) = bits;
+    return 1;
+}
+
 void *store_global_name(long long slot, const char *name, void *value) {
     struct symbol *sym = current_global_symbol(slot, name);
     if (!sym) {
@@ -7276,6 +7294,7 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_call_enter = &scalar_call_enter_op;
     helpers.scalar_call_leave = &scalar_call_leave_op;
     helpers.scalar_diag_base = &scalar_diag_base_op;
+    helpers.scalar_index_global = &scalar_index_global_op;
     helpers.scalar_direct_resolve = &scalar_direct_resolve_op;
     helpers.scalar_direct_guard = &scalar_direct_guard_op;
     helpers.scalar_direct_call_enter = &scalar_direct_call_enter_op;

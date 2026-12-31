@@ -527,6 +527,32 @@ extern "C" SKI_JIT_SYSV int ski_jit_scalar_binary_bits(
     return 0;
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_scalar_index_global_bits(
+    const ski::bc::BytecodeIr *ir, uint32_t desc_index, int out_kind,
+    uint64_t *out_bits, int line, int column) {
+    jit_set_location(line, column);
+    if (!ir || !out_bits || desc_index >= ir->index_ops.size())
+        return 0;
+    const ski::bc::IndexDesc &desc = ir->index_ops[desc_index];
+    if (desc.base_kind != ski::bc::IndexBaseKind::Global ||
+        desc.fields.size() != 1 || desc.fields[0] ||
+        (!desc.slices.empty() && desc.slices[0]) ||
+        desc.const_key >= ir->consts.size() ||
+        ir->consts[desc.const_key].kind !=
+            ski::bc::ConstantKind::Value ||
+        !ir->consts[desc.const_key].value) {
+        yyerror("invalid scalar index descriptor");
+        return 0;
+    }
+    const value_t *key = ir->consts[desc.const_key].value.get();
+    return ski::scalar::read_global_const_index_value(
+               static_cast<long long>(desc.base_index),
+               desc.base_name.c_str(), key,
+               static_cast<std::uint8_t>(out_kind), *out_bits)
+               ? 1
+               : 0;
+}
+
 extern "C" SKI_JIT_SYSV int ski_jit_scalar_negate_bits(
     uint64_t bits, uint64_t *out_bits, int kind, int line, int column) {
     jit_set_location(line, column);

@@ -577,3 +577,8 @@ CI 策略：
   - 以独立标量槽位替换结构体字段（保留字段名、类型与 const 属性，并清理所有字段初始化 / 控制流跳转映射），将只读常量字段读取 `GET_INDEX_BASE_CACHED` 重写为 `LOAD_SLOT`；任何槽位逃逸、别名、字段写入、IndexDesc / StoreBack 引用、跳入初始化序列或非标量字段都会拒绝该候选并保留原始通用路径；
   - 重写发生在 `build_scalar_plan` 之前，因此流程槽位分析可自动证明字段槽位类型并让 `field_bench` 的 `sum` 进入共享 VM / JIT / AOT scalar plan；`ScalarPlan::version` / 序列化 / AOT helper 表不变；
   - `aot_probe_test` 新增局部结构体字段循环 native probe（含 `struct_write` 写回边界保持 generic）；`jit_smoke` 新增结构体字段读取、字段写入和结构体逃逸返回的 VM/JIT 差分；`benchmarks/opt_stats_baseline.json` 同步更新 `field_bench` 指标。
+- **受保护常量 key 全局容器读取 P7 首批（2026-12-31）**
+  - `IndexDesc` 增加编译期 `scalar_result_kind` hint：compiler 仅对 `base_kind == Global`、常量 scalar key、AST `index_node` 结果类型为 `Proven` 闭合标量的 `GetIndexBaseCached` 写入 hint；`analyze_ir_types` 在描述符校验（全局 base、单字段普通索引、常量 value key、闭合 result kind）全部成立时导出精确标量结果，其余动态索引 / 写入 / 非全局 base 保持通用路径；
+  - 共享 `scalar_contract` 新增常量 key 全局容器读取契约（支持 int / float / bool / char / byte / string key，返回 unboxed 标量 bits；读取直接复用通用 member/index 语义，缺键、错误 key、未初始化符号保持原有诊断）；
+  - VM scalar frame、JIT x86-64 / AArch64 scalar codegen 与 Native AOT scalar lowering 同步支持该 op：VM/JIT 传 IR descriptor 与目标 kind，AOT 在 lowering 时内嵌 base/key 常量并调用 provider helper `scalar_index_global`（`kSkiAotHelpersVersion = 84`）；运行时每次读取实际全局容器，语义保持一致；
+  - `aot_probe_test` 新增全局常量字典/列表读取 scalar plan 断言；`backend_switches_test` 新增 `global-const-index` 在 VM/JIT/AOT 及开关矩阵下运行；`jit_smoke` 既有 `index-bench` / `index-error` 覆盖 scalar 读取与缺键诊断；`index_bench` 的 `read` 进入 scalar plan；`benchmarks/opt_stats_baseline.json` 同步更新 `index_bench` 指标（`1/2` eligible、12 typed scalar ops）。

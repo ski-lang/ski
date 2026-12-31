@@ -277,6 +277,11 @@ struct IndexDesc {
      * field read.  Runtime consumers verify the field name at that index and
      * fall back to the full lookup when it is zero or does not match. */
     uint16_t field_hint = 0;
+    /* Compile-time Proven scalar result kind for a constant-key global
+     * container read (ScalarKind numeric value; 0 = unknown).  The completed
+     * ScalarPlan carries the kind to serialized consumers; this hint is not
+     * part of the serialized index descriptor. */
+    uint8_t scalar_result_kind = 0;
 };
 
 struct ImportSelectionDesc {

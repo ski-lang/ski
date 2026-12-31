@@ -48,6 +48,28 @@ value_t *apply_float_binary(char op, double lhs, double rhs);
 value_t *apply_int_negate(long long value);
 value_t *apply_float_negate(double value);
 
+/* Constant-key global container read for scalar fast paths.  The helper
+ * returns owned scalar bits (float as IEEE-754 bits) and reports the same
+ * key/symbol errors as the generic member-read path on failure. */
+enum class ScalarIndexKeyKind : std::uint8_t {
+    Int = 1,
+    Float = 2,
+    Bool = 3,
+    Char = 4,
+    Byte = 5,
+    String = 6,
+};
+
+bool read_global_const_index(long long base_slot, const char *base_name,
+                             std::uint8_t key_kind, std::uint64_t key_bits,
+                             const char *key_string, std::size_t key_len,
+                             std::uint8_t out_kind, std::uint64_t &out_bits);
+bool read_global_const_index_value(long long base_slot,
+                                   const char *base_name,
+                                   const value_t *key,
+                                   std::uint8_t out_kind,
+                                   std::uint64_t &out_bits);
+
 /* Pack a scalar direct-call signature (return kind + parameter kinds) for the
  * AOT helper table.  Kinds use the bytecode ScalarKind numeric values. */
 std::uint64_t pack_scalar_direct_signature(
