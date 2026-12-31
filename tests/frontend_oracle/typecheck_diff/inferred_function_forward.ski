@@ -1,0 +1,4 @@
+func later(y) { return y + 1; }
+func fwd(x) { return later(x); }
+let a: string = fwd(2);
+let b: string = fwd(2.5);

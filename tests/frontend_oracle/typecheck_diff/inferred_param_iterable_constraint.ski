@@ -1,0 +1,4 @@
+func walk(x) { for v in x { return v; } return null; }
+walk(1);
+func pairs(x) { for (k, v) in x { return k; } return null; }
+pairs(1);

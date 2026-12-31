@@ -2213,6 +2213,61 @@ println(joined + ":" + str(powered));
 ''',
         "null:null:null:0\n5:8:9:null\nabc:9\n",
     ),
+    (
+        "inferred_functions_and_methods",
+        '''
+func id(x) { return x; }
+func add(a, b) { return a + b; }
+func plus1(x) { return x + 1; }
+func fib(n) {
+  if (n < 2) { return n; }
+  return fib(n - 1) + fib(n - 2);
+}
+struct Box {
+  v: int;
+  func add(self, x) { return self.v + x; }
+  func id(self, y) { return y; }
+}
+let b = Box { v: 10 };
+func apply(f, v) { return f(v); }
+func later(y) { return y + 1; }
+func forward(x) { return later(x); }
+println(str(id(7)) + ":" + str(add(2, 3)) + ":" + add("a", "b") +
+        ":" + str(plus1(1.5)) + ":" + str(fib(6)));
+println(str(b.add(5)) + ":" + str(b.id(9)) + ":" +
+        str(apply(plus1, 4)) + ":" + str(forward(5)));
+''',
+        "7:5:ab:2.5:8\n15:9:5:6\n",
+    ),
+    (
+        "namespace_in_place_call",
+        '''import std;
+func remove_key(d, key) {
+  std.dict.delete_in_place(d, key);
+  return std.dict.get({"a": 1}, "a", 0);
+}
+let table = {"x": 1, "y": 2};
+std.dict.delete_in_place(table, "x");
+println(str(std.dict.has(table, "x")) + ":" +
+        str(remove_key({"z": 3}, "z")));
+''',
+        "0:1\n",
+    ),
+    (
+        "inferred_parameter_constraints",
+        '''import std.ops;
+func inc(x) { return x + 1; }
+func choose(x) { return x + "!"; }
+func first(xs) { return xs[0]; }
+func walk(xs) {
+  for v in xs { return v; }
+  return 0;
+}
+println(str(inc(2)) + ":" + choose("a") + ":" +
+        str(first([3, 4])) + ":" + str(walk([5, 6])));
+''',
+        "3:a!:3:5\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -2677,6 +2732,25 @@ ERROR_CASES = [
         "  let v: int = p?.x;\n"
         "  return v;\n"
         "}\n",
+        "TYP0001",
+    ),
+    (
+        "inferred_return_mismatch",
+        "func id(x) { return x; }\n"
+        "let s: string = id(1);\n",
+        "TYP0001",
+    ),
+    (
+        "inferred_param_constraint_reject",
+        "import std.ops;\n"
+        "func inc(x) { return x + 1; }\n"
+        'inc("s");\n',
+        "TYP0001",
+    ),
+    (
+        "inferred_param_string_constraint_reject",
+        'func cat(x) { return x + "!"; }\n'
+        "cat(1);\n",
         "TYP0001",
     ),
 ]

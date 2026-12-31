@@ -1,0 +1,3 @@
+import std.ops;
+func use(x) { return x[0] + x; }
+use(1);

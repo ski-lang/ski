@@ -1,0 +1,4 @@
+import std.ops;
+func inc(x) { return x + 1; }
+let f = inc;
+f("s");

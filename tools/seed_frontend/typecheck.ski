@@ -29,8 +29,39 @@ package typecheck {
   let tc_last_error_message = "";
   let tc_lambda_param_names = {};
   let tc_lambda_param_types = {};
+  let tc_func_ast_nodes = [];
+  let tc_implicit_uid = 0;
+  let tc_body_eval_active = {};
+  let tc_body_eval_depth = 0;
+  let tc_call_return_cache = {};
+  let tc_silent_depth = 0;
+  let tc_returns_acc = [];
+  let tc_std_ops_visible = false;
+  let tc_pi_names = [];
+  let tc_pi_removed = {};
+  let tc_pi_iter = [];
+  let tc_pi_pow_base = [];
+  let tc_pi_pow_exp = [];
+  let tc_pi_index = [];
+  let tc_pi_mindex = [];
+  let tc_pi_band = [];
+  let tc_pi_bor = [];
+  let tc_pi_bxor = [];
+  let tc_pi_shl = [];
+  let tc_pi_shr = [];
+  let tc_pi_ushr = [];
+  let tc_pi_add = [];
+  let tc_pi_sub = [];
+  let tc_pi_mul = [];
+  let tc_pi_div = [];
+  let tc_pi_mod = [];
+  let tc_pi_neg = [];
+  let tc_pi_method = [];
+  let tc_pi_results = [];
+  let tc_fn_type_constraints = {};
 
   func tc_add_error(code, message, node) {
+    if (tc_silent_depth > 0) { return; }
     tc_error_count += 1;
     tc_last_error_message = message;
     tc_diags.push({
@@ -43,6 +74,7 @@ package typecheck {
   }
 
   func tc_add_warning(code, message, node) {
+    if (tc_silent_depth > 0) { return; }
     let sp = node["span"];
     let key = str(sp["startOffset"]) + ":" + code + ":" + message;
     if (std.dict.has(tc_warn_seen, key) == 1) { return; }
@@ -223,13 +255,114 @@ package typecheck {
     return args[1];
   }
 
+  func tc_is_open_var(ty): bool {
+    if (ty == null) { return false; }
+    let text = str(ty);
+    return std.string.contains(text, "__implicit_") == 1;
+  }
+
+  func tc_union_top_parts(ty): any {
+    if (ty == null) { return []; }
+    let text = str(ty);
+    if (std.string.contains(text, "|") == 0) { return [text]; }
+    return tc_fn_split_top(text, 124);
+  }
+
+  func tc_join_type_parts(parts) {
+    let out = [];
+    let i = 0;
+    while (i < (parts).length()) {
+      let part = parts[i];
+      if (part == null || part == "") { i += 1; continue; }
+      if (part == "any") { return "any"; }
+      let sub = tc_union_top_parts(part);
+      let j = 0;
+      while (j < (sub).length()) {
+        let item = sub[j];
+        if (item == "any") { return "any"; }
+        let found = false;
+        let k = 0;
+        while (k < (out).length()) {
+          if (out[k] == item) { found = true; break; }
+          k += 1;
+        }
+        if (!found) { out.append_in_place(item); }
+        j += 1;
+      }
+      i += 1;
+    }
+    if ((out).length() == 0) { return "any"; }
+    if ((out).length() == 1) { return out[0]; }
+    if ((out).length() == 2) {
+      if (out[0] == "null") {
+        return tc_type_nullable(out[1]);
+      }
+      if (out[1] == "null") {
+        return tc_type_nullable(out[0]);
+      }
+    }
+    let rec = "";
+    let ri = 0;
+    while (ri < (out).length()) {
+      if (ri > 0) { rec = rec + "|"; }
+      rec = rec + out[ri];
+      ri += 1;
+    }
+    return rec;
+  }
+
+  func tc_minimize_union(ty) {
+    if (ty == null) { return null; }
+    let text = str(ty);
+    if (std.string.contains(text, "|") == 0) { return text; }
+    return tc_join_type_parts(tc_union_top_parts(text));
+  }
+
   func tc_join_types(a, b) {
     if (a == null || a == "" || a == "any") { return "any"; }
     if (b == null || b == "" || b == "any") { return "any"; }
     if (a == b) { return a; }
-    if (tc_compatible(a, b)) { return a; }
-    if (tc_compatible(b, a)) { return b; }
-    return "any";
+    if (tc_is_open_var(a) || tc_is_open_var(b)) {
+      return tc_join_type_parts([a, b]);
+    }
+    let ap = tc_union_top_parts(a);
+    let bp = tc_union_top_parts(b);
+    let all = [];
+    let i = 0;
+    while (i < (ap).length()) { all.append_in_place(ap[i]); i += 1; }
+    i = 0;
+    while (i < (bp).length()) { all.append_in_place(bp[i]); i += 1; }
+    let out = [];
+    i = 0;
+    while (i < (all).length()) {
+      let item = all[i];
+      if (item == "any") { return "any"; }
+      let skip = false;
+      let j = 0;
+      while (j < (out).length()) {
+        if (out[j] == item) { skip = true; break; }
+        if (tc_compatible(out[j], item) && tc_compatible(item, out[j])) {
+          skip = true; break;
+        }
+        j += 1;
+      }
+      if (!skip) { out.append_in_place(item); }
+      i += 1;
+    }
+    if ((out).length() == 0) { return "any"; }
+    if ((out).length() == 1) { return out[0]; }
+    let numeric = true;
+    i = 0;
+    while (i < (out).length()) {
+      let item = out[i];
+      if (item != "int" && item != "float" &&
+          item != "number" && item != "byte") {
+        numeric = false;
+      }
+      i += 1;
+    }
+    if (numeric) { return "number"; }
+    return tc_join_type_parts(out);
   }
 
   func tc_refine_gen_send(name, expected) {
@@ -270,6 +403,54 @@ package typecheck {
   func tc_type_display(ty) {
     if (ty == null) { return "any"; }
     ty = tc_strip_opt_marker(ty);
+    if (std.string.starts_with(ty, "(") == 0 &&
+        std.string.contains(ty, "|") == 1) {
+      let parts = tc_union_top_parts(ty);
+      if ((parts).length() > 1) {
+        let out = "union<";
+        let i = 0;
+        while (i < (parts).length()) {
+          if (i > 0) { out = out + ", "; }
+          out = out + tc_type_display(std.string.trim(parts[i]));
+          i += 1;
+        }
+        return out + ">";
+      }
+    }
+    if (std.string.starts_with(ty, "(") == 0 &&
+        std.string.contains(ty, "&") == 1) {
+      let parts = tc_fn_split_top(ty, 38);
+      if ((parts).length() > 1) {
+        let out = "";
+        let i = 0;
+        while (i < (parts).length()) {
+          if (i > 0) { out = out + " & "; }
+          out = out + tc_type_display(std.string.trim(parts[i]));
+          i += 1;
+        }
+        return out;
+      }
+    }
+    if (std.string.starts_with(ty, "(") == 0 &&
+        std.string.ends_with(ty, ">") == 1) {
+      let lt = std.string.find(ty, "<");
+      if (lt > 0) {
+        let base = std.string.trim(std.string.substr(ty, 0, lt));
+        let inner = std.string.trim(
+          std.string.substr(ty, lt + 1, (ty).length() - lt - 2));
+        let parts = tc_split_type_args(inner);
+        if ((parts).length() > 0) {
+          let out = base + "<";
+          let i = 0;
+          while (i < (parts).length()) {
+            if (i > 0) { out = out + ", "; }
+            out = out + tc_type_display(parts[i]);
+            i += 1;
+          }
+          return out + ">";
+        }
+      }
+    }
     let data = std.string.as_bytes(ty);
     let n = (data).length();
     let out = "";
@@ -513,6 +694,7 @@ package typecheck {
     if (std.string.starts_with(text, "type:") == 1) { return; }
     if (std.string.starts_with(text, "builtin:") == 1) { return; }
     if (std.dict.has(tc_generic_vars, text) == 1) { return; }
+    if (std.string.contains(text, "__implicit_") == 1) { return; }
     if (!tc_is_nullable_type(text)) { return; }
     let sp = node["span"];
     let message = "possibly null value used as " + use +
@@ -677,6 +859,43 @@ package typecheck {
 
   func tc_compatible(expected, actual) {
     if (expected == "any" || actual == "any") { return true; }
+    if (tc_is_open_var(expected) || tc_is_open_var(actual)) { return true; }
+    if (std.string.contains(expected, "|") == 1 &&
+        std.string.starts_with(expected, "(") == 0) {
+      let eparts = tc_union_top_parts(expected);
+      if ((eparts).length() > 1) {
+        if (std.string.contains(actual, "|") == 1) {
+          let aparts = tc_union_top_parts(actual);
+          if ((aparts).length() > 1) {
+            let ai = 0;
+            while (ai < (aparts).length()) {
+              let matched = false;
+              let ei = 0;
+              while (ei < (eparts).length()) {
+                if (tc_compatible(eparts[ei], aparts[ai])) {
+                  matched = true;
+                  break;
+                }
+                ei += 1;
+              }
+              if (!matched) { return false; }
+              ai += 1;
+            }
+            return true;
+          }
+        }
+        let ei = 0;
+        while (ei < (eparts).length()) {
+          if (tc_compatible(eparts[ei], actual)) { return true; }
+          ei += 1;
+        }
+        return false;
+      }
+    }
+    if (std.string.contains(actual, "|") == 1 &&
+        std.string.starts_with(actual, "(") == 0) {
+      return false;
+    }
     if (expected == "number" &&
         (actual == "int" || actual == "float" || actual == "byte")) {
       return true;
@@ -767,14 +986,6 @@ package typecheck {
         }
       }
       return tc_compatible(einfo["ret"], ainfo["ret"]);
-    }
-    if (std.string.contains(expected, "|") == 1) {
-      let parts = std.string.split(expected, "|");
-      let i = 0;
-      while (i < (parts).length()) {
-        if (tc_compatible(parts[i], actual)) { return true; }
-        i += 1;
-      }
     }
     if (std.dict.has(tc_protos, expected) == 1) {
       return tc_conforms_proto(actual, expected);
@@ -932,6 +1143,26 @@ package typecheck {
           tc_type_display(expected) + "; use 'as " +
           tc_type_display(expected) + "' to narrow explicitly", node);
         return;
+      }
+    }
+    if (expected != "any" && !tc_is_open_var(expected) &&
+        std.string.contains(actual, "|") == 1 &&
+        std.string.contains(expected, "|") == 0 &&
+        std.string.starts_with(actual, "(") == 0) {
+      let apart = tc_union_top_parts(actual);
+      if ((apart).length() > 1) {
+        let ai = 0;
+        while (ai < (apart).length()) {
+          if (tc_compatible(expected, apart[ai])) {
+            tc_add_error(
+              "TYP0001",
+              "implicit " + tc_type_display(actual) + " assigned to " +
+              tc_type_display(expected) + "; use 'as " +
+              tc_type_display(expected) + "' to narrow explicitly", node);
+            return;
+          }
+          ai += 1;
+        }
       }
     }
     if (!tc_compatible(expected, actual)) {
@@ -1217,6 +1448,289 @@ package typecheck {
     return false;
   }
 
+  func tc_ast_has_decl(node): bool {
+    if (node == null) { return false; }
+    let kind = node["kind"];
+    if (kind == "let" || kind == "const" ||
+        kind == "destructure" || kind == "func" ||
+        kind == "lambda") {
+      return true;
+    }
+    let fields = node["fields"];
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        if (tc_ast_has_decl(items[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "do_block") {
+      return tc_ast_has_decl(fields["block"]);
+    }
+    if (kind == "if") {
+      if (tc_ast_has_decl(fields["cond"])) { return true; }
+      if (tc_ast_has_decl(fields["then"])) { return true; }
+      return tc_ast_has_decl(std.dict.get(fields, "else", null));
+    }
+    if (kind == "while" || kind == "do_while") {
+      if (tc_ast_has_decl(fields["cond"])) { return true; }
+      return tc_ast_has_decl(fields["body"]);
+    }
+    if (kind == "forin") {
+      if (tc_ast_has_decl(fields["iterable"])) { return true; }
+      return tc_ast_has_decl(fields["body"]);
+    }
+    if (kind == "for") {
+      if (tc_ast_has_decl(std.dict.get(fields, "init", null))) {
+        return true;
+      }
+      if (tc_ast_has_decl(std.dict.get(fields, "cond", null))) {
+        return true;
+      }
+      if (tc_ast_has_decl(fields["body"])) { return true; }
+      return tc_ast_has_decl(std.dict.get(fields, "step", null));
+    }
+    if (kind == "switch") {
+      if (tc_ast_has_decl(fields["expr"])) { return true; }
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length()) {
+        let vs = std.dict.get(cases[i], "values", null);
+        if (vs != null) {
+          let k = 0;
+          while (k < (vs).length()) {
+            if (tc_ast_has_decl(vs[k])) { return true; }
+            k += 1;
+          }
+        }
+        if (tc_ast_has_decl(cases[i]["body"])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "match") {
+      if (tc_ast_has_decl(fields["expr"])) { return true; }
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length()) {
+        if (tc_ast_has_decl(std.dict.get(arms[i], "guard", null))) {
+          return true;
+        }
+        if (tc_ast_has_decl(arms[i]["body"])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "on_error") {
+      if (tc_ast_has_decl(fields["call"])) { return true; }
+      return tc_ast_has_decl(fields["body"]);
+    }
+    if (kind == "return" || kind == "error_flow" || kind == "unary" ||
+        kind == "cast" || kind == "group" || kind == "expr_stmt" ||
+        kind == "defer" || kind == "spread" || kind == "yield") {
+      let val = std.dict.get(fields, "value", null);
+      if (val != null && tc_ast_has_decl(val)) { return true; }
+      let ex = std.dict.get(fields, "expr", null);
+      if (ex != null && tc_ast_has_decl(ex)) { return true; }
+      return false;
+    }
+    if (kind == "assign" || kind == "label") {
+      if (tc_ast_has_decl(std.dict.get(fields, "value", null))) {
+        return true;
+      }
+      if (tc_ast_has_decl(std.dict.get(fields, "stmt", null))) {
+        return true;
+      }
+      return tc_ast_has_decl(std.dict.get(fields, "expr", null));
+    }
+    if (kind == "assign_target" || kind == "binary" || kind == "index" ||
+        kind == "ternary") {
+      let names = ["target", "left", "right", "value", "cond", "then",
+                   "else"];
+      let ni = 0;
+      while (ni < (names).length()) {
+        let child = std.dict.get(fields, names[ni], null);
+        if (child != null && tc_ast_has_decl(child)) { return true; }
+        ni += 1;
+      }
+      return false;
+    }
+    if (kind == "call") {
+      if (tc_ast_has_decl(fields["callee"])) { return true; }
+      let args = fields["args"];
+      let i = 0;
+      while (i < (args).length()) {
+        if (tc_ast_has_decl(args[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "list" || kind == "tuple") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        if (tc_ast_has_decl(items[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "dict" || kind == "struct_literal" ||
+        kind == "enum_literal") {
+      let list = fields["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        if (tc_ast_has_decl(list[i]["value"])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "incdec" || kind == "member" ||
+        kind == "optional_chain") {
+      let target = std.dict.get(fields, "target", null);
+      if (target != null && tc_ast_has_decl(target)) { return true; }
+      let ex = std.dict.get(fields, "expr", null);
+      return tc_ast_has_decl(ex);
+    }
+    return false;
+  }
+
+  func tc_collect_returns(node) {
+    if (node == null) { return; }
+    let kind = node["kind"];
+    if (kind == "func" || kind == "lambda") { return; }
+    let fields = node["fields"];
+    if (kind == "return") {
+      let val = std.dict.get(fields, "value", null);
+      if (val != null) { tc_returns_acc.append_in_place(val); }
+      return;
+    }
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_collect_returns(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "do_block") {
+      tc_collect_returns(fields["block"]);
+      return;
+    }
+    if (kind == "if") {
+      tc_collect_returns(fields["cond"]);
+      tc_collect_returns(fields["then"]);
+      tc_collect_returns(std.dict.get(fields, "else", null));
+      return;
+    }
+    if (kind == "while" || kind == "do_while") {
+      tc_collect_returns(fields["cond"]);
+      tc_collect_returns(fields["body"]);
+      return;
+    }
+    if (kind == "forin") {
+      tc_collect_returns(fields["iterable"]);
+      tc_collect_returns(fields["body"]);
+      return;
+    }
+    if (kind == "for") {
+      tc_collect_returns(std.dict.get(fields, "init", null));
+      tc_collect_returns(std.dict.get(fields, "cond", null));
+      tc_collect_returns(fields["body"]);
+      tc_collect_returns(std.dict.get(fields, "step", null));
+      return;
+    }
+    if (kind == "switch") {
+      tc_collect_returns(fields["expr"]);
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length()) {
+        tc_collect_returns(cases[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      tc_collect_returns(fields["expr"]);
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length()) {
+        tc_collect_returns(std.dict.get(arms[i], "guard", null));
+        tc_collect_returns(arms[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "on_error") {
+      tc_collect_returns(fields["call"]);
+      tc_collect_returns(fields["body"]);
+      return;
+    }
+    if (kind == "return") { return; }
+    if (kind == "error_flow" || kind == "unary" || kind == "cast" ||
+        kind == "group" || kind == "expr_stmt" || kind == "defer" ||
+        kind == "spread" || kind == "yield") {
+      tc_collect_returns(std.dict.get(fields, "value", null));
+      tc_collect_returns(std.dict.get(fields, "expr", null));
+      return;
+    }
+    if (kind == "let" || kind == "const" || kind == "assign" ||
+        kind == "destructure" || kind == "label") {
+      tc_collect_returns(std.dict.get(fields, "value", null));
+      tc_collect_returns(std.dict.get(fields, "stmt", null));
+      tc_collect_returns(std.dict.get(fields, "expr", null));
+      return;
+    }
+    if (kind == "assign_target" || kind == "binary" || kind == "index" ||
+        kind == "ternary") {
+      let names = ["target", "left", "right", "value", "cond", "then",
+                   "else"];
+      let ni = 0;
+      while (ni < (names).length()) {
+        tc_collect_returns(std.dict.get(fields, names[ni], null));
+        ni += 1;
+      }
+      return;
+    }
+    if (kind == "call") {
+      tc_collect_returns(fields["callee"]);
+      let args = fields["args"];
+      let i = 0;
+      while (i < (args).length()) {
+        tc_collect_returns(args[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "list" || kind == "tuple") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_collect_returns(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "dict" || kind == "struct_literal" ||
+        kind == "enum_literal") {
+      let list = fields["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        tc_collect_returns(list[i]["value"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "incdec" || kind == "member" ||
+        kind == "optional_chain") {
+      tc_collect_returns(std.dict.get(fields, "target", null));
+      tc_collect_returns(std.dict.get(fields, "expr", null));
+      return;
+    }
+  }
+
   func tc_make_sig(node, owner, extra_gparams) {
     let fields = node["fields"];
     let params = fields["params"];
@@ -1330,12 +1844,887 @@ package typecheck {
     sig["inout"] = inout;
     sig["constructor"] = is_ctor;
     if (is_ctor) { sig["return"] = owner; }
+    sig = tc_prepare_func_signature(sig, node);
+    return sig;
+  }
+
+  func tc_pi_lookup_ident(node) {
+    if (node == null || node["kind"] != "ident") { return -1; }
+    let name = node["fields"]["value"];
+    if (std.dict.get(tc_pi_removed, name, false)) { return -1; }
+    let i = 0;
+    while (i < (tc_pi_names).length()) {
+      if (tc_pi_names[i]["name"] == name) {
+        return tc_pi_names[i]["pi"];
+      }
+      i += 1;
+    }
+    return -1;
+  }
+
+  func tc_pi_other_type(node) {
+    if (node == null) { return "any"; }
+    let k = node["kind"];
+    if (k == "int") { return "int"; }
+    if (k == "float") { return "float"; }
+    if (k == "string") { return "string"; }
+    if (k == "char") { return "char"; }
+    if (k == "byte_char") { return "byte"; }
+    if (k == "literal") {
+      let v = node["fields"]["value"];
+      if (v == "null") { return "null"; }
+      return "bool";
+    }
+    if (k == "group") {
+      return tc_pi_other_type(node["fields"]["expr"]);
+    }
+    if (k == "unary") {
+      if (node["fields"]["op"] == "-") {
+        let inner = tc_pi_other_type(node["fields"]["expr"]);
+        if (inner == "int" || inner == "float" || inner == "byte") {
+          return inner;
+        }
+      }
+    }
+    return "any";
+  }
+
+  func tc_pi_forin_element(fields) {
+    let lname = std.dict.get(fields, "name", "");
+    let body = std.dict.get(fields, "body", null);
+    if (lname != null && lname != "" && body != null &&
+        body["kind"] == "block") {
+      let items = body["fields"]["items"];
+      if ((items).length() > 0) {
+        let first = items[0];
+        if (first != null && first["kind"] == "destructure") {
+          let df = first["fields"];
+          let pat = df["pattern"];
+          let val = df["value"];
+          if (pat != null && pat["kind"] == "match_tuple" &&
+              val != null && val["kind"] == "ident" &&
+              val["fields"]["value"] == lname) {
+            let count = (pat["fields"]["items"]).length();
+            if (count > 0) {
+              let inner = "";
+              let ci = 0;
+              while (ci < count) {
+                if (ci > 0) { inner = inner + ","; }
+                inner = inner + "any";
+                ci += 1;
+              }
+              return "tuple<" + inner + ">";
+            }
+          }
+        }
+      }
+    }
+    let vn = std.dict.get(fields, "value_name", null);
+    if (vn != null && vn != "") { return "pair<any,any>"; }
+    return "any";
+  }
+
+  func tc_pi_scan(node) {
+    if (node == null) { return; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "func" || kind == "lambda") { return; }
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_pi_scan(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "do_block") {
+      tc_pi_scan(fields["block"]);
+      return;
+    }
+    if (kind == "if") {
+      tc_pi_scan(fields["cond"]);
+      tc_pi_scan(fields["then"]);
+      tc_pi_scan(std.dict.get(fields, "else", null));
+      return;
+    }
+    if (kind == "while" || kind == "do_while") {
+      tc_pi_scan(fields["cond"]);
+      tc_pi_scan(fields["body"]);
+      return;
+    }
+    if (kind == "forin") {
+      let iterable = fields["iterable"];
+      let pi = tc_pi_lookup_ident(iterable);
+      if (pi >= 0) {
+        tc_pi_iter.append_in_place({
+          "pi": pi,
+          "node": node,
+          "element": tc_pi_forin_element(fields)
+        });
+      }
+      tc_pi_scan(iterable);
+      tc_pi_scan(fields["body"]);
+      return;
+    }
+    if (kind == "for") {
+      tc_pi_scan(std.dict.get(fields, "init", null));
+      tc_pi_scan(std.dict.get(fields, "cond", null));
+      tc_pi_scan(fields["body"]);
+      tc_pi_scan(std.dict.get(fields, "step", null));
+      return;
+    }
+    if (kind == "switch") {
+      tc_pi_scan(fields["expr"]);
+      let cases = fields["cases"];
+      let i = 0;
+      while (i < (cases).length()) {
+        tc_pi_scan(cases[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "match") {
+      tc_pi_scan(fields["expr"]);
+      let arms = fields["arms"];
+      let i = 0;
+      while (i < (arms).length()) {
+        tc_pi_scan(std.dict.get(arms[i], "guard", null));
+        tc_pi_scan(arms[i]["body"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "on_error") {
+      tc_pi_scan(fields["call"]);
+      tc_pi_scan(fields["body"]);
+      return;
+    }
+    if (kind == "binary") {
+      let op = fields["op"];
+      let left = fields["left"];
+      let right = fields["right"];
+      let lp = tc_pi_lookup_ident(left);
+      let rp = tc_pi_lookup_ident(right);
+      if (op == "**") {
+        if (lp >= 0) {
+          tc_pi_pow_base.append_in_place({"pi": lp, "node": node});
+        }
+        if (rp >= 0) {
+          tc_pi_pow_exp.append_in_place({"pi": rp, "node": node});
+        }
+      } else if (op == "+" || op == "-" || op == "*" ||
+                 op == "/" || op == "%") {
+        if (lp >= 0) {
+          let e = {"pi": lp, "node": node, "other": right,
+                   "self_left": true};
+          if (op == "+") { tc_pi_add.append_in_place(e); }
+          else if (op == "-") { tc_pi_sub.append_in_place(e); }
+          else if (op == "*") { tc_pi_mul.append_in_place(e); }
+          else if (op == "/") { tc_pi_div.append_in_place(e); }
+          else { tc_pi_mod.append_in_place(e); }
+        }
+        if (rp >= 0) {
+          let e = {"pi": rp, "node": node, "other": left,
+                   "self_left": false};
+          if (op == "+") { tc_pi_add.append_in_place(e); }
+          else if (op == "-") { tc_pi_sub.append_in_place(e); }
+          else if (op == "*") { tc_pi_mul.append_in_place(e); }
+          else if (op == "/") { tc_pi_div.append_in_place(e); }
+          else { tc_pi_mod.append_in_place(e); }
+        }
+      } else if (op == "&" || op == "|" || op == "^" ||
+                 op == "<<" || op == ">>" || op == ">>>") {
+        if (lp >= 0) {
+          let e = {"pi": lp, "node": node, "other": right};
+          if (op == "&") { tc_pi_band.append_in_place(e); }
+          else if (op == "|") { tc_pi_bor.append_in_place(e); }
+          else if (op == "^") { tc_pi_bxor.append_in_place(e); }
+          else if (op == "<<") { tc_pi_shl.append_in_place(e); }
+          else if (op == ">>") { tc_pi_shr.append_in_place(e); }
+          else { tc_pi_ushr.append_in_place(e); }
+        }
+      }
+      tc_pi_scan(left);
+      tc_pi_scan(right);
+      return;
+    }
+    if (kind == "unary") {
+      let op = fields["op"];
+      let expr = fields["expr"];
+      if (op == "-") {
+        let pi = tc_pi_lookup_ident(expr);
+        if (pi >= 0) {
+          tc_pi_neg.append_in_place({"pi": pi, "node": node});
+        }
+      }
+      tc_pi_scan(expr);
+      return;
+    }
+    if (kind == "index") {
+      let target = fields["target"];
+      let pi = tc_pi_lookup_ident(target);
+      if (pi >= 0) {
+        tc_pi_index.append_in_place({"pi": pi, "node": node});
+      }
+      tc_pi_scan(target);
+      tc_pi_scan(fields["index"]);
+      return;
+    }
+    if (kind == "assign_target") {
+      let target = fields["target"];
+      if (target != null && target["kind"] == "index") {
+        let base = target["fields"]["target"];
+        let pi = tc_pi_lookup_ident(base);
+        if (pi >= 0) {
+          tc_pi_mindex.append_in_place({"pi": pi, "node": target});
+        }
+        tc_pi_scan(base);
+        tc_pi_scan(target["fields"]["index"]);
+      } else {
+        tc_pi_scan(target);
+      }
+      tc_pi_scan(fields["value"]);
+      return;
+    }
+    if (kind == "assign") {
+      tc_pi_scan(fields["value"]);
+      return;
+    }
+    if (kind == "let" || kind == "const" || kind == "destructure") {
+      tc_pi_scan(fields["value"]);
+      return;
+    }
+    if (kind == "label") {
+      tc_pi_scan(fields["stmt"]);
+      return;
+    }
+    if (kind == "return" || kind == "yield" || kind == "error_flow" ||
+        kind == "expr_stmt" || kind == "defer" || kind == "spread") {
+      tc_pi_scan(std.dict.get(fields, "value", null));
+      tc_pi_scan(std.dict.get(fields, "expr", null));
+      return;
+    }
+    if (kind == "cast" || kind == "group") {
+      tc_pi_scan(std.dict.get(fields, "expr", null));
+      return;
+    }
+    if (kind == "ref_target") {
+      tc_pi_scan(std.dict.get(fields, "target", null));
+      return;
+    }
+    if (kind == "ternary") {
+      tc_pi_scan(fields["cond"]);
+      tc_pi_scan(fields["then"]);
+      tc_pi_scan(fields["else"]);
+      return;
+    }
+    if (kind == "member" || kind == "optional_chain") {
+      tc_pi_scan(fields["target"]);
+      return;
+    }
+    if (kind == "call") {
+      let callee = fields["callee"];
+      if (callee != null && callee["kind"] == "member") {
+        let pi = tc_pi_lookup_ident(callee["fields"]["target"]);
+        let mname = callee["fields"]["name"];
+        let cons = "";
+        if (mname == "at") { cons = "Indexable<any,any>"; }
+        else if (mname == "set_at") {
+          cons = "MutableIndexable<any,any,any>";
+        } else if (mname == "op_pow") { cons = "Pow<any,any>"; }
+        else if (mname == "op_rpow") { cons = "ReversePow<any,any>"; }
+        else if (mname == "op_rsub") { cons = "ReverseSub<any,any>"; }
+        else if (mname == "op_rdiv") { cons = "ReverseDiv<any,any>"; }
+        else if (mname == "op_bitand") { cons = "BitAnd<any,any>"; }
+        else if (mname == "op_bitor") { cons = "BitOr<any,any>"; }
+        else if (mname == "op_bitxor") { cons = "BitXor<any,any>"; }
+        else if (mname == "op_shl") { cons = "Shl<any,any>"; }
+        else if (mname == "op_shr") { cons = "Shr<any,any>"; }
+        else if (mname == "op_ushr") { cons = "Ushr<any,any>"; }
+        else if (mname == "op_inc") { cons = "Incrementable<any>"; }
+        else if (mname == "op_dec") { cons = "Decrementable<any>"; }
+        else if (mname == "op_neg") { cons = "Neg<any>"; }
+        if (pi >= 0 && cons != "") {
+          tc_pi_method.append_in_place(
+            {"pi": pi, "node": node, "constraint": cons});
+        }
+      }
+      tc_pi_scan(callee);
+      let args = fields["args"];
+      let i = 0;
+      while (i < (args).length()) {
+        tc_pi_scan(args[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "list" || kind == "tuple") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        tc_pi_scan(items[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "dict" || kind == "struct_literal" ||
+        kind == "enum_literal") {
+      let list = fields["fields"];
+      let i = 0;
+      while (i < (list).length()) {
+        tc_pi_scan(list[i]["value"]);
+        i += 1;
+      }
+      return;
+    }
+    if (kind == "incdec") {
+      tc_pi_scan(fields["target"]);
+      return;
+    }
+  }
+
+  func tc_pi_merge_same_protocol(a: string, b: string) {
+    let base = tc_type_base_name(a);
+    let aa = tc_type_args(a);
+    let ba = tc_type_args(b);
+    let n = (aa).length();
+    if ((ba).length() > n) { n = (ba).length(); }
+    let out = [];
+    let i = 0;
+    while (i < n) {
+      let x = "any";
+      let y = "any";
+      if (i < (aa).length()) { x = aa[i]; }
+      if (i < (ba).length()) { y = ba[i]; }
+      let merged = x;
+      if (x == "any") {
+        merged = y;
+      } else if (y != "any" && x != y) {
+        merged = tc_join_types(x, y);
+      }
+      out.append_in_place(merged);
+      i += 1;
+    }
+    let args = "";
+    i = 0;
+    while (i < (out).length()) {
+      if (i > 0) { args = args + ","; }
+      args = args + out[i];
+      i += 1;
+    }
+    return base + "<" + args + ">";
+  }
+
+  func tc_pi_combine_constraint(a: string, b: string) {
+    if (a == null || a == "") { return b; }
+    if (b == null || b == "") { return a; }
+    if (a == b) { return a; }
+    let aparts = tc_fn_split_top(a, 38);
+    if ((aparts).length() > 1) {
+      let bbase = tc_type_base_name(b);
+      let out = "";
+      let replaced = false;
+      let i = 0;
+      while (i < (aparts).length()) {
+        let part = aparts[i];
+        if (!replaced && tc_type_base_name(part) == bbase) {
+          part = tc_pi_merge_same_protocol(part, b);
+          replaced = true;
+        }
+        if (i > 0) { out = out + "&"; }
+        out = out + part;
+        i += 1;
+      }
+      if (replaced) { return out; }
+      return a + "&" + b;
+    }
+    if (std.string.contains(a, "<") == 1 &&
+        std.string.contains(b, "<") == 1 &&
+        tc_type_base_name(a) == tc_type_base_name(b)) {
+      return tc_pi_merge_same_protocol(a, b);
+    }
+    return a + "&" + b;
+  }
+
+  func tc_pi_record(pi, cons: string) {
+    if (cons == null || cons == "" || cons == "any") { return; }
+    let cur = tc_pi_results[pi];
+    if (cur == "") {
+      tc_pi_results[pi] = cons;
+    } else {
+      tc_pi_results[pi] = tc_pi_combine_constraint(cur, cons);
+    }
+  }
+
+  func tc_pi_entries_for(entries, pi) {
+    let out = [];
+    let i = 0;
+    while (i < (entries).length()) {
+      if (entries[i]["pi"] == pi) { out.append_in_place(entries[i]); }
+      i += 1;
+    }
+    return out;
+  }
+
+  func tc_pi_is_string_literal(node) {
+    return node != null && node["kind"] == "string";
+  }
+
+  func tc_pi_actual_kind(actual: string) {
+    let base = tc_type_base_name(actual);
+    if (base == "int" || base == "float" || base == "bool" ||
+        base == "string" || base == "char" || base == "byte" ||
+        base == "bytes" || base == "null" || base == "number") {
+      return base;
+    }
+    if (base == "list" || base == "dict" || base == "tuple" ||
+        base == "pair" || base == "set" || base == "deque" ||
+        base == "heap" || base == "generator" || base == "tensor") {
+      return base;
+    }
+    return base;
+  }
+
+  func tc_pi_has_operator_method(actual: string, method: string) {
+    let base = tc_type_base_name(actual);
+    let info = tc_get_struct(base);
+    if (info == null) { info = tc_get_enum(base); }
+    if (info == null) { return false; }
+    let methods = std.dict.get(info, "methods", {});
+    return std.dict.has(methods, method) == 1;
+  }
+
+  func tc_pi_match_arg(actual: string, expected: string) {
+    if (expected == null || expected == "" || expected == "any") {
+      return true;
+    }
+    if (actual == null || actual == "" || actual == "any") { return true; }
+    let anum = actual == "int" || actual == "float" ||
+               actual == "byte" || actual == "number";
+    let enum2 = expected == "int" || expected == "float" ||
+                expected == "byte" || expected == "number";
+    if (anum && enum2) { return true; }
+    if (std.string.starts_with(actual, "tuple<") ||
+        std.string.starts_with(actual, "pair<")) {
+      if (std.string.starts_with(expected, "tuple<") ||
+          std.string.starts_with(expected, "pair<")) {
+        let aa = tc_type_args(actual);
+        let ea = tc_type_args(expected);
+        if ((aa).length() != (ea).length()) { return false; }
+        let i = 0;
+        while (i < (aa).length()) {
+          if (!tc_pi_match_arg(aa[i], ea[i])) { return false; }
+          i += 1;
+        }
+        return true;
+      }
+    }
+    return tc_pi_constraint_accepts(actual, expected);
+  }
+
+  func tc_pi_proto_accepts(actual: string, pname: string, args) {
+    let ak = tc_pi_actual_kind(actual);
+    let matched = false;
+    if (pname == "Add") {
+      matched = ak == "int" || ak == "float" || ak == "byte" ||
+                ak == "number" || ak == "string" || ak == "char" ||
+                ak == "list" || ak == "dict";
+    } else if (pname == "Sub" || pname == "Mul" ||
+               pname == "Div" || pname == "Mod" ||
+               pname == "Pow" || pname == "ReversePow" ||
+               pname == "ReverseSub" || pname == "ReverseDiv" ||
+               pname == "Neg" || pname == "Incrementable" ||
+               pname == "Decrementable") {
+      matched = ak == "int" || ak == "float" || ak == "byte" ||
+                ak == "number";
+    } else if (pname == "BitAnd" || pname == "BitOr" ||
+               pname == "BitXor") {
+      matched = ak == "int" || ak == "byte" || ak == "set";
+    } else if (pname == "Shl" || pname == "Shr" ||
+               pname == "Ushr") {
+      matched = ak == "int" || ak == "byte";
+    } else if (pname == "Indexable" || pname == "MutableIndexable") {
+      matched = ak == "list" || ak == "dict" || ak == "string" ||
+                ak == "bytes" || ak == "tensor" || ak == "deque" ||
+                ak == "heap" || ak == "tuple" || ak == "pair";
+    } else if (pname == "Iterable") {
+      matched = ak == "list" || ak == "set" || ak == "deque" ||
+                ak == "heap" || ak == "generator" || ak == "dict" ||
+                ak == "string" || ak == "bytes" || ak == "pair" ||
+                ak == "tuple";
+    }
+    if (!matched) {
+      let method = "";
+      if (pname == "Add") { method = "op_add"; }
+      else if (pname == "Sub") { method = "op_sub"; }
+      else if (pname == "Mul") { method = "op_mul"; }
+      else if (pname == "Div") { method = "op_div"; }
+      else if (pname == "Mod") { method = "op_mod"; }
+      else if (pname == "Pow") { method = "op_pow"; }
+      else if (pname == "ReversePow") { method = "op_rpow"; }
+      else if (pname == "ReverseSub") { method = "op_rsub"; }
+      else if (pname == "ReverseDiv") { method = "op_rdiv"; }
+      else if (pname == "Neg") { method = "op_neg"; }
+      else if (pname == "BitAnd") { method = "op_bitand"; }
+      else if (pname == "BitOr") { method = "op_bitor"; }
+      else if (pname == "BitXor") { method = "op_bitxor"; }
+      else if (pname == "Shl") { method = "op_shl"; }
+      else if (pname == "Shr") { method = "op_shr"; }
+      else if (pname == "Ushr") { method = "op_ushr"; }
+      else if (pname == "Indexable") { method = "at"; }
+      else if (pname == "MutableIndexable") { method = "set_at"; }
+      else if (pname == "Iterable") { method = "iter"; }
+      if (method == "" || !tc_pi_has_operator_method(actual, method)) {
+        return false;
+      }
+      return true;
+    }
+    if ((args).length() == 0) { return true; }
+    if (pname == "Add" || pname == "Sub" || pname == "Mul" ||
+        pname == "Div" || pname == "Mod" || pname == "Pow" ||
+        pname == "ReversePow" || pname == "ReverseSub" ||
+        pname == "ReverseDiv") {
+      if (args[0] != "any") {
+        if (!tc_pi_match_arg(actual, args[0])) { return false; }
+      }
+    } else if (pname == "Iterable") {
+      let elem = "any";
+      if (ak == "string") { elem = "char"; }
+      else if (ak == "bytes") { elem = "byte"; }
+      else if (ak == "dict") {
+        let da = tc_type_args(actual);
+        let dk = "any";
+        let dv = "any";
+        if ((da).length() > 0) { dk = da[0]; }
+        if ((da).length() > 1) { dv = da[1]; }
+        elem = "pair<" + dk + "," + dv + ">";
+      } else if (ak == "list" || ak == "set" || ak == "deque" ||
+                 ak == "heap" || ak == "generator") {
+        let ta = tc_type_args(actual);
+        if ((ta).length() > 0) { elem = ta[0]; }
+      }
+      if (!tc_pi_match_arg(elem, args[0])) { return false; }
+    }
+    return true;
+  }
+
+  func tc_pi_constraint_accepts(actual: string, cons: string) {
+    if (actual == null || actual == "" || actual == "any" ||
+        cons == null || cons == "" || cons == "any") {
+      return true;
+    }
+    if (std.string.starts_with(actual, "ref ")) {
+      actual = std.string.substr(actual, 4, (actual).length() - 4);
+    }
+    let parts = tc_fn_split_top(cons, 38);
+    if ((parts).length() > 1) {
+      let i = 0;
+      while (i < (parts).length()) {
+        if (!tc_pi_constraint_accepts(actual, parts[i])) { return false; }
+        i += 1;
+      }
+      return true;
+    }
+    parts = tc_fn_split_top(cons, 124);
+    if ((parts).length() > 1) {
+      let i = 0;
+      while (i < (parts).length()) {
+        if (tc_pi_constraint_accepts(actual, parts[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    let pname = tc_type_base_name(cons);
+    if (pname == "Add" || pname == "Sub" || pname == "Mul" ||
+        pname == "Div" || pname == "Mod" || pname == "Pow" ||
+        pname == "ReversePow" || pname == "ReverseSub" ||
+        pname == "ReverseDiv" || pname == "Neg" ||
+        pname == "BitAnd" || pname == "BitOr" ||
+        pname == "BitXor" || pname == "Shl" || pname == "Shr" ||
+        pname == "Ushr" || pname == "Indexable" ||
+        pname == "MutableIndexable" || pname == "Iterable") {
+      return tc_pi_proto_accepts(actual, pname, tc_type_args(cons));
+    }
+    return tc_compatible(cons, actual);
+  }
+
+  func tc_infer_param_constraints(node, sig) {
+    let fields = node["fields"];
+    let body = std.dict.get(fields, "body", null);
+    if (body == null) { return []; }
+    tc_pi_names = [];
+    tc_pi_removed = {};
+    tc_pi_iter = [];
+    tc_pi_pow_base = [];
+    tc_pi_pow_exp = [];
+    tc_pi_index = [];
+    tc_pi_mindex = [];
+    tc_pi_band = [];
+    tc_pi_bor = [];
+    tc_pi_bxor = [];
+    tc_pi_shl = [];
+    tc_pi_shr = [];
+    tc_pi_ushr = [];
+    tc_pi_add = [];
+    tc_pi_sub = [];
+    tc_pi_mul = [];
+    tc_pi_div = [];
+    tc_pi_mod = [];
+    tc_pi_neg = [];
+    tc_pi_method = [];
+    tc_pi_results = [];
+    let params = fields["params"];
+    let idxs = std.dict.get(sig, "implicit_indices", []);
+    let results = [];
+    let pi = 0;
+    while (pi < (params).length()) {
+      results.append_in_place("");
+      pi += 1;
+    }
+    tc_pi_results = results;
+    let ii = 0;
+    while (ii < (idxs).length()) {
+      let at = idxs[ii];
+      if (at >= 0 && at < (params).length()) {
+        tc_pi_names.append_in_place(
+          {"pi": at, "name": params[at]});
+      }
+      ii += 1;
+    }
+    if ((tc_pi_names).length() == 0) { return tc_pi_results; }
+    tc_pi_scan(body);
+    let handled_string = [];
+    pi = 0;
+    while (pi < (params).length()) {
+      handled_string.append_in_place(false);
+      pi += 1;
+    }
+    pi = 0;
+    while (pi < (params).length()) {
+      let entries = tc_pi_entries_for(tc_pi_iter, pi);
+      if ((entries).length() > 0) {
+        let elem = entries[0]["element"];
+        let same = true;
+        let ei = 1;
+        while (ei < (entries).length()) {
+          if (entries[ei]["element"] != elem) { same = false; }
+          ei += 1;
+        }
+        if (same) {
+          tc_pi_record(pi, "Iterable<" + elem + ">");
+        }
+      }
+      entries = tc_pi_entries_for(tc_pi_pow_base, pi);
+      if ((entries).length() > 0) {
+        if (tc_std_ops_visible) {
+          tc_pi_record(pi, "Pow<any,any>");
+        } else {
+          tc_pi_record(pi, "number");
+        }
+      }
+      entries = tc_pi_entries_for(tc_pi_pow_exp, pi);
+      if ((entries).length() > 0) {
+        if (tc_std_ops_visible) {
+          tc_pi_record(pi, "ReversePow<any,any>");
+        } else {
+          tc_pi_record(pi, "number");
+        }
+      }
+      if (tc_std_ops_visible) {
+        entries = tc_pi_entries_for(tc_pi_index, pi);
+        if ((entries).length() > 0) {
+          tc_pi_record(pi, "Indexable<any,any>");
+        }
+        entries = tc_pi_entries_for(tc_pi_mindex, pi);
+        if ((entries).length() > 0) {
+          tc_pi_record(pi, "MutableIndexable<any,any,any>");
+        }
+        entries = tc_pi_entries_for(tc_pi_band, pi);
+        let ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, "BitAnd<" +
+            tc_pi_other_type(entries[ei]["other"]) + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_bor, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, "BitOr<" +
+            tc_pi_other_type(entries[ei]["other"]) + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_bxor, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, "BitXor<" +
+            tc_pi_other_type(entries[ei]["other"]) + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_shl, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, "Shl<" +
+            tc_pi_other_type(entries[ei]["other"]) + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_shr, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, "Shr<" +
+            tc_pi_other_type(entries[ei]["other"]) + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_ushr, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, "Ushr<" +
+            tc_pi_other_type(entries[ei]["other"]) + ",any>");
+          ei += 1;
+        }
+      }
+      let add_entries = tc_pi_entries_for(tc_pi_add, pi);
+      if ((add_entries).length() > 0) {
+        let all_str = true;
+        let ei = 0;
+        while (ei < (add_entries).length()) {
+          if (!tc_pi_is_string_literal(add_entries[ei]["other"])) {
+            all_str = false;
+          }
+          ei += 1;
+        }
+        if (all_str) {
+          tc_pi_record(pi, "string|char|Add<string,any>");
+          handled_string[pi] = true;
+        }
+      }
+      if (tc_std_ops_visible) {
+        if ((add_entries).length() > 0 && !handled_string[pi]) {
+          let ei = 0;
+          while (ei < (add_entries).length()) {
+            let first = "any";
+            if (add_entries[ei]["self_left"]) {
+              first = tc_pi_other_type(add_entries[ei]["other"]);
+            }
+            tc_pi_record(pi, "Add<" + first + ",any>");
+            ei += 1;
+          }
+        }
+        entries = tc_pi_entries_for(tc_pi_sub, pi);
+        let ei = 0;
+        while (ei < (entries).length()) {
+          let first = "any";
+          if (entries[ei]["self_left"]) {
+            first = tc_pi_other_type(entries[ei]["other"]);
+          }
+          tc_pi_record(pi, "Sub<" + first + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_mul, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          let first = "any";
+          if (entries[ei]["self_left"]) {
+            first = tc_pi_other_type(entries[ei]["other"]);
+          }
+          tc_pi_record(pi, "Mul<" + first + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_div, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          let first = "any";
+          if (entries[ei]["self_left"]) {
+            first = tc_pi_other_type(entries[ei]["other"]);
+          }
+          tc_pi_record(pi, "Div<" + first + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_mod, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          let first = "any";
+          if (entries[ei]["self_left"]) {
+            first = tc_pi_other_type(entries[ei]["other"]);
+          }
+          tc_pi_record(pi, "Mod<" + first + ",any>");
+          ei += 1;
+        }
+        entries = tc_pi_entries_for(tc_pi_neg, pi);
+        if ((entries).length() > 0) {
+          tc_pi_record(pi, "Neg<any>");
+        }
+        entries = tc_pi_entries_for(tc_pi_method, pi);
+        ei = 0;
+        while (ei < (entries).length()) {
+          tc_pi_record(pi, entries[ei]["constraint"]);
+          ei += 1;
+        }
+      }
+      pi += 1;
+    }
+    return tc_pi_results;
+  }
+
+  func tc_prepare_func_signature(sig, node) {
+    let fields = node["fields"];
+    let params = fields["params"];
+    let annotated = std.dict.get(fields, "param_types", null);
+    let defaults = std.dict.get(fields, "param_defaults", null);
+    let patterns = std.dict.get(fields, "param_patterns", null);
+    let variadic_index = std.dict.get(fields, "variadic_index", -1);
+    let ptypes = sig["param_types"];
+    let raw = sig["raw_param_types"];
+    let indices = [];
+    let vars = [];
+    let i = 0;
+    while (i < (params).length()) {
+      let pname = params[i];
+      let has_ann = false;
+      if (annotated != null && i < (annotated).length() &&
+          annotated[i] != "") {
+        has_ann = true;
+      }
+      let has_def = false;
+      if (defaults != null && i < (defaults).length() &&
+          defaults[i] != null) {
+        has_def = true;
+      }
+      let has_pat = false;
+      if (patterns != null && i < (patterns).length() &&
+          patterns[i] != null) {
+        has_pat = true;
+      }
+      let skip = has_ann || has_def || has_pat ||
+                 i == variadic_index || pname == "self";
+      if (!skip) {
+        tc_implicit_uid += 1;
+        let vn = "__implicit_" + str(tc_implicit_uid);
+        indices.append_in_place(i);
+        vars.append_in_place(vn);
+        if (i < (ptypes).length()) { ptypes[i] = vn; }
+        if (i < (raw).length()) { raw[i] = vn; }
+      }
+      i += 1;
+    }
+    sig["param_types"] = ptypes;
+    sig["raw_param_types"] = raw;
+    sig["implicit_indices"] = indices;
+    sig["implicit_vars"] = vars;
+    sig["ast_index"] = (tc_func_ast_nodes).length();
+    tc_func_ast_nodes.append_in_place(node);
+    sig["simple_body"] = !tc_ast_has_decl(fields["body"]);
+    sig["return_unannotated"] = std.dict.get(fields, "return_type", "") == "";
+    sig["inferred_param_constraints"] =
+      tc_infer_param_constraints(node, sig);
     return sig;
   }
 
   func tc_predeclare_func(node) {
     let name = node["fields"]["name"];
-    tc_set_function(name, tc_make_sig(node, null, []));
+    let sig = tc_make_sig(node, null, []);
+    sig = tc_prepare_func_signature(sig, node);
+    tc_set_function(name, sig);
   }
 
   func tc_predeclare_struct(node) {
@@ -1555,7 +2944,11 @@ package typecheck {
       let original = items[i];
       let n = tc_unwrap_export(original);
       let kind = n["kind"];
-      if (kind == "import") { tc_bind_import(n); }
+      if (kind == "import") {
+      tc_bind_import(n);
+      let imp_path = n["fields"]["path"];
+      if (imp_path == "std.ops") { tc_std_ops_visible = true; }
+    }
       if (kind == "func") { tc_predeclare_func(n); }
       if (kind == "struct") { tc_predeclare_struct(n); }
       if (kind == "enum") { tc_predeclare_enum(n); }
@@ -1658,17 +3051,24 @@ package typecheck {
     let items = node["fields"]["items"];
     if ((items).length() == 0) { return "list<any>"; }
     let elem = tc_check_node(items[0]);
-    let homogeneous = elem != "any";
+    if (elem == "any" || tc_is_open_var(elem)) {
+      let k = 1;
+      while (k < (items).length()) {
+        tc_check_node(items[k]);
+        k += 1;
+      }
+      return "list<any>";
+    }
     let i = 1;
     while (i < (items).length()) {
       let actual = tc_check_node(items[i]);
-      if (actual == "any" ||
-          (!tc_compatible(elem, actual) && !tc_compatible(actual, elem))) {
-        homogeneous = false;
+      if (actual == "any" || tc_is_open_var(actual)) {
+        return "list<any>";
       }
+      elem = tc_join_types(elem, actual);
+      if (elem == "any") { elem = "any"; }
       i += 1;
     }
-    if (!homogeneous) { return "list<any>"; }
     return "list<" + elem + ">";
   }
 
@@ -1727,6 +3127,7 @@ package typecheck {
     if (op == "!") {
       return "bool";
     }
+    if (tc_is_open_var(ty)) { return "any"; }
     if (op == "-" || op == "+") {
       if (ty == "any") { return "any"; }
       if (tc_is_nullable_type(ty)) { return "any"; }
@@ -1751,6 +3152,13 @@ package typecheck {
     let op = fields["op"];
     let left = tc_check_node(fields["left"]);
     let right = tc_check_node(fields["right"]);
+    if (tc_is_open_var(left) || tc_is_open_var(right)) {
+      if (op == "==" || op == "!=" || op == "<" || op == ">" ||
+          op == "<=" || op == ">=" || op == "&&" || op == "||") {
+        return "bool";
+      }
+      return "any";
+    }
     if (op == "**") {
       tc_note_lambda_param_use(fields["left"], "Pow<any, any>");
       tc_note_lambda_param_use(fields["right"], "Pow<any, any>");
@@ -1792,6 +3200,7 @@ package typecheck {
       return "bool";
     }
     if (op == "==" || op == "!=") {
+      if (left == "null" || right == "null") { return "bool"; }
       let compatible = tc_compatible(left, right) ||
                        tc_compatible(right, left);
       if (!compatible && tc_is_numeric(left) && tc_is_numeric(right)) {
@@ -1820,9 +3229,6 @@ package typecheck {
       }
       return "bool";
     }
-    if (op == "+" && left == "string" && right == "string") {
-      return "string";
-    }
     if (op == "**") {
       tc_add_possibly_null(left, node, "a ** operand", "l");
       tc_add_possibly_null(right, node, "a ** operand", "r");
@@ -1850,6 +3256,16 @@ package typecheck {
         return tc_nullable_arithmetic(op, left, right);
       }
       if (left == "any" || right == "any") { return "any"; }
+      if (op == "+" &&
+          (left == "string" || left == "char" ||
+           right == "string" || right == "char")) {
+        return "string";
+      }
+      if (op == "*" &&
+          ((left == "string" && right == "int") ||
+           (left == "int" && right == "string"))) {
+        return "string";
+      }
       if (tc_is_numeric(left) && tc_is_numeric(right)) {
         if (left == "float" || right == "float") { return "float"; }
         if (left == "int" || right == "int") { return "int"; }
@@ -2399,6 +3815,7 @@ package typecheck {
     let mname = cfields["name"];
     let args = fields["args"];
     let arg_types = tc_check_expr_list(args);
+    if (tc_is_open_var(target_ty)) { return "any"; }
     let wait_sugar = std.dict.get(fields, "wait_sugar", false);
     if (wait_sugar) {
       if (target_ty == "any") { return "any"; }
@@ -2560,6 +3977,7 @@ package typecheck {
     }
     let params = sig["params"];
     let ptypes = sig["param_types"];
+    let pcons = std.dict.get(sig, "inferred_param_constraints", []);
     let return_ty = sig["return"];
     let owner_gp = std.dict.get(info, "generic_params", []);
     if ((owner_gp).length() > 0) {
@@ -2590,9 +4008,30 @@ package typecheck {
       ptypes = er_pt;
       return_ty = tc_erase_generic_type(return_ty, method_gp);
     }
-    if (tc_has_spread(args)) { return return_ty; }
     let offset = 0;
     if ((params).length() > 0 && params[0] == "self") { offset = 1; }
+    let imp_indices = std.dict.get(sig, "implicit_indices", []);
+    let imp_vars = std.dict.get(sig, "implicit_vars", []);
+    if ((imp_vars).length() > 0) {
+      let imp_values = [];
+      let ii = 0;
+      while (ii < (imp_vars).length()) {
+        let pi = imp_indices[ii] - offset;
+        let val = "any";
+        if pi >= 0 && pi < (arg_types).length() &&
+            pi < (args).length() && args[pi] != null &&
+            args[pi]["kind"] != "spread" {
+          val = arg_types[pi];
+        }
+        imp_values.append_in_place(val);
+        ii += 1;
+      }
+      if ((imp_values).length() == (imp_vars).length()) {
+        return_ty = tc_replace_type_vars(return_ty, imp_vars, imp_values);
+        return_ty = tc_minimize_union(return_ty);
+      }
+    }
+    if (tc_has_spread(args)) { return return_ty; }
     let is_var = std.dict.get(sig, "variadic", false);
     let min_count = tc_required_arg_count(sig, offset);
     if (is_var) {
@@ -2607,8 +4046,12 @@ package typecheck {
       while (i < (arg_types).length()) {
         let pi = fixed_count + offset;
         if (i < fixed_count) { pi = i + offset; }
-        if (pi < (ptypes).length() && ptypes[pi] != "any") {
+        if (pi < (ptypes).length() && ptypes[pi] != "any" &&
+            !tc_is_open_var(ptypes[pi])) {
           tc_require_arg(ptypes[pi], arg_types[i], args[i]);
+        }
+        if (pi < (pcons).length()) {
+          tc_require_param_constraint(pcons[pi], arg_types[i], args[i]);
         }
         i += 1;
       }
@@ -2636,8 +4079,12 @@ package typecheck {
     let i = 0;
     while (i < (arg_types).length() && i + offset < (ptypes).length()) {
       let exp = ptypes[i + offset];
-      if (exp != "any") {
+      if (exp != "any" && !tc_is_open_var(exp)) {
         tc_require_arg(exp, arg_types[i], args[i]);
+      }
+      if (i + offset < (pcons).length()) {
+        tc_require_param_constraint(pcons[i + offset], arg_types[i],
+                                    args[i]);
       }
       i += 1;
     }
@@ -2659,6 +4106,183 @@ package typecheck {
     return result;
   }
 
+  func tc_types_cache_key(types): any {
+    let out = "";
+    let i = 0;
+    while (i < (types).length()) {
+      let item = str(types[i]);
+      out = out + str((item).length()) + ":" + item + ";";
+      i += 1;
+    }
+    return out;
+  }
+
+  func tc_precompute_return_seed(node, sig): any {
+    if sig == null { return "any"; }
+    if std.dict.get(sig, "return_unannotated", false) != true {
+      return "any";
+    }
+    let fields = node["fields"];
+    if std.dict.get(fields, "is_generator", false) { return "any"; }
+    tc_returns_acc = [];
+    tc_collect_returns(fields["body"]);
+    let returns = tc_returns_acc;
+    if (returns == null || (returns).length() == 0) { return "any"; }
+    let old_expect = tc_return_expect;
+    let old_inferred = tc_return_inferred;
+    let old_readonly = tc_self_readonly;
+    let old_generic = tc_generic_vars;
+    let old_lambda_names = tc_lambda_param_names;
+    let old_lambda_types = tc_lambda_param_types;
+    tc_return_expect = null;
+    tc_return_inferred = "";
+    tc_self_readonly = false;
+    tc_silent_depth += 1;
+    tc_push_scope();
+    tc_lambda_param_names = {};
+    tc_lambda_param_types = {};
+    let params = fields["params"];
+    let ptypes = sig["param_types"];
+    let variadic_index = std.dict.get(fields, "variadic_index", -1);
+    let pi = 0;
+    while (pi < (params).length()) {
+      let pn = params[pi];
+      let pt = "any";
+      if pi < (ptypes).length() { pt = ptypes[pi]; }
+      if tc_is_open_var(pt) { pt = "any"; }
+      if (pi == variadic_index) { pt = "list<any>"; }
+      let hidden_pat = std.string.starts_with(pn, "#pat");
+      let skip_param = hidden_pat == 1 || pn == "self" ||
+                       (pn).length() == 0;
+      if (!skip_param) {
+        tc_define_var(pn, pt, node, true);
+      }
+      pi += 1;
+    }
+    let result = "";
+    let ri = 0;
+    while (ri < (returns).length()) {
+      let ty = tc_check_node(returns[ri]);
+      if (ty != "" && ty != "any" && ty != "void" &&
+          !tc_is_open_var(ty)) {
+        if (result == "") {
+          result = ty;
+        } else {
+          result = tc_join_types(result, ty);
+        }
+      }
+      ri += 1;
+    }
+    tc_pop_scope();
+    tc_silent_depth -= 1;
+    tc_return_expect = old_expect;
+    tc_return_inferred = old_inferred;
+    tc_self_readonly = old_readonly;
+    tc_generic_vars = old_generic;
+    tc_lambda_param_names = old_lambda_names;
+    tc_lambda_param_types = old_lambda_types;
+    if (result == "") { return "any"; }
+    return result;
+  }
+
+  func tc_eval_simple_call_return(sig, ptypes, args, arg_types,
+                                  offset, self_ty): any {
+    if ((std.dict.get(sig, "implicit_vars", [])).length() == 0) {
+      return "any";
+    }
+    if std.dict.get(sig, "simple_body", false) != true { return "any"; }
+    let ast_index = std.dict.get(sig, "ast_index", -1);
+    if ast_index < 0 || ast_index >= (tc_func_ast_nodes).length() {
+      return "any";
+    }
+    let ti = 0;
+    while (ti < (arg_types).length()) {
+      if tc_is_open_var(arg_types[ti]) { return "any"; }
+      ti += 1;
+    }
+    let key = str(ast_index) + "#" + str(offset) + "#" +
+              str(self_ty) + "#" + tc_types_cache_key(arg_types);
+    if std.dict.has(tc_call_return_cache, key) == 1 {
+      return tc_call_return_cache[key];
+    }
+    let active_key = str(ast_index);
+    if std.dict.has(tc_body_eval_active, active_key) == 1 {
+      return "any";
+    }
+    if tc_body_eval_depth > 16 { return "any"; }
+    let node = tc_func_ast_nodes[ast_index];
+    if node == null { return "any"; }
+    let fields = node["fields"];
+    tc_returns_acc = [];
+    tc_collect_returns(fields["body"]);
+    let returns = tc_returns_acc;
+    if (returns == null || (returns).length() == 0) { return "any"; }
+    let old_expect = tc_return_expect;
+    let old_inferred = tc_return_inferred;
+    let old_readonly = tc_self_readonly;
+    let old_generic = tc_generic_vars;
+    let old_lambda_names = tc_lambda_param_names;
+    let old_lambda_types = tc_lambda_param_types;
+    tc_return_expect = null;
+    tc_return_inferred = "";
+    tc_self_readonly = false;
+    tc_silent_depth += 1;
+    tc_body_eval_depth += 1;
+    tc_body_eval_active[active_key] = true;
+    tc_push_scope();
+    tc_lambda_param_names = {};
+    tc_lambda_param_types = {};
+    let params = fields["params"];
+    let variadic_index = std.dict.get(fields, "variadic_index", -1);
+    let pi = 0;
+    while (pi < (params).length()) {
+      let pn = params[pi];
+      let pt = "any";
+      if pi < (ptypes).length() { pt = ptypes[pi]; }
+      if (pi == 0 && offset > 0) {
+        pt = self_ty;
+      } else if (pi == variadic_index) {
+        pt = "list<any>";
+      } else {
+        let aidx = pi - offset;
+        if ((pt == "any" || tc_is_open_var(pt)) &&
+            aidx >= 0 && aidx < (arg_types).length() &&
+            aidx < (args).length() && args[aidx] != null &&
+            args[aidx]["kind"] != "spread") {
+          pt = arg_types[aidx];
+        }
+      }
+      if (std.string.starts_with(pn, "#pat") != 1 && pn != "") {
+        tc_define_var(pn, pt, node, true);
+      }
+      pi += 1;
+    }
+    let result = "";
+    let ri = 0;
+    while (ri < (returns).length()) {
+      let rt = tc_check_node(returns[ri]);
+      if (result == "") {
+        result = rt;
+      } else {
+        result = tc_join_types(result, rt);
+      }
+      ri += 1;
+    }
+    tc_pop_scope();
+    tc_body_eval_depth -= 1;
+    tc_silent_depth -= 1;
+    std.dict.delete_in_place(tc_body_eval_active, active_key);
+    tc_return_expect = old_expect;
+    tc_return_inferred = old_inferred;
+    tc_self_readonly = old_readonly;
+    tc_generic_vars = old_generic;
+    tc_lambda_param_names = old_lambda_names;
+    tc_lambda_param_types = old_lambda_types;
+    if (result == "" || result == "void") { result = "any"; }
+    tc_call_return_cache[key] = result;
+    return result;
+  }
+
   func tc_check_call_inner(node) {
     let fields = node["fields"];
     let callee = fields["callee"];
@@ -2677,6 +4301,7 @@ package typecheck {
       if (tc_is_function_type(cty)) {
         return tc_check_call_fn_type(cty, args, arg_types, node);
       }
+      if (tc_is_open_var(cty)) { return "any"; }
       if (cty == "any" || tc_is_callable_annotation(cty)) {
         return "any";
       }
@@ -2730,6 +4355,10 @@ package typecheck {
           tc_add_possibly_null(bty, node, "a call target", "");
           return "any";
         }
+        if (tc_is_function_type(bty)) {
+          return tc_check_call_fn_type(bty, args, arg_types, node);
+        }
+        if (tc_is_open_var(bty)) { return "any"; }
         if (std.string.starts_with(bty, "builtin:std.iter.")) {
           let bpath = std.string.substr(bty, 8,
                                        (bty).length() - 8);
@@ -2743,9 +4372,6 @@ package typecheck {
             return tc_check_std_builtin_call(bpath, arg_types, args,
                                              node);
           }
-        }
-        if (tc_is_function_type(bty)) {
-          return tc_check_call_fn_type(bty, args, arg_types, node);
         }
         if (bty == "any" || tc_is_callable_annotation(bty)) {
           return "any";
@@ -2792,6 +4418,7 @@ package typecheck {
     }
     let params = sig["params"];
     let ptypes = sig["param_types"];
+    let pcons = std.dict.get(sig, "inferred_param_constraints", []);
     let return_ty = sig["return"];
     let gp = std.dict.get(sig, "generic_params", []);
     if ((gp).length() > 0) {
@@ -2847,6 +4474,26 @@ package typecheck {
       ptypes = sub_ptypes;
       return_ty = tc_replace_type_vars(raw_ret, gp, values);
     }
+    let imp_indices = std.dict.get(sig, "implicit_indices", []);
+    let imp_vars = std.dict.get(sig, "implicit_vars", []);
+    if ((imp_vars).length() > 0) {
+      let imp_values = [];
+      let ii = 0;
+      while (ii < (imp_vars).length()) {
+        let pi = imp_indices[ii];
+        let val = "any";
+        if pi < (arg_types).length() && pi < (args).length() &&
+            args[pi] != null && args[pi]["kind"] != "spread" {
+          val = arg_types[pi];
+        }
+        imp_values.append_in_place(val);
+        ii += 1;
+      }
+      if ((imp_values).length() == (imp_vars).length()) {
+        return_ty = tc_replace_type_vars(return_ty, imp_vars, imp_values);
+        return_ty = tc_minimize_union(return_ty);
+      }
+    }
     if (tc_has_spread(args)) { return return_ty; }
     let is_var = std.dict.get(sig, "variadic", false);
     let min_count = tc_required_arg_count(sig, 0);
@@ -2862,8 +4509,12 @@ package typecheck {
       while (i < (arg_types).length()) {
         let pi = fixed_count;
         if (i < fixed_count) { pi = i; }
-        if (pi < (ptypes).length() && ptypes[pi] != "any") {
+        if (pi < (ptypes).length() && ptypes[pi] != "any" &&
+            !tc_is_open_var(ptypes[pi])) {
           tc_require_arg(ptypes[pi], arg_types[i], args[i]);
+        }
+        if (pi < (pcons).length()) {
+          tc_require_param_constraint(pcons[pi], arg_types[i], args[i]);
         }
         i += 1;
       }
@@ -2890,10 +4541,19 @@ package typecheck {
     }
     let i = 0;
     while (i < (arg_types).length() && i < (ptypes).length()) {
-      if (ptypes[i] != "any") {
+      if (ptypes[i] != "any" && !tc_is_open_var(ptypes[i])) {
         tc_require_arg(ptypes[i], arg_types[i], args[i]);
       }
+      if (i < (pcons).length()) {
+        tc_require_param_constraint(pcons[i], arg_types[i], args[i]);
+      }
       i += 1;
+    }
+    let eval_ret = tc_eval_simple_call_return(sig, ptypes, args, arg_types,
+                                              0, "");
+    if (eval_ret != "any" && eval_ret != "void" &&
+        !tc_is_open_var(eval_ret)) {
+      return eval_ret;
     }
     return return_ty;
   }
@@ -2915,6 +4575,7 @@ package typecheck {
         tc_is_tracked_builtin_path(mpath)) {
       return "builtin:" + mpath;
     }
+    if (tc_is_open_var(target_ty)) { return "any"; }
     if (target_ty == "any") { return "any"; }
     if (tc_is_task_type(target_ty)) {
       if (name == "wait" || name == "try_wait" || name == "detach" ||
@@ -2996,6 +4657,7 @@ package typecheck {
     let iinner = tc_nullable_inner(target_ty);
     if (iinner != null) { target_ty = iinner; }
     let index_ty = tc_check_node(fields["index"]);
+    if (tc_is_open_var(target_ty)) { return "any"; }
     if (target_ty == "any") {
       if (tc_gen_active && fields["target"] != null &&
           fields["target"]["kind"] == "ident") {
@@ -3747,7 +5409,10 @@ package typecheck {
     if (info == null) { return "any"; }
     let params = info["params"];
     let ret = info["ret"];
+    let fcons = std.dict.get(tc_fn_type_constraints, fty, []);
     let arg_count = (arg_types).length();
+    let var_names = [];
+    let var_values = [];
     if (info["variadic"]) {
       let fixed = (params).length();
       let i = 0;
@@ -3761,9 +5426,29 @@ package typecheck {
                tc_is_callable_annotation(exp))) {
             at = tc_check_lambda(args[i], exp);
           }
-          tc_require_node(exp, at, args[i], "");
+          if (tc_is_open_var(exp)) {
+            let found = false;
+            let vi = 0;
+            while (vi < (var_names).length()) {
+              if (var_names[vi] == exp) { found = true; break; }
+              vi += 1;
+            }
+            if (!found) {
+              var_names.append_in_place(exp);
+              var_values.append_in_place(at);
+            }
+          } else {
+            tc_require_node(exp, at, args[i], "");
+          }
+        }
+        if (i < fixed && i < (fcons).length()) {
+          tc_require_param_constraint(fcons[i], arg_types[i], args[i]);
         }
         i += 1;
+      }
+      if ((var_names).length() > 0) {
+        ret = tc_replace_type_vars(ret, var_names, var_values);
+        ret = tc_minimize_union(ret);
       }
       return ret;
     }
@@ -3794,9 +5479,29 @@ package typecheck {
              tc_is_callable_annotation(exp))) {
           at = tc_check_lambda(args[i], exp);
         }
-        tc_require_node(exp, at, args[i], "");
+        if (tc_is_open_var(exp)) {
+          let found = false;
+          let vi = 0;
+          while (vi < (var_names).length()) {
+            if (var_names[vi] == exp) { found = true; break; }
+            vi += 1;
+          }
+          if (!found) {
+            var_names.append_in_place(exp);
+            var_values.append_in_place(at);
+          }
+        } else {
+          tc_require_node(exp, at, args[i], "");
+        }
+      }
+      if (i < (fcons).length()) {
+        tc_require_param_constraint(fcons[i], arg_types[i], args[i]);
       }
       i += 1;
+    }
+    if ((var_names).length() > 0) {
+      ret = tc_replace_type_vars(ret, var_names, var_values);
+      ret = tc_minimize_union(ret);
     }
     return ret;
   }
@@ -3808,6 +5513,17 @@ package typecheck {
       at = tc_check_lambda(arg_node, exp);
     }
     tc_require_node(exp, at, arg_node, "");
+  }
+
+  func tc_require_param_constraint(cons, actual, arg_node) {
+    if (cons == null || cons == "" || cons == "any") { return; }
+    if (actual == null || actual == "any" || tc_is_open_var(actual)) {
+      return;
+    }
+    if (tc_pi_constraint_accepts(actual, cons)) { return; }
+    tc_add_error("TYP0001",
+                 "expected " + tc_type_display(cons) +
+                 ", got " + tc_type_display(actual), arg_node);
   }
 
   func tc_function_sig_type(sig) {
@@ -3833,7 +5549,16 @@ package typecheck {
     }
     let ret = sig["return"];
     let ft = tc_make_function_type(fixed, ret, variadic, rest);
-    return tc_mark_function_optional(ft, default_count);
+    ft = tc_mark_function_optional(ft, default_count);
+    let fcons = std.dict.get(sig, "inferred_param_constraints", []);
+    let hasc = false;
+    let fi = 0;
+    while (fi < (fcons).length()) {
+      if (fcons[fi] != "" && fcons[fi] != "any") { hasc = true; }
+      fi += 1;
+    }
+    if (hasc) { tc_fn_type_constraints[ft] = fcons; }
+    return ft;
   }
 
   func tc_check_do_block_expr(node) {
@@ -4105,19 +5830,21 @@ package typecheck {
         let expected = raw;
         if (untyped) { expected = std.string.substr(raw, 1); }
         let result = expected;
-        if (expected != "any" && actual != "any") {
-          if (op == "+=" && expected == "string" && actual == "string") {
-            result = "string";
-          } else if (tc_is_numeric(expected) && tc_is_numeric(actual) &&
-                     expected == actual) {
-            result = expected;
-          } else {
-            tc_add_error("TYP0001",
-                         "operator '" + op + "' is not defined for " +
-                         expected + " and " + actual, node);
-            result = "any";
-          }
+        if (expected == "any" || actual == "any" ||
+            tc_is_open_var(expected) || tc_is_open_var(actual)) {
+          result = "any";
+        } else if (op == "+=" &&
+                   (expected == "string" || expected == "char") &&
+                   (actual == "string" || actual == "char" ||
+                    tc_is_numeric(actual))) {
+          result = "string";
+        } else if (tc_is_numeric(expected) && tc_is_numeric(actual) &&
+                   expected == actual) {
+          result = expected;
         } else {
+          tc_add_error("TYP0001",
+                       "operator '" + op + "' is not defined for " +
+                       expected + " and " + actual, node);
           result = "any";
         }
         if (untyped) { tc_set_var_type(name, "~" + result); }
@@ -4144,7 +5871,10 @@ package typecheck {
       if (op == "=") {
         tc_require_node(expected, actual, fields["value"], "");
       } else if (expected != "any" && actual != "any" &&
-                 !(op == "+=" && expected == "string" && actual == "string") &&
+                 !tc_is_open_var(expected) && !tc_is_open_var(actual) &&
+                 !(op == "+=" && expected == "string" &&
+                   (actual == "string" || actual == "char" ||
+                    tc_is_numeric(actual))) &&
                  !(tc_is_numeric(expected) && tc_is_numeric(actual) &&
                    expected == actual)) {
         tc_add_error("TYP0001",
@@ -4167,9 +5897,8 @@ package typecheck {
         tc_require_node(expect, ty, value, "");
       } else if (tc_return_inferred == "") {
         tc_return_inferred = ty;
-      } else if (!tc_compatible(tc_return_inferred, ty) &&
-                 !tc_compatible(ty, tc_return_inferred)) {
-        tc_return_inferred = "any";
+      } else {
+        tc_return_inferred = tc_join_types(tc_return_inferred, ty);
       }
       return "void";
     }
@@ -4892,6 +6621,7 @@ package typecheck {
         ty == "Callable" || ty == "function" || ty == "builtin") {
       return true;
     }
+    if (tc_is_open_var(ty)) { return true; }
     if (tc_is_function_type(ty)) { return true; }
     return false;
   }
@@ -5022,16 +6752,57 @@ package typecheck {
     }
     let node_gparams = std.dict.get(fields, "generic_params", []);
     let gparams = tc_merge_gparams(node_gparams, extra_gparams);
-    if ((gparams).length() > 0) {
+    let implicit_for = {};
+    let function_sig = null;
+    if (owner == null) {
+      function_sig = tc_get_function(fields["name"]);
+    } else {
+      let f_oinfo = tc_get_struct(owner);
+      if (f_oinfo == null) { f_oinfo = tc_get_enum(owner); }
+      if (f_oinfo == null) { f_oinfo = tc_get_proto(owner); }
+      if (f_oinfo != null) {
+        let f_methods = std.dict.get(f_oinfo, "methods", {});
+        function_sig = std.dict.get(f_methods, fields["name"], null);
+      }
+    }
+    if (function_sig != null) {
+      let iidx = std.dict.get(function_sig, "implicit_indices", []);
+      let ivars = std.dict.get(function_sig, "implicit_vars", []);
+      let mi = 0;
+      while (mi < (iidx).length() && mi < (ivars).length()) {
+        implicit_for[str(iidx[mi])] = ivars[mi];
+        mi += 1;
+      }
+    }
+    let implicit_list = [];
+    if (function_sig != null) {
+      implicit_list = std.dict.get(function_sig, "implicit_vars", []);
+    }
+    if ((gparams).length() > 0 || (implicit_list).length() > 0) {
       let gmap = {};
       let gi = 0;
       while (gi < (gparams).length()) {
         gmap[gparams[gi]] = true;
         gi += 1;
       }
+      let gi2 = 0;
+      while (gi2 < (implicit_list).length()) {
+        gmap[implicit_list[gi2]] = true;
+        gi2 += 1;
+      }
       tc_generic_vars = gmap;
     }
     let annotated_raw = std.dict.get(fields, "return_type", "");
+    if (owner == null && annotated_raw == "" &&
+        function_sig != null &&
+        !std.dict.get(fields, "is_generator", false)) {
+      let seed_ret = tc_precompute_return_seed(node, function_sig);
+      if (seed_ret != "any" && seed_ret != "") {
+        function_sig["return"] = tc_minimize_union(seed_ret);
+        function_sig["raw_return"] = function_sig["return"];
+        tc_set_function(fields["name"], function_sig);
+      }
+    }
     let annotated = tc_erase_generic_type(annotated_raw, gparams);
     let is_gen = std.dict.get(fields, "is_generator", false);
     let has_self = (params).length() > 0 && params[0] == "self";
@@ -5074,6 +6845,10 @@ package typecheck {
       let elem = "any";
       if (has_ann) { elem = tc_erase_generic_type(raw, gparams); }
       let pdef = tc_param_default_at(fields, i);
+      if (!has_ann && pdef == null && i != variadic_index &&
+          std.dict.has(implicit_for, str(i)) == 1) {
+        elem = implicit_for[str(i)];
+      }
       let pt = elem;
       if (ppatterns != null && i < (ppatterns).length() &&
           ppatterns[i] != null) {
@@ -5159,8 +6934,37 @@ package typecheck {
       let name = fields["name"];
       let sig = tc_get_function(name);
       if (sig != null) {
-        sig["return"] = inferred;
-        tc_set_function(name, sig);
+        let inferred_min = tc_minimize_union(inferred);
+        if (inferred_min != "any" || sig["return"] == "any" ||
+            tc_is_open_var(sig["return"])) {
+          sig["return"] = inferred_min;
+          sig["raw_return"] = sig["return"];
+          tc_set_function(name, sig);
+        }
+      }
+    } else if (owner != null && annotated_raw == "" && inferred != "" &&
+               !is_ctor) {
+      let f_oinfo = tc_get_struct(owner);
+      if (f_oinfo == null) { f_oinfo = tc_get_enum(owner); }
+      if (f_oinfo == null) { f_oinfo = tc_get_proto(owner); }
+      if (f_oinfo != null) {
+        let f_methods = std.dict.get(f_oinfo, "methods", {});
+        let msig = std.dict.get(f_methods, fields["name"], null);
+        if (msig != null) {
+          let inferred_min = tc_minimize_union(inferred);
+          if (inferred_min != "any" || msig["return"] == "any" ||
+              tc_is_open_var(msig["return"])) {
+            msig["return"] = inferred_min;
+            msig["raw_return"] = msig["return"];
+            f_methods[fields["name"]] = msig;
+            f_oinfo["methods"] = f_methods;
+            if (tc_get_struct(owner) != null) {
+              tc_set_struct(owner, f_oinfo);
+            } else {
+              tc_set_enum(owner, f_oinfo);
+            }
+          }
+        }
       }
     }
   }
@@ -5248,6 +7052,14 @@ package typecheck {
     tc_warn_seen = {};
     tc_error_count = 0;
     tc_last_error_message = "";
+    tc_func_ast_nodes = [];
+    tc_implicit_uid = 0;
+    tc_body_eval_active = {};
+    tc_body_eval_depth = 0;
+    tc_call_return_cache = {};
+    tc_silent_depth = 0;
+    tc_std_ops_visible = false;
+    tc_fn_type_constraints = {};
     let items = program["fields"]["items"];
     tc_validate_defers(items);
     tc_defer_failed = false;

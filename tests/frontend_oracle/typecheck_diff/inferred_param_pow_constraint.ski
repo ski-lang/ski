@@ -1,0 +1,5 @@
+import std.ops;
+func sq(x) { return x ** 2; }
+sq("a");
+func rp(x) { return 2 ** x; }
+rp("a");

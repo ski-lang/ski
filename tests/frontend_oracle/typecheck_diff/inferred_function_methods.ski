@@ -1,0 +1,13 @@
+struct S {
+  v: int;
+  func m(self, x) { return x + 1; }
+  func n(self, x) { return self.v + x; }
+  func id(self, y) { return y; }
+}
+let s = S { v: 1 };
+let a: string = s.m(2);
+let b: string = s.n(2);
+let c: string = s.id(3);
+func idf(x) { return x; }
+let g = idf;
+let h: string = g(1);

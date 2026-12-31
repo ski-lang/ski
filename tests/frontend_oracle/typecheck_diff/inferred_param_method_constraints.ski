@@ -1,0 +1,11 @@
+import std.ops;
+func fa(x) { return x.at(0); }
+fa(true);
+func fp(x) { return x.op_pow(2); }
+fp("a");
+func fi(x) { return x.set_at(0, 1); }
+fi(true);
+func fz(x) { return x.op_neg(); }
+fz("a");
+func fs(x) { return x.op_sub(1); }
+fs(true);

@@ -1,0 +1,9 @@
+import std.ops;
+func add_one(x) { return x + 1; }
+add_one("s");
+func sub_one(x) { return x - 1; }
+sub_one("s");
+func bit_and(x) { return x & 1; }
+bit_and(1.5);
+func negate(x) { return -x; }
+negate("s");

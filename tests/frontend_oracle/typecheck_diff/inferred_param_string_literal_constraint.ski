@@ -1,0 +1,7 @@
+func cat(x) { return x + "!"; }
+cat(1);
+func cat2(x) { return "!" + x; }
+cat2(1);
+func cat_ok(x) { return x + "!"; }
+cat_ok("a");
+cat_ok('a');

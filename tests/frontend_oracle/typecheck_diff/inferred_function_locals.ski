@@ -1,0 +1,17 @@
+func cond_local(x) {
+  let y = x;
+  if (y > 0) { return y; }
+  return 0;
+}
+let d1: string = cond_local(2);
+func with_local(x) {
+  let y = x + 1;
+  return y;
+}
+let a: string = with_local(2);
+func add_local(a, b) {
+  let c = a + b;
+  return c;
+}
+let b: string = add_local(1, 2);
+let c: string = add_local("a", "b");

@@ -1,0 +1,12 @@
+import std.ops;
+func f(x) { return x + 1 + x; }
+f(1);
+func g(x) { return x + 1; }
+g(1.5);
+func h(x) { return x + "!"; }
+h("a");
+h('a');
+func use(x) { return x[0] + x; }
+use([1]);
+func walk(x) { for v in x { return v; } return null; }
+walk([1, 2]);

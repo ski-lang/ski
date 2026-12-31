@@ -68,6 +68,7 @@ package codegen {
   let cg_hidden_counter = 0;
   let cg_char_literals = {};
   let cg_ctor_calls = {};
+  let cg_module_aliases: list<any> = [];
   let cg_generic_names: list<any> = [];
   let cg_defer_refs: list<any> = [];
   let cg_defer_seen = {};
@@ -2520,6 +2521,99 @@ package codegen {
     cg_emit(1, 0, 0, 0);
   }
 
+  func cg_import_last_segment(path) {
+    let data = std.string.as_bytes(path);
+    let i = (data).length() - 1;
+    while (i >= 0) {
+      let c = int(data[i]);
+      if (c != 46 && c != 47) { break; }
+      i -= 1;
+    }
+    let end = i;
+    while (i >= 0) {
+      let c = int(data[i]);
+      if (c == 46 || c == 47) { break; }
+      i -= 1;
+    }
+    if (end < 0) { return ""; }
+    return std.bytes.to_string(
+      std.bytes.slice(data, i + 1, end - i));
+  }
+
+  func cg_collect_import_aliases(items) {
+    let i = 0;
+    while (i < (items).length()) {
+      let it = items[i];
+      if (it != null) {
+        let k = it["kind"];
+        if (k == "import") {
+          let af = it["fields"]["alias"];
+          let an = "";
+          if (af != null) { an = af; }
+          if (an == "") {
+            an = cg_import_last_segment(it["fields"]["path"]);
+          }
+          if (an != "") { cg_module_aliases.append_in_place(an); }
+        } else if (k == "package" || k == "module") {
+          cg_collect_import_aliases(it["fields"]["items"]);
+        } else if (k == "export") {
+          let inner = it["fields"]["item"];
+          if (inner != null &&
+              (inner["kind"] == "package" ||
+               inner["kind"] == "module")) {
+            cg_collect_import_aliases(inner["fields"]["items"]);
+          }
+        }
+      }
+      i += 1;
+    }
+  }
+
+  func cg_has_local_binding(name) {
+    let si = (cg_scopes).length() - 1;
+    while (si >= 0) {
+      if (std.dict.has(cg_scopes[si], name) == 1) { return true; }
+      si -= 1;
+    }
+    let fi = (cg_outer_frames).length() - 1;
+    while (fi >= 0) {
+      let scopes = cg_outer_frames[fi]["scopes"];
+      si = (scopes).length() - 1;
+      while (si >= 0) {
+        if (std.dict.has(scopes[si], name) == 1) { return true; }
+        si -= 1;
+      }
+      fi -= 1;
+    }
+    return false;
+  }
+
+  func cg_namespace_root_name(node) {
+    let cur = node;
+    while (cur != null) {
+      let k = cur["kind"];
+      if (k == "ident") { return cur["fields"]["value"]; }
+      if (k == "member") {
+        cur = cur["fields"]["target"];
+      } else {
+        return "";
+      }
+    }
+    return "";
+  }
+
+  func cg_is_namespace_node(node) {
+    let root = cg_namespace_root_name(node);
+    if (root == "") { return false; }
+    if (cg_has_local_binding(root)) { return false; }
+    let i = 0;
+    while (i < (cg_module_aliases).length()) {
+      if (cg_module_aliases[i] == root) { return true; }
+      i += 1;
+    }
+    return false;
+  }
+
   func cg_compile_method_call(callee, args) {
     let fields = callee["fields"];
     let receiver = fields["target"];
@@ -2528,6 +2622,7 @@ package codegen {
     if (receiver != null) { kind = receiver["kind"]; }
     if (kind == "ident") {
       let base_name = receiver["fields"]["value"];
+      let is_ns = cg_is_namespace_node(receiver);
       cg_load_base(base_name);
       let i = 0;
       while (i < (args).length()) {
@@ -2536,15 +2631,18 @@ package codegen {
       }
       let name_idx = cg_add_name(method_name);
       cg_emit(103, 1, (args).length(), name_idx);
-      cg_emit_store_back_ident(104, base_name);
-      if (std.string.ends_with(method_name, "_in_place") == 1) {
-        cg_guarded_store_result_ident(base_name);
+      if (!is_ns) {
+        cg_emit_store_back_ident(104, base_name);
+        if (std.string.ends_with(method_name, "_in_place") == 1) {
+          cg_guarded_store_result_ident(base_name);
+        }
       }
       return;
     }
     if (kind == "index" || kind == "member") {
       let place = cg_place(receiver);
       if (place != null) {
+        let is_ns = kind == "member" && cg_is_namespace_node(receiver);
         let base_name = place["base_name"];
         let steps = place["steps"];
         let index_slots = [];
@@ -2582,11 +2680,13 @@ package codegen {
         }
         let name_idx = cg_add_name(method_name);
         cg_emit(103, 1, (args).length(), name_idx);
-        let desc_idx = cg_place_index_desc(place);
-        let sb_idx = cg_add_store_back_desc(desc_idx, index_slots);
-        cg_emit(105, 0, 0, sb_idx);
-        if (std.string.ends_with(method_name, "_in_place") == 1) {
-          cg_guarded_store_result_place(sb_idx);
+        if (!is_ns) {
+          let desc_idx = cg_place_index_desc(place);
+          let sb_idx = cg_add_store_back_desc(desc_idx, index_slots);
+          cg_emit(105, 0, 0, sb_idx);
+          if (std.string.ends_with(method_name, "_in_place") == 1) {
+            cg_guarded_store_result_place(sb_idx);
+          }
         }
         return;
       }
@@ -2655,20 +2755,24 @@ package codegen {
     if (receiver != null) { kind = receiver["kind"]; }
     if (kind == "ident") {
       let base_name = receiver["fields"]["value"];
+      let is_ns = cg_is_namespace_node(receiver);
       cg_load_base(base_name);
       let spread_flags = cg_compile_spread_args(args);
       let desc = cg_add_call_desc(spread_flags, type_arg_list,
                                   method_name, 1);
       cg_emit(99, 0, 0, desc);
-      cg_emit_store_back_ident(104, base_name);
-      if (std.string.ends_with(method_name, "_in_place") == 1) {
-        cg_guarded_store_result_ident(base_name);
+      if (!is_ns) {
+        cg_emit_store_back_ident(104, base_name);
+        if (std.string.ends_with(method_name, "_in_place") == 1) {
+          cg_guarded_store_result_ident(base_name);
+        }
       }
       return;
     }
     if (kind == "index" || kind == "member") {
       let place = cg_place(receiver);
       if (place != null) {
+        let is_ns = kind == "member" && cg_is_namespace_node(receiver);
         let base_name = place["base_name"];
         let steps = place["steps"];
         let index_slots = [];
@@ -2703,11 +2807,13 @@ package codegen {
         let desc = cg_add_call_desc(spread_flags, type_arg_list,
                                     method_name, 1);
         cg_emit(99, 0, 0, desc);
-        let desc_idx = cg_place_index_desc(place);
-        let sb_idx = cg_add_store_back_desc(desc_idx, index_slots);
-        cg_emit(105, 0, 0, sb_idx);
-        if (std.string.ends_with(method_name, "_in_place") == 1) {
-          cg_guarded_store_result_place(sb_idx);
+        if (!is_ns) {
+          let desc_idx = cg_place_index_desc(place);
+          let sb_idx = cg_add_store_back_desc(desc_idx, index_slots);
+          cg_emit(105, 0, 0, sb_idx);
+          if (std.string.ends_with(method_name, "_in_place") == 1) {
+            cg_guarded_store_result_place(sb_idx);
+          }
         }
         return;
       }
@@ -4668,7 +4774,9 @@ package codegen {
     cg_hidden_counter = 0;
     cg_enum_types = {};
     cg_type_generic_params = {};
+    cg_module_aliases = [];
     let items = program["fields"]["items"];
+    cg_collect_import_aliases(items);
     cg_collect_enum_decls(items);
     cg_compile_labeled_items(items);
     let diags = cg_diags;
@@ -4724,6 +4832,8 @@ package codegen {
     cg_in_function = false;
     cg_enum_types = {};
     cg_type_generic_params = {};
+    cg_module_aliases = [];
+    cg_collect_import_aliases(pkg_fields["items"]);
     cg_collect_enum_decls(pkg_fields["items"]);
     cg_compile_module_items(pkg_fields["items"]);
     let body = cg_ir;

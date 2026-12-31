@@ -125,7 +125,8 @@ def collect(ski: str, runtime: str, repeats: int) -> dict:
         build_started = time.perf_counter()
         backend_bench.run_process(
             [ski, "image", "build", "--level=native",
-             str(STAGE1_SOURCE), "-o", str(image_base)])
+             str(STAGE1_SOURCE), "-o", str(image_base)],
+            timeout=300)
         build_ms = (time.perf_counter() - build_started) * 1000.0
         images = sorted(temp.glob("stage1*.skim"))
         if not images:
