@@ -223,7 +223,7 @@ package lexer {
         if (word == "let" || word == "func" || word == "return" ||
             word == "import" || word == "struct" || word == "export" ||
             word == "if" || word == "else" || word == "while" ||
-            word == "do" || word == "for" || word == "in" || word == "true" ||
+            word == "do" || word == "for" || word == "true" ||
             word == "false" || word == "null" || word == "break" ||
             word == "continue" || word == "goto" || word == "match" ||
             word == "enum" ||

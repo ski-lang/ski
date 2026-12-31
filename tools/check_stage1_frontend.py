@@ -2780,6 +2780,148 @@ std.console.write_line(str(m.get()));
 ''',
         "2\n12\n24\n24\n27\n27\n28\n",
     ),
+    (
+        "keyword_contextual_operators",
+        '''let hits = 0;
+func bump(): bool {
+  hits = hits + 1;
+  return true;
+}
+std.console.write_line(str(true and true));
+std.console.write_line(str(true and false));
+std.console.write_line(str(false or true));
+std.console.write_line(str(false or false));
+std.console.write_line(str(not false));
+std.console.write_line(str(not true));
+std.console.write_line(str(not not true));
+std.console.write_line(str(1 < 2 and 3 > 2 or false));
+std.console.write_line(str(true and false or true));
+std.console.write_line(str(true or false and false));
+std.console.write_line(str(false and bump()));
+std.console.write_line(str(hits));
+std.console.write_line(str(true or bump()));
+std.console.write_line(str(hits));
+std.console.write_line(str(true and bump()));
+std.console.write_line(str(hits));
+std.console.write_line(str(false or bump()));
+std.console.write_line(str(hits));
+std.console.write_line(str(3 and 4));
+std.console.write_line(str(0 or 5));
+struct KeywordFields {
+  in: int;
+  and: int;
+  or: int;
+  not: int;
+}
+func keyword_params(and: int, or: int, not: int, in: int): int {
+  return and + or + (not) + in;
+}
+let and = 3;
+let or = 4;
+let not = 5;
+let in = 6;
+std.console.write_line(str(and + or + (not) + in));
+std.console.write_line(str((and) and (or)));
+std.console.write_line(str(not));
+let fields = KeywordFields { in: 7, and: 8, or: 9, not: 10 };
+std.console.write_line(str(fields.in + fields.and + fields.or + fields.not));
+std.console.write_line(str(keyword_params(1, 2, 3, 4)));
+let flag = false;
+if not flag {
+  std.console.write_line("if-ok");
+}
+while not flag {
+  flag = true;
+  std.console.write_line("while-ok");
+}
+''',
+        "true\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\n0\ntrue\n0\ntrue\n1\ntrue\n2\ntrue\ntrue\n18\ntrue\n5\n34\n10\nif-ok\nwhile-ok\n",
+    ),
+    (
+        "is_expression_types",
+        '''import std;
+proto Drawable { func draw(self); }
+struct D { func draw(self) { } }
+std.console.write_line(str(1 is int));
+std.console.write_line(str(1 is not int));
+std.console.write_line(str("x" is not int));
+std.console.write_line(str(1 is not int or "x" is not int));
+std.console.write_line(str(1 is not string and 2 is int));
+std.console.write_line(str((1 is int) == true));
+std.console.write_line(str(not (1 is int)));
+std.console.write_line(str(5 is number));
+std.console.write_line(str(2.5 is number));
+std.console.write_line(str(1 is list<int>));
+std.console.write_line(str([1] is list<int>));
+std.console.write_line(str(null is int));
+std.console.write_line(str(null is int?));
+std.console.write_line(str(1 is int?));
+let a: any = 3;
+let b: any = "x";
+std.console.write_line(str(a is int | string));
+std.console.write_line(str(b is int | string));
+std.console.write_line(str(a is int & number));
+std.console.write_line(str(b is int & number));
+std.console.write_line(str(a is int | string | float));
+let d = D { };
+std.console.write_line(str(d is Drawable));
+std.console.write_line(str(d is dict));
+macro is_p(P: type, v: expr) { return #v is #P; }
+func test_p(): bool { let x = D { }; return is_p!(Drawable, x); }
+std.console.write_line(str(test_p()));
+struct user_code { value: int; }
+macro check(n: ident, v: expr) { return #v is #n ## _code; }
+func test_code(): bool { return check!(user, 11); }
+std.console.write_line(str(test_code()));
+func generic_is<T any>(x: any) { return x is T; }
+std.console.write_line(str(generic_is<int>(1)));
+std.console.write_line(str(generic_is<string>(1)));
+let value: int | string = "text";
+if (value is not int) { std.console.write_line(value); }
+''',
+        "true\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntext\n",
+    ),
+    (
+        "membership_operators",
+        '''import std;
+std.console.write_line(str(2 in [1, 2, 3]));
+std.console.write_line(str(4 in [1, 2, 3]));
+std.console.write_line(str(2 not in [1, 2, 3]));
+std.console.write_line(str(4 not in [1, 2, 3]));
+std.console.write_line(str(1 + 2 in [3, 4]));
+std.console.write_line(str(1 in [1, 2] and "a" in {"a": 1}));
+std.console.write_line(str("a" in {"a": 1}));
+std.console.write_line(str("b" in {"a": 1}));
+std.console.write_line(str(1 in {1: "one"}));
+std.console.write_line(str(2 not in {1: "one"}));
+std.console.write_line(str(2 in (1, 2, 3)));
+std.console.write_line(str(4 not in (1, 2, 3)));
+std.console.write_line(str("b" in pair("a", "b")));
+std.console.write_line(str("bc" in "abcd"));
+std.console.write_line(str("zz" in "abcd"));
+std.console.write_line(str('c' in "abcd"));
+std.console.write_line(str('z' in "abcd"));
+std.console.write_line(str("cd" not in "abcd"));
+let set = std.set.from_list([1, 2]);
+std.console.write_line(str(1 in set));
+std.console.write_line(str(3 in set));
+let deque = std.deque.from_list([1, 2, 3]);
+std.console.write_line(str(2 in deque));
+let heap = std.heap.from_list([1, 2, 3], func(a, b) -> a < b);
+std.console.write_line(str(4 in heap));
+let bytes = std.bytes.from_string("abcd");
+std.console.write_line(str(byte(98) in bytes));
+std.console.write_line(str(byte(122) in bytes));
+let k = "key";
+let d2 = {k: 1};
+std.console.write_line(str("key" in d2));
+let i = 1;
+std.console.write_line(str({i + 1: "v"}));
+std.console.write_line(str(2 in {i + 1: "v"}));
+std.console.write_line(str([i, "a"] in [[1, "a"], [2, "b"]]));
+''',
+        "true\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\n{2: v}\ntrue\ntrue\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -3702,6 +3844,16 @@ ERROR_CASES = [
         'import std;\nfail! { std.console.write_line(1); };\n',
         "PAR0001",
         "macro std.error.fail does not accept a block",
+    ),    (
+        "is_function_type_rejected",
+        'func f(x: any): bool { return x is (int) -> int; }\n',
+        "PAR0001",
+        "function type signatures are not allowed in 'is'",
+    ),
+    (
+        "is_requires_type",
+        "let a = 1 is ;\n",
+        "PAR0001",
     ),
 ]
 
@@ -3971,6 +4123,21 @@ RUNTIME_ERROR_CASES = [
         "func f([a, b]) { return a + b; }\n"
         "println(str(f([1])));\n",
         "function parameter does not match its pattern",
+    ),
+    (
+        "membership_int_not_iterable",
+        'import std;\nstd.console.write_line(str(1 in 5));\n',
+        "operator in is not defined for int",
+    ),
+    (
+        "membership_string_requires_text",
+        'import std;\nstd.console.write_line(str(1 in "abc"));\n',
+        "operator in expects string or char on the left of string, got int",
+    ),
+    (
+        "membership_unhashable_dict_key",
+        'import std;\nstd.console.write_line(str([] in {"a": 1}));\n',
+        "operator in: dict key must be",
     ),
 ]
 

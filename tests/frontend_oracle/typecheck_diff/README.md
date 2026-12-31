@@ -41,8 +41,11 @@ Known differences being tracked separately:
   including cyclic macro imports), together with built-in standard macros
   (`std.log.log!` / `std.log.log_to!`, `std.result.capture!`, `std.error.try!`
   / `catch!`, `std.assert.that!` / `schema!`, `std.sync.lock!` / `lock_as!`,
-  `fail!` / `recover!` / `pass!` / `wait!` canonical paths and shorthand);
-  remaining gaps are expressions using `is` (or `is` in macro expansions),
+  `fail!` / `recover!` / `pass!` / `wait!` canonical paths and shorthand),
+  keyword expressions (`is` / `is not` runtime type tests including
+  union / intersection / nullable types and macro type fragments, contextual
+  `and` / `or` / `not`, `in` / `not in` membership), expression-keyed dict
+  literals, and boolean `&&` / `||` result semantics; remaining gaps are
   generic function values (`id<int>`), nested generic struct literals
   (`Box<list<T>>`), intersection type annotations (`int & int`),
   `weak int? = null`, package-qualified struct field access inside macro

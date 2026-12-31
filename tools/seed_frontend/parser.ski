@@ -712,6 +712,12 @@ package parser {
            kind == "lbracket" || kind == "lbrace";
   }
 
+  func parse_token_starts_unary_operand(kind) {
+    return parse_token_starts_expr(kind) || kind == "bang" ||
+           kind == "minus" || kind == "plus" || kind == "tilde" ||
+           kind == "plusplus" || kind == "minusminus";
+  }
+
   func parse_build_wait_call(value, start_span) {
     let direct = parse_unwrap_group(value);
     if (direct != null && direct["kind"] == "call") {
@@ -1548,11 +1554,11 @@ package parser {
       let fields = std.list.builder();
       while (tok(toks, j)["kind"] != "rbrace" &&
              tok(toks, j)["kind"] != "eof") {
-        let key = tok(toks, j);
-        j += 1;
+        let kr = parse_expr(toks, j);
+        j = kr[1];
         if (tok(toks, j)["kind"] == "colon") { j += 1; }
         let value = parse_expr(toks, j);
-        fields.push({"name": key["text"], "value": value[0]});
+        fields.push({"key": kr[0], "value": value[0]});
         j = value[1];
         if (tok(toks, j)["kind"] == "comma" ||
             tok(toks, j)["kind"] == "semi") {
@@ -1569,6 +1575,12 @@ package parser {
 
   func parse_unary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "ident" && t["text"] == "not" &&
+        parse_token_starts_unary_operand(tok(toks, i + 1)["kind"])) {
+      let r = parse_unary(toks, i + 1);
+      return [node("unary", span_dict(t["span"], r[0]["span"]),
+                   {"op": "!", "expr": r[0]}), r[1]];
+    }
     if (t["kind"] == "keyword" && t["text"] == "yield") {
       parse_note_yield();
       let j = i + 1;
@@ -1756,6 +1768,25 @@ package parser {
     let left = r[0];
     let j = r[1];
     let t = tok(toks, j);
+    let in_kind = t["kind"] == "keyword" || t["kind"] == "ident";
+    if (in_kind && t["text"] == "in") {
+      let rhs = parse_shift(toks, j + 1);
+      left = parse_build_in_expr(left, rhs[0],
+                                 span_dict(left["span"], rhs[0]["span"]));
+      j = rhs[1];
+      t = tok(toks, j);
+    } else if (t["kind"] == "ident" && t["text"] == "not" &&
+               tok(toks, j + 1)["text"] == "in" &&
+               (tok(toks, j + 1)["kind"] == "keyword" ||
+                tok(toks, j + 1)["kind"] == "ident")) {
+      let rhs = parse_shift(toks, j + 2);
+      let call = parse_build_in_expr(left, rhs[0],
+                                     span_dict(left["span"], rhs[0]["span"]));
+      left = node("unary", span_dict(left["span"], rhs[0]["span"]),
+                  {"op": "!", "expr": call});
+      j = rhs[1];
+      t = tok(toks, j);
+    }
     if (t["kind"] == "eqeq" || t["kind"] == "neq" ||
         t["kind"] == "lt" || t["kind"] == "gt" ||
         t["kind"] == "lte" || t["kind"] == "gte") {
@@ -1763,8 +1794,53 @@ package parser {
       left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                   {"op": t["text"], "left": left, "right": rhs[0]});
       j = rhs[1];
+      t = tok(toks, j);
+    }
+    if ((t["kind"] == "ident" || t["kind"] == "keyword") &&
+        t["text"] == "is") {
+      let k = j + 1;
+      let negated = false;
+      if ((tok(toks, k)["kind"] == "ident" ||
+           tok(toks, k)["kind"] == "keyword") &&
+          tok(toks, k)["text"] == "not") {
+        negated = true;
+        k += 1;
+      }
+      let tr = parse_type_name(toks, k);
+      if (tr[0] == "") {
+        return [node("error", span_dict(left["span"], t["span"]),
+                     {"message": "expected a type after 'is'",
+                      "token": "is"}), j + 1];
+      }
+      if (std.string.contains(tr[0], "->") == 1) {
+        return [node("error",
+                     span_dict(left["span"], tok(toks, tr[1] - 1)["span"]),
+                     {"message":
+                      "function type signatures are not allowed in 'is'",
+                      "token": "is"}), tr[1]];
+      }
+      let checked = node("is",
+                         span_dict(left["span"], tok(toks, tr[1] - 1)["span"]),
+                         {"value": left, "type": tr[0]});
+      if (negated) {
+        checked = node("unary",
+                       span_dict(left["span"], tok(toks, tr[1] - 1)["span"]),
+                       {"op": "!", "expr": checked});
+      }
+      left = checked;
+      j = tr[1];
     }
     return [left, j];
+  }
+
+  func parse_build_in_expr(key, container, span) {
+    let args = std.list.builder();
+    args.push(container);
+    args.push(key);
+    return node("call", span, {
+      "callee": node("builtin", span, {"id": 858, "name": "operator in"}),
+      "args": args.build()
+    });
   }
 
   func parse_bitand(toks, i) {
@@ -1867,10 +1943,12 @@ package parser {
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "andand") {
+      if (t["kind"] == "andand" ||
+          ((t["kind"] == "ident" || t["kind"] == "keyword") &&
+           t["text"] == "and")) {
         let rhs = parse_bitor(toks, j + 1);
         left = node("binary", span_dict(left["span"], rhs[0]["span"]),
-                    {"op": t["text"], "left": left, "right": rhs[0]});
+                    {"op": "&&", "left": left, "right": rhs[0]});
         j = rhs[1];
       } else {
         done = true;
@@ -1886,10 +1964,12 @@ package parser {
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "oror") {
+      if (t["kind"] == "oror" ||
+          ((t["kind"] == "ident" || t["kind"] == "keyword") &&
+           t["text"] == "or")) {
         let rhs = parse_and(toks, j + 1);
         left = node("binary", span_dict(left["span"], rhs[0]["span"]),
-                    {"op": t["text"], "left": left, "right": rhs[0]});
+                    {"op": "||", "left": left, "right": rhs[0]});
         j = rhs[1];
       } else {
         done = true;
@@ -2985,7 +3065,8 @@ package parser {
       let pr = parse_name_target_list(toks, j);
       if (pr["ok"] && pr["count"] >= 1 &&
           tok(toks, pr["next"])["kind"] == "rparen" &&
-          tok(toks, pr["next"] + 1)["kind"] == "keyword" &&
+          (tok(toks, pr["next"] + 1)["kind"] == "keyword" ||
+           tok(toks, pr["next"] + 1)["kind"] == "ident") &&
           tok(toks, pr["next"] + 1)["text"] == "in") {
         let saved_ns = parse_no_struct;
         parse_no_struct = true;
@@ -3006,7 +3087,8 @@ package parser {
     if (nr["ok"] && nr["count"] >= 1) {
       let after = nr["next"];
       let in_tok = tok(toks, after);
-      if (in_tok["kind"] == "keyword" && in_tok["text"] == "in") {
+      if ((in_tok["kind"] == "keyword" || in_tok["kind"] == "ident") &&
+          in_tok["text"] == "in") {
         let saved_ns = parse_no_struct;
         if (!paren) { parse_no_struct = true; }
         let iterable = parse_expr(toks, after + 1);
@@ -3735,8 +3817,12 @@ package parser {
     }
     if (t["kind"] == "keyword" && t["text"] == "if") {
       let j = i + 1;
-      if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+      let had_paren = tok(toks, j)["kind"] == "lparen";
+      if (had_paren) { j = j + 1; }
+      let saved_ns = parse_no_struct;
+      if (!had_paren) { parse_no_struct = true; }
       let cond = parse_expr(toks, j);
+      parse_no_struct = saved_ns;
       j = cond[1];
       if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
       let thenb = parse_block(toks, j);
@@ -3753,8 +3839,12 @@ package parser {
     }
     if (t["kind"] == "keyword" && t["text"] == "while") {
       let j = i + 1;
-      if (tok(toks, j)["kind"] == "lparen") { j = j + 1; }
+      let had_paren = tok(toks, j)["kind"] == "lparen";
+      if (had_paren) { j = j + 1; }
+      let saved_ns = parse_no_struct;
+      if (!had_paren) { parse_no_struct = true; }
       let cond = parse_expr(toks, j);
+      parse_no_struct = saved_ns;
       j = cond[1];
       if (tok(toks, j)["kind"] == "rparen") { j = j + 1; }
       let body = parse_block(toks, j);
@@ -5478,6 +5568,13 @@ package parser {
       if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
       return node("cast", span, {"expr": ex, "type": ty});
     }
+    if (kind == "is") {
+      let ex = mp_clone(fields["value"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let ty = mp_subst_type(fields["type"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("is", span, {"value": ex, "type": ty});
+    }
     if (kind == "let" || kind == "const") {
       let nm = mp_resolve_ident_text(fields["name"], env, span);
       if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
@@ -5679,14 +5776,11 @@ package parser {
       let i = 0;
       while (i < (rfields).length() && !mp_eget(env, "failed")) {
         let f = rfields[i];
-        let nm = f["name"];
-        if (std.string.starts_with(nm, "$mp$") == 1) {
-          nm = mp_resolve_ident_text(nm, env, span);
-          if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
-        }
+        let key = mp_clone(f["key"], env);
+        if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
         let val = mp_clone(f["value"], env);
         if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
-        out_fields.append_in_place({"name": nm, "value": val});
+        out_fields.append_in_place({"key": key, "value": val});
         i += 1;
       }
       return node("dict", span, {"fields": out_fields});
@@ -5799,6 +5893,7 @@ package parser {
       let fs = node["fields"]["fields"];
       let i = 0;
       while (i < (fs).length()) {
+        if (!mp_expr_is_literal(fs[i]["key"])) { return false; }
         if (!mp_expr_is_literal(fs[i]["value"])) { return false; }
         i += 1;
       }

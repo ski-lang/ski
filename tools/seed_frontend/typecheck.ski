@@ -1528,7 +1528,8 @@ package typecheck {
       return tc_ast_has_decl(fields["body"]);
     }
     if (kind == "return" || kind == "error_flow" || kind == "unary" ||
-        kind == "cast" || kind == "group" || kind == "expr_stmt" ||
+        kind == "cast" || kind == "is" || kind == "group" ||
+        kind == "expr_stmt" ||
         kind == "defer" || kind == "spread" || kind == "yield") {
       let val = std.dict.get(fields, "value", null);
       if (val != null && tc_ast_has_decl(val)) { return true; }
@@ -1581,6 +1582,8 @@ package typecheck {
       let list = fields["fields"];
       let i = 0;
       while (i < (list).length()) {
+        if (kind == "dict" &&
+            tc_ast_has_decl(list[i]["key"])) { return true; }
         if (tc_ast_has_decl(list[i]["value"])) { return true; }
         i += 1;
       }
@@ -1670,8 +1673,8 @@ package typecheck {
     }
     if (kind == "return") { return; }
     if (kind == "error_flow" || kind == "unary" || kind == "cast" ||
-        kind == "group" || kind == "expr_stmt" || kind == "defer" ||
-        kind == "spread" || kind == "yield") {
+        kind == "is" || kind == "group" || kind == "expr_stmt" ||
+        kind == "defer" || kind == "spread" || kind == "yield") {
       tc_collect_returns(std.dict.get(fields, "value", null));
       tc_collect_returns(std.dict.get(fields, "expr", null));
       return;
@@ -1718,6 +1721,7 @@ package typecheck {
       let list = fields["fields"];
       let i = 0;
       while (i < (list).length()) {
+        if (kind == "dict") { tc_collect_returns(list[i]["key"]); }
         tc_collect_returns(list[i]["value"]);
         i += 1;
       }
@@ -2109,6 +2113,10 @@ package typecheck {
       tc_pi_scan(std.dict.get(fields, "expr", null));
       return;
     }
+    if (kind == "is") {
+      tc_pi_scan(std.dict.get(fields, "value", null));
+      return;
+    }
     if (kind == "ref_target") {
       tc_pi_scan(std.dict.get(fields, "target", null));
       return;
@@ -2173,6 +2181,7 @@ package typecheck {
       let list = fields["fields"];
       let i = 0;
       while (i < (list).length()) {
+        if (kind == "dict") { tc_pi_scan(list[i]["key"]); }
         tc_pi_scan(list[i]["value"]);
         i += 1;
       }
@@ -4289,6 +4298,7 @@ package typecheck {
     if (id == 237) { return "bool"; }
     if (id == 234) { return "null"; }
     if (id == 504 || id == 505) { return "bool"; }
+    if (id == 858) { return "bool"; }
     return "any";
   }
 
@@ -5191,8 +5201,8 @@ package typecheck {
       return;
     }
     if (kind == "error_flow" || kind == "unary" || kind == "cast" ||
-        kind == "group" || kind == "expr_stmt" || kind == "defer" ||
-        kind == "spread" || kind == "yield") {
+        kind == "is" || kind == "group" || kind == "expr_stmt" ||
+        kind == "defer" || kind == "spread" || kind == "yield") {
       let val = std.dict.get(fields, "value", null);
       if (val != null) { tc_scan_do_returns(val); }
       let ex = std.dict.get(fields, "expr", null);
@@ -5248,6 +5258,7 @@ package typecheck {
       let list = fields["fields"];
       let i = 0;
       while (i < (list).length()) {
+        if (kind == "dict") { tc_scan_do_returns(list[i]["key"]); }
         tc_scan_do_returns(list[i]["value"]);
         i += 1;
       }
@@ -5753,10 +5764,16 @@ package typecheck {
       let list = node["fields"]["fields"];
       let i = 0;
       while (i < (list).length()) {
+        tc_check_node(list[i]["key"]);
         tc_check_node(list[i]["value"]);
         i += 1;
       }
       return "dict";
+    }
+    if (kind == "is") {
+      let fields = node["fields"];
+      tc_check_node(fields["value"]);
+      return "bool";
     }
     if (kind == "cast") {
       let fields = node["fields"];
@@ -6296,6 +6313,10 @@ package typecheck {
       tc_defer_scan_refs(fields["expr"]);
       return;
     }
+    if (kind == "is") {
+      tc_defer_scan_refs(fields["value"]);
+      return;
+    }
     if (kind == "incdec") {
       tc_defer_scan_refs(fields["target"]);
       return;
@@ -6320,6 +6341,7 @@ package typecheck {
       let list = fields["fields"];
       let i = 0;
       while (i < (list).length()) {
+        if (kind == "dict") { tc_defer_scan_refs(list[i]["key"]); }
         tc_defer_scan_refs(list[i]["value"]);
         i += 1;
       }

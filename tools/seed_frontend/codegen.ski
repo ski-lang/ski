@@ -347,6 +347,82 @@ package codegen {
             "nullable": nullable, "args": [], "display": display};
   }
 
+  func cg_emit_is_check(desc) {
+    if (desc == null) {
+      let tidx = cg_add_const({"kind": 0, "tag": 1, "value": 1});
+      cg_emit(2, 0, 0, tidx);
+      return;
+    }
+    let dk = desc["kind"];
+    if (dk == 36 || dk == 37) {
+      let dargs = desc["args"];
+      if ((dargs).length() > 1) {
+        if (dk == 36) {
+          let members = std.list.builder();
+          let mi = 0;
+          while (mi < (dargs).length()) {
+            members.push(dargs[mi]);
+            mi += 1;
+          }
+          if (desc["nullable"] == true) {
+            members.push(cg_type_from_text("null", cg_source));
+          }
+          let mlist = members.build();
+          let jumps = [];
+          mi = 0;
+          while (mi < (mlist).length()) {
+            cg_emit(30, 0, 0, 0);
+            cg_emit_is_check(mlist[mi]);
+            let jt = cg_emit(57, 0, 0, 0);
+            jumps.append_in_place(jt);
+            mi += 1;
+          }
+          cg_emit(29, 0, 0, 0);
+          let fidx = cg_add_const({"kind": 0, "tag": 1, "value": 0});
+          cg_emit(2, 0, 0, fidx);
+          let endj = cg_emit(55, 0, 0, 0);
+          let target = cg_code_length();
+          mi = 0;
+          while (mi < (jumps).length()) {
+            cg_patch(jumps[mi], target);
+            mi += 1;
+          }
+          cg_emit(29, 0, 0, 0);
+          let tidx = cg_add_const({"kind": 0, "tag": 1, "value": 1});
+          cg_emit(2, 0, 0, tidx);
+          cg_patch(endj, cg_code_length());
+          return;
+        }
+        let false_jumps = [];
+        let mi = 0;
+        while (mi < (dargs).length()) {
+          cg_emit(30, 0, 0, 0);
+          cg_emit_is_check(dargs[mi]);
+          let jf = cg_emit(56, 0, 0, 0);
+          false_jumps.append_in_place(jf);
+          mi += 1;
+        }
+        cg_emit(29, 0, 0, 0);
+        let tidx = cg_add_const({"kind": 0, "tag": 1, "value": 1});
+        cg_emit(2, 0, 0, tidx);
+        let endj = cg_emit(55, 0, 0, 0);
+        let target = cg_code_length();
+        mi = 0;
+        while (mi < (false_jumps).length()) {
+          cg_patch(false_jumps[mi], target);
+          mi += 1;
+        }
+        cg_emit(29, 0, 0, 0);
+        let fidx = cg_add_const({"kind": 0, "tag": 1, "value": 0});
+        cg_emit(2, 0, 0, fidx);
+        cg_patch(endj, cg_code_length());
+        return;
+      }
+    }
+    let idx = cg_add_const({"kind": 2, "type": desc});
+    cg_emit(53, 0, 0, idx);
+  }
+
   func cg_emit(op, flags, a, b) {
     cg_ir["code"].append_in_place({
       "op": op,
@@ -2299,6 +2375,12 @@ package codegen {
       cg_compile_expr(fields["expr"]);
       return;
     }
+    if (kind == "is") {
+      cg_compile_expr(fields["value"]);
+      let desc = cg_type_from_text(fields["type"], cg_source);
+      cg_emit_is_check(desc);
+      return;
+    }
     if (kind == "unary") {
       let op = fields["op"];
       cg_compile_expr(fields["expr"]);
@@ -2339,7 +2421,16 @@ package codegen {
         let jump = cg_emit(jump_op, 0, 0, 0);
         cg_emit(29, 0, 0, 0);
         cg_compile_expr(fields["right"]);
+        cg_emit(45, 0, 0, 0);
+        cg_emit(45, 0, 0, 0);
+        let end_jump = cg_emit(55, 0, 0, 0);
         cg_patch(jump, cg_code_length());
+        cg_emit(29, 0, 0, 0);
+        let short_val = 0;
+        if (op == "||") { short_val = 1; }
+        let sidx = cg_add_const({"kind": 0, "tag": 1, "value": short_val});
+        cg_emit(2, 0, 0, sidx);
+        cg_patch(end_jump, cg_code_length());
         return;
       }
       let opcode = cg_binary_opcode(op);
@@ -2509,14 +2600,7 @@ package codegen {
       let entries = fields["fields"];
       let i = 0;
       while (i < (entries).length()) {
-        let key = entries[i]["name"];
-        let key_bytes = std.string.as_bytes(key);
-        if ((key_bytes).length() > 0 &&
-            (int(key_bytes[0]) == 34 || int(key_bytes[0]) == 39)) {
-          key = cg_decode_string_literal(key);
-        }
-        let key_idx = cg_add_const({"kind": 0, "tag": 6, "value": key});
-        cg_emit(2, 0, 0, key_idx);
+        cg_compile_expr(entries[i]["key"]);
         cg_compile_expr(entries[i]["value"]);
         i += 1;
       }
@@ -4442,6 +4526,10 @@ package codegen {
       cg_scan_ref_names(fields["expr"]);
       return;
     }
+    if (kind == "is") {
+      cg_scan_ref_names(fields["value"]);
+      return;
+    }
     if (kind == "incdec") {
       cg_scan_ref_names(fields["target"]);
       return;
@@ -4470,6 +4558,7 @@ package codegen {
       let list = fields["fields"];
       let i = 0;
       while (i < (list).length()) {
+        if (kind == "dict") { cg_scan_ref_names(list[i]["key"]); }
         cg_scan_ref_names(list[i]["value"]);
         i += 1;
       }
