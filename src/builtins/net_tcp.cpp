@@ -1,5 +1,7 @@
 #include "net_tcp.h"
 
+#include "builtins_io.h"
+
 #include "net.h"
 #include "net_address.h"
 #include "net_udp.h"
@@ -114,6 +116,34 @@ value_t *net_stream_write_async(void *data,
                                 const std::string &bytes,
                                 long long timeout_ms, std::string &error);
 
+bool net_stream_ready(void *data, bool &readable, bool &writable,
+                      bool &closed, std::string &error) {
+    readable = false;
+    writable = false;
+    closed = false;
+    error.clear();
+    net_socket *socket = static_cast<net_socket *>(data);
+    if (!socket || !socket->handle) {
+        closed = true;
+        return true;
+    }
+    if (socket->reading || socket->pending_async_read) {
+        error = "tcp socket already has a pending read";
+        return false;
+    }
+    if (socket->read_eof) {
+        closed = true;
+        return true;
+    }
+    uv_os_fd_t fd = 0;
+    if (uv_fileno((uv_handle_t *)socket->handle, &fd) != 0) {
+        error = "tcp socket has no file descriptor";
+        return false;
+    }
+    return stream_fd_ready(static_cast<std::intptr_t>(fd), readable,
+                           writable, closed, error);
+}
+
 const struct stream_ops net_stream_ops = {
     net_stream_read,
     net_stream_write,
@@ -125,6 +155,7 @@ const struct stream_ops net_stream_ops = {
     NULL,
     net_stream_read_async,
     net_stream_write_async,
+    net_stream_ready,
 };
 
 const struct listener_ops network_listener_capabilities = {};

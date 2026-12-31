@@ -112,6 +112,96 @@ package ipc {
     return body_len;
   }
 
+  func _buffered_io(io): bool {
+    return std.type.name(io) == "process_io";
+  }
+
+  func _buffered_remaining(started, timeout_ms: int, message: string): int {
+    if (timeout_ms <= 0) {
+      return 0;
+    }
+    let elapsed = std.time.monotonic_ms() - started;
+    if (elapsed >= timeout_ms) {
+      std.error.fail!(message);
+    }
+    let remaining = timeout_ms - elapsed;
+    if (remaining <= 0) {
+      std.error.fail!(message);
+    }
+    return remaining;
+  }
+
+  func _buffered_line(io, started, timeout_ms: int, max_line_bytes: int) {
+    while (true) {
+      let line = io._peek_line(max_line_bytes);
+      if (line != null) {
+        return line;
+      }
+      let wait_ms = _buffered_remaining(
+        started, timeout_ms, "process pipe read timed out");
+      let more = io._fill(wait_ms, "process pipe read timed out");
+      if (more == false) {
+        let final = io._peek_line(max_line_bytes);
+        if (final != null) {
+          return final;
+        }
+        std.error.fail!("ipc connection closed");
+      }
+    }
+    return null;
+  }
+
+  func _buffered_exact_peek(io, count: int, started, timeout_ms: int,
+                            timeout_message: string, eof_message: string) {
+    while (true) {
+      let data = io._peek_exact(count);
+      if (data != null) {
+        return data as bytes;
+      }
+      let wait_ms = _buffered_remaining(
+        started, timeout_ms, timeout_message);
+      let more = io._fill(wait_ms, timeout_message);
+      if (more == false) {
+        std.error.fail!(eof_message);
+      }
+    }
+    return null;
+  }
+
+  func _buffered_native_receive(io, started, timeout_ms: int,
+                                max_body_bytes: int, max_frame_bytes: int) {
+    while (true) {
+      let header = io._peek_exact(32);
+      if (header != null) {
+        let info = shared_native.native_inspect(header as bytes);
+        let meta_len = info["meta_len"];
+        let body_len = info["body_len"];
+        if (body_len > max_body_bytes) {
+          std.error.fail!("ipc body exceeds max_body_bytes");
+        }
+        if (32 + meta_len + body_len > max_frame_bytes) {
+          std.error.fail!("ipc frame exceeds max_frame_bytes");
+        }
+        let total = 32 + meta_len + body_len;
+        let full = _buffered_exact_peek(
+          io, total, started, timeout_ms,
+          "process pipe read timed out", "ipc native frame is truncated");
+        io._consume(total);
+        return shared_native.native_decode(full);
+      }
+      let wait_ms = _buffered_remaining(
+        started, timeout_ms, "process pipe read timed out");
+      let more = io._fill(wait_ms, "process pipe read timed out");
+      if (more == false) {
+        if (io._pending_size() == 0) {
+          return null;
+        }
+        std.error.fail!("ipc native frame is truncated");
+      }
+    }
+    return null;
+  }
+
   export func encode_frame(frame, options = {}): string {
     if (_protocol(options) == "native") {
       std.error.fail!("ipc protocol Native uses write_frame/read_frame");
@@ -298,6 +388,7 @@ package ipc {
   export struct Channel {
     _send: Callable;
     _receive: Callable;
+    io: Callable;
     _close: Callable;
     _reconnect: Callable;
     _pid: Callable;
@@ -328,6 +419,72 @@ package ipc {
 
     func stats(self): dict {
       return self._stats();
+    }
+  }
+
+  export func select(channels, timeout_ms: int = 0) {
+    if (std.type.kind_of(channels) != "list") {
+      std.error.fail!("ipc.select expects a list of channels");
+    }
+    if (channels.length() == 0) {
+      std.error.fail!("ipc.select expects at least one channel");
+    }
+    if (timeout_ms < 0) {
+      std.error.fail!("ipc.select timeout must be a non-negative integer");
+    }
+    let streams = [];
+    let i = 0;
+    while i < channels.length() {
+      let channel = channels[i];
+      let captured = std.result.capture(func() {
+        return channel.io();
+      });
+      if (std.result.is_err(captured)) {
+        std.error.fail!("ipc.select expects ipc Channels");
+      }
+      streams = std.list.append(streams, std.result.unwrap(captured));
+      i += 1;
+    }
+    let started = std.time.monotonic_ms();
+    while (true) {
+      let wait_ms = 0;
+      if (timeout_ms > 0) {
+        let elapsed = std.time.monotonic_ms() - started;
+        if (elapsed >= timeout_ms) {
+          return {"index": -1, "timeout": true};
+        }
+        wait_ms = timeout_ms - elapsed;
+        if (wait_ms <= 0) {
+          return {"index": -1, "timeout": true};
+        }
+      }
+      let ready = std.io.select(streams, wait_ms);
+      if (std.dict.get(ready, "timeout", false) == true) {
+        return {"index": -1, "timeout": true};
+      }
+      let idx = ready["index"];
+      let channel = channels[idx];
+      let attempt = std.result.capture(func() {
+        return channel.receive(1);
+      });
+      if (std.result.is_ok(attempt)) {
+        let received = std.result.unwrap(attempt);
+        return {
+          "index": idx,
+          "frame": received["frame"],
+          "body": received["body"]
+        };
+      }
+      let error = std.result.error(attempt);
+      let message = std.error.message(error);
+      if (std.string.contains(message, "connection closed") ||
+          std.string.contains(message, "channel is closed")) {
+        return {"index": idx, "closed": true};
+      }
+      if (std.string.contains(message, "timed out")) {
+        continue;
+      }
+      return {"index": idx, "ok": false, "error": error};
     }
   }
 
@@ -392,6 +549,59 @@ package ipc {
       if (state["closed"]) {
         std.error.fail!("ipc channel is closed");
       }
+      let io = state["io"];
+      if (_buffered_io(io)) {
+        let started = std.time.monotonic_ms();
+        if (native) {
+          let received = _buffered_native_receive(
+            io, started, timeout_ms, max_body_bytes, max_frame_bytes);
+          if (received == null) {
+            std.error.fail!("ipc connection closed");
+          }
+          state["receives"] = state["receives"] + 1;
+          return received;
+        }
+        let line = _buffered_line(
+          io, started, timeout_ms, max_line_bytes);
+        if ((line).length() > max_line_bytes) {
+          std.error.fail!("ipc frame exceeds max_line_bytes");
+        }
+        if (!hybrid) {
+          io._consume_line();
+          let frame = _decode(line, options);
+          state["receives"] = state["receives"] + 1;
+          return {
+            "frame": frame,
+            "body": std.bytes.from_string("")
+          };
+        }
+        let decoded = std.result.capture(func() {
+          return _decode(line, options);
+        });
+        if (std.result.is_err(decoded)) {
+          io._consume_line();
+          std.error.pass!(std.result.error(decoded));
+        }
+        let frame = std.result.unwrap(decoded);
+        let body_len = _body_len(frame, max_body_bytes);
+        let line_bytes = std.string.as_bytes(line).length();
+        let has_newline = io._pending_size() > line_bytes;
+        if (!has_newline && body_len > 0) {
+          std.error.fail!("process closed its stdout");
+        }
+        let header_bytes = line_bytes;
+        if (has_newline) {
+          header_bytes = line_bytes + 1;
+        }
+        let total = header_bytes + body_len;
+        let full = _buffered_exact_peek(
+          io, total, started, timeout_ms,
+          "process pipe body read timed out", "process closed its stdout");
+        io._consume(total);
+        let body = std.bytes.slice(full, header_bytes, total);
+        state["receives"] = state["receives"] + 1;
+        return {"frame": frame, "body": body};
+      }
       if (native) {
         let header = _native_read_exact(
           state["io"], 32, timeout_ms, true);
@@ -417,8 +627,8 @@ package ipc {
         state["receives"] = state["receives"] + 1;
         return received;
       }
-      let line = state["io"].read_line(
-        {"timeout_ms": timeout_ms, "limit": max_line_bytes});
+      let line = std.io.read_line(
+        state["io"], {"timeout_ms": timeout_ms, "limit": max_line_bytes});
       if (line == null) {
         std.error.fail!("ipc connection closed");
       }
@@ -430,7 +640,8 @@ package ipc {
       if (hybrid) {
         let body_len = _body_len(frame, max_body_bytes);
         if (body_len > 0) {
-          body = state["io"].read_exact(body_len, timeout_ms);
+          body = std.io.read_exact(
+            state["io"], body_len, {"timeout_ms": timeout_ms});
         }
       }
       state["receives"] = state["receives"] + 1;
@@ -478,6 +689,9 @@ package ipc {
     return Channel {
       _send: send,
       _receive: receive,
+      io: func() {
+        return state["io"];
+      },
       _close: close,
       _reconnect: reconnect,
       _pid: func() {

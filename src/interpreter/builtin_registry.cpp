@@ -737,6 +737,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_io_copy_async, "_io", "copy_async", nullptr},
     {B_io_flush_async, "_io", "flush_async", nullptr},
     {B_io_close_async, "_io", "close_async", nullptr},
+    {B_io_select, "_io", "select", nullptr},
     {B_read_bytes, "_fs", "read_bytes", nullptr},
     {B_read_text, "_fs", "read_text", nullptr},
     {B_write_bytes, "_fs", "write_bytes", nullptr},
@@ -994,6 +995,7 @@ constexpr builtin_spec kSpecs[] = {
     {B_task_acquire, "_task", "acquire", nullptr},
     {B_task_bounded_parallel_map, "_task", "bounded_parallel_map", nullptr},
     {B_task_in_fiber, "_task", "in_fiber", nullptr},
+    {B_task_select, "_task", "select", nullptr},
 };
 
 const builtin_spec *find_module_spec(const char *module, const char *name) {

@@ -3847,6 +3847,208 @@ def run_cases():
             "std.process.close(proc);\n",
             stdout="world\n",
         )
+    check(
+        "task select first completion timeout and failure",
+        "import std;\n"
+        "let slow = std.task.sleep(40);\n"
+        "let fast = std.task.sleep(5);\n"
+        "let r = std.task.select([slow, fast], 200);\n"
+        'std.console.write_line(str(r["index"]) + ":" + str(r["ok"]));\n'
+        "let t = std.task.select([slow], 5);\n"
+        'std.console.write_line(str(t["index"]) + ":" + str(t["timeout"]));\n'
+        'let failed = std.task.launch(func() { fail!("boom"); });\n'
+        "let fr = std.task.select([std.task.sleep(20), failed], 100);\n"
+        'std.console.write_line(str(fr["index"]) + ":" + str(fr["ok"]) + '
+        '":" + std.error.message(fr["error"]));\n'
+        "let pending = std.task.launch(func() { "
+        "std.task.wait(std.task.sleep(100)); });\n"
+        "std.task.cancel(pending);\n"
+        "let cr = std.task.select([pending], 100);\n"
+        'std.console.write_line(str(cr["index"]) + ":" + str(cr["ok"]) + '
+        '":" + std.error.kind(cr["error"]) + ":" + '
+        'str(std.dict.get(cr, "cancelled", false)));\n'
+        "std.task.cancel(slow);\n",
+        stdout_all=["1:true", "-1:true", "1:false:boom",
+                    "0:false:cancelled:true"],
+    )
+    check(
+        "task select inside fiber",
+        "import std;\n"
+        "let index = std.task.scope(func() {\n"
+        "  let a = std.task.sleep(30);\n"
+        "  let b = std.task.sleep(5);\n"
+        "  let r = std.task.select([a, b], 200);\n"
+        "  return r[\"index\"];\n"
+        "});\n"
+        "std.console.write_line(str(index));\n",
+        stdout="1",
+    )
+    if os.name != "nt":
+        check(
+            "io select process pipe readiness",
+            "import std;\n"
+            'let piped = std.process.spawn_pipe("/bin/cat");\n'
+            'let out = piped["process"]["stdout"];\n'
+            'let inp = piped["process"]["stdin"];\n'
+            "let t = std.io.select([out], 10);\n"
+            'std.console.write_line(str(t["timeout"]));\n'
+            'std.io.write_text(inp, "ping\\n");\n'
+            "std.io.flush(inp);\n"
+            "let r = std.io.select([out], 1000);\n"
+            'std.console.write_line(str(r["index"]) + ":" + '
+            'str(r["readable"]));\n'
+            "let line = std.io.read_line(out);\n"
+            'std.console.write_line(std.bytes.to_string(line as bytes));\n'
+            'let w = std.io.select([inp], 100);\n'
+            'std.console.write_line(str(w["index"]) + ":" + '
+            'str(w["writable"]));\n'
+            "piped[\"io\"].close();\n"
+            'std.process.kill(piped["process"], 9);\n',
+            stdout_all=["true", "0:true", "ping", "0:true"],
+        )
+    if os.name != "nt":
+        with tempfile.TemporaryDirectory() as select_tmp:
+            select_ski = os.path.abspath(BIN).replace("\\", "\\\\")
+
+            def write_worker(name, source):
+                path = os.path.join(select_tmp, name)
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write(source)
+                return path.replace("\\", "\\\\")
+
+            partial_jsonl = write_worker(
+                "partial_jsonl_worker.ski",
+                r'''import std;
+std.io.write_all(std.io.stdout, std.bytes.from_string("{\"id\":\"part\""));
+std.io.flush(std.io.stdout);
+std.task.wait(std.task.sleep(120));
+std.io.write_all(std.io.stdout, std.bytes.from_string(",\"n\":1}\n"));
+std.io.flush(std.io.stdout);
+std.task.wait(std.task.sleep(20));
+std.io.write_all(std.io.stdout, std.bytes.from_string("{\"id\":\"next\"}\n"));
+std.io.flush(std.io.stdout);
+std.io.read_line(std.io.stdin);
+''',
+            )
+            partial_hybrid = write_worker(
+                "partial_hybrid_worker.ski",
+                r'''import std;
+std.io.write_all(std.io.stdout, std.bytes.from_string("{\"id\":\"h\",\"body_len\":5}\nhe"));
+std.io.flush(std.io.stdout);
+std.task.wait(std.task.sleep(120));
+std.io.write_all(std.io.stdout, std.bytes.from_string("llo"));
+std.io.flush(std.io.stdout);
+std.task.wait(std.task.sleep(20));
+std.io.write_all(std.io.stdout, std.bytes.from_string("{\"id\":\"h2\",\"body_len\":0}\n"));
+std.io.flush(std.io.stdout);
+std.io.read_line(std.io.stdin);
+''',
+            )
+            partial_native = write_worker(
+                "partial_native_worker.ski",
+                r'''import std;
+import std.ipc;
+let dir = std.fs.mkdtemp({"prefix": "ski_nsel_"});
+let path = std.path.join([dir, "f.bin"]);
+let file = std.fs.open(path, std.fs.OpenMode.WriteUpdate);
+ipc.write_frame(file, {"id": "native", "n": 5}, std.bytes.from_string("body"), {"protocol": std.ipc.Protocol.Native});
+std.io.seek(file, 0, {"whence": std.io.SeekWhence.Set});
+let raw = std.io.read_all(file) as bytes;
+std.io.close(file);
+std.fs.remove(path);
+std.fs.remove(dir, {"recursive": true});
+std.io.write_all(std.io.stdout, std.bytes.slice(raw, 0, 12));
+std.io.flush(std.io.stdout);
+std.task.wait(std.task.sleep(120));
+std.io.write_all(std.io.stdout, std.bytes.slice(raw, 12));
+std.io.flush(std.io.stdout);
+std.io.read_line(std.io.stdin);
+''',
+            )
+            slow_worker = write_worker(
+                "slow_worker.ski",
+                r'''import std;
+std.task.wait(std.task.sleep(120));
+std.io.write_all(std.io.stdout, std.bytes.from_string("{\"id\":\"slow\"}\n"));
+std.io.flush(std.io.stdout);
+std.io.read_line(std.io.stdin);
+''',
+            )
+            fast_worker = write_worker(
+                "fast_worker.ski",
+                r'''import std;
+std.task.wait(std.task.sleep(10));
+std.io.write_all(std.io.stdout, std.bytes.from_string("{\"id\":\"fast\"}\n"));
+std.io.flush(std.io.stdout);
+std.io.read_line(std.io.stdin);
+''',
+            )
+            check(
+                "ipc select jsonl partial frame timeout",
+                "import std;\n"
+                "import std.ipc;\n"
+                f'let ch = std.ipc.spawn("{select_ski}", '
+                f'{{"args": ["{partial_jsonl}"]}});\n'
+                "let t = std.ipc.select([ch], 30);\n"
+                'std.console.write_line(str(std.dict.get(t, "timeout", false)));\n'
+                "let r = std.ipc.select([ch], 1000);\n"
+                'std.console.write_line(r["frame"]["id"] + ":" + '
+                'str(r["frame"]["n"]));\n'
+                "let r2 = std.ipc.select([ch], 1000);\n"
+                'std.console.write_line(r2["frame"]["id"]);\n'
+                "ch.close();\n",
+                stdout_all=["true", "part:1", "next"],
+            )
+            check(
+                "ipc select hybrid partial body timeout",
+                "import std;\n"
+                "import std.ipc;\n"
+                f'let ch = std.ipc.spawn("{select_ski}", '
+                f'{{"args": ["{partial_hybrid}"], '
+                '"protocol": std.ipc.Protocol.Hybrid});\n'
+                "let t = std.ipc.select([ch], 30);\n"
+                'std.console.write_line(str(std.dict.get(t, "timeout", false)));\n'
+                "let r = std.ipc.select([ch], 1000);\n"
+                'std.console.write_line(r["frame"]["id"] + ":" + '
+                'std.bytes.to_string(r["body"]));\n'
+                "let r2 = std.ipc.select([ch], 1000);\n"
+                'std.console.write_line(r2["frame"]["id"]);\n'
+                "ch.close();\n",
+                stdout_all=["true", "h:hello", "h2"],
+            )
+            check(
+                "ipc select native partial frame timeout",
+                "import std;\n"
+                "import std.ipc;\n"
+                f'let ch = std.ipc.spawn("{select_ski}", '
+                f'{{"args": ["{partial_native}"], '
+                '"protocol": std.ipc.Protocol.Native});\n'
+                "let t = std.ipc.select([ch], 30);\n"
+                'std.console.write_line(str(std.dict.get(t, "timeout", false)));\n'
+                "let r = std.ipc.select([ch], 1000);\n"
+                'std.console.write_line(r["frame"]["id"] + ":" + '
+                'str(r["frame"]["n"]) + ":" + std.bytes.to_string(r["body"]));\n'
+                "ch.close();\n",
+                stdout_all=["true", "native:5:body"],
+            )
+            check(
+                "ipc select multiple channels",
+                "import std;\n"
+                "import std.ipc;\n"
+                f'let slow = std.ipc.spawn("{select_ski}", '
+                f'{{"args": ["{slow_worker}"]}});\n'
+                f'let fast = std.ipc.spawn("{select_ski}", '
+                f'{{"args": ["{fast_worker}"]}});\n'
+                "let r = std.ipc.select([slow, fast], 1000);\n"
+                'std.console.write_line(str(r["index"]) + ":" + '
+                'r["frame"]["id"]);\n'
+                "let r2 = std.ipc.select([slow, fast], 1000);\n"
+                'std.console.write_line(str(r2["index"]) + ":" + '
+                'r2["frame"]["id"]);\n'
+                "slow.close();\n"
+                "fast.close();\n",
+                stdout_all=["1:fast", "0:slow"],
+            )
     check("command type error", 'import std;\nstd.process.command(1)\n',
           stderr="command expects a string", env=OFF_ENV)
     check("command arity error", 'import std;\nstd.process.command()\n',

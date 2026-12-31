@@ -2908,6 +2908,7 @@ print(value + same);
 - `std.task.wait!` 不接受超时参数；需要超时请写 `t.wait(ms)` 或
   `std.task.wait(t, ms)`；
 - `t.try_wait()` 返回 `result<T, error>`，可在不抛出的情况下检查结果；
+- `std.task.select(tasks[, timeout_ms])` 等待首个完成的 task，返回 `{index, ok, value|error}` 或超时 `{index: -1, timeout: true}`，不会自动取消其他 task；
 - `std.*_async` 是普通函数，返回同步版本的值类型；在有栈 fiber 内直接调用时可在任意调用深度挂起当前 fiber，顶层用 `await` / `launch` 进入 fiber，fiber 外直接调用报 `async.requires_fiber`；
 - 嵌入宿主和标准库遵循同一异步约定：需要结果或可能失败的接口用 `*_async`，通过
   `await` / `launch` 调用；单向 fire-and-forget 投递接口用 `post_*`，直接调用立即
@@ -3337,7 +3338,7 @@ print(m.get()["hits"]);
 - `ipc.shared_value` 是跨进程带锁值：文件锁负责互斥，值通过 `std.entry.encode_value` 的二进制格式存放在同路径 data 文件；初始化在锁内完成，只有第一次创建时写入 `initial`；任何 data-only 值都支持，包括 int/float/bool/string/null、bytes、struct、enum、list/dict 及嵌套组合，类型随值恢复；
 - `ipc.shared_value(path, initial, options)` 的 `options` 透传给文件锁（`timeout_ms`、`create`）；`shared_value.lock(fn)` 独占执行并写回返回值，`get()` / `set(v)` 在锁内读写；闭包失败时旧值保持不变并释放锁；同一路径的多个句柄共享同一个值，后续 `initial` 被忽略；
 - `std.entry.encode_value(value)` / `decode_value(bytes)` 可用作跨进程管道或文件的通用 data-only 值编解码；不接受 ref / weak / 函数 / native handle；损坏或截断输入报错；
-- `std.ipc` 还提供基于 `std.process.spawn_pipe` / `std.io` 的帧通道 `ipc.spawn` / `ipc.connect`（`Jsonl` 默认、`Hybrid` 为 JSON 行 + 二进制 body），`write_frame` / `read_frame` 用于自定义流；`std.rpc` 在其上提供请求/响应与错误 envelope。
+- `std.ipc` 还提供基于 `std.process.spawn_pipe` / `std.io` 的帧通道 `ipc.spawn` / `ipc.connect`（`Jsonl` 默认、`Hybrid` 为 JSON 行 + 二进制 body），`write_frame` / `read_frame` 用于自定义流；`ipc.select(channels[, timeout_ms])` 返回首个完整帧 `{index, frame, body}`、关闭 `{index, closed: true}` 或超时，超时/部分读取不会破坏后续帧；`std.rpc` 在其上提供请求/响应与错误 envelope。
 
 #### 能力查询
 
@@ -3705,6 +3706,8 @@ await std.io.write_text_async(std.io.stderr, "warn\n");
 ```
 
 标准流是管道或重定向文件时才提供 OS 级异步；TTY 等平台不支持异步的句柄会抛 `io.async_unsupported`，不静默退化为同步 task。`std.io.close` 默认禁止关闭 stdin / stdout / stderr（抛 `io.not_closable`），底层 `FILE*` 不关闭，`std.console.write` / `write_line` / `read_line` 不受影响。
+
+`std.io.select(streams[, timeout_ms])` 可同时等待多个流就绪（普通文件、process pipe、process_io、TCP socket），返回 `{index, readable, writable, closed}` 或 `{index: -1, timeout: true}`；支持读/写/关闭 readiness，不支持 readiness 的流会明确报错。
 
 注意：
 

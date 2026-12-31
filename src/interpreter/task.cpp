@@ -2,6 +2,7 @@
 
 #include "ast.h"
 #include "diagnostics.h"
+#include "dict.h"
 #include "eval.h"
 #include "eval_context.h"
 #include "eval_helpers.h"
@@ -14,6 +15,7 @@
 #include <uv.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -48,7 +50,12 @@ struct task : std::enable_shared_from_this<task> {
     value_t *error_value = NULL;
     uv_timer_t *timer = NULL;
     std::function<void()> cancel_operation;
-    std::vector<std::function<void()>> waiters;
+    struct waiter_entry {
+        std::uint64_t id = 0;
+        std::function<void()> callback;
+    };
+    std::vector<waiter_entry> waiters;
+    std::uint64_t next_waiter_id = 1;
     std::vector<std::shared_ptr<task>> dependencies;
     /* Structured concurrency: tasks launched from this task's fiber. */
     std::vector<std::shared_ptr<task>> children;
@@ -116,11 +123,11 @@ struct task : std::enable_shared_from_this<task> {
     }
 
     void notify_waiters() {
-        std::vector<std::function<void()>> pending = std::move(waiters);
+        std::vector<waiter_entry> pending = std::move(waiters);
         waiters.clear();
         for (size_t i = 0; i < pending.size(); ++i) {
-            if (pending[i])
-                pending[i]();
+            if (pending[i].id && pending[i].callback)
+                pending[i].callback();
         }
     }
 
@@ -637,15 +644,31 @@ value_t *task_error_value(const task_ptr &value) {
                        value->error.empty() ? "task failed" : value->error);
 }
 
-static void task_add_waiter(const task_ptr &task,
-                            std::function<void()> waiter) {
+static std::uint64_t task_add_waiter(const task_ptr &task,
+                                     std::function<void()> waiter) {
     if (!task)
-        return;
+        return 0;
     if (task->status != TASK_PENDING) {
-        waiter();
-        return;
+        if (waiter)
+            waiter();
+        return 0;
     }
-    task->waiters.push_back(std::move(waiter));
+    const std::uint64_t id = task->next_waiter_id++;
+    task->waiters.push_back(
+        task::waiter_entry{id, std::move(waiter)});
+    return id;
+}
+
+static void task_remove_waiter(const task_ptr &task, std::uint64_t id) {
+    if (!task || id == 0)
+        return;
+    auto &list = task->waiters;
+    for (auto it = list.begin(); it != list.end(); ++it) {
+        if (it->id == id) {
+            list.erase(it);
+            return;
+        }
+    }
 }
 
 static value_t *task_as_result(const task_ptr &task) {
@@ -690,6 +713,145 @@ static value_t *task_catch(const std::vector<value_t *> &args) {
             task_complete(result, task_as_result(source));
     });
     return new_task_value(std::move(result));
+}
+
+static value_t *task_select_result(const std::vector<task_ptr> &tasks,
+                                   size_t index) {
+    dict_value_t *result = newdictval();
+    dict_append_item(result, newstrval("index"),
+                     newintval((long long)index));
+    if (index < tasks.size() && tasks[index]) {
+        const task_ptr &selected = tasks[index];
+        selected->observed = true;
+        if (selected->status == TASK_DONE) {
+            dict_append_item(result, newstrval("ok"), newboolval(true));
+            dict_append_item(result, newstrval("value"),
+                             task_copy_result(selected));
+        } else {
+            dict_append_item(result, newstrval("ok"), newboolval(false));
+            dict_append_item(result, newstrval("error"),
+                             task_error_value(selected));
+            if (selected->status == TASK_CANCELLED)
+                dict_append_item(result, newstrval("cancelled"),
+                                 newboolval(true));
+        }
+    }
+    return (value_t *)result;
+}
+
+static value_t *task_select_timeout_result() {
+    dict_value_t *result = newdictval();
+    dict_append_item(result, newstrval("index"), newintval(-1));
+    dict_append_item(result, newstrval("timeout"), newboolval(true));
+    return (value_t *)result;
+}
+
+static value_t *task_select(const std::vector<value_t *> &args) {
+    if (args.size() < 1 || args.size() > 2) {
+        yyerror("std.task.select expects a list of tasks and optional timeout");
+        return NULL;
+    }
+    if (args[0]->type != T_list) {
+        yyerror("std.task.select expects a list of tasks");
+        return NULL;
+    }
+    long long timeout_ms = 0;
+    if (!get_optional_timeout(args, 1, timeout_ms))
+        return NULL;
+    struct list_value_t *values = (struct list_value_t *)args[0];
+    if (!values->payload || values->payload->items.empty()) {
+        yyerror("std.task.select expects at least one task");
+        return NULL;
+    }
+    std::vector<task_ptr> tasks;
+    tasks.reserve(values->payload->items.size());
+    for (size_t i = 0; i < values->payload->items.size(); ++i) {
+        task_ptr value;
+        if (!get_task_value(values->payload->items[i], value))
+            return NULL;
+        tasks.push_back(std::move(value));
+    }
+    auto first_done = [&]() -> size_t {
+        for (size_t i = 0; i < tasks.size(); ++i) {
+            if (tasks[i] && tasks[i]->done())
+                return i;
+        }
+        return tasks.size();
+    };
+    size_t selected = first_done();
+    if (selected == tasks.size()) {
+        auto completed = std::make_shared<std::atomic<bool>>(false);
+        std::vector<std::pair<task_ptr, std::uint64_t>> registrations;
+        registrations.reserve(tasks.size());
+        for (const task_ptr &item : tasks) {
+            std::uint64_t id = task_add_waiter(item, [completed]() {
+                completed->store(true, std::memory_order_release);
+            });
+            if (id != 0)
+                registrations.emplace_back(item, id);
+        }
+        auto ready = [&]() {
+            return completed->load(std::memory_order_acquire);
+        };
+        if (fiber_in_fiber()) {
+            if (timeout_ms > 0) {
+                bool ok = fiber_wait_for(ready, timeout_ms);
+                if (!ok) {
+                    for (const auto &entry : registrations)
+                        task_remove_waiter(entry.first, entry.second);
+                    if (!runtime_interrupted())
+                        yyerror("task was cancelled");
+                    return NULL;
+                }
+                if (!ready()) {
+                    for (const auto &entry : registrations)
+                        task_remove_waiter(entry.first, entry.second);
+                    selected = first_done();
+                    if (selected == tasks.size())
+                        return task_select_timeout_result();
+                }
+            } else {
+                if (!fiber_wait_for(ready, 0)) {
+                    for (const auto &entry : registrations)
+                        task_remove_waiter(entry.first, entry.second);
+                    if (!runtime_interrupted())
+                        yyerror("task was cancelled");
+                    return NULL;
+                }
+            }
+        } else {
+            if (!event_loop_init()) {
+                yyerror("std.task.select: cannot initialize event loop");
+                for (const auto &entry : registrations)
+                    task_remove_waiter(entry.first, entry.second);
+                return NULL;
+            }
+            event_timeout timeout = make_event_timeout(timeout_ms);
+            while (!ready()) {
+                selected = first_done();
+                if (selected != tasks.size())
+                    break;
+                if (runtime_interrupted()) {
+                    for (const auto &entry : registrations)
+                        task_remove_waiter(entry.first, entry.second);
+                    return NULL;
+                }
+                if (timeout_ms > 0 && event_timeout_expired(timeout)) {
+                    for (const auto &entry : registrations)
+                        task_remove_waiter(entry.first, entry.second);
+                    return task_select_timeout_result();
+                }
+                uv_run(event_loop_handle(), UV_RUN_ONCE);
+                fiber_pump();
+            }
+        }
+        for (const auto &entry : registrations)
+            task_remove_waiter(entry.first, entry.second);
+        selected = first_done();
+    }
+    if (selected == tasks.size())
+        return task_select_timeout_result();
+    return task_select_result(tasks, selected);
 }
 
 static value_t *task_capture_call(
@@ -1289,6 +1451,8 @@ struct value_t *call_task_builtin(
             return task_scope(args);
         case B_task_launch:
             return task_launch(args);
+        case B_task_select:
+            return task_select(args);
         case B_task_wait:
             return task_wait(args);
         case B_task_wait_all:

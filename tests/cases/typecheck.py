@@ -3661,6 +3661,25 @@ def run_cases():
           "}\n",
           not_stderr="type warning")
 
+    check("task and io select builtins",
+          "import std;\n"
+          "func check(s: stream) {\n"
+          "  let t: task<null> = std.task.sleep(1);\n"
+          "  let tr: dict<string, any> = std.task.select([t]);\n"
+          "  let tr2: dict<string, any> = std.task.select([t], 10);\n"
+          "  let ir: dict<string, any> = std.io.select([s]);\n"
+          "  let ir2: dict<string, any> = std.io.select([s], 10);\n"
+          "}\n",
+          not_stderr="type warning")
+
+    check("task select rejects wrong timeout type",
+          "import std;\n"
+          "func check() {\n"
+          "  let t = std.task.sleep(1);\n"
+          "  std.task.select([t], \"x\");\n"
+          "}\n",
+          stderr="type error: expected int, got string")
+
     check("task try_wait mismatch",
           "import std;\n"
           "func check() {\n"

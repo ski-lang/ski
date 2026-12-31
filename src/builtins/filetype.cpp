@@ -106,6 +106,29 @@ static bool file_stream_seekable(void *data) {
     return true;
 }
 
+static bool file_stream_ready(void *data, bool &readable, bool &writable,
+                              bool &closed, std::string &error) {
+    readable = false;
+    writable = false;
+    closed = false;
+    error.clear();
+    file_resource *resource = static_cast<file_resource *>(data);
+    if (!resource || !platform_file_is_open(resource->file)) {
+        closed = true;
+        return true;
+    }
+    if (resource->async_pending) {
+        error = "file has a pending async operation";
+        return false;
+    }
+    if (resource->eof || platform_file_eof(resource->file)) {
+        closed = true;
+        return true;
+    }
+    readable = true;
+    return true;
+}
+
 static bool file_stream_seek(void *data, long long offset, int whence,
                              long long &position, std::string &error) {
     file_resource *resource = static_cast<file_resource *>(data);
@@ -338,6 +361,7 @@ static const struct stream_ops file_stream_ops = {
     file_stream_tell,
     file_stream_read_async,
     file_stream_write_async,
+    file_stream_ready,
 };
 
 const struct native_type file_native_type = {

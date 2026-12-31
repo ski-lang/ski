@@ -62,20 +62,30 @@ value_t *wait_async_task(value_t *task, long long timeout_ms,
     value_t *wait_result = call_task_builtin(B_task_try_wait, wait_args);
     if (wait_timeout)
         freeval(wait_timeout);
-    freeval(task);
     if (!wait_result) {
+        freeval(task);
         error = "cannot wait for process pipe operation";
         return nullptr;
     }
     result_value_t *result = (result_value_t *)wait_result;
     if (!result->ok) {
+        task_ptr pending_task;
+        if (get_task_value(task, pending_task) &&
+            task_get_state(pending_task) == TASK_STATE_PENDING) {
+            value_t *cancelled =
+                call_task_builtin(B_task_cancel, {task});
+            if (cancelled)
+                freeval(cancelled);
+        }
         if (result->error && result->error->type == T_error)
             error = ((error_value_t *)result->error)->message;
         else
             error = "process pipe operation failed";
         freeval(wait_result);
+        freeval(task);
         return nullptr;
     }
+    freeval(task);
     value_t *chunk = result->value;
     result->value = nullptr;
     freeval(wait_result);
@@ -108,9 +118,11 @@ value_t *read_async_chunk(value_t *stream, long long max_bytes,
 process_io::process_io(process_io &&other) noexcept
     : stdin_stream(other.stdin_stream),
       stdout_stream(other.stdout_stream),
-      pending(std::move(other.pending)) {
+      pending(std::move(other.pending)),
+      read_eof(other.read_eof) {
     other.stdin_stream = nullptr;
     other.stdout_stream = nullptr;
+    other.read_eof = false;
 }
 
 process_io &process_io::operator=(process_io &&other) noexcept {
@@ -119,8 +131,10 @@ process_io &process_io::operator=(process_io &&other) noexcept {
     stdin_stream = other.stdin_stream;
     stdout_stream = other.stdout_stream;
     pending = std::move(other.pending);
+    read_eof = other.read_eof;
     other.stdin_stream = nullptr;
     other.stdout_stream = nullptr;
+    other.read_eof = false;
     return *this;
 }
 
@@ -128,6 +142,7 @@ bool process_io::attach(value_t *process, std::string &error) {
     stdin_stream = nullptr;
     stdout_stream = nullptr;
     pending.clear();
+    read_eof = false;
     if (!process || process->type != T_dict) {
         error = "process pipe expects a process handle";
         return false;
@@ -194,29 +209,74 @@ bool process_io::flush() {
     return true;
 }
 
+bool process_io::fill_pending(long long timeout_ms, std::string &error,
+                              const char *timeout_message,
+                              std::size_t max_bytes) {
+    if (!stdout_stream) {
+        error = "process pipe has no stdout";
+        return false;
+    }
+    if (read_eof)
+        return false;
+    const long long request =
+        (long long)std::min<std::size_t>(
+            max_bytes == 0 ? 65536 : max_bytes, 65536);
+    value_t *chunk = read_async_chunk(
+        stdout_stream, request, timeout_ms, error, timeout_message);
+    if (!chunk)
+        return false;
+    if (chunk->type == T_null) {
+        freeval(chunk);
+        read_eof = true;
+        return false;
+    }
+    if (chunk->type != T_bytes) {
+        freeval(chunk);
+        error = "process pipe expected bytes";
+        return false;
+    }
+    const std::string &bytes = ((bytes_value_t *)chunk)->value;
+    if (!bytes.empty())
+        pending.append(bytes.data(), bytes.size());
+    freeval(chunk);
+    return true;
+}
+
 value_t *process_io::read_line(long long timeout_ms, std::string &error,
                                std::size_t limit) {
     if (!stdout_stream) {
         error = "process pipe has no stdout";
         return nullptr;
     }
-    std::string buffer;
-    if (!pending.empty()) {
-        buffer.swap(pending);
-        const std::size_t newline = buffer.find('\n');
-        if (newline != std::string::npos) {
-            pending = buffer.substr(newline + 1);
-            buffer.resize(newline);
-            if (limit > 0 && buffer.size() > limit) {
-                error = "process pipe line exceeds limit";
-                return nullptr;
-            }
-            return newstrval(buffer.c_str());
-        }
-        if (limit > 0 && buffer.size() > limit) {
+    auto take_buffered_line = [&](std::string &line) -> bool {
+        const std::size_t newline = pending.find('\n');
+        if (newline == std::string::npos)
+            return false;
+        line.assign(pending.data(), newline);
+        pending.erase(0, newline + 1);
+        return true;
+    };
+    std::string line;
+    if (take_buffered_line(line)) {
+        if (limit > 0 && line.size() > limit) {
             error = "process pipe line exceeds limit";
             return nullptr;
         }
+        return newstrval(line.c_str());
+    }
+    if (limit > 0 && pending.size() > limit) {
+        error = "process pipe line exceeds limit";
+        return nullptr;
+    }
+    if (read_eof) {
+        if (pending.empty())
+            return nullptr;
+        line.swap(pending);
+        if (limit > 0 && line.size() > limit) {
+            error = "process pipe line exceeds limit";
+            return nullptr;
+        }
+        return newstrval(line.c_str());
     }
     if (timeout_ms <= 0 && !fiber_in_fiber()) {
         std::vector<value_t *> io_args{stdout_stream};
@@ -228,33 +288,51 @@ value_t *process_io::read_line(long long timeout_ms, std::string &error,
             options_value = (value_t *)options;
             io_args.push_back(options_value);
         }
-        value_t *line = call_io(B_io_read_line, io_args);
+        value_t *input_line = call_io(B_io_read_line, io_args);
         if (options_value)
             freeval(options_value);
-        if (!line)
+        if (!input_line)
             return nullptr;
-        if (line->type == T_null) {
-            if (buffer.empty())
-                return line;
-            freeval(line);
-            return newstrval(buffer.c_str());
+        if (input_line->type == T_null) {
+            freeval(input_line);
+            if (pending.empty())
+                return nullptr;
+            line.swap(pending);
+            if (limit > 0 && line.size() > limit) {
+                error = "process pipe line exceeds limit";
+                return nullptr;
+            }
+            return newstrval(line.c_str());
         }
         std::string text;
-        if (line->type == T_bytes)
-            text = ((bytes_value_t *)line)->value;
-        else if (line->type == T_string)
-            text = ((string_value_t *)line)->value;
-        freeval(line);
-        buffer += text;
-        if (limit > 0 && buffer.size() > limit) {
+        if (input_line->type == T_bytes)
+            text = ((bytes_value_t *)input_line)->value;
+        else if (input_line->type == T_string)
+            text = ((string_value_t *)input_line)->value;
+        freeval(input_line);
+        if (limit > 0 && pending.size() + text.size() > limit) {
             error = "process pipe line exceeds limit";
             return nullptr;
         }
-        return newstrval(buffer.c_str());
+        line = std::move(pending);
+        pending.clear();
+        line += text;
+        return newstrval(line.c_str());
     }
 
     const auto start = std::chrono::steady_clock::now();
     for (;;) {
+        if (take_buffered_line(line)) {
+            if (limit > 0 && line.size() > limit) {
+                error = "process pipe line exceeds limit";
+                return nullptr;
+            }
+            return newstrval(line.c_str());
+        }
+        if (limit > 0 && pending.size() > limit) {
+            error = "process pipe line exceeds limit";
+            return nullptr;
+        }
         long long remaining = 0;
         if (timeout_ms > 0) {
             const auto now = std::chrono::steady_clock::now();
@@ -268,57 +346,36 @@ value_t *process_io::read_line(long long timeout_ms, std::string &error,
                 return nullptr;
             }
         }
-        value_t *chunk = read_async_chunk(
-            stdout_stream, 65536, remaining, error,
-            "process pipe read timed out");
-        if (!chunk)
-            return nullptr;
-        if (chunk->type == T_null) {
-            freeval(chunk);
+        if (read_eof)
             break;
-        }
-        if (chunk->type != T_bytes) {
-            freeval(chunk);
-            error = "process pipe expected bytes";
-            return nullptr;
-        }
-        const std::string &bytes = ((bytes_value_t *)chunk)->value;
-        const std::size_t newline = bytes.find('\n');
-        if (newline != std::string::npos) {
-            if (limit > 0 && buffer.size() + newline > limit) {
-                freeval(chunk);
-                error = "process pipe line exceeds limit";
+        if (!fill_pending(remaining, error,
+                          "process pipe read timed out", 65536)) {
+            if (!error.empty())
                 return nullptr;
-            }
-            buffer.append(bytes.data(), newline);
-            pending = bytes.substr(newline + 1);
-            freeval(chunk);
             break;
         }
-        if (limit > 0 && buffer.size() + bytes.size() > limit) {
-            freeval(chunk);
+    }
+    if (!pending.empty()) {
+        line.swap(pending);
+        if (limit > 0 && line.size() > limit) {
             error = "process pipe line exceeds limit";
             return nullptr;
         }
-        buffer += bytes;
-        freeval(chunk);
+        return newstrval(line.c_str());
     }
-    return newstrval(buffer.c_str());
+    return nullptr;
 }
 
 value_t *process_io::read_exact(std::size_t size, long long timeout_ms,
                                   std::string &error) {
     if (size == 0)
         return newbytesval(std::string());
-    std::string buffered;
-    if (!pending.empty()) {
-        const std::size_t take = std::min(size, pending.size());
-        buffered.assign(pending.data(), take);
-        pending.erase(0, take);
-    }
     const auto start = std::chrono::steady_clock::now();
-    while (buffered.size() < size) {
-        const std::size_t missing = size - buffered.size();
+    while (pending.size() < size) {
+        if (read_eof) {
+            error = "process closed its stdout";
+            return nullptr;
+        }
         long long remaining = 0;
         if (timeout_ms > 0) {
             const auto now = std::chrono::steady_clock::now();
@@ -332,33 +389,23 @@ value_t *process_io::read_exact(std::size_t size, long long timeout_ms,
                 return nullptr;
             }
         }
-        const long long request =
-            (long long)std::min<std::size_t>(missing, 65536);
-        value_t *chunk = read_async_chunk(
-            stdout_stream, request, remaining, error,
-            "process pipe body read timed out");
-        if (!chunk)
-            return nullptr;
-        if (chunk->type == T_null) {
-            freeval(chunk);
-            error = "process closed its stdout";
+        const std::size_t request =
+            std::min<std::size_t>(size - pending.size(), 65536);
+        const std::size_t before = pending.size();
+        if (!fill_pending(remaining, error,
+                          "process pipe body read timed out", request)) {
+            if (error.empty()) {
+                error = "process closed its stdout";
+            }
             return nullptr;
         }
-        if (chunk->type != T_bytes) {
-            freeval(chunk);
-            error = "process pipe expected bytes";
-            return nullptr;
-        }
-        const std::string &bytes = ((bytes_value_t *)chunk)->value;
-        if (bytes.empty()) {
-            freeval(chunk);
+        if (pending.size() == before) {
             error = "process pipe body read failed";
             return nullptr;
         }
-        buffered.append(bytes.data(),
-                        std::min<std::size_t>(bytes.size(), missing));
-        freeval(chunk);
     }
+    std::string buffered(pending.data(), size);
+    pending.erase(0, size);
     return newbytesval(std::move(buffered));
 }
 
@@ -371,6 +418,7 @@ void process_io::close_streams() {
     }
     stdout_stream = nullptr;
     pending.clear();
+    read_eof = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -534,6 +582,126 @@ value_t *io_method(value_t *self,
             return data;
         });
     }
+    if (std::strcmp(name, "_fill") == 0) {
+        return method([state](const std::vector<value_t *> &args) {
+            if (args.empty() || args.size() > 2 ||
+                args[0]->type != T_int ||
+                ((int_value_t *)args[0])->value < 0) {
+                yyerror("process_io._fill expects timeout_ms[, message]");
+                return (value_t *)nullptr;
+            }
+            const char *message = "process pipe read timed out";
+            if (args.size() == 2) {
+                if (args[1]->type != T_string) {
+                    yyerror("process_io._fill message must be a string");
+                    return (value_t *)nullptr;
+                }
+                message = ((string_value_t *)args[1])->value;
+            }
+            std::string error;
+            const long long timeout =
+                ((int_value_t *)args[0])->value;
+            if (!state->io.fill_pending(timeout, error, message)) {
+                if (!error.empty()) {
+                    yyerror("%s", error.c_str());
+                    return (value_t *)nullptr;
+                }
+                return newboolval(false);
+            }
+            return newboolval(true);
+        });
+    }
+    if (std::strcmp(name, "_peek_line") == 0) {
+        return method([state](const std::vector<value_t *> &args) {
+            if (args.size() > 1 ||
+                (!args.empty() && (args[0]->type != T_int ||
+                                   ((int_value_t *)args[0])->value < 0))) {
+                yyerror("process_io._peek_line expects optional limit");
+                return (value_t *)nullptr;
+            }
+            const std::size_t limit =
+                args.empty() ? 0
+                             : (std::size_t)((int_value_t *)args[0])->value;
+            if (!state->io.stdout_stream) {
+                yyerror("process pipe has no stdout");
+                return (value_t *)nullptr;
+            }
+            std::string &pending = state->io.pending;
+            const std::size_t newline = pending.find('\n');
+            if (newline != std::string::npos) {
+                if (limit > 0 && newline > limit) {
+                    yyerror("process pipe line exceeds limit");
+                    return (value_t *)nullptr;
+                }
+                return newstrval(pending.substr(0, newline).c_str());
+            }
+            if (limit > 0 && pending.size() > limit) {
+                yyerror("process pipe line exceeds limit");
+                return (value_t *)nullptr;
+            }
+            if (state->io.read_eof) {
+                if (pending.empty())
+                    return newnull();
+                return newstrval(pending.c_str());
+            }
+            return newnull();
+        });
+    }
+    if (std::strcmp(name, "_peek_exact") == 0) {
+        return method([state](const std::vector<value_t *> &args) {
+            if (args.size() != 1 || args[0]->type != T_int ||
+                ((int_value_t *)args[0])->value < 0) {
+                yyerror("process_io._peek_exact expects size");
+                return (value_t *)nullptr;
+            }
+            const std::size_t size =
+                (std::size_t)((int_value_t *)args[0])->value;
+            if (state->io.pending.size() < size)
+                return newnull();
+            return newbytesval(state->io.pending.substr(0, size));
+        });
+    }
+    if (std::strcmp(name, "_consume") == 0) {
+        return method([state](const std::vector<value_t *> &args) {
+            if (args.size() != 1 || args[0]->type != T_int ||
+                ((int_value_t *)args[0])->value < 0) {
+                yyerror("process_io._consume expects size");
+                return (value_t *)nullptr;
+            }
+            const std::size_t size =
+                (std::size_t)((int_value_t *)args[0])->value;
+            if (size > state->io.pending.size()) {
+                yyerror("process pipe consume exceeds buffered bytes");
+                return (value_t *)nullptr;
+            }
+            state->io.pending.erase(0, size);
+            return newnull();
+        });
+    }
+    if (std::strcmp(name, "_consume_line") == 0) {
+        return method([state](const std::vector<value_t *> &args) {
+            if (!args.empty()) {
+                yyerror("process_io._consume_line expects no arguments");
+                return (value_t *)nullptr;
+            }
+            std::string &pending = state->io.pending;
+            const std::size_t newline = pending.find('\n');
+            const std::size_t size =
+                newline == std::string::npos ? pending.size()
+                                             : newline + 1;
+            pending.erase(0, size);
+            return newnull();
+        });
+    }
+    if (std::strcmp(name, "_pending_size") == 0) {
+        return method([state](const std::vector<value_t *> &args) {
+            if (!args.empty()) {
+                yyerror("process_io._pending_size expects no arguments");
+                return (value_t *)nullptr;
+            }
+            return newintval((long long)state->io.pending.size());
+        });
+    }
     if (std::strcmp(name, "close") == 0) {
         return method([state](const std::vector<value_t *> &args) {
             if (!args.empty()) {
@@ -577,6 +745,45 @@ value_t *process_io_get_field_plain(void *data, const char *name) {
     return process_io_get_field(nullptr, data, name);
 }
 
+bool process_io_ready(void *data, bool &readable, bool &writable,
+                      bool &closed, std::string &error) {
+    readable = false;
+    writable = false;
+    closed = false;
+    error.clear();
+    process_io_value *raw = static_cast<process_io_value *>(data);
+    if (!raw || !raw->io.stdout_stream) {
+        closed = true;
+        return true;
+    }
+    if (!raw->io.pending.empty())
+        readable = true;
+    if (raw->io.read_eof) {
+        closed = true;
+        return true;
+    }
+    userdata_value_t *output =
+        (userdata_value_t *)raw->io.stdout_stream;
+    if (!output || !output->meta || !output->meta->stream ||
+        !output->meta->stream->ready) {
+        error = "process pipe does not support readiness";
+        return false;
+    }
+    bool out_r = false, out_w = false, out_c = false;
+    std::string output_error;
+    if (!output->meta->stream->ready(
+            output->data.get(), out_r, out_w, out_c, output_error)) {
+        if (!readable) {
+            error = output_error;
+            return false;
+        }
+        return true;
+    }
+    readable = readable || out_r;
+    closed = out_c;
+    return true;
+}
+
 const native_type kProcessIoType = {
     "process_io",
     process_io_describe,
@@ -585,6 +792,13 @@ const native_type kProcessIoType = {
     nullptr,
     process_io_for_each_child,
     process_io_get_field,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    &process_io_ready,
 };
 
 value_t *new_process_io_value(std::shared_ptr<process_io_value> state) {

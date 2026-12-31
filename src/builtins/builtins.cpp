@@ -1074,6 +1074,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_task_sleep, B_task_bounded_parallel_map, call_task_builtin},
     {B_task_in_fiber, B_task_in_fiber, call_task_builtin},
     {B_task_launch, B_task_launch, call_task_builtin},
+    {B_task_select, B_task_select, call_task_builtin},
     {B_generator_next, B_generator_close, call_generator_builtin},
     {B_result_ok, B_result_capture, call_result_builtin},
     {B_error_new, B_error_format_trace, call_error_builtin},
@@ -1089,6 +1090,7 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_bytes_builder, B_bytes_builder, call_builder_builtin},
     {B_io_read, B_io_write_async, call_io_builtin},
     {B_io_read_text, B_io_close_async, call_io_builtin},
+    {B_io_select, B_io_select, call_io_builtin},
     {B_io_seek_whence, B_io_seek_whence, call_io_builtin},
     {B_json_parse, B_json_stringify, call_json_builtin},
     {B_encoding_decode, B_encoding_supports, call_encoding_builtin},
@@ -1205,11 +1207,11 @@ struct builtin_dispatch_table {
     std::vector<builtin_dispatch_fn> handlers;
 
     builtin_dispatch_table()
-        : handlers(static_cast<std::size_t>(B_thread_locked) + 1, nullptr) {
+        : handlers(static_cast<std::size_t>(B_io_select) + 1, nullptr) {
         for (const builtin_dispatch_entry &entry : kBuiltinDispatch) {
             const int first = entry.first < 0 ? 0 : entry.first;
-            const int last = entry.last > B_thread_locked
-                                 ? B_thread_locked
+            const int last = entry.last > B_io_select
+                                 ? B_io_select
                                  : entry.last;
             for (int id = first; id <= last; ++id) {
                 if (!handlers[(std::size_t)id])
@@ -1222,7 +1224,7 @@ struct builtin_dispatch_table {
 struct value_t *call_builtin_inner(int functype,
                                    const std::vector<struct value_t *> &args) {
     static const builtin_dispatch_table table;
-    if (functype >= 0 && functype <= B_thread_locked) {
+    if (functype >= 0 && functype <= B_io_select) {
         builtin_dispatch_fn handler =
             table.handlers[(std::size_t)functype];
         if (handler)

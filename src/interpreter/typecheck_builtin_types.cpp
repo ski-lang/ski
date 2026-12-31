@@ -350,6 +350,10 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
         return poly_builtin({}, poly_task(type_builtin(TYPE_NULL)));
     if (path == "std.task.in_fiber")
         return builtin_sig({}, bool_type);
+    if (path == "std.task.select")
+        return poly_builtin(
+            {poly_list(poly_task(T)), integer_type},
+            poly_dict(text(), any_type()), 1);
 
     const TypeNode *error_type = type_builtin(TYPE_ERROR);
     const TypeNode *result_t =
@@ -536,6 +540,10 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
                             bool_type, 1);
     if (path == "std.io.buffered")
         return poly_builtin({stream_type, dict_any}, stream_type, 1);
+    if (path == "std.io.select")
+        return poly_builtin(
+            {poly_list(stream_type), integer_type},
+            poly_dict(text(), any_type()), 1);
     if (path == "std.fs.open")
         return poly_builtin({text(), open_mode_type(), dict_any},
                             file_type(), 1);
@@ -674,6 +682,13 @@ const TypeNode *builtin_function_type(int functype) {
     const TypeNode *dict_any = poly_dict(text(), any_type());
     const TypeNode *T = poly_var("T");
     switch (functype) {
+        case B_task_select:
+            return poly_builtin(
+                {poly_list(poly_task(T)), integer()}, dict_any, 1);
+        case B_io_select:
+            return poly_builtin(
+                {poly_list(type_builtin(TYPE_STREAM)), integer()},
+                dict_any, 1);
         case B_meta_type_info:
         case B_meta_generic_info:
             return builtin_sig({any_type()},

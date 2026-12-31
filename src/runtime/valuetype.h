@@ -1000,6 +1000,9 @@ struct native_function_value {
 struct socket_ops {};
 struct listener_ops {};
 
+using io_ready_fn = bool (*)(void *data, bool &readable, bool &writable,
+                             bool &closed, std::string &error);
+
 struct stream_ops {
     bool (*read)(void *data, std::size_t max_bytes, long long timeout_ms,
                  std::string &out, bool &eof, std::string &error);
@@ -1021,6 +1024,7 @@ struct stream_ops {
                                    const std::string &bytes,
                                    long long timeout_ms,
                                    std::string &error);
+    io_ready_fn ready = nullptr;
 };
 
 struct native_type {
@@ -1054,6 +1058,8 @@ struct native_type {
     const void *process_ops = nullptr;
     /* Marker for the Lockable prelude protocol. */
     const void *lockable_ops = nullptr;
+    /* Optional zero-timeout readiness probe (streams / process_io). */
+    io_ready_fn ready = nullptr;
 };
 
 extern const char kEndpointCapability;

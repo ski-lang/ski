@@ -148,4 +148,69 @@ check.test("ipc protocol parser", func() {
   check.error(func() { ipc.protocol("nope"); }, "protocol must be");
 });
 
+check.test("ipc channel select file protocols", func() {
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_select_"});
+  let path = std.path.join([directory, "frames.bin"]);
+  let file = std.fs.open(path, std.fs.OpenMode.WriteUpdate);
+  ipc.write_frame(file, {"id": 1});
+  ipc.write_frame(file, {"id": 2});
+  std.io.seek(file, 0, {"whence": std.io.SeekWhence.Set});
+  let jsonl = ipc.connect(file);
+  let first = ipc.select([jsonl], 100);
+  check.equal(first["index"], 0);
+  check.equal(first["frame"]["id"], 1);
+  let second = ipc.select([jsonl], 100);
+  check.equal(second["frame"]["id"], 2);
+  let closed = ipc.select([jsonl], 100);
+  check.is_true(closed["closed"] == true);
+  jsonl.close();
+  std.fs.remove(path);
+  std.fs.remove(directory, {"recursive": true});
+
+  let hybrid_dir = std.fs.mkdtemp({"prefix": "ski_ipc_select_h_"});
+  let hybrid_path = std.path.join([hybrid_dir, "frames.bin"]);
+  let hybrid_file = std.fs.open(hybrid_path, std.fs.OpenMode.WriteUpdate);
+  ipc.write_frame(
+    hybrid_file, {"id": 3}, std.bytes.from_string("body"),
+    {"protocol": std.ipc.Protocol.Hybrid});
+  std.io.seek(hybrid_file, 0, {"whence": std.io.SeekWhence.Set});
+  let hybrid = ipc.connect(
+    hybrid_file, {"protocol": std.ipc.Protocol.Hybrid});
+  let hr = ipc.select([hybrid], 100);
+  check.equal(hr["frame"]["id"], 3);
+  check.equal(std.bytes.to_string(hr["body"]), "body");
+  hybrid.close();
+  std.fs.remove(hybrid_path);
+  std.fs.remove(hybrid_dir, {"recursive": true});
+
+  let native_dir = std.fs.mkdtemp({"prefix": "ski_ipc_select_n_"});
+  let native_path = std.path.join([native_dir, "frames.bin"]);
+  let native_file = std.fs.open(native_path, std.fs.OpenMode.WriteUpdate);
+  ipc.write_frame(
+    native_file, {"id": 4}, std.bytes.from_string("native"),
+    {"protocol": std.ipc.Protocol.Native});
+  std.io.seek(native_file, 0, {"whence": std.io.SeekWhence.Set});
+  let native = ipc.connect(
+    native_file, {"protocol": std.ipc.Protocol.Native});
+  let nr = ipc.select([native], 100);
+  check.equal(nr["frame"]["id"], 4);
+  check.equal(std.bytes.to_string(nr["body"]), "native");
+  native.close();
+  std.fs.remove(native_path);
+  std.fs.remove(native_dir, {"recursive": true});
+});
+
+check.test("ipc select validates arguments", func() {
+  check.error(func() { ipc.select([], 10); }, "at least one channel");
+  check.error(func() { ipc.select("nope", 10); }, "list of channels");
+  check.error(func() { ipc.select([1], 10); }, "ipc Channels");
+  let directory = std.fs.mkdtemp({"prefix": "ski_ipc_select_arg_"});
+  let path = std.path.join([directory, "unused.bin"]);
+  let empty = ipc.connect(std.fs.open(path, std.fs.OpenMode.WriteUpdate));
+  check.error(func() { ipc.select([empty], -1); }, "non-negative");
+  empty.close();
+  std.fs.remove(path);
+  std.fs.remove(directory, {"recursive": true});
+});
+
 std.sys.exit(check.finish());

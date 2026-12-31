@@ -251,6 +251,7 @@ std.task.scope(fn)            → value
 std.task.launch(fn)           → task
 std.task.wait(task[, timeout_ms]) → result
 std.task.wait_all(tasks[, timeout_ms]) → list
+std.task.select(tasks[, timeout_ms]) → dict
 std.task.cancel(task)         → true / false
 std.task.done(task)           → true / false
 std.task.detach(task)         → task
@@ -309,6 +310,21 @@ let v = task_body |> std.task.launch |> std.task.wait;
 let t = std.task.launch(func() { return work(3); });
 let v = t |> std.task.wait;
 ```
+
+`std.task.select(tasks[, timeout_ms])` 等待第一个完成的 task，不取消其余 task：
+
+```ski
+let first = std.task.select([a, b], 1000);
+// {"index": i, "ok": true, "value": value}
+// {"index": i, "ok": false, "error": error}
+// {"index": -1, "timeout": true}
+```
+
+- `tasks` 必须是非空 task 列表；`timeout_ms = 0` 表示不超时；
+- 多个 task 同时完成时选择下标最小的；失败或取消的 task 以 `ok: false` 返回，
+  取消的 task 额外带 `cancelled: true`；
+- 超时不会取消或回收候选 task，调用方需要显式 `cancel` / `wait`；
+- 在 fiber 中等待会挂起当前 fiber，在非 fiber 上下文会驱动事件循环。
 
 可靠性工具：
 
@@ -3690,6 +3706,7 @@ std.io.seek_whence(text)                           → SeekWhence
 std.io.tell(stream)                                → int
 std.io.copy(src, dst, options = {})                → int
 std.io.buffered(stream, options = {})              → stream
+std.io.select(streams[, timeout_ms])                → dict
 std.io.read_async(stream, max_bytes, options = {})  → bytes / null
 std.io.read_exact_async(stream, size, options = {}) → bytes
 std.io.read_all_async(stream, options = {})         → bytes
@@ -3754,7 +3771,13 @@ std.io.SeekWhence.End
 - `close(std.io.stdin)` / `close(std.io.stdout)` / `close(std.io.stderr)` 默认禁止，抛 `io.not_closable`；底层 `FILE*` 不关闭，`std.console.write` / `write_line` / `read_line` 不受影响；
 - `write_async` 返回实际写入字节数，可能部分写入；
 - buffered 流会代理底层流的异步读写；
-- 文件、标准流和 socket 共用 `std.io`。
+- 文件、标准流和 socket 共用 `std.io`；
+- `std.io.select(streams[, timeout_ms])` 使用零超时 OS readiness 检查，轮转起点
+  避免固定下标饥饿；有流就绪时返回
+  `{"index": i, "readable": bool, "writable": bool, "closed": bool}`，超时返回
+  `{"index": -1, "timeout": true}`；`timeout_ms = 0` 表示不超时；
+- 支持普通文件、process pipe、process_io 和 TCP socket；不支持 readiness 的流
+  会明确报错；fiber 内在等待期间让出调度，非 fiber 上下文按 1ms 轮询。
 
 ### std.fs 与路径 API
 
@@ -6677,6 +6700,7 @@ API：
 ```text
 ipc.connect(io[, options]) -> Channel
 ipc.spawn(command[, options]) -> Channel
+ipc.select(channels[, timeout_ms]) -> dict
 ipc.protocol(text) -> std.ipc.Protocol
 ipc.protocol_name(protocol) -> string
 channel.send(frame[, body])
@@ -6737,6 +6761,14 @@ max_frame_bytes  Native 整帧上限，默认 64 MiB
   避免异常长度触发超大分配。
 - `read_frame` / `write_frame` 面向 `std.io` 流，供 IPC server 或自定义
   传输使用；`read_frame` 在 EOF 返回 `null`。
+- `ipc.select(channels[, timeout_ms])` 等待任一通道出现完整 frame，返回
+  `{"index": i, "frame": ..., "body": ...}`；通道关闭返回
+  `{"index": i, "closed": true}`，超时返回 `{"index": -1, "timeout": true}`，
+  其他读取错误返回 `{"index": i, "ok": false, "error": error}`；
+  `timeout_ms = 0` 表示不超时，多个通道就绪时轮转起点避免饥饿；
+- `ipc.select` 等待完整 frame 后才消耗缓冲区；超时或部分读取不会丢失
+  JSONL 行、Hybrid header/body 或 Native 帧，后续 `receive` / `select` 可继续；
+  非超时错误不会取消其他通道；
 - `std.rpc` 构建在 `std.ipc` 之上；RPC 负责请求 id、handler、pool 和
   错误 envelope，IPC 只负责 transport/framing。
 - IPC 不提供序列化格式、认证或网络加密；这些由上层协议或 `std.rpc` 处理。
@@ -7970,6 +8002,7 @@ std.io.read_text
 std.io.read_line_text
 std.io.copy
 std.io.buffered
+std.io.select
 std.io.read_async
 std.io.read_exact_async
 std.io.read_all_async
@@ -8146,6 +8179,7 @@ std.task.scope
 std.task.launch
 std.task.wait
 std.task.wait_all
+std.task.select
 std.task.cancel
 std.task.done
 std.task.detach
@@ -8564,9 +8598,9 @@ std.string.as_bytes` 只接受字符串元素；
 - `std.http` 提供统一 HTTP/1.1 / HTTP/2 客户端和统一服务端；客户端支持 sync 和 `*_async`；
 - `std.tls` 提供基于 OpenSSL 的同步 TLS 流包装（可选）；
 - task 网络操作的 `timeout_ms` 是操作自身超时，`std.task.wait` 的超时是等待超时；
-- `std.task` 提供原生 task 句柄、等待、批量等待、取消和完成状态；
-- task 是协作式调度的，只有在 `wait` / `wait_all` 或同步网络等待运行事件循环时才推进；
-- `std.task.wait` / `wait_all` 超时不会取消 task，剩余 task 需要显式 `cancel`；
+- `std.task` 提供原生 task 句柄、等待、批量等待、select、取消和完成状态；
+- task 是协作式调度的，只有在 `wait` / `wait_all` / `select` 或同步网络等待运行事件循环时才推进；
+- `std.task.wait` / `wait_all` / `select` 超时不会取消 task，剩余 task 需要显式 `cancel`；
 - 普通函数可以挂起和恢复；可用 `launch` 把函数作为独立 task 启动；
 - `yield` 用于生成器；生成器通过 `std.generator.next` 拉取值，`std.generator.close` 关闭并清理；
 - `std.result` 提供独立 result 值和错误捕获；

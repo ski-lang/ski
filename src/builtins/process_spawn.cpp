@@ -799,6 +799,42 @@ value_t *pipe_stream_write_async(void *data,
                             error);
 }
 
+bool pipe_stream_ready(void *data, bool &readable, bool &writable,
+                       bool &closed, std::string &error) {
+    readable = false;
+    writable = false;
+    closed = false;
+    error.clear();
+    pipe_owner *owner = static_cast<pipe_owner *>(data);
+    process_pipe *pipe = owner ? owner->pipe : nullptr;
+    if (!pipe || !pipe->open) {
+        closed = true;
+        return true;
+    }
+    if (pipe->reading || pipe->pending_read) {
+        error = "process pipe already has a pending read";
+        return false;
+    }
+    if (pipe->read_eof) {
+        closed = true;
+        return true;
+    }
+    uv_os_fd_t fd = 0;
+    if (uv_fileno((uv_handle_t *)&pipe->handle, &fd) != 0) {
+        error = "process pipe has no file descriptor";
+        return false;
+    }
+    if (!stream_fd_ready(static_cast<std::intptr_t>(fd), readable, writable,
+                         closed, error))
+        return false;
+    if (pipe->kind == 0) {
+        readable = false;
+    } else {
+        writable = false;
+    }
+    return true;
+}
+
 const stream_ops kPipeStreamOps = {
     pipe_stream_read,
     pipe_stream_write,
@@ -810,6 +846,7 @@ const stream_ops kPipeStreamOps = {
     pipe_stream_tell,
     pipe_stream_read_async,
     pipe_stream_write_async,
+    pipe_stream_ready,
 };
 
 const native_type kProcessPipeStreamType = {

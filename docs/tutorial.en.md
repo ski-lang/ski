@@ -2885,6 +2885,7 @@ Rules:
 - `std.task.wait!` does not accept a timeout argument; for a timeout write `t.wait(ms)` or
   `std.task.wait(t, ms)`;
 - `t.try_wait()` returns `result<T, error>`, allowing you to inspect the result without throwing;
+- `std.task.select(tasks[, timeout_ms])` waits for the first completed task and returns `{index, ok, value|error}` or a timeout `{index: -1, timeout: true}`; it does not cancel the other tasks;
 - `std.*_async` are ordinary functions that return the sync version's value type; when called directly inside a stackful fiber they can suspend the current fiber at arbitrary call depth; at top level use `await` / `launch` to enter a fiber; calling directly outside a fiber reports `async.requires_fiber`;
 - Embedded hosts and the standard library follow the same async convention: interfaces that need a result or may fail use `*_async`, called via
   `await` / `launch`; one-way fire-and-forget delivery interfaces use `post_*`, which when called directly enqueue immediately
@@ -3314,7 +3315,7 @@ Rules:
 - `ipc.shared_value` is a cross-process locked value: the file lock provides mutual exclusion, and the value is stored in a data file at the same path in the binary format of `std.entry.encode_value`; initialization is done inside the lock, writing `initial` only on first creation; any data-only value is supported, including int/float/bool/string/null, bytes, struct, enum, list/dict, and nested combinations, with types restored along with the value;
 - `ipc.shared_value(path, initial, options)`'s `options` are passed through to the file lock (`timeout_ms`, `create`); `shared_value.lock(fn)` executes exclusively and writes back the return value, while `get()` / `set(v)` read and write inside the lock; if the closure fails, the old value remains unchanged and the lock is released; multiple handles to the same path share the same value, and subsequent `initial` values are ignored;
 - `std.entry.encode_value(value)` / `decode_value(bytes)` can be used as a general data-only value codec for cross-process pipes or files; does not accept ref / weak / functions / native handles; corrupted or truncated input reports an error;
-- `std.ipc` also provides frame channels `ipc.spawn` / `ipc.connect` based on `std.process.spawn_pipe` / `std.io` (`Jsonl` default, `Hybrid` as JSON lines + binary body), with `write_frame` / `read_frame` for custom streams; `std.rpc` provides request/response and error envelopes on top.
+- `std.ipc` also provides frame channels `ipc.spawn` / `ipc.connect` based on `std.process.spawn_pipe` / `std.io` (`Jsonl` default, `Hybrid` as JSON lines + binary body), with `write_frame` / `read_frame` for custom streams; `ipc.select(channels[, timeout_ms])` returns the first complete frame `{index, frame, body}`, a closed channel `{index, closed: true}`, or a timeout, and partial reads/timeouts preserve subsequent frames; `std.rpc` provides request/response and error envelopes on top.
 
 #### Capability queries
 
@@ -3681,6 +3682,8 @@ await std.io.write_text_async(std.io.stderr, "warn\n");
 ```
 
 OS-level async is provided only when a standard stream is a pipe or redirected file; handles such as TTYs for which the platform does not support async throw `io.async_unsupported` instead of silently degrading to a synchronous task. `std.io.close` by default refuses to close stdin / stdout / stderr (throwing `io.not_closable`), the underlying `FILE*` is not closed, and `std.console.write` / `write_line` / `read_line` are unaffected.
+
+`std.io.select(streams[, timeout_ms])` waits for readiness across multiple streams (regular files, process pipes, process_io, TCP sockets) and returns `{index, readable, writable, closed}` or `{index: -1, timeout: true}`; unsupported streams report an explicit error.
 
 Notes:
 

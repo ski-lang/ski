@@ -940,7 +940,10 @@ enum bifs {
     /* Appended string read-only bytes view. */
     B_string_as_bytes,
     /* Appended read-only bytes subview. */
-    B_bytes_view
+    B_bytes_view,
+    /* Appended select abstractions for tasks / io readiness. */
+    B_task_select,
+    B_io_select
 };
 
 #endif

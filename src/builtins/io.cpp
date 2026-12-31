@@ -18,7 +18,13 @@
 #include <uv.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
+#ifndef _WIN32
+#include <cerrno>
+#include <poll.h>
+#endif
+#include <thread>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -52,6 +58,157 @@ bool get_stream(value_t *value, stream_view &view, const char *who) {
 }
 
 using ski::builtins_internal::dict_get;
+
+bool io_stream_fd_ready(std::intptr_t fd, bool &readable, bool &writable,
+                        bool &closed, std::string &error) {
+    readable = false;
+    writable = false;
+    closed = false;
+    error.clear();
+#ifdef _WIN32
+    (void)fd;
+    error = "stream readiness is not supported on this platform";
+    return false;
+#else
+    struct pollfd item{};
+    item.fd = static_cast<int>(fd);
+    item.events = POLLIN | POLLOUT;
+    int rc = 0;
+    do {
+        rc = ::poll(&item, 1, 0);
+    } while (rc < 0 && errno == EINTR);
+    if (rc < 0) {
+        error = std::strerror(errno);
+        return false;
+    }
+    if (rc == 0)
+        return true;
+    readable = (item.revents & POLLIN) != 0;
+    writable = (item.revents & POLLOUT) != 0;
+    closed = (item.revents & (POLLHUP | POLLERR | POLLNVAL)) != 0;
+    return true;
+#endif
+}
+
+struct ready_source {
+    io_ready_fn ready = nullptr;
+    void *data = nullptr;
+    std::shared_ptr<void> owner;
+};
+
+bool get_ready_source(value_t *value, ready_source &out, const char *who) {
+    out = ready_source{};
+    if (!value || value->type != T_userdata) {
+        yyerror("%s expects a stream, got %s", who, typename_of(value));
+        return false;
+    }
+    userdata_value_t *userdata = (userdata_value_t *)value;
+    if (!userdata->meta || !userdata->data) {
+        yyerror("%s expects a stream, got %s", who, typename_of(value));
+        return false;
+    }
+    if (userdata->meta->stream && userdata->meta->stream->ready) {
+        out.ready = userdata->meta->stream->ready;
+    } else if (userdata->meta->ready) {
+        out.ready = userdata->meta->ready;
+    } else {
+        yyerror("%s: stream does not support readiness", who);
+        return false;
+    }
+    out.data = userdata->data.get();
+    out.owner = userdata->data;
+    return true;
+}
+
+bool select_wait_slice() {
+    if (fiber_in_fiber()) {
+        if (!fiber_wait_for([]() { return false; }, 1)) {
+            if (!runtime_interrupted())
+                yyerror("task was cancelled");
+            return false;
+        }
+        return true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return true;
+}
+
+value_t *io_select(const std::vector<value_t *> &args) {
+    if (args.size() < 1 || args.size() > 2) {
+        yyerror("std.io.select expects a list of streams and optional timeout");
+        return NULL;
+    }
+    if (args[0]->type != T_list) {
+        yyerror("std.io.select expects a list of streams");
+        return NULL;
+    }
+    long long timeout_ms = 0;
+    if (args.size() == 2) {
+        if (args[1]->type != T_int ||
+            ((int_value_t *)args[1])->value < 0) {
+            yyerror("std.io.select timeout must be a non-negative integer");
+            return NULL;
+        }
+        timeout_ms = ((int_value_t *)args[1])->value;
+    }
+    list_value_t *values = (list_value_t *)args[0];
+    if (!values->payload || values->payload->items.empty()) {
+        yyerror("std.io.select expects at least one stream");
+        return NULL;
+    }
+    std::vector<ready_source> sources;
+    sources.reserve(values->payload->items.size());
+    for (value_t *item : values->payload->items) {
+        ready_source source;
+        if (!get_ready_source(item, source, "std.io.select"))
+            return NULL;
+        sources.push_back(std::move(source));
+    }
+    static SKI_THREAD_LOCAL size_t cursor = 0;
+    const size_t start = cursor++ % sources.size();
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(
+                              timeout_ms > 0 ? timeout_ms : 0);
+    while (true) {
+        if (runtime_interrupted())
+            return NULL;
+        for (size_t k = 0; k < sources.size(); ++k) {
+            const size_t i = (start + k) % sources.size();
+            bool readable = false;
+            bool writable = false;
+            bool closed = false;
+            std::string error;
+            if (!sources[i].ready(sources[i].data, readable, writable,
+                                  closed, error)) {
+                yyerror("std.io.select: %s",
+                        error.empty() ? "readiness check failed"
+                                      : error.c_str());
+                return NULL;
+            }
+            if (readable || writable || closed) {
+                dict_value_t *result = newdictval();
+                dict_append_item(result, newstrval("index"),
+                                 newintval((long long)i));
+                dict_append_item(result, newstrval("readable"),
+                                 newboolval(readable));
+                dict_append_item(result, newstrval("writable"),
+                                 newboolval(writable));
+                dict_append_item(result, newstrval("closed"),
+                                 newboolval(closed));
+                return (value_t *)result;
+            }
+        }
+        if (timeout_ms > 0 &&
+            std::chrono::steady_clock::now() >= deadline) {
+            dict_value_t *result = newdictval();
+            dict_append_item(result, newstrval("index"), newintval(-1));
+            dict_append_item(result, newstrval("timeout"), newboolval(true));
+            return (value_t *)result;
+        }
+        if (!select_wait_slice())
+            return NULL;
+    }
+}
 
 bool get_options_arg(const std::vector<value_t *> &args, std::size_t index,
                      value_t *&options, const char *who) {
@@ -1721,6 +1878,11 @@ value_t *stdio_write_async(void *data, const std::shared_ptr<void> &owner,
 
 } // namespace
 
+bool stream_fd_ready(std::intptr_t fd, bool &readable, bool &writable,
+                     bool &closed, std::string &error) {
+    return io_stream_fd_ready(fd, readable, writable, closed, error);
+}
+
 struct value_t *call_io_builtin(
     int functype, const std::vector<struct value_t *> &args) {
     switch (functype) {
@@ -1762,6 +1924,8 @@ struct value_t *call_io_builtin(
             return io_copy(args);
         case B_io_buffered:
             return io_buffered(args);
+        case B_io_select:
+            return io_select(args);
         case B_io_read_async:
             return io_read_async(args);
         case B_io_read_exact_async:

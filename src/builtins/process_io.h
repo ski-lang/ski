@@ -25,6 +25,7 @@ struct process_io {
     value_t *stdin_stream = nullptr;
     value_t *stdout_stream = nullptr;
     std::string pending;
+    bool read_eof = false;
 
     process_io() = default;
     ~process_io() = default;
@@ -39,6 +40,11 @@ struct process_io {
     bool usable() const;
     bool write(const std::string &data);
     bool flush();
+    /* Append one chunk (up to max_bytes) of stdout to pending.  Returns
+     * false with empty error on EOF, or false with error on failure. */
+    bool fill_pending(long long timeout_ms, std::string &error,
+                      const char *timeout_message,
+                      std::size_t max_bytes = 65536);
     value_t *read_line(long long timeout_ms, std::string &error,
                        std::size_t limit = 0);
     value_t *read_exact(std::size_t size, long long timeout_ms,
