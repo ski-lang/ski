@@ -4847,6 +4847,8 @@ package codegen {
         cg_compile_enum_decl(item, true);
       } else if (item != null && item["kind"] == "impl") {
         cg_compile_impl_decl(item);
+      } else if (item != null && item["kind"] == "proto") {
+        cg_compile_proto_decl(item, true);
       } else if (item != null && item["kind"] == "extern_lib") {
         cg_compile_extern_lib(item);
       } else if (item != null && item["kind"] == "macro") {

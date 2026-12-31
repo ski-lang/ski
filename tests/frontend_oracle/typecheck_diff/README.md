@@ -32,8 +32,12 @@ Known differences being tracked separately:
   arguments where the C++ strict typechecker defers to runtime or stays silent.
 - `GEN0001` warnings for unused labels and partial diagnostic recovery are
   still C++-only.
-- Parameter constraint propagation from user-declared imported protocol
-  modules and some ambiguous protocol-method names still lags the C++ checker.
+- Imported module metadata now covers aliases, relative and nested package
+  paths, exported structs / enums / protos / functions / globals, imported
+  protocol conformance and default methods, cross-module generic constraints,
+  and selective-import type aliases; complete package-manifest / re-export
+  behavior, selective value-import runtime lowering, and some ambiguous
+  protocol-method names still lag the C++ checker.
 - Full user macro definitions / expansions are now covered by the stage1
   frontend tests (fragments, constraints, template placeholders, paste /
   stringify, hygiene, `#join`, `#each`, postfix macros, recursive-macro
@@ -45,9 +49,6 @@ Known differences being tracked separately:
   keyword expressions (`is` / `is not` runtime type tests including
   union / intersection / nullable types and macro type fragments, contextual
   `and` / `or` / `not`, `in` / `not in` membership), expression-keyed dict
-  literals, and boolean `&&` / `||` result semantics; remaining gaps are
-  generic function values (`id<int>`), nested generic struct literals
-  (`Box<list<T>>`), intersection type annotations (`int & int`),
   literals, and boolean `&&` / `||` result semantics. Generic function
   values (`id<int>`), nested generic struct literals (`Box<list<T>>`),
   intersection type annotations (`int & int`), `weak int? = null`, and

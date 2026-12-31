@@ -451,7 +451,13 @@ func drv_collect_imports(items, current_path, current_dotted, out) {
         }
         let target = drv_resolve_import(
           current_path, base, current_dotted, fields["path"]);
-        if (target["file"] != "") { out.push(target); }
+        if (target["file"] != "") {
+          let sp = it["span"];
+          typecheck.register_import_module(
+            sp["file"], str(sp["startOffset"]), fields["path"],
+            target["dotted"]);
+          out.push(target);
+        }
       } else if (kind == "package" || kind == "module") {
         drv_collect_imports(
           it["fields"]["items"], current_path, current_dotted, out);

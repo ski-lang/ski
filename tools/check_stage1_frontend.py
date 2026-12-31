@@ -4472,6 +4472,84 @@ INCLUDE_CASES = [
         "expected": "7\n11\n12\n13\n14\n",
         "check_direct": True,
     },
+    {
+        "name": "module_import_type_resolution",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  export struct Point {\n"
+                "    x: int;\n"
+                '    func name(self): string { return "p"; }\n'
+                "  }\n"
+                "  export enum Color { Red; Blue; }\n"
+                "  proto Named {\n"
+                "    func name(self): string;\n"
+                '    func label(self): string { return "L"; }\n'
+                "  }\n"
+                "  export let answer: int = 42;\n"
+                "  export func make(): Point { return Point { x: 7 }; }\n"
+                "  export func greet(n: int): string { return str(n); }\n"
+                "  export func show(v: Named): string {\n"
+                '    return v.label() + ":" + v.name();\n'
+                "  }\n"
+                "  export func id<T any>(x: T): T { return x; }\n"
+                "  struct Secret { y: int; }\n"
+                "}\n"
+            ),
+            "bb.ski": (
+                "package bb {\n"
+                "  export func base(): int { return 40; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import aa;\n"
+                "import aa as lib;\n"
+                "import .bb;\n"
+                "struct Good {\n"
+                "  y: int;\n"
+                '  func name(self): string { return "g"; }\n'
+                "}\n"
+                "func need(v: aa.Named): string { return v.label(); }\n"
+                "let p = aa.make();\n"
+                "let q: lib.Point = lib.Point { x: 9 };\n"
+                "let g = Good { y: 1 };\n"
+                "std.console.write_line(str(p.x));\n"
+                "std.console.write_line(str(q.x));\n"
+                "std.console.write_line(aa.greet(5));\n"
+                "std.console.write_line(str(aa.answer));\n"
+                "std.console.write_line(str(aa.Color.Blue));\n"
+                "std.console.write_line(aa.show(p));\n"
+                "std.console.write_line(str(aa.id(11)));\n"
+                "std.console.write_line(need(g));\n"
+                "std.console.write_line(g.label());\n"
+                "std.console.write_line(str(bb.base() + 2));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "7\n9\n5\n42\nColor.Blue\nL:p\n11\nL\nL\n42\n",
+        "check_direct": True,
+    },
+    {
+        "name": "module_import_nested_path",
+        "files": {
+            "aa/bb.ski": (
+                "package bb {\n"
+                "  export struct T { x: int; }\n"
+                "  export func make(): T { return T { x: 5 }; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import aa.bb;\n"
+                "let t: bb.T = bb.make();\n"
+                "std.console.write_line(str(t.x));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "5\n",
+        "check_direct": True,
+    },
 ]
 
 INCLUDE_ERROR_CASES = [
@@ -4630,6 +4708,83 @@ INCLUDE_ERROR_CASES = [
         "entry": "main.ski",
         "code": "RNT0001",
         "message": "cyclic macro import",
+    },
+    {
+        "name": "module_import_field_mismatch",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  export struct P { x: int; }\n"
+                "  export func make(): P { return P { x: 7 }; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import aa;\n"
+                "let s: string = aa.make().x;\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "TYP0001",
+        "message": "expected string, got int",
+    },
+    {
+        "name": "module_import_protocol_mismatch",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  proto Named { func name(self): string; }\n"
+                "  export func need(v: Named): string { return v.name(); }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import aa;\n"
+                "struct Bad { x: int; }\n"
+                "let b = Bad { x: 1 };\n"
+                "aa.need(b);\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "TYP0001",
+        "message": "expected aa.Named, got Bad",
+    },
+    {
+        "name": "module_import_generic_constraint",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  proto Named { func name(self): string; }\n"
+                "  export func take<T Named>(x: T): string {\n"
+                "    return x.name();\n"
+                "  }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import aa;\n"
+                "struct Bad { x: int; }\n"
+                "let b = Bad { x: 1 };\n"
+                "aa.take(b);\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "TYP0001",
+        "message": "type argument Bad does not satisfy generic constraint for take",
+    },
+    {
+        "name": "module_import_private_type",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  struct Secret { y: int; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import aa;\n"
+                "let p = aa.Secret { y: 1 };\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "TYP0001",
+        "message": "unknown struct 'aa.Secret'",
     },
 ]
 
