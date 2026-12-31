@@ -278,10 +278,19 @@ package parser {
         break;
       }
     }
-    if (count == 0 || tok(toks, j)["kind"] != "gt") {
+    if (count == 0) {
       return {"ok": false, "types": [], "next": i};
     }
-    j += 1;
+    if (parse_type_extra_gt > 0) {
+      parse_type_extra_gt -= 1;
+    } else if (tok(toks, j)["kind"] == "gt") {
+      j += 1;
+    } else if (tok(toks, j)["kind"] == "shr") {
+      parse_type_extra_gt += 1;
+      j += 1;
+    } else {
+      return {"ok": false, "types": [], "next": i};
+    }
     return {"ok": true, "types": types.build(), "next": j};
   }
 
@@ -291,6 +300,16 @@ package parser {
       return {"ok": false, "types": [], "next": i};
     }
     return gr;
+  }
+
+  func parse_generic_value_end(kind) {
+    return kind == "semi" || kind == "comma" || kind == "rparen" ||
+           kind == "rbracket" || kind == "rbrace" || kind == "eof" ||
+           kind == "eq" || kind == "pluseq" || kind == "minuseq" ||
+           kind == "stareq" || kind == "slasheq" || kind == "percenteq" ||
+           kind == "ampeq" || kind == "pipeeq" || kind == "careteq" ||
+           kind == "shl_eq" || kind == "shr_eq" || kind == "usheq" ||
+           kind == "pow_assign";
   }
 
   func parse_type_name(toks, i) {
@@ -500,10 +519,20 @@ package parser {
         out = r[0];
         j = r[1];
       } else if (t["kind"] == "lt") {
-        let gr = parse_generic_call_args(toks, j);
+        let gr = parse_generic_type_args(toks, j);
         if (gr["ok"]) {
-          pending_types = gr["types"];
-          j = gr["next"];
+          let after_kind = tok(toks, gr["next"])["kind"];
+          if (after_kind == "lparen") {
+            pending_types = gr["types"];
+            j = gr["next"];
+          } else if (parse_generic_value_end(after_kind)) {
+            out = node("generic_value",
+                       span_dict(out["span"], tok(toks, gr["next"] - 1)["span"]),
+                       {"target": out, "types": gr["types"]});
+            j = gr["next"];
+          } else {
+            done = true;
+          }
         } else {
           done = true;
         }
@@ -596,29 +625,16 @@ package parser {
                       "variant": name["text"],
                       "fields": [],
                       "type_args": base["fields"]["types"]});
-        } else if (base["kind"] == "ident" &&
-                   tok(toks, j)["kind"] == "lbrace") {
-          j += 1;
-          let efields = std.list.builder();
-          while (tok(toks, j)["kind"] != "rbrace" &&
-                 tok(toks, j)["kind"] != "eof") {
-            let field_name = tok(toks, j);
-            j += 1;
-            if (tok(toks, j)["kind"] == "colon") { j += 1; }
-            let value = parse_expr(toks, j);
-            efields.push({"name": field_name["text"], "value": value[0]});
-            j = value[1];
-            if (tok(toks, j)["kind"] == "comma" ||
-                tok(toks, j)["kind"] == "semi") {
-              j += 1;
-            }
-          }
-          if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
-          out = node("enum_literal",
-                     span_dict(base["span"], tok(toks, j - 1)["span"]),
-                     {"type": base["fields"]["value"],
-                      "variant": name["text"],
-                      "fields": efields.build()});
+        } else if (tok(toks, j)["kind"] == "lbrace" &&
+                   parse_path_name(base) != "") {
+          let path = parse_path_name(base);
+          let bt = {"span": base["span"]};
+          let sr = parse_struct_literal_fields(
+            toks, j, bt, path + "." + name["text"], []);
+          let lit = sr[0];
+          lit["span"] = span_dict(base["span"], lit["span"]);
+          out = lit;
+          j = sr[1];
         } else {
           out = node("member", span_dict(base["span"], name["span"]),
                      {"target": base, "name": name["text"]});
@@ -5560,6 +5576,13 @@ package parser {
       let ts = mp_clone_type_list(fields["types"], env, span);
       if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
       return node("generic_type", span, {"name": nm, "types": ts});
+    }
+    if (kind == "generic_value") {
+      let target = mp_clone(fields["target"], env);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      let ts = mp_clone_type_list(fields["types"], env, span);
+      if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+      return node("generic_value", span, {"target": target, "types": ts});
     }
     if (kind == "cast") {
       let ex = mp_clone(fields["expr"], env);

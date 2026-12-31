@@ -1112,6 +1112,15 @@ package codegen {
     return "";
   }
 
+  func cg_node_source(node) {
+    if (node == null) { return cg_source; }
+    let sp = std.dict.get(node, "span", null);
+    if (sp == null) { return cg_source; }
+    let file = std.dict.get(sp, "file", "");
+    if (file == "") { return cg_source; }
+    return file;
+  }
+
   func cg_hidden_slot() {
     cg_hidden_counter += 1;
     return cg_add_slot("$inout_index" + str(cg_hidden_counter), false);
@@ -2499,7 +2508,8 @@ package codegen {
       }
       let type_args = std.dict.get(fields, "type_args", []);
       let cons = cg_add_construct(
-        cg_source, fields["name"], "", names, spreads, type_args);
+        cg_node_source(node), fields["name"], "", names, spreads,
+        type_args);
       cg_emit(90, 0, 0, cons);
       return;
     }
@@ -2516,13 +2526,19 @@ package codegen {
       }
       let type_args = std.dict.get(fields, "type_args", []);
       let cons = cg_add_construct(
-        cg_source, fields["type"], fields["variant"], names, spreads,
-        type_args);
+        cg_node_source(node), fields["type"], fields["variant"], names,
+        spreads, type_args);
       cg_emit(91, 0, 0, cons);
       return;
     }
     if (kind == "incdec") {
       cg_compile_incdec(node);
+      return;
+    }
+    if (kind == "generic_value") {
+      cg_compile_expr(fields["target"]);
+      let desc = cg_add_call_desc([], fields["types"], "", 0);
+      cg_emit(98, 0, 0, desc);
       return;
     }
     if (kind == "call") {
@@ -2552,18 +2568,34 @@ package codegen {
         let variants = std.dict.get(cg_enum_types, tname, null);
         if (variants != null && std.dict.has(variants, member_name) == 1) {
           let cons = cg_add_construct(
-            cg_source, tname, member_name, [], [], []);
+            cg_node_source(node), tname, member_name, [], [], []);
           cg_emit(91, 0, 0, cons);
           return;
         }
       }
       let full_path = cg_member_path(node);
-      if (full_path == "std.bytes.ByteOrder.Little" ||
-          full_path == "std.bytes.ByteOrder.Big") {
-        let idx = cg_add_field_or_enum(
-          "std.bytes", "std.bytes.ByteOrder", member_name);
-        cg_emit(65, 0, 0, idx);
-        return;
+      let target_path = cg_member_path(target);
+      let tdot = -1;
+      let ti = (target_path).length() - 1;
+      while (ti >= 0) {
+        if (int(std.string.as_bytes(target_path)[ti]) == 46) {
+          tdot = ti;
+          break;
+        }
+        ti -= 1;
+      }
+      if (tdot > 0) {
+        let last = std.string.substr(target_path, tdot + 1,
+                                     (target_path).length() - tdot - 1);
+        let lb = std.string.as_bytes(last);
+        let first = 0;
+        if ((lb).length() > 0) { first = int(lb[0]); }
+        if (first >= 65 && first <= 90) {
+          let idx = cg_add_field_or_enum(
+            cg_node_source(node), target_path, member_name);
+          cg_emit(65, 0, 0, idx);
+          return;
+        }
       }
       cg_compile_expr(target);
       let name_idx = cg_add_name(member_name);
@@ -2948,7 +2980,8 @@ package codegen {
     }
     let ctor_type = std.dict.get(cg_ctor_calls, cg_node_key(node), null);
     if (ctor_type != null) {
-      let desc = cg_add_field_or_enum(cg_source, ctor_type, "new");
+      let desc = cg_add_field_or_enum(
+        cg_node_source(node), ctor_type, "new");
       cg_emit(65, 0, 0, desc);
       let spread_flags = [];
       let ci = 0;

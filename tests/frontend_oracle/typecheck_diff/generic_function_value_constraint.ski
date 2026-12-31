@@ -1,0 +1,2 @@
+func pick<T int | string>(x: T): T { return x; }
+let g = pick<float>;

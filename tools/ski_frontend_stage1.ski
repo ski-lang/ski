@@ -566,7 +566,7 @@ func drv_collect_file(path, dotted) {
     drv_collect_file(imp["file"], imp["dotted"]);
     i += 1;
   }
-  let diags = typecheck.typecheck_program(program);
+  let diags = typecheck.typecheck_program(program, dotted);
   i = 0;
   while (i < (diags).length()) {
     if (diags[i]["severity"] == "error") {

@@ -1,0 +1,9 @@
+import std;
+func id<T any>(x: T): T { return x; }
+let g = id<int>;
+struct Box<T any> { value: T; }
+let b = Box<list<int>> { value: [1, 2] };
+let x: int & int = 3;
+let both = id<int & int>(4);
+let w: weak int? = null;
+let o: std.log.Output = std.log.Output.Stdout;

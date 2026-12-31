@@ -2922,6 +2922,26 @@ std.console.write_line(str([i, "a"] in [[1, "a"], [2, "b"]]));
 ''',
         "true\nfalse\nfalse\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\ntrue\ntrue\ntrue\ntrue\nfalse\ntrue\nfalse\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\nfalse\ntrue\n{2: v}\ntrue\ntrue\n",
     ),
+    (
+        "p1_syntax_and_type_parity",
+        '''import std;
+func id<T any>(x: T): T { return x; }
+let g = id<int>;
+struct Box<T any> { value: T; }
+let b = Box<list<int>> { value: [1, 2] };
+let x: int & int = 3;
+let both = id<int & int>(4);
+let w: weak int? = null;
+let o = std.log.Output.Stdout;
+std.console.write_line(str(g(7)));
+std.console.write_line(str(b.value[1]));
+std.console.write_line(str(x));
+std.console.write_line(str(both));
+std.console.write_line(str(w));
+std.console.write_line(str(o));
+''',
+        "7\n2\n3\n4\nnull\nOutput.Stdout\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -3075,6 +3095,12 @@ ERROR_CASES = [
         "generic_explicit_arg_type_mismatch",
         'func identity<T any>(x: T): T { return x; }\n'
         'let x = identity<string>(1);\n',
+        "TYP0001",
+    ),
+    (
+        "generic_function_value_constraint",
+        'func pick<T int | string>(x: T): T { return x; }\n'
+        'let g = pick<float>;\n',
         "TYP0001",
     ),
     (
@@ -4402,6 +4428,48 @@ INCLUDE_CASES = [
         },
         "entry": "main.ski",
         "expected": "21\n",
+        "check_direct": True,
+    },
+    {
+        "name": "macro_cross_package_type_resolution",
+        "files": {
+            "types.ski": (
+                "package types {\n"
+                "  export struct P { x: int; }\n"
+                "  export enum Opt { None; Some { value: int; } }\n"
+                "  export func make() { return P { x: 7 }; }\n"
+                "  export macro typed() {\n"
+                "    let x: P = types.make();\n"
+                "    return x.x;\n"
+                "  }\n"
+                "  export macro local_lit() {\n"
+                "    let p = P { x: 11 };\n"
+                "    return p.x;\n"
+                "  }\n"
+                "  export macro local_enum() {\n"
+                "    let o = Opt.Some { value: 12 };\n"
+                "    return o.value;\n"
+                "  }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import types;\n"
+                "import types as lib;\n"
+                "import {typed!, local_lit!, local_enum!} from types;\n"
+                "struct P { y: string; }\n"
+                "func test_typed(): int { return typed!(); }\n"
+                "func test_lit(): int { return local_lit!(); }\n"
+                "func test_enum(): int { return local_enum!(); }\n"
+                "std.console.write_line(str(test_typed()));\n"
+                "std.console.write_line(str(test_lit()));\n"
+                "std.console.write_line(str(test_enum()));\n"
+                "std.console.write_line(str(lib.P { x: 13 }.x));\n"
+                "std.console.write_line(str(lib.Opt.Some { value: 14 }.value));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "7\n11\n12\n13\n14\n",
         "check_direct": True,
     },
 ]

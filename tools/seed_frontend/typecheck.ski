@@ -59,6 +59,10 @@ package typecheck {
   let tc_pi_method = [];
   let tc_pi_results = [];
   let tc_fn_type_constraints = {};
+  let tc_modules = {};
+  let tc_file_modules = {};
+  let tc_current_module = "main";
+  let tc_current_source = "";
 
   func tc_add_error(code, message, node) {
     if (tc_silent_depth > 0) { return; }
@@ -154,8 +158,30 @@ package typecheck {
     tc_functions[name] = value;
   }
 
+  func tc_name_last_dot(text) {
+    let i = (text).length() - 1;
+    while (i >= 0) {
+      if (std.string.substr(text, i, 1) == ".") { return i; }
+      i -= 1;
+    }
+    return -1;
+  }
+
+  func tc_module_lookup_type(name, table_name) {
+    let dot = tc_name_last_dot(name);
+    if (dot <= 0 || dot + 1 >= (name).length()) { return null; }
+    let prefix = std.string.substr(name, 0, dot);
+    let base = std.string.substr(name, dot + 1,
+                                 (name).length() - dot - 1);
+    let meta = std.dict.get(tc_modules, prefix, null);
+    if (meta == null) { return null; }
+    return std.dict.get(meta[table_name], base, null);
+  }
+
   func tc_get_struct(name) {
-    return std.dict.get(tc_structs, name, null);
+    let info = std.dict.get(tc_structs, name, null);
+    if (info != null) { return info; }
+    return tc_module_lookup_type(name, "structs");
   }
 
   func tc_set_struct(name, value) {
@@ -163,7 +189,9 @@ package typecheck {
   }
 
   func tc_get_enum(name) {
-    return std.dict.get(tc_enums, name, null);
+    let info = std.dict.get(tc_enums, name, null);
+    if (info != null) { return info; }
+    return tc_module_lookup_type(name, "enums");
   }
 
   func tc_set_enum(name, value) {
@@ -171,7 +199,84 @@ package typecheck {
   }
 
   func tc_get_proto(name) {
-    return std.dict.get(tc_protos, name, null);
+    let info = std.dict.get(tc_protos, name, null);
+    if (info != null) { return info; }
+    return tc_module_lookup_type(name, "protos");
+  }
+
+  func tc_source_meta(node) {
+    if (node == null) { return null; }
+    let sp = std.dict.get(node, "span", null);
+    if (sp == null) { return null; }
+    let file = std.dict.get(sp, "file", null);
+    if (file == null || file == "" || file == tc_current_source) {
+      return null;
+    }
+    return std.dict.get(tc_file_modules, file, null);
+  }
+
+  func tc_source_has_type(meta, name) {
+    if (meta == null) { return false; }
+    if (std.dict.has(meta["structs"], name) == 1) { return true; }
+    if (std.dict.has(meta["enums"], name) == 1) { return true; }
+    if (std.dict.has(meta["protos"], name) == 1) { return true; }
+    return false;
+  }
+
+  func tc_canonical_type(ty, node) {
+    if (ty == null || ty == "") { return ty; }
+    let meta = tc_source_meta(node);
+    if (meta == null) { return ty; }
+    let data = std.string.as_bytes(ty);
+    let n = (data).length();
+    let out = "";
+    let i = 0;
+    while (i < n) {
+      let c = int(data[i]);
+      let ident = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                  c == 95;
+      if (ident) {
+        let start = i;
+        i += 1;
+        while (i < n) {
+          let d = int(data[i]);
+          if ((d >= 65 && d <= 90) || (d >= 97 && d <= 122) ||
+              (d >= 48 && d <= 57) || d == 95) {
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        let word = std.string.substr(ty, start, i - start);
+        let prev_dot = false;
+        if (start > 0 && int(data[start - 1]) == 46) {
+          prev_dot = true;
+        }
+        if (!prev_dot && tc_source_has_type(meta, word)) {
+          out = out + meta["module"] + "." + word;
+        } else {
+          out = out + word;
+        }
+      } else {
+        out = out + std.string.substr(ty, i, 1);
+        i += 1;
+      }
+    }
+    return out;
+  }
+
+  func tc_source_function(meta, name) {
+    if (meta == null) { return null; }
+    return std.dict.get(meta["functions"], name, null);
+  }
+
+  func tc_module_short_name(modname) {
+    let dot = tc_name_last_dot(modname);
+    if (dot >= 0) {
+      return std.string.substr(modname, dot + 1,
+                               (modname).length() - dot - 1);
+    }
+    return modname;
   }
 
   func tc_is_root_value(name) {
@@ -860,6 +965,7 @@ package typecheck {
   func tc_compatible(expected, actual) {
     if (expected == "any" || actual == "any") { return true; }
     if (tc_is_open_var(expected) || tc_is_open_var(actual)) { return true; }
+    if (actual == "null" && tc_is_nullable_type(expected)) { return true; }
     if (std.string.contains(expected, "|") == 1 &&
         std.string.starts_with(expected, "(") == 0) {
       let eparts = tc_union_top_parts(expected);
@@ -892,9 +998,37 @@ package typecheck {
         return false;
       }
     }
+    if (std.string.contains(expected, "&") == 1 &&
+        std.string.starts_with(expected, "(") == 0) {
+      let eparts = tc_fn_split_top(expected, 38);
+      if ((eparts).length() > 1) {
+        let i = 0;
+        while (i < (eparts).length()) {
+          if (!tc_compatible(std.string.trim(eparts[i]), actual)) {
+            return false;
+          }
+          i += 1;
+        }
+        return true;
+      }
+    }
     if (std.string.contains(actual, "|") == 1 &&
         std.string.starts_with(actual, "(") == 0) {
       return false;
+    }
+    if (std.string.contains(actual, "&") == 1 &&
+        std.string.starts_with(actual, "(") == 0) {
+      let aparts = tc_fn_split_top(actual, 38);
+      if ((aparts).length() > 1) {
+        let i = 0;
+        while (i < (aparts).length()) {
+          if (tc_compatible(expected, std.string.trim(aparts[i]))) {
+            return true;
+          }
+          i += 1;
+        }
+        return false;
+      }
     }
     if (expected == "number" &&
         (actual == "int" || actual == "float" || actual == "byte")) {
@@ -4369,6 +4503,9 @@ package typecheck {
     }
     let sig = tc_get_function(name);
     if (sig == null) {
+      sig = tc_source_function(tc_source_meta(node), name);
+    }
+    if (sig == null) {
       let bound = tc_lookup_var(name);
       if (bound != null) {
         let bty = str(bound);
@@ -4727,9 +4864,27 @@ package typecheck {
 
   func tc_check_struct_literal(node) {
     let fields = node["fields"];
-    let name = fields["name"];
+    let name = tc_canonical_type(fields["name"], node);
     let info = tc_get_struct(name);
     if (info == null) {
+      let dot = tc_name_last_dot(name);
+      if (dot > 0) {
+        let ename = std.string.substr(name, 0, dot);
+        let variant = std.string.substr(name, dot + 1,
+                                        (name).length() - dot - 1);
+        let einfo = tc_get_enum(ename);
+        if (einfo != null) {
+          return tc_check_enum_literal_named(einfo, ename, variant, fields,
+                                             node);
+        }
+        let entries = fields["fields"];
+        let si = 0;
+        while (si < (entries).length()) {
+          tc_check_node(entries[si]["value"]);
+          si += 1;
+        }
+        return "any";
+      }
       tc_add_error("TYP0001", "unknown struct '" + name + "'", node);
       tc_check_expr_list(fields["fields"]);
       return "any";
@@ -4997,37 +5152,24 @@ package typecheck {
     }
   }
 
-  func tc_check_enum_literal(node) {
-    let fields = node["fields"];
-    let tname = fields["type"];
-    let variant = fields["variant"];
-    let info = tc_get_enum(tname);
-    if (info == null) {
-      tc_add_error("TYP0001", "unknown enum '" + tname + "'", node);
-    } else {
-      tc_check_type_arg_count(info, fields, node, tname);
-      let variants = info["variants"];
-      if (std.dict.has(variants, variant) != 1) {
-        tc_add_error("TYP0001",
-                     "enum " + tname + " has no variant '" + variant + "'",
-                     node);
-      }
+  func tc_check_enum_literal_named(info, tname, variant, fields, node) {
+    tc_check_type_arg_count(info, fields, node, tname);
+    let variants = info["variants"];
+    if (std.dict.has(variants, variant) != 1) {
+      tc_add_error("TYP0001",
+                   "enum " + tname + " has no variant '" + variant + "'",
+                   node);
     }
     let entries = fields["fields"];
     let i = 0;
-    let vmap = null;
+    let vmap = std.dict.get(info["variant_fields"], variant, null);
     let raw_vmap = null;
-    let gparams = [];
-    let targs = std.dict.get(fields, "type_args", null);
-    if (info != null) {
-      let vfields = info["variant_fields"];
-      vmap = std.dict.get(vfields, variant, null);
-      let raw_vfs = std.dict.get(info, "raw_variant_fields", null);
-      if (raw_vfs != null) {
-        raw_vmap = std.dict.get(raw_vfs, variant, null);
-      }
-      gparams = std.dict.get(info, "generic_params", []);
+    let raw_vfs = std.dict.get(info, "raw_variant_fields", null);
+    if (raw_vfs != null) {
+      raw_vmap = std.dict.get(raw_vfs, variant, null);
     }
+    let gparams = std.dict.get(info, "generic_params", []);
+    let targs = std.dict.get(fields, "type_args", null);
     while (i < (entries).length()) {
       let entry = entries[i];
       let actual = tc_check_node(entry["value"]);
@@ -5051,6 +5193,24 @@ package typecheck {
       i += 1;
     }
     return tc_named_type_result(tname, fields);
+  }
+
+  func tc_check_enum_literal(node) {
+    let fields = node["fields"];
+    let tname = tc_canonical_type(fields["type"], node);
+    let variant = fields["variant"];
+    let info = tc_get_enum(tname);
+    if (info == null) {
+      tc_add_error("TYP0001", "unknown enum '" + tname + "'", node);
+      let bad = fields["fields"];
+      let bi = 0;
+      while (bi < (bad).length()) {
+        tc_check_node(bad[bi]["value"]);
+        bi += 1;
+      }
+      return "any";
+    }
+    return tc_check_enum_literal_named(info, tname, variant, fields, node);
   }
 
   func tc_check_pattern_values(pat) {
@@ -5624,9 +5784,73 @@ package typecheck {
     return result;
   }
 
+  func tc_generic_value_type(node) {
+    let fields = node["fields"];
+    let target = fields["target"];
+    let types = fields["types"];
+    if (target == null || target["kind"] != "ident") {
+      tc_check_node(target);
+      return "any";
+    }
+    let name = target["fields"]["value"];
+    let sig = tc_get_function(name);
+    if (sig == null) { return tc_check_node(target); }
+    let gp = std.dict.get(sig, "generic_params", []);
+    if ((types).length() != (gp).length()) {
+      tc_add_error("TYP0001",
+                   "generic function '" + name + "' expects " +
+                   str((gp).length()) + " type argument(s), got " +
+                   str((types).length()), node);
+      return "any";
+    }
+    let gcons = std.dict.get(sig, "generic_constraints", []);
+    let gi = 0;
+    while (gi < (gp).length()) {
+      let bound = types[gi];
+      if (gi < (gcons).length() &&
+          !tc_satisfies_constraint(bound, gcons[gi])) {
+        tc_add_error("TYP0001",
+                     "type argument " + bound +
+                     " does not satisfy generic constraint for " + name,
+                     node);
+      }
+      gi += 1;
+    }
+    let raw_ptypes = std.dict.get(sig, "raw_param_types",
+                                  sig["param_types"]);
+    let sub_ptypes = [];
+    let pi = 0;
+    while (pi < (raw_ptypes).length()) {
+      sub_ptypes.append_in_place(
+        tc_replace_type_vars(raw_ptypes[pi], gp, types));
+      pi += 1;
+    }
+    let raw_ret = std.dict.get(sig, "raw_return", sig["return"]);
+    let sub_ret = tc_replace_type_vars(raw_ret, gp, types);
+    let sub_cons = [];
+    let pcons = std.dict.get(sig, "inferred_param_constraints", []);
+    pi = 0;
+    while (pi < (pcons).length()) {
+      sub_cons.append_in_place(
+        tc_replace_type_vars(pcons[pi], gp, types));
+      pi += 1;
+    }
+    let temp = {
+      "params": sig["params"],
+      "param_types": sub_ptypes,
+      "return": sub_ret,
+      "param_defaults": std.dict.get(sig, "param_defaults", []),
+      "variadic": std.dict.get(sig, "variadic", false),
+      "variadic_index": std.dict.get(sig, "variadic_index", -1),
+      "inferred_param_constraints": sub_cons
+    };
+    return tc_function_sig_type(temp);
+  }
+
   func tc_check_node(node) {
     if (node == null) { return "any"; }
     let kind = std.dict.get(node, "kind", "");
+    if (kind == "generic_value") { return tc_generic_value_type(node); }
     if (kind == "do_block") { return tc_check_do_block_expr(node); }
     if (kind == "yield") {
       let val = node["fields"]["value"];
@@ -5707,6 +5931,18 @@ package typecheck {
       if (tc_get_function(name) != null) {
         return tc_function_sig_type(tc_get_function(name));
       }
+      let smeta = tc_source_meta(node);
+      if (smeta != null) {
+        let sfn = tc_source_function(smeta, name);
+        if (sfn != null) { return tc_function_sig_type(sfn); }
+        let smod = smeta["module"];
+        if (name == smod || name == tc_module_short_name(smod)) {
+          return "any";
+        }
+        if (tc_source_has_type(smeta, name)) {
+          return "type:" + smod + "." + name;
+        }
+      }
       if (std.dict.has(tc_structs, name) == 1 ||
           std.dict.has(tc_enums, name) == 1 ||
           std.dict.has(tc_protos, name) == 1) {
@@ -5778,7 +6014,7 @@ package typecheck {
     if (kind == "cast") {
       let fields = node["fields"];
       let actual_ty = tc_check_node(fields["expr"]);
-      let target_ty = fields["type"];
+      let target_ty = tc_canonical_type(fields["type"], node);
       if (std.string.starts_with(target_ty, "ref ") &&
           actual_ty != "any" &&
           !std.string.starts_with(actual_ty, "ref ") &&
@@ -5803,6 +6039,9 @@ package typecheck {
       let fields = node["fields"];
       let name = fields["name"];
       let declared = std.dict.get(fields, "type", null);
+      if (declared != null) {
+        declared = tc_canonical_type(declared, node);
+      }
       if (tc_gen_active && fields["value"] != null &&
           fields["value"]["kind"] == "yield") {
         if (declared != null) {
@@ -7074,7 +7313,10 @@ package typecheck {
     }
   }
 
-  export func typecheck_program(program) {
+  export func typecheck_program(program, module_name = "") {
+    tc_current_source = std.dict.get(program["span"], "file", "");
+    tc_current_module = module_name;
+    if (tc_current_module == "") { tc_current_module = "main"; }
     tc_diags = std.list.builder();
     tc_scopes = [{"std": "any"}];
     tc_functions = {};
@@ -7116,6 +7358,19 @@ package typecheck {
     while (i < (items).length()) {
       tc_check_node(items[i]);
       i += 1;
+    }
+    let module_rec = {
+      "module": tc_current_module,
+      "structs": tc_structs,
+      "enums": tc_enums,
+      "protos": tc_protos,
+      "functions": tc_functions
+    };
+    if (tc_current_source != "") {
+      tc_file_modules[tc_current_source] = module_rec;
+    }
+    if (tc_current_module != "" && tc_current_module != "main") {
+      tc_modules[tc_current_module] = module_rec;
     }
     return tc_diags.build();
   }

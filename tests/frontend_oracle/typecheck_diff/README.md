@@ -48,8 +48,12 @@ Known differences being tracked separately:
   literals, and boolean `&&` / `||` result semantics; remaining gaps are
   generic function values (`id<int>`), nested generic struct literals
   (`Box<list<T>>`), intersection type annotations (`int & int`),
-  `weak int? = null`, package-qualified struct field access inside macro
-  bodies, and package-qualified enum value access (for example
-  `std.log.Output.Stdout`). Complete generic callable inference and complete
-  `ref` / `weak` writeback / container conversion lowering remain future
-  slices.
+  literals, and boolean `&&` / `||` result semantics. Generic function
+  values (`id<int>`), nested generic struct literals (`Box<list<T>>`),
+  intersection type annotations (`int & int`), `weak int? = null`, and
+  package-qualified enum value access (`std.log.Output.Stdout`) are also
+  covered, together with node-source-aware macro type resolution for
+  package-qualified struct field access inside macro bodies
+  (`p1_syntax_valid.ski`, `generic_function_value_constraint.ski`). Complete
+  generic callable inference and complete `ref` / `weak` writeback / container
+  conversion lowering remain future slices.
