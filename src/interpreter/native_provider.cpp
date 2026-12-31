@@ -5477,6 +5477,22 @@ long long scalar_index_global_op(long long base_slot,
     return 1;
 }
 
+long long scalar_receiver_field_op(void *receiver, long long field_index,
+                                   const char *name, long long name_len,
+                                   long long kind, void *out_bits) {
+    (void)name_len;
+    if (!out_bits || field_index < 0 || kind < 1 || kind > 5)
+        return 0;
+    std::uint64_t bits = 0;
+    if (!ski::scalar::read_struct_field_bits(
+            (const struct value_t *)receiver,
+            static_cast<std::uint32_t>(field_index), name,
+            static_cast<std::uint8_t>(kind), bits))
+        return 0;
+    *reinterpret_cast<std::uint64_t *>(out_bits) = bits;
+    return 1;
+}
+
 void *store_global_name(long long slot, const char *name, void *value) {
     struct symbol *sym = current_global_symbol(slot, name);
     if (!sym) {
@@ -7295,6 +7311,7 @@ void initialize_helpers(ski_aot_helpers &helpers) {
     helpers.scalar_call_leave = &scalar_call_leave_op;
     helpers.scalar_diag_base = &scalar_diag_base_op;
     helpers.scalar_index_global = &scalar_index_global_op;
+    helpers.scalar_receiver_field = &scalar_receiver_field_op;
     helpers.scalar_direct_resolve = &scalar_direct_resolve_op;
     helpers.scalar_direct_guard = &scalar_direct_guard_op;
     helpers.scalar_direct_call_enter = &scalar_direct_call_enter_op;

@@ -278,9 +278,13 @@ struct ski_aot_helpers {
     long long (*scalar_index_global)(long long, const char *, long long,
                                      long long, const char *, long long,
                                      long long, void *);
+    /* Read one scalar field from a readonly value receiver for the shared
+     * method scalar fast path. */
+    long long (*scalar_receiver_field)(void *, long long, const char *,
+                                       long long, long long, void *);
 };
 
-inline constexpr std::uint64_t kSkiAotHelpersVersion = 84;
+inline constexpr std::uint64_t kSkiAotHelpersVersion = 85;
 
 /* One registered native function.  `entry` has the signature
  *   void *(*)(struct ski_aot_helpers *, void **args)

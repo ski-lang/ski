@@ -100,7 +100,7 @@ bool bytecode_ir_may_need_type_env(const function_code *code,
                              const BytecodeIr &ir) {
     if (!code)
         return true;
-    if (code->is_method || !code->generic_params.empty())
+    if (!code->generic_params.empty())
         return true;
     if (type_constraint_mentions_var(code->ret_type.get()))
         return true;
@@ -6112,6 +6112,36 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
     compiler.ir.variadic = code->variadic;
     compiler.ir.is_generator = code->is_generator;
     compiler.ir.is_method = code->is_method;
+    if (code->is_method && code->sl && !code->sl->inout_receiver &&
+        !code->method_owner_name.empty()) {
+        structtype_lookup_result owner_lookup;
+        std::string owner_error;
+        if (structtype_lookup_type(
+                code->method_owner_source.c_str(),
+                code->method_owner_package.c_str(),
+                code->method_owner_name.c_str(), owner_lookup,
+                owner_error) == STRUCTTYPE_LOOKUP_FOUND &&
+            owner_lookup.kind == STRUCTTYPE_LOOKUP_STRUCT &&
+            owner_lookup.structure &&
+            owner_lookup.structure->generic_params.empty() &&
+            !owner_lookup.structure->fields.empty()) {
+            std::vector<std::pair<std::string, ski::bc::ScalarKind>> fields;
+            bool scalar_ok = true;
+            for (const field_def &field : owner_lookup.structure->fields) {
+                const ski::bc::ScalarKind kind =
+                    ski::bc::scalar_kind_from_constraint(&field.type);
+                if (field.name.empty() ||
+                    kind == ski::bc::ScalarKind::None) {
+                    scalar_ok = false;
+                    break;
+                }
+                fields.emplace_back(field.name, kind);
+            }
+            if (scalar_ok)
+                compiler.ir.scalar_method_receiver_fields =
+                    std::move(fields);
+        }
+    }
     compiler.ir.def_line = body->line;
     compiler.ir.def_column = body->column;
     compiler.ir.param_names = compiler.param_names;
@@ -6188,9 +6218,14 @@ BytecodeIrPtr compile_function_body_impl(struct function_code *code,
     if (!finalize_ir(compiler.ir, error))
         return nullptr;
     function_scalar_signature scalar_signature;
-    scalar_signature_from_plan(compiler.ir.scalar_plan,
-                               compiler.ir.nparams, scalar_signature);
-    store_function_scalar_signature(code, scalar_signature);
+    if (!compiler.ir.is_method &&
+        scalar_signature_from_plan(compiler.ir.scalar_plan,
+                                   compiler.ir.nparams,
+                                   scalar_signature))
+        store_function_scalar_signature(code, scalar_signature);
+    else
+        store_function_scalar_signature(code,
+                                        function_scalar_signature{});
     return std::make_shared<const BytecodeIr>(std::move(compiler.ir));
 }
 

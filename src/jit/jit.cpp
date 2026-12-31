@@ -78,6 +78,9 @@ SKI_JIT_SYSV int ski_jit_scalar_negate_bits(uint64_t bits,
 SKI_JIT_SYSV int ski_jit_scalar_index_global_bits(
     const ski::bc::BytecodeIr *ir, uint32_t desc_index, int out_kind,
     uint64_t *out_bits, int line, int column);
+SKI_JIT_SYSV int ski_jit_scalar_method_receiver(
+    value_t *receiver, const ski::bc::BytecodeIr *ir,
+    uint64_t *raw_args);
 SKI_JIT_SYSV value_t *ski_jit_scalar_box(int kind, uint64_t bits);
 SKI_JIT_SYSV int ski_jit_scalar_self_guard(
     function_def *def, const ski::bc::BytecodeIr *ir, uint32_t slot,
@@ -2100,7 +2103,13 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &ir, bool top_level,
                         bool pattern_frame) {
     if (top_level || pattern_frame || !ir.scalar_plan.eligible)
         return false;
-    if (ir.variadic || ir.is_generator || ir.is_method ||
+    uint32_t method_fields = 0;
+    const bool flattened_method =
+        ski::bc::scalar_plan_flattened_method(
+            ir, ir.scalar_plan, method_fields);
+    if (ir.is_method && !flattened_method)
+        return false;
+    if (ir.variadic || ir.is_generator ||
         ir.inout_receiver || ir.has_closures || ir.uses_defers ||
         ir.uses_handlers || ir.uses_names || ir.may_need_type_env ||
         ir.nparams != ir.required_params ||
@@ -2109,7 +2118,9 @@ bool can_compile_scalar(const ski::bc::BytecodeIr &ir, bool top_level,
         return false;
     const ski::bc::ScalarPlan &plan = ir.scalar_plan;
     if (plan.version != 1 || plan.ops.size() != ir.code.size() ||
-        plan.params.size() != ir.nparams ||
+        (flattened_method &&
+         plan.params.size() != method_fields + ir.nparams - 1) ||
+        (!flattened_method && plan.params.size() != ir.nparams) ||
         plan.slots.size() != ir.slots.size() ||
         ir.stack_depth.size() < ir.code.size())
         return false;
@@ -10140,7 +10151,11 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
     const bool recursive = true;
     const asmjit::Label internal_entry = a.new_label();
 
-    const uint32_t nparams = ir.nparams;
+    uint32_t method_fields = 0;
+    const bool flattened_method =
+        ski::bc::scalar_plan_flattened_method(
+            ir, plan, method_fields);
+    const uint32_t nparams = static_cast<uint32_t>(plan.params.size());
     const uint32_t nslots =
         static_cast<uint32_t>(ir.slots.size());
     const uint32_t max_stack = ir.max_stack;
@@ -10175,6 +10190,13 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
     };
     auto param_off = [&](uint32_t index) -> int {
         return value_off(index);
+    };
+    auto ir_param_index = [&](uint32_t ir_index) -> uint32_t {
+        if (!flattened_method)
+            return ir_index;
+        if (ir_index == 0 || ir_index >= ir.nparams)
+            return UINT32_MAX;
+        return method_fields + ir_index - 1;
     };
     auto slot_off = [&](uint32_t index) -> int {
         return value_off(nparams + index);
@@ -10287,21 +10309,37 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
         frame_store(w_orig_rdi, rdi);
         frame_store(w_orig_rsi, rsi);
 #endif
-        a.cmp(dword_ptr(rbp, w_argc), asmjit::imm(nparams));
+        a.cmp(dword_ptr(rbp, w_argc), asmjit::imm(ir.nparams));
         a.jne(fallback_label);
-        if (nparams > 0) {
+        if (ir.nparams > 0) {
             a.mov(r11, qword_ptr(rbp, w_args));
             a.test(r11, r11);
             a.jz(fallback_label);
         }
-        for (uint32_t i = 0; i < nparams; ++i) {
+        if (flattened_method) {
+            a.mov(rdi, qword_ptr(rbp, w_args));
+            a.mov(rdi, qword_ptr(rdi, 0));
+            a.test(rdi, rdi);
+            a.jz(fallback_label);
+            a.mov(rsi, asmjit::imm(
+                           reinterpret_cast<uint64_t>(
+                               reinterpret_cast<uintptr_t>(&ir))));
+            a.lea(rdx, ptr(rbp, w_raw_base));
+            call_addr(fn_address(&ski_jit_scalar_method_receiver));
+            a.test(eax, eax);
+            a.jz(fallback_label);
+        }
+        for (uint32_t i = flattened_method ? 1u : 0u;
+             i < ir.nparams; ++i) {
+            const uint32_t flat =
+                flattened_method ? method_fields + i - 1 : i;
             a.mov(r11, qword_ptr(rbp, w_args));
             a.mov(r11, qword_ptr(r11, static_cast<int>(i) * 8));
             a.test(r11, r11);
             a.jz(fallback_label);
             a.cmp(dword_ptr(r11, 0),
                   asmjit::imm(
-                      scalar_expected_value_type(plan.params[i].kind)));
+                      scalar_expected_value_type(plan.params[flat].kind)));
             a.jne(fallback_label);
         }
         for (const guard_site &guard : guards) {
@@ -10325,10 +10363,13 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
             a.test(eax, eax);
             a.jz(fallback_label);
         }
-        for (uint32_t i = 0; i < nparams; ++i) {
+        for (uint32_t i = flattened_method ? 1u : 0u;
+             i < ir.nparams; ++i) {
+            const uint32_t flat =
+                flattened_method ? method_fields + i - 1 : i;
             a.mov(r11, qword_ptr(rbp, w_args));
             a.mov(r11, qword_ptr(r11, static_cast<int>(i) * 8));
-            switch (plan.params[i].kind) {
+            switch (plan.params[flat].kind) {
                 case SK::Int:
                     a.mov(rax, qword_ptr(
                                     r11, static_cast<int>(
@@ -10357,11 +10398,11 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 default:
                     return nullptr;
             }
-            frame_store(w_raw_base + static_cast<int>(i) * 8, rax);
+            frame_store(w_raw_base + static_cast<int>(flat) * 8, rax);
         }
-        if (nparams > 0) {
+        if (ir.nparams > 0) {
             a.mov(rdi, qword_ptr(rbp, w_args));
-            a.mov(rsi, asmjit::imm(nparams));
+            a.mov(rsi, asmjit::imm(ir.nparams));
             call_addr(fn_address(&ski_jit_drop_slots));
         }
         a.mov(rdi, qword_ptr(rbp, w_ts));
@@ -11019,6 +11060,23 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 const SK kind = info.result_kind;
                 if (kind == SK::None)
                     return -1;
+                if (flattened_method) {
+                    if (ins.b >= ir.index_ops.size())
+                        return -1;
+                    const ski::bc::IndexDesc &desc =
+                        ir.index_ops[ins.b];
+                    if (desc.base_kind !=
+                            ski::bc::IndexBaseKind::Param ||
+                        desc.base_index != 0 ||
+                        desc.fields.size() != 1 || !desc.fields[0] ||
+                        (!desc.slices.empty() && desc.slices[0]) ||
+                        desc.field_hint < 1 ||
+                        desc.field_hint > method_fields)
+                        return -1;
+                    frame_load(rax, param_off(desc.field_hint - 1));
+                    frame_store(stack_off(depth), rax);
+                    break;
+                }
                 a.mov(rdi, asmjit::imm(reinterpret_cast<uint64_t>(
                               reinterpret_cast<uintptr_t>(&ir))));
                 a.mov(esi, asmjit::imm(ins.b));
@@ -11191,23 +11249,38 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 frame_store(stack_off(depth), rax);
                 break;
             }
-            case ski::bc::Op::LoadParam:
-                frame_load(rax, param_off(ins.b));
+            case ski::bc::Op::LoadParam: {
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
+                frame_load(rax, param_off(mapped));
                 frame_store(stack_off(depth), rax);
                 break;
-            case ski::bc::Op::StoreParam:
+            }
+            case ski::bc::Op::StoreParam: {
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
                 frame_load(rax, stack_off(depth - 1));
-                frame_store(param_off(ins.b), rax);
+                frame_store(param_off(mapped), rax);
                 break;
-            case ski::bc::Op::CompoundParam:
+            }
+            case ski::bc::Op::CompoundParam: {
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
                 emit_binary(static_cast<char>(ins.flags & 0x7f),
-                            plan.params[ins.b].kind, info.rhs_kind,
-                            info.result_kind, false, param_off(ins.b), 0,
+                            plan.params[mapped].kind, info.rhs_kind,
+                            info.result_kind, false, param_off(mapped), 0,
                             false, stack_off(depth - 1), 0,
-                            stack_off(depth - 1), param_off(ins.b), loc);
+                            stack_off(depth - 1), param_off(mapped), loc);
                 break;
+            }
             case ski::bc::Op::IncDecParam: {
-                const SK kind = plan.params[ins.b].kind;
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
+                const SK kind = plan.params[mapped].kind;
                 const int value_off = stack_off(depth);
                 const bool prefix = (ins.flags & 1) != 0;
                 const uint64_t one =
@@ -11219,12 +11292,12 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                     })()
                                       : uint64_t(1);
                 if (!prefix) {
-                    frame_load(rax, param_off(ins.b));
+                    frame_load(rax, param_off(mapped));
                     frame_store(value_off, rax);
                 }
                 emit_binary(ins.a ? '+' : '-', kind, kind, kind, false,
-                            param_off(ins.b), 0, true, -1, one,
-                            param_off(ins.b), prefix ? value_off : -1, loc);
+                            param_off(mapped), 0, true, -1, one,
+                            param_off(mapped), prefix ? value_off : -1, loc);
                 break;
             }
             default:
@@ -17616,6 +17689,13 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
     auto param_off = [&](uint32_t index) -> int {
         return value_off(index);
     };
+    auto ir_param_index = [&](uint32_t ir_index) -> uint32_t {
+        if (!flattened_method)
+            return ir_index;
+        if (ir_index == 0 || ir_index >= ir.nparams)
+            return UINT32_MAX;
+        return method_fields + ir_index - 1;
+    };
     auto slot_off = [&](uint32_t index) -> int {
         return value_off(nparams + index);
     };
@@ -17764,20 +17844,34 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
         w_store(w_args, x2);
         w_store(w_argc, x3);
         w_load(x9, w_argc);
-        a.cmp(x9, asmjit::imm(nparams));
+        a.cmp(x9, asmjit::imm(ir.nparams));
         a.b(CondCode::kNE, fallback_label);
-        if (nparams > 0) {
+        if (ir.nparams > 0) {
             w_load(x9, w_args);
             a.cbz(x9, fallback_label);
         }
-        for (uint32_t i = 0; i < nparams; ++i) {
+        if (flattened_method) {
+            w_load(x9, w_args);
+            a.ldr(x0, ptr(x9, 0));
+            a.cbz(x0, fallback_label);
+            a.mov(x1, asmjit::imm(
+                           reinterpret_cast<uint64_t>(
+                               reinterpret_cast<uintptr_t>(&ir))));
+            w_addr(x2, w_raw_base);
+            call_addr(fn_address(&ski_jit_scalar_method_receiver));
+            a.cbz(w0, fallback_label);
+        }
+        for (uint32_t i = flattened_method ? 1u : 0u;
+             i < ir.nparams; ++i) {
+            const uint32_t flat =
+                flattened_method ? method_fields + i - 1 : i;
             w_load(x9, w_args);
             a.ldr(x10, ptr(x9, static_cast<int>(i) * 8));
             a.cbz(x10, fallback_label);
             a.ldr(w11, ptr(x10, 0));
             a.cmp(w11, asmjit::imm(
                            scalar_expected_value_type(
-                               plan.params[i].kind)));
+                               plan.params[flat].kind)));
             a.b(CondCode::kNE, fallback_label);
         }
         for (const guard_site &guard : guards) {
@@ -17799,10 +17893,13 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
             call_addr(fn_address(&ski_jit_scalar_direct_guard));
             a.cbz(w0, fallback_label);
         }
-        for (uint32_t i = 0; i < nparams; ++i) {
+        for (uint32_t i = flattened_method ? 1u : 0u;
+             i < ir.nparams; ++i) {
+            const uint32_t flat =
+                flattened_method ? method_fields + i - 1 : i;
             w_load(x9, w_args);
             a.ldr(x10, ptr(x9, static_cast<int>(i) * 8));
-            switch (plan.params[i].kind) {
+            switch (plan.params[flat].kind) {
                 case SK::Int:
                     a.ldr(x10, ptr(x10, static_cast<int>(
                                             offsetof(int_value_t, value))));
@@ -17826,11 +17923,11 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 default:
                     return nullptr;
             }
-            w_store(w_raw_base + static_cast<int>(i) * 8, x10);
+            w_store(w_raw_base + static_cast<int>(flat) * 8, x10);
         }
-        if (nparams > 0) {
+        if (ir.nparams > 0) {
             w_load(x0, w_args);
-            a.mov(x1, asmjit::imm(nparams));
+            a.mov(x1, asmjit::imm(ir.nparams));
             call_addr(fn_address(&ski_jit_drop_slots));
         }
         w_load(x0, w_ts);
@@ -18397,6 +18494,23 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 const SK kind = info.result_kind;
                 if (kind == SK::None)
                     return -1;
+                if (flattened_method) {
+                    if (ins.b >= ir.index_ops.size())
+                        return -1;
+                    const ski::bc::IndexDesc &desc =
+                        ir.index_ops[ins.b];
+                    if (desc.base_kind !=
+                            ski::bc::IndexBaseKind::Param ||
+                        desc.base_index != 0 ||
+                        desc.fields.size() != 1 || !desc.fields[0] ||
+                        (!desc.slices.empty() && desc.slices[0]) ||
+                        desc.field_hint < 1 ||
+                        desc.field_hint > method_fields)
+                        return -1;
+                    frame_load(x9, param_off(desc.field_hint - 1));
+                    frame_store(stack_off(depth), x9);
+                    break;
+                }
                 a.mov(x0, asmjit::imm(reinterpret_cast<uint64_t>(
                              reinterpret_cast<uintptr_t>(&ir))));
                 a.mov(x1, asmjit::imm(ins.b));
@@ -18569,23 +18683,38 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                 frame_store(stack_off(depth), x9);
                 break;
             }
-            case ski::bc::Op::LoadParam:
-                frame_load(x9, param_off(ins.b));
+            case ski::bc::Op::LoadParam: {
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
+                frame_load(x9, param_off(mapped));
                 frame_store(stack_off(depth), x9);
                 break;
-            case ski::bc::Op::StoreParam:
+            }
+            case ski::bc::Op::StoreParam: {
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
                 frame_load(x9, stack_off(depth - 1));
-                frame_store(param_off(ins.b), x9);
+                frame_store(param_off(mapped), x9);
                 break;
-            case ski::bc::Op::CompoundParam:
+            }
+            case ski::bc::Op::CompoundParam: {
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
                 emit_binary(static_cast<char>(ins.flags & 0x7f),
-                            plan.params[ins.b].kind, info.rhs_kind,
-                            info.result_kind, false, param_off(ins.b), 0,
+                            plan.params[mapped].kind, info.rhs_kind,
+                            info.result_kind, false, param_off(mapped), 0,
                             false, stack_off(depth - 1), 0,
-                            stack_off(depth - 1), param_off(ins.b), loc);
+                            stack_off(depth - 1), param_off(mapped), loc);
                 break;
+            }
             case ski::bc::Op::IncDecParam: {
-                const SK kind = plan.params[ins.b].kind;
+                const uint32_t mapped = ir_param_index(ins.b);
+                if (mapped == UINT32_MAX)
+                    return -1;
+                const SK kind = plan.params[mapped].kind;
                 const int value_off = stack_off(depth);
                 const bool prefix = (ins.flags & 1) != 0;
                 const uint64_t one =
@@ -18597,12 +18726,12 @@ JitCode *compile_scalar(const ski::bc::BytecodeIr &ir,
                     })()
                                       : uint64_t(1);
                 if (!prefix) {
-                    frame_load(x9, param_off(ins.b));
+                    frame_load(x9, param_off(mapped));
                     frame_store(value_off, x9);
                 }
                 emit_binary(ins.a ? '+' : '-', kind, kind, kind, false,
-                            param_off(ins.b), 0, true, -1, one,
-                            param_off(ins.b), prefix ? value_off : -1, loc);
+                            param_off(mapped), 0, true, -1, one,
+                            param_off(mapped), prefix ? value_off : -1, loc);
                 break;
             }
             default:

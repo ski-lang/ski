@@ -299,8 +299,8 @@
         "inferred": 6,
         "total": 6
       },
-      "eligible_function_ratio": 0.0,
-      "eligible_instructions": 0,
+      "eligible_function_ratio": 0.3333,
+      "eligible_instructions": 4,
       "facts": {
         "hint": 5,
         "proven": 18,
@@ -315,7 +315,7 @@
         "typevar": 0,
         "union": 0
       },
-      "ineligible_functions": 3,
+      "ineligible_functions": 2,
       "infer_any": 28,
       "infer_any_ratio": 0.3733,
       "infer_by_kind": {
@@ -338,12 +338,12 @@
         "fallback": {},
         "instructions": {
           "analyzed": 114,
-          "scalar-valid-ops": 44,
+          "scalar-valid-ops": 48,
           "total": 114
         },
         "operand_facts": {
-          "dynamic": 115,
-          "exact": 16,
+          "dynamic": 109,
+          "exact": 22,
           "unknown": 0
         },
         "units": {
@@ -374,12 +374,11 @@
       },
       "scalar_fallback": {
         "closure-or-upvalue": 1,
-        "method-or-inout": 1,
         "return-type-unchecked": 1
       },
-      "scalar_functions": 0,
-      "scalar_ops_total": 0,
-      "scalar_ops_typed": 0,
+      "scalar_functions": 1,
+      "scalar_ops_total": 4,
+      "scalar_ops_typed": 4,
       "slot_scalar_typed": 2,
       "slot_total": 3
     },
@@ -400,8 +399,8 @@
         "inferred": 13,
         "total": 19
       },
-      "eligible_function_ratio": 0.0,
-      "eligible_instructions": 0,
+      "eligible_function_ratio": 0.2,
+      "eligible_instructions": 6,
       "facts": {
         "hint": 29,
         "proven": 61,
@@ -416,7 +415,7 @@
         "typevar": 0,
         "union": 0
       },
-      "ineligible_functions": 5,
+      "ineligible_functions": 4,
       "infer_any": 79,
       "infer_any_ratio": 0.3391,
       "infer_by_kind": {
@@ -447,12 +446,12 @@
         "fallback": {},
         "instructions": {
           "analyzed": 309,
-          "scalar-valid-ops": 130,
+          "scalar-valid-ops": 135,
           "total": 309
         },
         "operand_facts": {
-          "dynamic": 276,
-          "exact": 82,
+          "dynamic": 268,
+          "exact": 90,
           "unknown": 0
         },
         "units": {
@@ -483,12 +482,11 @@
       },
       "scalar_fallback": {
         "closure-or-upvalue": 3,
-        "method-or-inout": 1,
         "non-scalar-parameter": 1
       },
-      "scalar_functions": 0,
-      "scalar_ops_total": 0,
-      "scalar_ops_typed": 0,
+      "scalar_functions": 1,
+      "scalar_ops_total": 6,
+      "scalar_ops_typed": 6,
       "slot_scalar_typed": 5,
       "slot_total": 9
     },

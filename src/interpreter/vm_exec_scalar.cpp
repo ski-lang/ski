@@ -516,10 +516,17 @@ inline char scalar_binary_op_char(uint8_t opcode) {
 Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
     const BytecodeIr &root_ir = ir();
     const ski::bc::ScalarPlan &root_plan = root_ir.scalar_plan;
+    uint32_t root_method_fields = 0;
+    const bool root_method = ski::bc::scalar_plan_flattened_method(
+        root_ir, root_plan, root_method_fields);
     if (!root_plan.eligible || root_plan.version != 1 ||
         root_plan.ops.size() != root_ir.code.size() ||
         root_ir.stack_depth.size() < root_ir.code.size() ||
-        root_plan.params.size() != root_ir.nparams ||
+        (!root_method && root_plan.params.size() != root_ir.nparams) ||
+        (root_method &&
+         (root_ir.nparams == 0 ||
+          root_plan.params.size() !=
+              root_method_fields + root_ir.nparams - 1)) ||
         root_plan.slots.size() != root_ir.slots.size() ||
         root_plan.return_kind == SK::None ||
         !vm_param_pool_enabled() || !vm_slot_pool_enabled() ||
@@ -594,11 +601,18 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             if (validated.find(&fp) != validated.end())
                 return true;
             const ScalarPlan &fp_plan = fp.scalar_plan;
+            uint32_t fp_method_fields = 0;
+            const bool fp_method = ski::bc::scalar_plan_flattened_method(
+                fp, fp_plan, fp_method_fields);
             if (!def || !def->code || !fp_plan.eligible ||
                 fp_plan.version != 1 ||
                 fp_plan.ops.size() != fp.code.size() ||
                 fp.stack_depth.size() < fp.code.size() ||
-                fp_plan.params.size() != fp.nparams ||
+                (!fp_method && fp_plan.params.size() != fp.nparams) ||
+                (fp_method &&
+                 (fp.nparams == 0 ||
+                  fp_plan.params.size() !=
+                      fp_method_fields + fp.nparams - 1)) ||
                 fp_plan.slots.size() != fp.slots.size() ||
                 fp_plan.return_kind == SK::None)
                 return false;
@@ -777,16 +791,87 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
             tail_found != ir_tail_switches.end() && tail_found->second;
     }
 
-    scalar_params_.resize(root_ir.nparams);
+    scalar_params_.assign(root_plan.params.size(), 0);
     scalar_slots_.assign(root_ir.slots.size(), 0);
     scalar_stack_.assign(root_ir.max_stack > 0 ? root_ir.max_stack : 1, 0);
-    for (uint32_t i = 0; i < root_ir.nparams; ++i) {
-        const SK kind = root_plan.params[i].kind;
-        value_t *value = i < param_values_.size() ? param_values_[i] : nullptr;
-        if (kind == SK::None ||
-            !scalar_value_bits(value, kind, scalar_params_[i])) {
+    if (root_method) {
+        if (root_ir.nparams == 0 ||
+            param_values_.size() != root_ir.nparams ||
+            !param_values_[0] ||
+            param_values_[0]->type != T_struct) {
             scalar_frame_ = false;
             return ScalarRunResult::ContinueGeneric;
+        }
+        const struct_value_t *receiver_value =
+            (const struct_value_t *)param_values_[0];
+        if (!receiver_value->def || !receiver_value->payload) {
+            scalar_frame_ = false;
+            return ScalarRunResult::ContinueGeneric;
+        }
+        for (const ski::bc::IndexDesc &desc : root_ir.index_ops) {
+            if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
+                desc.base_index != 0 || desc.fields.size() != 1 ||
+                !desc.fields[0] ||
+                (!desc.slices.empty() && desc.slices[0]) ||
+                desc.const_key >= root_ir.consts.size() ||
+                root_ir.consts[desc.const_key].kind !=
+                    ski::bc::ConstantKind::Value ||
+                !root_ir.consts[desc.const_key].value ||
+                root_ir.consts[desc.const_key].value->type != T_string)
+                continue;
+            if (desc.field_hint < 1 ||
+                desc.field_hint > root_method_fields) {
+                scalar_frame_ = false;
+                return ScalarRunResult::ContinueGeneric;
+            }
+            const uint32_t field =
+                static_cast<uint32_t>(desc.field_hint - 1);
+            const SK kind = root_plan.params[field].kind;
+            const char *name =
+                ((const struct string_value_t *)
+                     root_ir.consts[desc.const_key].value.get())
+                    ->value;
+            if (kind == SK::None ||
+                field >= receiver_value->payload->fields.size() ||
+                field >= receiver_value->def->fields.size() ||
+                receiver_value->def->fields[field].name != name) {
+                scalar_frame_ = false;
+                return ScalarRunResult::ContinueGeneric;
+            }
+            const value_t *field_value =
+                receiver_value->payload->fields[field];
+            uint64_t bits = 0;
+            if (!scalar_value_bits(field_value, kind, bits)) {
+                scalar_frame_ = false;
+                return ScalarRunResult::ContinueGeneric;
+            }
+            scalar_params_[field] = bits;
+        }
+        for (uint32_t i = 1; i < root_ir.nparams; ++i) {
+            const uint32_t flat = root_method_fields + i - 1;
+            if (flat >= root_plan.params.size()) {
+                scalar_frame_ = false;
+                return ScalarRunResult::ContinueGeneric;
+            }
+            const SK kind = root_plan.params[flat].kind;
+            value_t *value =
+                i < param_values_.size() ? param_values_[i] : nullptr;
+            if (kind == SK::None ||
+                !scalar_value_bits(value, kind, scalar_params_[flat])) {
+                scalar_frame_ = false;
+                return ScalarRunResult::ContinueGeneric;
+            }
+        }
+    } else {
+        for (uint32_t i = 0; i < root_ir.nparams; ++i) {
+            const SK kind = root_plan.params[i].kind;
+            value_t *value =
+                i < param_values_.size() ? param_values_[i] : nullptr;
+            if (kind == SK::None ||
+                !scalar_value_bits(value, kind, scalar_params_[i])) {
+                scalar_frame_ = false;
+                return ScalarRunResult::ContinueGeneric;
+            }
         }
     }
     const bool gc_stress = gc_stress_enabled();
@@ -808,10 +893,13 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         bool saved_can_tail_switch = false;
     };
     std::vector<ScalarFrameSave> scalar_call_stack;
-    scalar_call_stack.reserve(16);
     std::vector<ScalarFrameData> scalar_free_frames;
-    scalar_free_frames.reserve(16);
-    std::vector<uint64_t> scalar_call_args(root_ir.nparams);
+    std::vector<uint64_t> scalar_call_args;
+    if (scalar_has_self_calls_) {
+        scalar_call_stack.reserve(4);
+        scalar_free_frames.reserve(4);
+        scalar_call_args.resize(root_ir.nparams);
+    }
 
     auto unwind_nested_scalar_frames = [&]() {
         while (!scalar_call_stack.empty()) {
@@ -851,6 +939,14 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
         stack_depths = p->stack_depth.data();
         locs = p->locs.data();
         locs_size = p->locs.size();
+    };
+    auto mapped_param = [&](uint32_t ir_index) -> uint32_t {
+        uint32_t fields = 0;
+        if (!ski::bc::scalar_plan_flattened_method(*p, *plan, fields))
+            return ir_index;
+        if (ir_index == 0 || ir_index >= p->nparams)
+            return UINT32_MAX;
+        return fields + ir_index - 1;
     };
     while (true) {
         if (pc_ >= code_size) {
@@ -1241,6 +1337,23 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                     return abort_now();
                 }
                 const ski::bc::IndexDesc &desc = p->index_ops[ins.b];
+                uint32_t method_fields = 0;
+                if (ski::bc::scalar_plan_flattened_method(
+                        *p, *plan, method_fields)) {
+                    if (desc.base_kind !=
+                            ski::bc::IndexBaseKind::Param ||
+                        desc.base_index != 0 ||
+                        desc.fields.size() != 1 || !desc.fields[0] ||
+                        (!desc.slices.empty() && desc.slices[0]) ||
+                        desc.field_hint < 1 ||
+                        desc.field_hint > method_fields) {
+                        scalar_set_location(loc);
+                        yyerror("internal scalar index descriptor");
+                        return abort_now();
+                    }
+                    stack[depth] = params[desc.field_hint - 1];
+                    break;
+                }
                 if (desc.base_kind != ski::bc::IndexBaseKind::Global ||
                     desc.fields.size() != 1 || desc.fields[0] ||
                     (!desc.slices.empty() && desc.slices[0]) ||
@@ -1274,33 +1387,59 @@ Executor::ScalarRunResult Executor::run_scalar_frame(value_t *&outcome) {
                 stack[depth] = bits;
                 break;
             }
-            case Op::LoadParam:
-                stack[depth] = params[ins.b];
+            case Op::LoadParam: {
+                const uint32_t mapped = mapped_param(ins.b);
+                if (mapped == UINT32_MAX || mapped >= params.size()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar parameter mapping");
+                    return abort_now();
+                }
+                stack[depth] = params[mapped];
                 break;
-            case Op::StoreParam:
-                params[ins.b] = stack[depth - 1];
+            }
+            case Op::StoreParam: {
+                const uint32_t mapped = mapped_param(ins.b);
+                if (mapped == UINT32_MAX || mapped >= params.size()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar parameter mapping");
+                    return abort_now();
+                }
+                params[mapped] = stack[depth - 1];
                 break;
+            }
             case Op::CompoundParam: {
-                const SK kind = plan->params[ins.b].kind;
+                const uint32_t mapped = mapped_param(ins.b);
+                if (mapped == UINT32_MAX || mapped >= params.size()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar parameter mapping");
+                    return abort_now();
+                }
+                const SK kind = plan->params[mapped].kind;
                 uint64_t result = 0;
                 if (!scalar_binary_fast(static_cast<char>(ins.flags & 0x7f),
-                                        kind, params[ins.b], info.rhs_kind,
+                                        kind, params[mapped], info.rhs_kind,
                                         stack[depth - 1], info.result_kind,
                                         result, loc))
                     return abort_now();
-                params[ins.b] = result;
+                params[mapped] = result;
                 stack[depth - 1] = result;
                 break;
             }
             case Op::IncDecParam: {
-                const SK kind = plan->params[ins.b].kind;
-                const uint64_t old = params[ins.b];
+                const uint32_t mapped = mapped_param(ins.b);
+                if (mapped == UINT32_MAX || mapped >= params.size()) {
+                    scalar_set_location(loc);
+                    yyerror("internal scalar parameter mapping");
+                    return abort_now();
+                }
+                const SK kind = plan->params[mapped].kind;
+                const uint64_t old = params[mapped];
                 uint64_t updated = 0;
                 if (!scalar_binary_fast(ins.a ? '+' : '-', kind, old, kind,
                                         scalar_one_bits(kind), kind, updated,
                                         loc))
                     return abort_now();
-                params[ins.b] = updated;
+                params[mapped] = updated;
                 stack[depth] = (ins.flags & 1) != 0 ? updated : old;
                 break;
             }

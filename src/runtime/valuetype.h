@@ -105,6 +105,11 @@ struct function_code : std::enable_shared_from_this<function_code> {
     std::string module;
     /* Source file that defined this function, used for import alias lookup. */
     std::string source;
+    /* Source/package/name of the type owning a method body.  Used only by
+     * compiler-side scalar-plan analysis; copied method bodies retain it. */
+    std::string method_owner_source;
+    std::string method_owner_package;
+    std::string method_owner_name;
     /* Optional static return type annotation; shared by function values. */
     std::shared_ptr<const struct type_constraint> ret_type;
     /* Static-only return type inferred from the body when there is no

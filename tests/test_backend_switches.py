@@ -90,6 +90,58 @@ PROGRAMS = [
         ["92", "5"],
     ),
     (
+        "value-receiver-method",
+        "import std;\n"
+        "struct ValueCounter { n: int; }\n"
+        "impl ValueCounter {\n"
+        "  func add(self, d) { return self.n + d; }\n"
+        "  func bump(&self, d: int): int {\n"
+        "    self.n += d;\n"
+        "    return self.n;\n"
+        "  }\n"
+        '  func label(self): string { return "ok"; }\n'
+        "}\n"
+        "func run(n) {\n"
+        "  let c = ValueCounter { n: 3 };\n"
+        "  let total = 0;\n"
+        "  let i = 0;\n"
+        "  while (i < n) {\n"
+        "    total = total + c.add(4);\n"
+        "    i += 1;\n"
+        "  }\n"
+        "  return total;\n"
+        "}\n"
+        "let c = ValueCounter { n: 5 };\n"
+        'std.console.write_line(str(run(6)));\n'
+        'std.console.write_line(str(c.add(2)));\n'
+        'std.console.write_line(str(c.bump(3)));\n'
+        'std.console.write_line(c.label());\n',
+        ["42", "7", "8", "ok"],
+    ),
+    (
+        "value-method-loop",
+        "import std;\n"
+        "struct LoopAcc { n: int; }\n"
+        "impl LoopAcc {\n"
+        "  func sum(self, count: int): int {\n"
+        "    let total = 0;\n"
+        "    let i = 0;\n"
+        "    while (i < count) {\n"
+        "      total = total + self.n + i;\n"
+        "      i += 1;\n"
+        "    }\n"
+        "    return total;\n"
+        "  }\n"
+        "}\n"
+        "func run(): int {\n"
+        "  let a = LoopAcc { n: 3 };\n"
+        "  let value = a.sum(10);\n"
+        "  return value;\n"
+        "}\n"
+        'std.console.write_line(str(run()));\n',
+        ["75"],
+    ),
+    (
         "containers-dynamic-calls",
         "import std;\n"
         "func apply(fn, x) { return fn(x); }\n"

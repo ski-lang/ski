@@ -503,6 +503,14 @@ bool merge_state(const type_plan_state &current,
     return true;
 }
 
+uint32_t compile_method_field_count(const BytecodeIr &ir) {
+    if (!ir.is_method || ir.inout_receiver ||
+        ir.scalar_method_receiver_fields.empty())
+        return 0;
+    return static_cast<uint32_t>(
+        ir.scalar_method_receiver_fields.size());
+}
+
 void analyze_ir_types_impl(
     const BytecodeIr &ir,
     const std::vector<ScalarSlotInfo> &hints,
@@ -521,17 +529,42 @@ void analyze_ir_types_impl(
     ScalarKind return_kind = scalar_kind_from_constraint(&ir.return_type);
     if (return_kind == ScalarKind::None)
         return_kind = return_hint;
+    const uint32_t method_fields = compile_method_field_count(ir);
+    auto plan_param = [&](uint32_t ir_index) -> uint32_t {
+        if (method_fields == 0)
+            return ir_index;
+        if (ir_index == 0 || ir_index >= ir.nparams)
+            return UINT32_MAX;
+        return method_fields + ir_index - 1;
+    };
     std::vector<IrTypeFact> initial_params;
-    initial_params.reserve(ir.nparams);
-    for (uint32_t i = 0; i < ir.nparams; ++i) {
-        if (i < param_hints.size() &&
-            param_hints[i] != ScalarKind::None)
-            initial_params.push_back(fact_exact(param_hints[i]));
-        else if (i < ir.param_types.size())
-            initial_params.push_back(
-                fact_from_constraint(&ir.param_types[i]));
-        else
-            initial_params.push_back(fact_dynamic());
+    if (method_fields > 0) {
+        initial_params.reserve(
+            method_fields + (ir.nparams > 0 ? ir.nparams - 1 : 0));
+        for (const auto &field : ir.scalar_method_receiver_fields)
+            initial_params.push_back(fact_exact(field.second));
+        for (uint32_t i = 1; i < ir.nparams; ++i) {
+            if (i < param_hints.size() &&
+                param_hints[i] != ScalarKind::None)
+                initial_params.push_back(fact_exact(param_hints[i]));
+            else if (i < ir.param_types.size())
+                initial_params.push_back(
+                    fact_from_constraint(&ir.param_types[i]));
+            else
+                initial_params.push_back(fact_dynamic());
+        }
+    } else {
+        initial_params.reserve(ir.nparams);
+        for (uint32_t i = 0; i < ir.nparams; ++i) {
+            if (i < param_hints.size() &&
+                param_hints[i] != ScalarKind::None)
+                initial_params.push_back(fact_exact(param_hints[i]));
+            else if (i < ir.param_types.size())
+                initial_params.push_back(
+                    fact_from_constraint(&ir.param_types[i]));
+            else
+                initial_params.push_back(fact_dynamic());
+        }
     }
     out.params = initial_params;
 
@@ -840,11 +873,19 @@ void analyze_ir_types_impl(
                 break;
             }
             case Op::LoadParam: {
-                if (ins.b >= state.params.size()) {
+                const uint32_t mapped = plan_param(ins.b);
+                if (mapped == UINT32_MAX) {
+                    const IrTypeFact fact = fact_dynamic();
+                    push(fact);
+                    set_result(fact);
+                    invalid_scalar("non-scalar-parameter");
+                    break;
+                }
+                if (mapped >= state.params.size()) {
                     fail_analysis("missing-parameter");
                     break;
                 }
-                const IrTypeFact fact = state.params[ins.b];
+                const IrTypeFact fact = state.params[mapped];
                 push(fact);
                 set_result(fact);
                 if (!fact_is_exact(fact))
@@ -852,7 +893,18 @@ void analyze_ir_types_impl(
                 break;
             }
             case Op::StoreParam: {
-                if (ins.b >= state.params.size()) {
+                const uint32_t mapped = plan_param(ins.b);
+                if (mapped == UINT32_MAX) {
+                    IrTypeFact value = fact_unknown();
+                    if (!pop(value))
+                        break;
+                    set_lhs(value);
+                    push(fact_dynamic());
+                    set_result(fact_dynamic());
+                    invalid_scalar("non-scalar-parameter");
+                    break;
+                }
+                if (mapped >= state.params.size()) {
                     fail_analysis("missing-parameter");
                     break;
                 }
@@ -860,26 +912,38 @@ void analyze_ir_types_impl(
                 if (!pop(value))
                     break;
                 set_lhs(value);
-                state.params[ins.b] = value;
+                state.params[mapped] = value;
                 push(value);
                 set_result(value);
                 const bool expected =
-                    ins.b < initial_params.size() &&
-                    fact_is_exact(initial_params[ins.b]);
+                    mapped < initial_params.size() &&
+                    fact_is_exact(initial_params[mapped]);
                 if (!expected || !fact_is_exact(value) ||
-                    value.scalar != initial_params[ins.b].scalar)
+                    value.scalar != initial_params[mapped].scalar)
                     invalid_scalar("parameter-type-mismatch");
                 break;
             }
             case Op::CompoundParam: {
-                if (ins.b >= state.params.size()) {
+                const uint32_t mapped = plan_param(ins.b);
+                if (mapped == UINT32_MAX) {
+                    IrTypeFact rhs = fact_unknown();
+                    if (!pop(rhs))
+                        break;
+                    set_lhs(fact_dynamic());
+                    set_rhs(rhs);
+                    push(fact_dynamic());
+                    set_result(fact_dynamic());
+                    invalid_scalar("non-scalar-parameter");
+                    break;
+                }
+                if (mapped >= state.params.size()) {
                     fail_analysis("missing-parameter");
                     break;
                 }
                 IrTypeFact rhs = fact_unknown();
                 if (!pop(rhs))
                     break;
-                const IrTypeFact lhs = state.params[ins.b];
+                const IrTypeFact lhs = state.params[mapped];
                 set_lhs(lhs);
                 set_rhs(rhs);
                 ScalarKind result_kind = ScalarKind::None;
@@ -890,25 +954,32 @@ void analyze_ir_types_impl(
                         rhs.scalar, result_kind);
                 const IrTypeFact result =
                     computed ? fact_exact(result_kind) : fact_dynamic();
-                state.params[ins.b] = result;
+                state.params[mapped] = result;
                 push(result);
                 set_result(result);
                 const bool expected =
-                    ins.b < initial_params.size() &&
-                    fact_is_exact(initial_params[ins.b]);
+                    mapped < initial_params.size() &&
+                    fact_is_exact(initial_params[mapped]);
                 if (!expected || !computed ||
                     !fact_is_exact(lhs) ||
-                    lhs.scalar != initial_params[ins.b].scalar ||
-                    result_kind != initial_params[ins.b].scalar)
+                    lhs.scalar != initial_params[mapped].scalar ||
+                    result_kind != initial_params[mapped].scalar)
                     invalid_scalar("parameter-type-mismatch");
                 break;
             }
             case Op::IncDecParam: {
-                if (ins.b >= state.params.size()) {
+                const uint32_t mapped = plan_param(ins.b);
+                if (mapped == UINT32_MAX) {
+                    push(fact_dynamic());
+                    set_result(fact_dynamic());
+                    invalid_scalar("non-scalar-parameter");
+                    break;
+                }
+                if (mapped >= state.params.size()) {
                     fail_analysis("missing-parameter");
                     break;
                 }
-                const IrTypeFact current = state.params[ins.b];
+                const IrTypeFact current = state.params[mapped];
                 const bool ok =
                     fact_is_exact(current) &&
                     (current.scalar == ScalarKind::Int ||
@@ -916,15 +987,15 @@ void analyze_ir_types_impl(
                      current.scalar == ScalarKind::Byte);
                 const IrTypeFact result =
                     ok ? current : fact_dynamic();
-                state.params[ins.b] = result;
+                state.params[mapped] = result;
                 push(result);
                 set_result(result);
                 const bool expected =
-                    ins.b < initial_params.size() &&
-                    fact_is_exact(initial_params[ins.b]) &&
-                    (initial_params[ins.b].scalar == ScalarKind::Int ||
-                     initial_params[ins.b].scalar == ScalarKind::Float ||
-                     initial_params[ins.b].scalar == ScalarKind::Byte);
+                    mapped < initial_params.size() &&
+                    fact_is_exact(initial_params[mapped]) &&
+                    (initial_params[mapped].scalar == ScalarKind::Int ||
+                     initial_params[mapped].scalar == ScalarKind::Float ||
+                     initial_params[mapped].scalar == ScalarKind::Byte);
                 if (!expected || !ok)
                     invalid_scalar("parameter-type-mismatch");
                 break;
@@ -1479,7 +1550,33 @@ void analyze_ir_types_impl(
                      index_key->type == T_char ||
                      index_key->type == T_byte ||
                      index_key->type == T_string);
-                if (desc.base_kind == ski::bc::IndexBaseKind::Global &&
+                if (method_fields > 0 &&
+                    desc.base_kind == ski::bc::IndexBaseKind::Param &&
+                    desc.base_index == 0 &&
+                    desc.fields.size() == 1 && desc.fields[0] &&
+                    (desc.slices.empty() || !desc.slices[0]) &&
+                    scalar_key && index_key->type == T_string &&
+                    desc.field_hint >= 1 &&
+                    desc.field_hint <= method_fields &&
+                    desc.scalar_result_kind >= 1 &&
+                    desc.scalar_result_kind <= 5) {
+                    const uint32_t field =
+                        static_cast<uint32_t>(desc.field_hint - 1);
+                    const ScalarKind kind =
+                        static_cast<ScalarKind>(
+                            desc.scalar_result_kind);
+                    const IrTypeFact fact = fact_exact(kind);
+                    if (field < state.params.size() &&
+                        fact_is_exact(state.params[field]) &&
+                        state.params[field].scalar == kind) {
+                        push(fact);
+                        set_result(fact);
+                    } else {
+                        push(fact);
+                        set_result(fact);
+                        invalid_scalar("method-receiver-field");
+                    }
+                } else if (desc.base_kind == ski::bc::IndexBaseKind::Global &&
                     desc.fields.size() == 1 && !desc.fields[0] &&
                     (desc.slices.empty() || !desc.slices[0]) &&
                     scalar_key && desc.scalar_result_kind >= 1 &&
@@ -1607,7 +1704,10 @@ bool compute_scalar_plan(const BytecodeIr &ir,
         return fail("variadic");
     if (ir.is_generator)
         return fail("generator");
-    if (ir.is_method || ir.inout_receiver)
+    if (ir.inout_receiver)
+        return fail("method-or-inout");
+    const uint32_t method_fields = compile_method_field_count(ir);
+    if (ir.is_method && method_fields == 0)
         return fail("method-or-inout");
     if (ir.has_closures || !ir.upvalues.empty())
         return fail("closure-or-upvalue");
@@ -1660,19 +1760,54 @@ bool compute_scalar_plan(const BytecodeIr &ir,
         return fail("empty-ir");
 
     std::vector<ScalarParamInfo> params;
-    params.reserve(ir.nparams);
-    for (uint32_t i = 0; i < ir.nparams; ++i) {
-        const ScalarKind kind =
-            i < types.params.size() && fact_is_exact(types.params[i])
-                ? types.params[i].scalar
-                : scalar_kind_from_constraint(&ir.param_types[i]);
-        if (kind == ScalarKind::None)
-            return fail("non-scalar-parameter");
-        ScalarParamInfo info;
-        info.index = i;
-        info.kind = kind;
-        info.entry_guard_required = true;
-        params.push_back(info);
+    const uint32_t scalar_param_count =
+        method_fields > 0
+            ? method_fields + (ir.nparams > 0 ? ir.nparams - 1 : 0)
+            : ir.nparams;
+    params.reserve(scalar_param_count);
+    if (method_fields > 0) {
+        for (uint32_t i = 0; i < method_fields; ++i) {
+            const ScalarKind kind =
+                i < types.params.size() && fact_is_exact(types.params[i])
+                    ? types.params[i].scalar
+                    : ir.scalar_method_receiver_fields[i].second;
+            if (kind == ScalarKind::None)
+                return fail("non-scalar-parameter");
+            ScalarParamInfo info;
+            info.index = i;
+            info.kind = kind;
+            info.entry_guard_required = true;
+            params.push_back(info);
+        }
+        for (uint32_t i = 1; i < ir.nparams; ++i) {
+            const uint32_t flat = method_fields + i - 1;
+            const ScalarKind kind =
+                flat < types.params.size() &&
+                        fact_is_exact(types.params[flat])
+                    ? types.params[flat].scalar
+                    : scalar_kind_from_constraint(&ir.param_types[i]);
+            if (kind == ScalarKind::None)
+                return fail("non-scalar-parameter");
+            ScalarParamInfo info;
+            info.index = flat;
+            info.kind = kind;
+            info.entry_guard_required = true;
+            params.push_back(info);
+        }
+    } else {
+        for (uint32_t i = 0; i < ir.nparams; ++i) {
+            const ScalarKind kind =
+                i < types.params.size() && fact_is_exact(types.params[i])
+                    ? types.params[i].scalar
+                    : scalar_kind_from_constraint(&ir.param_types[i]);
+            if (kind == ScalarKind::None)
+                return fail("non-scalar-parameter");
+            ScalarParamInfo info;
+            info.index = i;
+            info.kind = kind;
+            info.entry_guard_required = true;
+            params.push_back(info);
+        }
     }
 
     std::vector<ScalarSlotInfo> slots;
@@ -1794,7 +1929,43 @@ scalar_candidate_score score_scalar_candidate(
 
 } // namespace
 
+void annotate_scalar_method_fields(BytecodeIr &ir) {
+    const uint32_t method_fields = compile_method_field_count(ir);
+    if (method_fields == 0)
+        return;
+    for (ski::bc::IndexDesc &desc : ir.index_ops) {
+        if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
+            desc.base_index != 0 || desc.fields.size() != 1 ||
+            !desc.fields[0] ||
+            (!desc.slices.empty() && desc.slices[0]) ||
+            desc.const_key >= ir.consts.size() ||
+            ir.consts[desc.const_key].kind != ConstantKind::Value ||
+            !ir.consts[desc.const_key].value ||
+            ir.consts[desc.const_key].value->type != T_string)
+            continue;
+        const std::string &name =
+            ((const struct string_value_t *)
+                 ir.consts[desc.const_key].value.get())
+                ->value;
+        bool found = false;
+        for (uint32_t i = 0; i < method_fields; ++i) {
+            if (ir.scalar_method_receiver_fields[i].first != name)
+                continue;
+            desc.field_hint = static_cast<uint16_t>(i + 1);
+            desc.scalar_result_kind = static_cast<uint8_t>(
+                ir.scalar_method_receiver_fields[i].second);
+            found = true;
+            break;
+        }
+        if (!found) {
+            desc.field_hint = 0;
+            desc.scalar_result_kind = 0;
+        }
+    }
+}
+
 void build_scalar_plan(BytecodeIr &ir) {
+    annotate_scalar_method_fields(ir);
     const std::vector<ScalarSlotInfo> hints = ir.scalar_plan.slots;
     IrTypePlan types;
     ScalarPlan plan;
@@ -1805,8 +1976,12 @@ void build_scalar_plan(BytecodeIr &ir) {
         ir.param_types.size() >= ir.nparams &&
         ir.param_unannotated.size() >= ir.nparams;
     std::vector<uint32_t> inferable;
+    const uint32_t method_fields = compile_method_field_count(ir);
+    if (ir.is_method && method_fields == 0)
+        allow_search = false;
     if (allow_search) {
-        for (uint32_t i = 0; i < ir.nparams; ++i) {
+        for (uint32_t i = (method_fields > 0 ? 1u : 0u);
+             i < ir.nparams; ++i) {
             const bool unannotated = ir.param_unannotated[i] != 0;
             const ScalarKind explicit_kind =
                 scalar_kind_from_constraint(&ir.param_types[i]);
@@ -2017,6 +2192,48 @@ void build_scalar_plan(BytecodeIr &ir) {
         plan.slots.size(), typed_slots, plan.ops.size(), typed_ops);
     ir.scalar_plan = std::move(plan);
 }
+bool scalar_plan_flattened_method(const BytecodeIr &ir,
+                                  const ScalarPlan &plan,
+                                  uint32_t &field_count) {
+    field_count = 0;
+    if (!ir.is_method || ir.inout_receiver || !plan.eligible ||
+        plan.version != 1 || ir.nparams == 0 ||
+        plan.params.size() < static_cast<std::size_t>(ir.nparams))
+        return false;
+    const uint32_t fields = static_cast<uint32_t>(
+        plan.params.size() - (ir.nparams - 1));
+    if (fields == 0)
+        return false;
+    for (uint32_t i = 0; i < plan.params.size(); ++i) {
+        if (plan.params[i].index != i ||
+            plan.params[i].kind == ScalarKind::None)
+            return false;
+    }
+    field_count = fields;
+    return true;
+}
+
+uint32_t scalar_plan_ir_param_index(const BytecodeIr &ir,
+                                    const ScalarPlan &plan,
+                                    uint32_t ir_index) {
+    uint32_t fields = 0;
+    if (!scalar_plan_flattened_method(ir, plan, fields))
+        return ir_index;
+    if (ir_index == 0 || ir_index >= ir.nparams)
+        return UINT32_MAX;
+    return fields + ir_index - 1;
+}
+
+uint32_t scalar_compile_param_index(const BytecodeIr &ir,
+                                    uint32_t receiver_fields,
+                                    uint32_t ir_index) {
+    if (receiver_fields == 0)
+        return ir_index;
+    if (ir_index == 0 || ir_index >= ir.nparams)
+        return UINT32_MAX;
+    return receiver_fields + ir_index - 1;
+}
+
 bool bytecode_ir_returns_exact(const BytecodeIr &ir) {
     if (!ir.checks_return_type)
         return false;

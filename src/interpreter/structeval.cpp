@@ -530,6 +530,11 @@ static bool evaluate_method(struct struct_member *member, type_def *owner,
     }
     out->code->is_method = !is_constructor;
     out->code->name = member->name;
+    if (!is_constructor && owner) {
+        out->code->method_owner_source = owner->source;
+        out->code->method_owner_package = owner->package;
+        out->code->method_owner_name = owner->name;
+    }
     return true;
 }
 
@@ -624,6 +629,11 @@ bool register_deferred_method(
         return false;
     code->is_method = true;
     code->name = method_name;
+    if (owner) {
+        code->method_owner_source = owner->source;
+        code->method_owner_package = owner->package;
+        code->method_owner_name = owner->name;
+    }
     ski::intrusive_ptr<function_def> definition =
         ski::make_intrusive<function_def>();
     definition->code = code;
@@ -1043,6 +1053,11 @@ bool declare_impl_meta(
         }
         method.second->is_method = !is_constructor;
         method.second->name = method.first;
+        if (!is_constructor) {
+            method.second->method_owner_source = owner->source;
+            method.second->method_owner_package = owner->package;
+            method.second->method_owner_name = owner->name;
+        }
         if (!structtype_add_method(owner, method.first, definition,
                                    method_error)) {
             yyerror("%s", method_error.c_str());

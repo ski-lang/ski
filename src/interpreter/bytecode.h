@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct ast;
@@ -876,6 +877,11 @@ struct BytecodeIr {
      * completed ScalarPlan carries the inferred kinds; this hint is not part
      * of the serialized format. */
     std::vector<std::uint8_t> param_unannotated;
+    /* Compile-time-only receiver field order/kinds for readonly value
+     * receiver methods.  Non-empty only while building a method ScalarPlan;
+     * the serialized plan carries the flattened field parameter kinds. */
+    std::vector<std::pair<std::string, ScalarKind>>
+        scalar_method_receiver_fields;
     /* Static return type annotation when checks_return_type is set. */
     struct type_constraint return_type;
     /*
@@ -970,6 +976,23 @@ struct BytecodeIr {
 };
 
 using BytecodeIrPtr = std::shared_ptr<const BytecodeIr>;
+
+/* A readonly value-receiver method ScalarPlan flattens the receiver's scalar
+ * fields ahead of the explicit parameters.  Returns the receiver field count
+ * (the first params entries) for such a plan, or false for ordinary plans. */
+bool scalar_plan_flattened_method(const BytecodeIr &ir,
+                                  const ScalarPlan &plan,
+                                  uint32_t &field_count);
+/* Map an original IR parameter index to its flattened ScalarPlan parameter
+ * index.  Returns UINT32_MAX for the whole receiver parameter. */
+uint32_t scalar_plan_ir_param_index(const BytecodeIr &ir,
+                                    const ScalarPlan &plan,
+                                    uint32_t ir_index);
+/* Map an original IR parameter index to its flattened ScalarPlan parameter
+ * index for a compile-time method layout. */
+uint32_t scalar_compile_param_index(const BytecodeIr &ir,
+                                    uint32_t receiver_fields,
+                                    uint32_t ir_index);
 
 const char *op_name(Op op);
 

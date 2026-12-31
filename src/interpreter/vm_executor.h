@@ -1168,9 +1168,18 @@ private:
             p.scalar_plan.version == 1 &&
             p.scalar_plan.ops.size() == p.code.size() &&
             p.stack_depth.size() >= p.code.size() &&
-            p.scalar_plan.params.size() == p.nparams &&
+            (p.scalar_plan.params.size() == p.nparams ||
+             [&]() {
+                 uint32_t fields = 0;
+                 return ski::bc::scalar_plan_flattened_method(
+                     p, p.scalar_plan, fields);
+             }()) &&
             p.scalar_plan.slots.size() == p.slots.size() &&
             p.scalar_plan.return_kind != ski::bc::ScalarKind::None &&
+            /* A very small readonly method body does not amortize the
+             * flattened-receiver extraction and scalar-frame setup; keep its
+             * existing generic fast frame. */
+            (!p.is_method || p.scalar_plan.ops.size() > 8) &&
             (p.nparams == 0 || direct_params_) &&
             (p.slots.empty() || direct_slots_);
         scalar_has_self_calls_ = false;

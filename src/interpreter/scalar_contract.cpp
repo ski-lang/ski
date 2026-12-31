@@ -2,6 +2,7 @@
 
 #include "scopestack.h"
 #include "symbol.h"
+#include "structtype.h"
 #include "value_ops.h"
 #include "valuetype.h"
 #include "vm_eval.h"
@@ -543,6 +544,59 @@ bool read_global_const_index_value(long long base_slot,
     }
     return read_global_const_index(base_slot, base_name, kind, bits, text,
                                    length, out_kind, out_bits);
+}
+
+bool read_struct_field_bits(const value_t *receiver, std::uint32_t field_index,
+                            const char *field_name, std::uint8_t kind,
+                            std::uint64_t &out_bits) {
+    if (!receiver || receiver->type != T_struct || kind < 1 || kind > 5)
+        return false;
+    const struct_value_t *sv = (const struct_value_t *)receiver;
+    if (!sv->def || !sv->payload ||
+        field_index >= sv->payload->fields.size())
+        return false;
+    if (field_name && *field_name) {
+        if (field_index >= sv->def->fields.size() ||
+            sv->def->fields[field_index].name != field_name)
+            return false;
+    }
+    const value_t *field = sv->payload->fields[field_index];
+    if (!field)
+        return false;
+    switch (kind) {
+        case 1:
+            if (field->type != T_int)
+                return false;
+            out_bits = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(
+                    ((const int_value_t *)field)->value));
+            return true;
+        case 2:
+            if (field->type != T_float)
+                return false;
+            {
+                const double value = ((const float_value_t *)field)->value;
+                std::memcpy(&out_bits, &value, sizeof(out_bits));
+            }
+            return true;
+        case 3:
+            if (field->type != T_bool)
+                return false;
+            out_bits = ((const bool_value_t *)field)->value ? 1 : 0;
+            return true;
+        case 4:
+            if (field->type != T_char)
+                return false;
+            out_bits = ((const char_value_t *)field)->value;
+            return true;
+        case 5:
+            if (field->type != T_byte)
+                return false;
+            out_bits = ((const byte_value_t *)field)->value;
+            return true;
+        default:
+            return false;
+    }
 }
 
 std::uint64_t pack_scalar_direct_signature(

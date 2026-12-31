@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace ski {
@@ -229,7 +230,10 @@ class scalar_lowerer {
                    const std::vector<scalar_direct_site> *direct_sites = nullptr)
         : proto_(ir), plan_(plan), symbol_(symbol),
           generic_symbol_(generic_symbol), internal_(internal),
-          direct_sites_(direct_sites) {}
+          direct_sites_(direct_sites) {
+        flattened_method_ = ski::bc::scalar_plan_flattened_method(
+            proto_, plan_, method_fields_);
+    }
 
     bool emit(std::string &out) {
         globals_.clear();
@@ -264,6 +268,18 @@ class scalar_lowerer {
     const std::string &generic_symbol_;
     bool internal_ = false;
     const std::vector<scalar_direct_site> *direct_sites_ = nullptr;
+    uint32_t method_fields_ = 0;
+    bool flattened_method_ = false;
+    uint32_t scalar_param_count() const {
+        return static_cast<uint32_t>(plan_.params.size());
+    }
+    uint32_t mapped_ir_param(uint32_t ir_index) const {
+        if (!flattened_method_)
+            return ir_index;
+        if (ir_index == 0 || ir_index >= proto_.nparams)
+            return UINT32_MAX;
+        return method_fields_ + ir_index - 1;
+    }
     int direct_site_index(std::uint32_t call_pc) const {
         if (!direct_sites_)
             return -1;
@@ -305,7 +321,7 @@ class scalar_lowerer {
 
     void load_helper_fields(const std::vector<std::pair<const char *, int>> &fields) {
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 167; ++i)
+        for (int i = 0; i < 168; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (const auto &field : fields) {
@@ -818,7 +834,7 @@ class scalar_lowerer {
         const int helper_indices[] = {1, 2, 4, 9, 10, 92, 93, 106, 111, 112,
                                       113, 117, 118, 114, 115, 116, 119, 120};
         std::string helper_type = "{ i64";
-        for (int i = 0; i < 167; ++i)
+        for (int i = 0; i < 168; ++i)
             helper_type += ", ptr";
         helper_type += " }";
         for (std::size_t i = 0;
@@ -928,7 +944,7 @@ class scalar_lowerer {
             {"scalar_tail_args", 129},
             {"scalar_index_global", 167},
         });
-        for (uint32_t i = 0; i < proto_.nparams; ++i) {
+        for (uint32_t i = 0; i < scalar_param_count(); ++i) {
             const ScalarParamInfo *param = param_info(i);
             if (!param || param->kind == ScalarKind::None)
                 return false;
@@ -953,7 +969,7 @@ class scalar_lowerer {
             header_ += "  %st_" + std::to_string(i) + " = alloca i64\n";
             header_ += "  store i64 0, ptr %st_" + std::to_string(i) + "\n";
         }
-        for (uint32_t i = 0; i < proto_.nparams; ++i) {
+        for (uint32_t i = 0; i < scalar_param_count(); ++i) {
             const ScalarParamInfo *param = param_info(i);
             const std::string ptr = "%raw_param_ptr_" + std::to_string(i);
             const std::string bits = "%raw_param_bits_" + std::to_string(i);
@@ -1046,6 +1062,7 @@ class scalar_lowerer {
             {"scalar_tail_take_entry", 128},
             {"scalar_tail_args", 129},
             {"scalar_diag_base", 166},
+            {"scalar_receiver_field", 168},
         });
 
         struct self_guard_site {
@@ -1082,7 +1099,105 @@ class scalar_lowerer {
             !guards.empty()
                 ? "Lselfguard_0"
                 : (has_direct_sites ? "Ldirectguard_0" : "Lbody");
-        if (proto_.nparams == 0) {
+        struct method_field_temp {
+            uint32_t field = 0;
+            std::string bits;
+        };
+        std::vector<method_field_temp> method_fields;
+        if (flattened_method_) {
+            if (proto_.nparams == 0)
+                return false;
+            std::unordered_set<uint32_t> seen;
+            header_ += "  br label %Lmethodcheck\n";
+            header_ += "Lmethodcheck:\n";
+            header_ += "  %method_receiver_ptr = load ptr, ptr %args\n";
+            for (const ski::bc::IndexDesc &desc : proto_.index_ops) {
+                if (desc.base_kind !=
+                        ski::bc::IndexBaseKind::Param ||
+                    desc.base_index != 0 || desc.fields.size() != 1 ||
+                    !desc.fields[0] ||
+                    (!desc.slices.empty() && desc.slices[0]))
+                    continue;
+                if (desc.const_key >= proto_.consts.size() ||
+                    proto_.consts[desc.const_key].kind !=
+                        ski::bc::ConstantKind::Value ||
+                    !proto_.consts[desc.const_key].value ||
+                    proto_.consts[desc.const_key].value->type !=
+                        T_string)
+                    return false;
+                if (desc.field_hint < 1 ||
+                    desc.field_hint > method_fields_)
+                    return false;
+                const uint32_t field = desc.field_hint - 1;
+                if (!seen.insert(field).second)
+                    continue;
+                const ScalarParamInfo *param = param_info(field);
+                if (!param || param->kind == ScalarKind::None)
+                    return false;
+                const std::string &name =
+                    ((const struct string_value_t *)
+                         proto_.consts[desc.const_key].value.get())
+                        ->value;
+                const std::string id = std::to_string(next_++);
+                const std::string gname =
+                    "@" + symbol_ + "_method_field_" + id;
+                globals_ += gname + " = private unnamed_addr constant [" +
+                            std::to_string(name.size() + 1) + " x i8] c\"" +
+                            scalar_llvm_string(name) + "\\00\"\n";
+                const std::string bits = "%method_bits_" + id;
+                alloca_line(bits + " = alloca i64");
+                const std::string ok = "%method_ok_" + id;
+                line(ok + " = call i64 %h_scalar_receiver_field(ptr " +
+                     "%method_receiver_ptr, i64 " +
+                     std::to_string(field) + ", ptr " + gname + ", i64 " +
+                     std::to_string(name.size()) + ", i64 " +
+                     std::to_string(static_cast<int>(param->kind)) +
+                     ", ptr " + bits + ")");
+                const std::string passed = "%method_pass_" + id;
+                line(passed + " = icmp ne i64 " + ok + ", 0");
+                const std::string next_label =
+                    "Lmethodfield_" + std::to_string(method_fields.size() + 1);
+                line("br i1 " + passed + ", label %" + next_label +
+                     ", label %Lfallback");
+                label_line(next_label);
+                method_fields.push_back({field, bits});
+            }
+            for (uint32_t i = 1; i < proto_.nparams; ++i) {
+                const uint32_t flat = method_fields_ + i - 1;
+                const ScalarParamInfo *param = param_info(flat);
+                if (!param || param->kind == ScalarKind::None)
+                    return false;
+                const std::string argp =
+                    "%argp_" + std::to_string(i);
+                const std::string raw =
+                    "%rawarg_" + std::to_string(i);
+                const std::string kind =
+                    "%argkind_" + std::to_string(i);
+                const std::string ok =
+                    "%argok_" + std::to_string(i);
+                header_ += "  " + argp +
+                           " = getelementptr ptr, ptr %args, i64 " +
+                           std::to_string(i) + "\n";
+                header_ += "  " + raw + " = load ptr, ptr " + argp +
+                           "\n";
+                header_ += "  " + kind +
+                           " = call i64 %h_value_kind(ptr " + raw +
+                           ")\n";
+                header_ += "  " + ok + " = icmp eq i64 " + kind +
+                           ", " + std::to_string((int)param->kind) +
+                           "\n";
+                const std::string next_label =
+                    i + 1 < proto_.nparams
+                        ? "Lguard_" + std::to_string(i + 1)
+                        : after_params;
+                header_ += "  br i1 " + ok + ", label %" +
+                           next_label + ", label %Lfallback\n";
+                if (i + 1 < proto_.nparams)
+                    header_ += next_label + ":\n";
+            }
+            if (proto_.nparams == 1)
+                header_ += "  br label %" + after_params + "\n";
+        } else if (proto_.nparams == 0) {
             header_ += "  br label %" + after_params + "\n";
         } else {
             for (uint32_t i = 0; i < proto_.nparams; ++i) {
@@ -1183,12 +1298,28 @@ class scalar_lowerer {
         }
 
         header_ += "Lbody:\n";
-        const uint32_t raw_count =
-            proto_.nparams > 0 ? proto_.nparams : 1;
+        const uint32_t scalar_count = scalar_param_count();
+        const uint32_t raw_count = scalar_count > 0 ? scalar_count : 1;
         header_ += "  %raw_args = alloca [" + std::to_string(raw_count) +
                    " x i64]\n";
-        for (uint32_t i = 0; i < proto_.nparams; ++i) {
-            const ScalarParamInfo *param = param_info(i);
+        if (flattened_method_) {
+            for (const method_field_temp &entry : method_fields) {
+                const std::string bits = fresh("mf_bits");
+                line(bits + " = load i64, ptr " + entry.bits);
+                const std::string slot =
+                    "%raw_args_field_" + std::to_string(entry.field);
+                line(slot + " = getelementptr [" +
+                     std::to_string(raw_count) +
+                     " x i64], ptr %raw_args, i64 0, i64 " +
+                     std::to_string(entry.field));
+                line("store i64 " + bits + ", ptr " + slot);
+            }
+        }
+        for (uint32_t i = flattened_method_ ? 1u : 0u;
+             i < proto_.nparams; ++i) {
+            const uint32_t flat =
+                flattened_method_ ? method_fields_ + i - 1 : i;
+            const ScalarParamInfo *param = param_info(flat);
             const std::string raw = "%rawarg_" + std::to_string(i);
             const std::string value = "%unboxed_arg_" + std::to_string(i);
             if (param->kind == ScalarKind::Int)
@@ -1206,9 +1337,11 @@ class scalar_lowerer {
                 bits = "%unboxed_bits_" + std::to_string(i);
                 line(bits + " = bitcast double " + value + " to i64");
             }
-            const std::string slot = "%raw_args_slot_" + std::to_string(i);
+            const std::string slot =
+                "%raw_args_slot_" + std::to_string(flat);
             line(slot + " = getelementptr [" + std::to_string(raw_count) +
-                 " x i64], ptr %raw_args, i64 0, i64 " + std::to_string(i));
+                 " x i64], ptr %raw_args, i64 0, i64 " +
+                 std::to_string(flat));
             line("store i64 " + bits + ", ptr " + slot);
         }
         alloca_line("%self_out_bits = alloca i64");
@@ -1717,6 +1850,25 @@ class scalar_lowerer {
                     const ski::bc::IndexDesc &desc =
                         proto_.index_ops[ins.b];
                     const ScalarKind out_kind = info.result_kind;
+                    if (flattened_method_) {
+                        if (out_kind == ScalarKind::None ||
+                            desc.base_kind !=
+                                ski::bc::IndexBaseKind::Param ||
+                            desc.base_index != 0 ||
+                            desc.fields.size() != 1 || !desc.fields[0] ||
+                            (!desc.slices.empty() && desc.slices[0]) ||
+                            desc.field_hint < 1 ||
+                            desc.field_hint > method_fields_)
+                            return false;
+                        const ScalarParamInfo *param =
+                            param_info(desc.field_hint - 1);
+                        if (!param || param->kind == ScalarKind::None)
+                            return false;
+                        const std::string value = load_param(
+                            desc.field_hint - 1, param->kind);
+                        store_stack((uint32_t)depth, param->kind, value);
+                        break;
+                    }
                     if (out_kind == ScalarKind::None ||
                         desc.base_kind !=
                             ski::bc::IndexBaseKind::Global ||
@@ -1832,33 +1984,36 @@ class scalar_lowerer {
                     break;
                 }
                 case ski::bc::Op::LoadParam: {
-                    if (ins.b >= proto_.nparams ||
-                        !param_info(ins.b))
+                    const uint32_t mapped = mapped_ir_param(ins.b);
+                    if (mapped == UINT32_MAX ||
+                        !param_info(mapped))
                         return false;
-                    const ScalarParamInfo *param = param_info(ins.b);
+                    const ScalarParamInfo *param = param_info(mapped);
                     const std::string value =
-                        load_param(ins.b, param->kind);
+                        load_param(mapped, param->kind);
                     store_stack((uint32_t)depth, param->kind, value);
                     break;
                 }
                 case ski::bc::Op::StoreParam: {
-                    if (ins.b >= proto_.nparams || depth < 1 ||
-                        !param_info(ins.b))
+                    const uint32_t mapped = mapped_ir_param(ins.b);
+                    if (mapped == UINT32_MAX || depth < 1 ||
+                        !param_info(mapped))
                         return false;
-                    const ScalarParamInfo *param = param_info(ins.b);
+                    const ScalarParamInfo *param = param_info(mapped);
                     const std::string value =
                         load_stack((uint32_t)(depth - 1), param->kind);
-                    store_param(ins.b, param->kind, value);
+                    store_param(mapped, param->kind, value);
                     break;
                 }
                 case ski::bc::Op::CompoundParam: {
-                    if (ins.b >= proto_.nparams || depth < 1 ||
-                        !param_info(ins.b))
+                    const uint32_t mapped = mapped_ir_param(ins.b);
+                    if (mapped == UINT32_MAX || depth < 1 ||
+                        !param_info(mapped))
                         return false;
-                    const ScalarParamInfo *param = param_info(ins.b);
+                    const ScalarParamInfo *param = param_info(mapped);
                     const ScalarKind rhs_kind = info.rhs_kind;
                     const std::string old_value =
-                        load_param(ins.b, param->kind);
+                        load_param(mapped, param->kind);
                     const std::string rhs =
                         load_stack((uint32_t)(depth - 1), rhs_kind);
                     const char source = (char)(ins.flags & 0x7fu);
@@ -1868,15 +2023,16 @@ class scalar_lowerer {
                         return false;
                     const std::string updated =
                         load_stack((uint32_t)(depth - 1), param->kind);
-                    store_param(ins.b, param->kind, updated);
+                    store_param(mapped, param->kind, updated);
                     break;
                 }
                 case ski::bc::Op::IncDecParam: {
-                    if (ins.b >= proto_.nparams || !param_info(ins.b))
+                    const uint32_t mapped = mapped_ir_param(ins.b);
+                    if (mapped == UINT32_MAX || !param_info(mapped))
                         return false;
-                    const ScalarParamInfo *param = param_info(ins.b);
+                    const ScalarParamInfo *param = param_info(mapped);
                     const std::string old_value =
-                        load_param(ins.b, param->kind);
+                        load_param(mapped, param->kind);
                     const char op_char = ins.a ? '+' : '-';
                     const std::string one =
                         param->kind == ScalarKind::Float ? "1.0" : "1";
@@ -1886,7 +2042,7 @@ class scalar_lowerer {
                         return false;
                     const std::string updated =
                         load_stack((uint32_t)depth, param->kind);
-                    store_param(ins.b, param->kind, updated);
+                    store_param(mapped, param->kind, updated);
                     if ((ins.flags & 1) == 0)
                         store_stack((uint32_t)depth, param->kind, old_value);
                     break;
@@ -2239,8 +2395,30 @@ bool lower_scalar_function(const ski::bc::BytecodeIr &ir,
         ir.stack_depth.size() < ir.code.size() ||
         plan.return_kind == ScalarKind::None)
         return false;
-    if (plan.params.size() != ir.nparams)
+    uint32_t method_fields = 0;
+    const bool flattened_method =
+        ski::bc::scalar_plan_flattened_method(ir, plan, method_fields);
+    if (ir.is_method && !flattened_method)
         return false;
+    if (flattened_method) {
+        if (plan.params.size() !=
+            method_fields + (ir.nparams > 0 ? ir.nparams - 1 : 0))
+            return false;
+        for (const ski::bc::Instr &ins : ir.code) {
+            const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+            if (op != ski::bc::Op::LoadGlobal &&
+                op != ski::bc::Op::LoadName &&
+                op != ski::bc::Op::Call &&
+                op != ski::bc::Op::TailCall)
+                continue;
+            if ((ins.flags &
+                 (ski::bc::kInstrFlagScalarSelfCall |
+                  ski::bc::kInstrFlagScalarDirectCall)) != 0)
+                return false;
+        }
+    } else if (plan.params.size() != ir.nparams) {
+        return false;
+    }
     std::vector<scalar_direct_site> direct_sites;
     if (!analyze_scalar_direct_sites(ir, direct_sites))
         return false;

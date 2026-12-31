@@ -70,6 +70,13 @@ bool read_global_const_index_value(long long base_slot,
                                    std::uint8_t out_kind,
                                    std::uint64_t &out_bits);
 
+/* Read one closed scalar field from a value receiver for the shared method
+ * scalar fast path.  Checks the struct payload and optional field name/index;
+ * returns false without diagnostics when the receiver does not match. */
+bool read_struct_field_bits(const value_t *receiver, std::uint32_t field_index,
+                            const char *field_name, std::uint8_t kind,
+                            std::uint64_t &out_bits);
+
 /* Pack a scalar direct-call signature (return kind + parameter kinds) for the
  * AOT helper table.  Kinds use the bytecode ScalarKind numeric values. */
 std::uint64_t pack_scalar_direct_signature(

@@ -553,6 +553,52 @@ extern "C" SKI_JIT_SYSV int ski_jit_scalar_index_global_bits(
                : 0;
 }
 
+extern "C" SKI_JIT_SYSV int ski_jit_scalar_method_receiver(
+    value_t *receiver, const ski::bc::BytecodeIr *ir,
+    uint64_t *raw_args) {
+    if (!receiver || !ir || !raw_args || !ir->is_method)
+        return 0;
+    uint32_t fields = 0;
+    if (!ski::bc::scalar_plan_flattened_method(
+            *ir, ir->scalar_plan, fields))
+        return 0;
+    if (receiver->type != T_struct)
+        return 0;
+    const struct_value_t *sv = (const struct_value_t *)receiver;
+    if (!sv->def || !sv->payload ||
+        sv->payload->fields.size() < fields ||
+        sv->def->fields.size() < fields)
+        return 0;
+    for (std::size_t i = 0; i < fields; ++i)
+        raw_args[i] = 0;
+    for (const ski::bc::IndexDesc &desc : ir->index_ops) {
+        if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
+            desc.base_index != 0 || desc.fields.size() != 1 ||
+            !desc.fields[0] ||
+            (!desc.slices.empty() && desc.slices[0]))
+            continue;
+        if (desc.const_key >= ir->consts.size() ||
+            ir->consts[desc.const_key].kind !=
+                ski::bc::ConstantKind::Value ||
+            !ir->consts[desc.const_key].value ||
+            ir->consts[desc.const_key].value->type != T_string)
+            return 0;
+        if (desc.field_hint < 1 || desc.field_hint > fields)
+            return 0;
+        const uint32_t field = desc.field_hint - 1;
+        const std::uint8_t kind = static_cast<std::uint8_t>(
+            ir->scalar_plan.params[field].kind);
+        const char *name =
+            ((const struct string_value_t *)
+                 ir->consts[desc.const_key].value.get())
+                ->value;
+        if (!ski::scalar::read_struct_field_bits(
+                receiver, field, name, kind, raw_args[field]))
+            return 0;
+    }
+    return 1;
+}
+
 extern "C" SKI_JIT_SYSV int ski_jit_scalar_negate_bits(
     uint64_t bits, uint64_t *out_bits, int kind, int line, int column) {
     jit_set_location(line, column);

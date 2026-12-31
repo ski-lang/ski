@@ -1411,6 +1411,136 @@ bool run_from_source() {
             }
             freeval(fn);
         }
+        bool value_method_plan_ok = false;
+        {
+            struct value_t *pair = nullptr;
+            std::string method_plan_error;
+            script_eval_options p8_options = options;
+            p8_options.isolated_scope = false;
+            value_method_plan_ok = script_eval(
+                "struct ValueMethodBox {\n"
+                "  n: int;\n"
+                "}\n"
+                "impl ValueMethodBox {\n"
+                "  func add(self, d) { return self.n + d; }\n"
+                "  func bump(&self, d: int): int {\n"
+                "    self.n += d;\n"
+                "    return self.n;\n"
+                "  }\n"
+                "  func label(self): string { return \"box\"; }\n"
+                "}\n"
+                "func value_method_run(count) {\n"
+                "  let b = ValueMethodBox { n: 2 };\n"
+                "  let total = 0;\n"
+                "  let i = 0;\n"
+                "  while (i < count) {\n"
+                "    total = total + b.add(3);\n"
+                "    i += 1;\n"
+                "  }\n"
+                "  return total;\n"
+                "}\n"
+                "[value_method_run, ValueMethodBox { n: 4 }]\n",
+                p8_options, pair, method_plan_error) && pair &&
+                pair->type == T_list &&
+                ((struct list_value_t *)pair)->payload &&
+                ((struct list_value_t *)pair)->payload->items.size() == 2;
+            struct value_t *run_fn = nullptr;
+            struct value_t *box_value = nullptr;
+            if (value_method_plan_ok) {
+                auto *items = &((struct list_value_t *)pair)
+                                  ->payload->items;
+                run_fn = (*items)[0];
+                box_value = (*items)[1];
+                value_method_plan_ok =
+                    run_fn && run_fn->type == T_func && box_value &&
+                    box_value->type == T_struct;
+            }
+            ski::intrusive_ptr<function_def> add_method;
+            ski::intrusive_ptr<function_def> bump_method;
+            ski::intrusive_ptr<function_def> label_method;
+            ski::bc::BytecodeIrPtr run_ir;
+            ski::bc::BytecodeIrPtr add_ir;
+            if (value_method_plan_ok) {
+                struct_def *def =
+                    ((struct struct_value_t *)box_value)->def;
+                add_method = structtype_method(def, "add");
+                bump_method = structtype_method(def, "bump");
+                label_method = structtype_method(def, "label");
+                run_ir = ski_vm_prepare_function_body(
+                    ((struct func_value_t *)run_fn)->def);
+                if (add_method)
+                    add_ir = ski_vm_prepare_function_body(add_method);
+                uint32_t fields = 0;
+                value_method_plan_ok =
+                    def && add_method && bump_method && label_method &&
+                    run_ir && add_ir &&
+                    ski::bc::scalar_plan_flattened_method(
+                        *add_ir, add_ir->scalar_plan, fields) &&
+                    fields == 1 && add_ir->scalar_plan.eligible &&
+                    add_ir->scalar_plan.params.size() == 2 &&
+                    add_ir->scalar_plan.params[0].kind ==
+                        ski::bc::ScalarKind::Int &&
+                    add_ir->scalar_plan.params[1].kind ==
+                        ski::bc::ScalarKind::Int &&
+                    add_ir->scalar_plan.return_kind ==
+                        ski::bc::ScalarKind::Int;
+                ski::bc::BytecodeIrPtr bump_ir =
+                    bump_method ? ski_vm_prepare_function_body(bump_method)
+                                : nullptr;
+                ski::bc::BytecodeIrPtr label_ir =
+                    label_method ? ski_vm_prepare_function_body(label_method)
+                                 : nullptr;
+                value_method_plan_ok =
+                    value_method_plan_ok && bump_ir && label_ir &&
+                    !bump_ir->scalar_plan.eligible &&
+                    !label_ir->scalar_plan.eligible;
+                if (!value_method_plan_ok) {
+                    std::fprintf(stderr,
+                                 "readonly value receiver method scalar plan "
+                                 "missing\n");
+                }
+            }
+            if (value_method_plan_ok && run_fn && add_ir) {
+                compiled_provider compiled;
+                std::string compile_error;
+                if (!compile_provider(
+                        {run_ir.get(), add_ir.get()}, compiled,
+                        compile_error)) {
+                    std::fprintf(stderr,
+                                 "value method provider failed: %s\n",
+                                 compile_error.c_str());
+                    value_method_plan_ok = false;
+                } else {
+                    ski::aot::set_active_native_provider(
+                        compiled.provider.get());
+                    struct value_t *native_result = call_value_args(
+                        run_fn, {newintval(5)});
+                    ski::aot::set_active_native_provider(nullptr);
+                    struct value_t *vm_result = call_value_args(
+                        run_fn, {newintval(5)});
+                    const long long native_value =
+                        native_result && native_result->type == T_int
+                            ? ((struct int_value_t *)native_result)->value
+                            : -1;
+                    const long long vm_value =
+                        vm_result && vm_result->type == T_int
+                            ? ((struct int_value_t *)vm_result)->value
+                            : -2;
+                    if (native_value != 25 || vm_value != 25) {
+                        std::fprintf(stderr,
+                                     "value method result mismatch vm=%lld "
+                                     "native=%lld\n",
+                                     vm_value, native_value);
+                        value_method_plan_ok = false;
+                    }
+                    freeval(native_result);
+                    freeval(vm_result);
+                    std::error_code ec;
+                    std::filesystem::remove_all(compiled.directory, ec);
+                }
+            }
+            freeval(pair);
+        }
         bool untyped_direct_plan_ok = false;
         {
             struct value_t *pair = nullptr;
@@ -1483,6 +1613,7 @@ bool run_from_source() {
             !char_not_ok || !byte_cmp_ok || !inferred_locals_ok ||
             !inferred_return_ok || !inferred_params_ok ||
             !struct_fields_ok || !global_index_plan_ok ||
+            !value_method_plan_ok ||
             !recursive_plan_ok || !untyped_direct_plan_ok ||
             !defer_boundary_ok || !handler_boundary_ok ||
             !closure_boundary_ok || !mixed_return_boundary_ok ||
