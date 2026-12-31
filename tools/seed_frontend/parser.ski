@@ -17,6 +17,7 @@ package parser {
   let parse_defer_block_calls_depth = 0;
   let parse_block_ctx_depth = 0;
   let parse_macro_import_seq = 0;
+  let parse_builtin_seq = 0;
   let parse_struct_methods = {};
   let parse_proto_methods = {};
 
@@ -455,6 +456,26 @@ package parser {
                                        name_token["text"], []);
   }
 
+  func mp_dotted_postfix_path(toks, j) {
+    let name = tok(toks, j)["text"];
+    let k = j + 1;
+    while (tok(toks, k)["kind"] == "dot" &&
+           tok(toks, k + 1)["kind"] == "ident") {
+      name = name + "." + tok(toks, k + 1)["text"];
+      k += 2;
+    }
+    let bang = -1;
+    if (tok(toks, k)["kind"] == "bang") { bang = k; }
+    return {"name": name, "bang": bang, "span": tok(toks, j)["span"]};
+  }
+
+  func mp_dotted_postfix_builtin(toks, j, t, out) {
+    let db = mp_dotted_postfix_path(toks, j);
+    if (db["bang"] < 0) { return false; }
+    if (mp_builtin_canonical(db["name"]) == "") { return false; }
+    return mp_postfix_candidate(t, out);
+  }
+
   func parse_postfix(toks, i, expr) {
     let j = i;
     let out = expr;
@@ -469,6 +490,13 @@ package parser {
       if (is_post) {
         let r = parse_macro_site(toks, j + 1, out, t["text"], true,
                                  out["span"], t["span"]);
+        out = r[0];
+        j = r[1];
+      } else if (t["kind"] == "ident" &&
+                 mp_dotted_postfix_builtin(toks, j, t, out)) {
+        let db = mp_dotted_postfix_path(toks, j);
+        let r = parse_macro_site(toks, db["bang"], out, db["name"], true,
+                                 out["span"], db["span"]);
         out = r[0];
         j = r[1];
       } else if (t["kind"] == "lt") {
@@ -610,96 +638,10 @@ package parser {
         j += 1;
       } else if (t["kind"] == "bang") {
         let mpath = parse_path_name(out);
-        if (mpath == "wait" || mpath == "std.task.wait") {
-          let start_span = out["span"];
-          let k = j + 1;
-          let args = [];
-          let endj = k;
-          if (tok(toks, k)["kind"] == "lparen") {
-            k += 1;
-            if (tok(toks, k)["kind"] != "rparen") {
-              let adone = false;
-              while (!adone) {
-                let ar = parse_expr(toks, k);
-                args.append_in_place(ar[0]);
-                k = ar[1];
-                if (tok(toks, k)["kind"] == "comma") {
-                  k += 1;
-                } else {
-                  adone = true;
-                }
-              }
-            }
-            if (tok(toks, k)["kind"] == "rparen") { k += 1; }
-            endj = k;
-          } else if (parse_token_starts_expr(tok(toks, k)["kind"])) {
-            let ar = parse_unary(toks, k);
-            args.append_in_place(ar[0]);
-            endj = ar[1];
-          } else {
-            return [node("error", t["span"],
-                         {"message": "wait expects 1 expression argument",
-                          "token": "wait"}), j + 1];
-          }
-          if ((args).length() != 1) {
-            return [node("error",
-                         span_dict(start_span, tok(toks, endj - 1)["span"]),
-                         {"message": "wait expects 1 expression argument",
-                          "token": "wait"}), endj];
-          }
-          out = parse_build_wait_call(args[0], start_span);
-          out["span"] = span_dict(start_span, tok(toks, endj - 1)["span"]);
-          j = endj;
-        } else if (mpath == "fail" || mpath == "std.error.fail" ||
-                   mpath == "recover" || mpath == "std.error.recover" ||
-                   mpath == "pass" || mpath == "std.error.pass") {
-          let op = "fail";
-          if (mpath == "recover" || mpath == "std.error.recover") {
-            op = "recover";
-          } else if (mpath == "pass" || mpath == "std.error.pass") {
-            op = "pass";
-          }
-          let start_span = out["span"];
-          let k = j + 1;
-          let args = [];
-          if (tok(toks, k)["kind"] != "lparen") {
-            return [node("error",
-                         span_dict(start_span, t["span"]),
-                         {"message": "macro expects parenthesized arguments",
-                          "token": "!"}), j + 1];
-          }
-          k += 1;
-          if (tok(toks, k)["kind"] != "rparen") {
-            let adone = false;
-            while (!adone) {
-              let ar = parse_expr(toks, k);
-              args.append_in_place(ar[0]);
-              k = ar[1];
-              if (tok(toks, k)["kind"] == "comma") {
-                k += 1;
-              } else {
-                adone = true;
-              }
-            }
-          }
-          if (tok(toks, k)["kind"] == "rparen") { k += 1; }
-          let end_span = span_dict(start_span, tok(toks, k - 1)["span"]);
-          if ((args).length() > 1) {
-            return [node("error", end_span,
-                         {"message": "macro expects 0 or 1 argument(s)",
-                          "token": "!"}), k];
-          }
-          let value = null;
-          if ((args).length() == 1) { value = args[0]; }
-          out = node("error_flow", end_span,
-                     {"op": op, "value": value});
-          j = k;
-        } else {
-          let r = parse_macro_site(toks, j, out, mpath, false,
-                                   out["span"], t["span"]);
-          out = r[0];
-          j = r[1];
-        }
+        let r = parse_macro_site(toks, j, out, mpath, false,
+                                 out["span"], t["span"]);
+        out = r[0];
+        j = r[1];
       } else if (t["kind"] == "ident" && t["text"] == "on" &&
                  tok(toks, j + 1)["kind"] == "ident" &&
                  tok(toks, j + 1)["text"] == "error") {
@@ -6431,7 +6373,9 @@ package parser {
     if (std.dict.has(parse_macros, name) == 1) {
       decl_e = parse_macros[name]["node"];
     }
-    if (decl_e == null) {
+    let bname = "";
+    if (decl_e == null) { bname = mp_builtin_canonical(name); }
+    if (decl_e == null && bname == "") {
       return mp_env_fail(env, span,
         "macro " + name + " is not a known built-in or user-defined macro");
     }
@@ -6449,6 +6393,9 @@ package parser {
       cblock = mp_clone(blk, sub);
       mp_env_merge_fail(env, sub);
       if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
+    }
+    if (bname != "") {
+      return mp_expand_builtin_macro(bname, receiver, args, cblock, span);
     }
     return mp_apply_macro(name, decl_e, receiver, args, cblock, span);
   }
@@ -6619,6 +6566,406 @@ package parser {
     return br;
   }
 
+  func mp_builtin_canonical(name) {
+    if (name == "capture" || name == "std.result.capture") {
+      return "std.result.capture";
+    }
+    if (name == "assert" || name == "std.assert.that") {
+      return "std.assert.that";
+    }
+    if (name == "assert_schema" || name == "std.assert.schema") {
+      return "std.assert.schema";
+    }
+    if (name == "lock" || name == "std.sync.lock") {
+      return "std.sync.lock";
+    }
+    if (name == "lock_as" || name == "std.sync.lock_as") {
+      return "std.sync.lock_as";
+    }
+    if (name == "try" || name == "std.error.try") {
+      return "std.error.try";
+    }
+    if (name == "catch" || name == "std.error.catch") {
+      return "std.error.catch";
+    }
+    if (name == "fail" || name == "std.error.fail") {
+      return "std.error.fail";
+    }
+    if (name == "recover" || name == "std.error.recover") {
+      return "std.error.recover";
+    }
+    if (name == "pass" || name == "std.error.pass") {
+      return "std.error.pass";
+    }
+    if (name == "wait" || name == "std.task.wait") {
+      return "std.task.wait";
+    }
+    if (name == "std.log.log") { return "std.log.log"; }
+    if (name == "std.log.log_to") { return "std.log.log_to"; }
+    return "";
+  }
+
+  func mp_builtin_diag(message, span) {
+    return node("error", span, {"message": message, "token": ""});
+  }
+
+  func mp_builtin_call_node(id, name, args, span) {
+    return node("call", span, {
+      "callee": node("builtin", span, {"id": id, "name": name}),
+      "args": args
+    });
+  }
+
+  func mp_builtin_expr_stmt(expr, span) {
+    return node("expr_stmt", span, {"expr": expr});
+  }
+
+  func mp_builtin_string(text, span) {
+    return node("string", span, {"value": "\"" + text + "\""});
+  }
+
+  func mp_builtin_entries_spread(entries) {
+    let i = 0;
+    while (i < (entries).length()) {
+      if (entries[i] != null && entries[i]["kind"] == "spread") {
+        return true;
+      }
+      i += 1;
+    }
+    return false;
+  }
+
+  func mp_builtin_log_level_ok(level) {
+    return level == "trace" || level == "debug" || level == "info" ||
+           level == "warn" || level == "error";
+  }
+
+  func mp_builtin_ident_value(entries, idx) {
+    if (idx >= (entries).length()) { return ""; }
+    let at = entries[idx];
+    if (at == null || at["kind"] != "ident") { return ""; }
+    return str(at["fields"]["value"]);
+  }
+
+  func mp_builtin_lock_name(entries, idx) {
+    if (idx >= (entries).length()) { return ""; }
+    let at = entries[idx];
+    if (at == null || at["kind"] != "ident") { return ""; }
+    return str(at["fields"]["value"]);
+  }
+
+  func mp_builtin_log_fields(entries, first) {
+    let out = std.list.builder();
+    let i = first;
+    while (i < (entries).length()) {
+      out.push(entries[i]);
+      i += 1;
+    }
+    return out.build();
+  }
+
+  func mp_builtin_log_emit_call(entries, level_text, span) {
+    let args = std.list.builder();
+    args.push(mp_builtin_string(level_text, span));
+    args.push(entries[1]);
+    let fields = mp_builtin_log_fields(entries, 2);
+    let fi = 0;
+    while (fi < (fields).length()) {
+      args.push(fields[fi]);
+      fi += 1;
+    }
+    return mp_builtin_call_node(234, "std.log.emit", args.build(), span);
+  }
+
+  func mp_builtin_log_expand(entries, span, has_logger) {
+    let name = "std.log.log";
+    if (has_logger) { name = "std.log.log_to"; }
+    if (has_logger) {
+      if ((entries).length() < 3) {
+        return mp_builtin_diag(
+          "macro expects more expression arguments: " + name, span);
+      }
+    } else {
+      if ((entries).length() < 2) {
+        return mp_builtin_diag(
+          "macro expects more expression arguments: " + name, span);
+      }
+    }
+    let level_idx = 0;
+    if (has_logger) { level_idx = 1; }
+    let level_text = mp_builtin_ident_value(entries, level_idx);
+    if (level_text == "") {
+      return mp_builtin_diag(
+        "ident fragment expects a plain identifier: level", span);
+    }
+    if (!mp_builtin_log_level_ok(level_text)) {
+      return mp_builtin_diag(
+        "unknown macro ident value: " + level_text, span);
+    }
+    if (!has_logger) {
+      let enabled_args = std.list.builder();
+      enabled_args.push(mp_builtin_string(level_text, span));
+      let enabled_call = mp_builtin_call_node(
+        237, "std.log.enabled", enabled_args.build(), span);
+      let emit_call = mp_builtin_log_emit_call(entries, level_text, span);
+      let emit_stmt = mp_builtin_expr_stmt(emit_call, span);
+      let then_block = node("block", span, {"items": [emit_stmt]});
+      let if_node = node("if", span, {
+        "cond": enabled_call,
+        "then": then_block,
+        "else": null
+      });
+      let null_stmt = mp_builtin_expr_stmt(
+        node("literal", span, {"value": "null"}), span);
+      let body = node("block", span, {"items": [if_node, null_stmt]});
+      return node("do_block", span, {"block": body, "from_try": false});
+    }
+    parse_builtin_seq += 1;
+    let hidden = "#log_target_" + str(parse_builtin_seq);
+    let let_node = node("let", span,
+                        {"name": hidden, "value": entries[0]});
+    let target1 = node("ident", span, {"value": hidden});
+    let enabled_args = std.list.builder();
+    enabled_args.push(mp_builtin_string(level_text, span));
+    let enabled_call = node("call", span, {
+      "callee": node("member", span,
+                     {"target": target1, "name": "enabled"}),
+      "args": enabled_args.build()
+    });
+    let target2 = node("ident", span, {"value": hidden});
+    let emit_args = std.list.builder();
+    emit_args.push(mp_builtin_string(level_text, span));
+    emit_args.push(entries[2]);
+    let fields = mp_builtin_log_fields(entries, 3);
+    let fi = 0;
+    while (fi < (fields).length()) {
+      emit_args.push(fields[fi]);
+      fi += 1;
+    }
+    let emit_call = node("call", span, {
+      "callee": node("member", span,
+                     {"target": target2, "name": "emit"}),
+      "args": emit_args.build()
+    });
+    let emit_stmt = mp_builtin_expr_stmt(emit_call, span);
+    let then_block = node("block", span, {"items": [emit_stmt]});
+    let if_node = node("if", span, {
+      "cond": enabled_call,
+      "then": then_block,
+      "else": null
+    });
+    let null_stmt = mp_builtin_expr_stmt(
+      node("literal", span, {"value": "null"}), span);
+    let body = node("block", span,
+                    {"items": [let_node, if_node, null_stmt]});
+    return node("do_block", span, {"block": body, "from_try": false});
+  }
+
+  func mp_builtin_lock_expand(entries, block_node, span, as_form) {
+    let name = "std.sync.lock";
+    if (as_form) { name = "std.sync.lock_as"; }
+    if (block_node == null) {
+      return mp_builtin_diag("macro " + name + " expects a block", span);
+    }
+    let want = 1;
+    if (as_form) { want = 2; }
+    if ((entries).length() != want) {
+      if (as_form) {
+        return mp_builtin_diag(
+          "macro " + name + " expects a place and a binding name", span);
+      }
+      return mp_builtin_diag(
+        "macro " + name + " expects 1 target argument", span);
+    }
+    if (mp_builtin_entries_spread(entries)) {
+      return mp_builtin_diag(
+        "macro " + name + " does not accept spread arguments", span);
+    }
+    let target = entries[0];
+    let binding = "";
+    if (as_form) {
+      binding = mp_builtin_lock_name(entries, 1);
+      if (binding == "") {
+        return mp_builtin_diag(
+          "macro " + name + " binding name must be an identifier", span);
+      }
+    } else {
+      if (target == null || target["kind"] != "ident") {
+        return mp_builtin_diag(
+          "macro " + name + " target must be a simple identifier; " +
+          "use lock_as! for fields and indexes", span);
+      }
+      binding = target["fields"]["value"];
+    }
+    let items = std.list.builder();
+    let src_items = block_node["fields"]["items"];
+    let si = 0;
+    while (si < (src_items).length()) {
+      items.push(src_items[si]);
+      si += 1;
+    }
+    let ret_ref = node("ident", span, {"value": binding});
+    items.push(node("return", span, {"value": ret_ref}));
+    let lambda_body = node("block", block_node["span"],
+                           {"items": items.build()});
+    let lambda = node("lambda", span, {
+      "name": "<lambda>",
+      "params": [binding],
+      "body": lambda_body
+    });
+    let callee = node("member", span, {"target": target, "name": "lock"});
+    return node("call", span, {"callee": callee, "args": [lambda]});
+  }
+
+  func mp_expand_builtin_macro(name, receiver, entries, block_node, span) {
+    if (receiver != null && name != "std.error.catch") {
+      return mp_builtin_diag(
+        "macro " + name + " does not accept a postfix receiver", span);
+    }
+    if (name == "std.error.fail" || name == "std.error.recover" ||
+        name == "std.error.pass") {
+      if (block_node != null) {
+        return mp_builtin_diag(
+          "macro " + name + " does not accept a block", span);
+      }
+      if ((entries).length() > 1) {
+        return mp_builtin_diag(
+          "macro " + name + " expects 0 or 1 arguments", span);
+      }
+      if (mp_builtin_entries_spread(entries)) {
+        return mp_builtin_diag(
+          "macro " + name + " does not accept spread arguments", span);
+      }
+      let op = "fail";
+      if (name == "std.error.recover") { op = "recover"; }
+      if (name == "std.error.pass") { op = "pass"; }
+      let value = null;
+      if ((entries).length() == 1) { value = entries[0]; }
+      return node("error_flow", span, {"op": op, "value": value});
+    }
+    if (name == "std.task.wait") {
+      if (block_node != null) {
+        return mp_builtin_diag("macro wait does not accept a block", span);
+      }
+      if ((entries).length() != 1) {
+        return mp_builtin_diag(
+          "macro wait expects 1 expression argument", span);
+      }
+      if (mp_builtin_entries_spread(entries)) {
+        return mp_builtin_diag(
+          "macro wait does not accept spread arguments", span);
+      }
+      let node_wait = parse_build_wait_call(entries[0], span);
+      node_wait["span"] = span;
+      return node_wait;
+    }
+    if (name == "std.result.capture") {
+      if (block_node == null) {
+        return mp_builtin_diag(
+          "macro std.result.capture expects a block", span);
+      }
+      if ((entries).length() != 0) {
+        return mp_builtin_diag(
+          "macro std.result.capture does not accept expression arguments",
+          span);
+      }
+      let thunk = node("lambda", block_node["span"], {
+        "name": "<lambda>",
+        "params": [],
+        "body": block_node
+      });
+      return mp_builtin_call_node(226, "std.result.capture", [thunk], span);
+    }
+    if (name == "std.assert.that") {
+      if (block_node != null) {
+        return mp_builtin_diag(
+          "macro std.assert.that does not accept a block", span);
+      }
+      if ((entries).length() < 1 || (entries).length() > 2) {
+        return mp_builtin_diag(
+          "macro std.assert.that expects 1 or 2 expression arguments", span);
+      }
+      if (mp_builtin_entries_spread(entries)) {
+        return mp_builtin_diag(
+          "macro std.assert.that does not accept spread arguments", span);
+      }
+      return mp_builtin_call_node(504, "std.assert.that", entries, span);
+    }
+    if (name == "std.assert.schema") {
+      if (block_node != null) {
+        return mp_builtin_diag(
+          "macro std.assert.schema does not accept a block", span);
+      }
+      if ((entries).length() != 2) {
+        return mp_builtin_diag(
+          "macro std.assert.schema expects 2 expression arguments", span);
+      }
+      if (mp_builtin_entries_spread(entries)) {
+        return mp_builtin_diag(
+          "macro std.assert.schema does not accept spread arguments", span);
+      }
+      return mp_builtin_call_node(505, "std.assert.schema", entries, span);
+    }
+    if (name == "std.error.try") {
+      if (block_node == null) {
+        return mp_builtin_diag("macro std.error.try expects a block", span);
+      }
+      if ((entries).length() != 0) {
+        return mp_builtin_diag(
+          "macro std.error.try does not accept expression arguments", span);
+      }
+      return node("do_block", span, {"block": block_node, "from_try": true});
+    }
+    if (name == "std.error.catch") {
+      if (receiver == null) {
+        return mp_builtin_diag(
+          "postfix macro std.error.catch requires a receiver", span);
+      }
+      if (block_node == null) {
+        return mp_builtin_diag(
+          "macro std.error.catch expects a block", span);
+      }
+      if ((entries).length() != 1) {
+        return mp_builtin_diag(
+          "macro std.error.catch expects 1 identifier argument", span);
+      }
+      let ident = mp_builtin_ident_value(entries, 0);
+      if (ident == "") {
+        return mp_builtin_diag(
+          "macro std.error.catch expects 1 identifier argument", span);
+      }
+      return node("on_error", span, {
+        "call": receiver,
+        "name": ident,
+        "body": block_node
+      });
+    }
+    if (name == "std.sync.lock") {
+      return mp_builtin_lock_expand(entries, block_node, span, false);
+    }
+    if (name == "std.sync.lock_as") {
+      return mp_builtin_lock_expand(entries, block_node, span, true);
+    }
+    if (name == "std.log.log") {
+      if (block_node != null) {
+        return mp_builtin_diag(
+          "macro does not accept a block: std.log.log", span);
+      }
+      return mp_builtin_log_expand(entries, span, false);
+    }
+    if (name == "std.log.log_to") {
+      if (block_node != null) {
+        return mp_builtin_diag(
+          "macro does not accept a block: std.log.log_to", span);
+      }
+      return mp_builtin_log_expand(entries, span, true);
+    }
+    return node("error", span,
+                {"message": "macro " + name +
+                           " is not a known built-in or user-defined macro",
+                 "token": name});
+  }
+
   func parse_macro_site(toks, bang_j, callee, name, is_postfix,
                         start_span, bang_span) {
     let k = bang_j + 1;
@@ -6628,9 +6975,13 @@ package parser {
     if (std.dict.has(parse_macros, name) == 1) {
       decl_node = parse_macros[name]["node"];
     }
+    let builtin_name = "";
+    if (decl_node == null) {
+      builtin_name = mp_builtin_canonical(name);
+    }
     let entries = [];
     if (tok(toks, k)["kind"] == "lparen") {
-      if (decl_node == null) {
+      if (decl_node == null && builtin_name == "") {
         k = skip_balanced(toks, k, "lparen", "rparen");
       } else {
         let r = mp_parse_call_args(toks, k, decl_node);
@@ -6661,6 +7012,12 @@ package parser {
                 "block": block_node};
       if (is_postfix) { df["receiver"] = callee; }
       return [node("macro_call", sp, df), k];
+    }
+    if (builtin_name != "") {
+      let receiver = null;
+      if (is_postfix) { receiver = callee; }
+      return [mp_expand_builtin_macro(builtin_name, receiver, entries,
+                                      block_node, sp), k];
     }
     if (decl_node == null) {
       return [node("error", sp,

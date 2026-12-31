@@ -38,10 +38,15 @@ Known differences being tracked separately:
   frontend tests (fragments, constraints, template placeholders, paste /
   stringify, hygiene, `#join`, `#each`, postfix macros, recursive-macro
   diagnostics and cross-package `export macro` / `import {name!}` resolution,
-  including cyclic macro imports); remaining gaps are expressions using
-  `is` (or `is` in macro expansions), generic function values (`id<int>`),
-  nested generic struct literals (`Box<list<T>>`), intersection type
-  annotations (`int & int`), `weak int? = null`, package-qualified struct
-  field access inside macro bodies, and built-in standard macros such as
-  `std.log.log!`. Complete generic callable inference and complete `ref` /
-  `weak` writeback / container conversion lowering remain future slices.
+  including cyclic macro imports), together with built-in standard macros
+  (`std.log.log!` / `std.log.log_to!`, `std.result.capture!`, `std.error.try!`
+  / `catch!`, `std.assert.that!` / `schema!`, `std.sync.lock!` / `lock_as!`,
+  `fail!` / `recover!` / `pass!` / `wait!` canonical paths and shorthand);
+  remaining gaps are expressions using `is` (or `is` in macro expansions),
+  generic function values (`id<int>`), nested generic struct literals
+  (`Box<list<T>>`), intersection type annotations (`int & int`),
+  `weak int? = null`, package-qualified struct field access inside macro
+  bodies, and package-qualified enum value access (for example
+  `std.log.Output.Stdout`). Complete generic callable inference and complete
+  `ref` / `weak` writeback / container conversion lowering remain future
+  slices.

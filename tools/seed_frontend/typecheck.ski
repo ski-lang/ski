@@ -4283,10 +4283,22 @@ package typecheck {
     return result;
   }
 
+  func tc_check_builtin_call(callee, args, node) {
+    let id = callee["fields"]["id"];
+    let arg_types = tc_check_expr_list(args);
+    if (id == 237) { return "bool"; }
+    if (id == 234) { return "null"; }
+    if (id == 504 || id == 505) { return "bool"; }
+    return "any";
+  }
+
   func tc_check_call_inner(node) {
     let fields = node["fields"];
     let callee = fields["callee"];
     let args = fields["args"];
+    if (callee["kind"] == "builtin") {
+      return tc_check_builtin_call(callee, args, node);
+    }
     if (callee["kind"] == "member") {
       return tc_check_call_member(node);
     }
@@ -5118,7 +5130,9 @@ package typecheck {
     }
     if (kind == "block" || kind == "do_block") {
       if (kind == "do_block") {
-        tc_scan_do_returns(fields["block"]);
+        if (!std.dict.get(fields, "from_try", false)) {
+          tc_scan_do_returns(fields["block"]);
+        }
       } else {
         let items = fields["items"];
         let i = 0;

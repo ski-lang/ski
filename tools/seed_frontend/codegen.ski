@@ -2281,6 +2281,12 @@ package codegen {
       cg_load_binding(binding, name);
       return;
     }
+    if (kind == "builtin") {
+      let bid = fields["id"];
+      let bidx = cg_add_const({"kind": 0, "tag": 14, "value": bid});
+      cg_emit(2, 0, 0, bidx);
+      return;
+    }
     if (kind == "group") {
       cg_compile_expr(fields["expr"]);
       return;
@@ -2882,6 +2888,12 @@ package codegen {
       return;
     }
     let handled = false;
+    if (callee["kind"] == "builtin") {
+      let bid = callee["fields"]["id"];
+      let bidx = cg_add_const({"kind": 0, "tag": 14, "value": bid});
+      cg_emit(2, 0, 0, bidx);
+      handled = true;
+    }
     if (callee["kind"] == "ident") {
       let name = callee["fields"]["value"];
       let builtin_id = cg_conversion_builtin(name);

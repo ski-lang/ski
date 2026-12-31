@@ -2610,6 +2610,176 @@ std.console.write_line(str(test_ternary()));
 ''',
         "12\n42\n2\nKind.A\nOpt.None\n1\n",
     ),
+    (
+        "builtin_log_macros",
+        '''import std;
+func mark(s: string): string {
+  std.console.write_line("eval:" + s);
+  return s;
+}
+std.log.set_level("error");
+std.log.log!(info, mark("hidden"), {"x": mark("field-hidden")});
+let a = std.log.log!(error, mark("shown"), {"x": mark("field-shown")});
+std.console.write_line("a=" + str(a));
+std.log.log!(warn, "warned");
+std.log.set_level("warn");
+std.log.log!(warn, mark("now-warn"));
+''',
+        "eval:shown\neval:field-shown\na=null\neval:now-warn\n",
+    ),
+    (
+        "builtin_log_to_macro",
+        '''import std;
+struct L1 { on: bool; }
+impl L1 {
+  func enabled(self, level) { std.console.write_line("L1.enabled:" + level); return self.on; }
+  func emit(self, level, msg, fields) {
+    std.console.write_line("L1.emit:" + level + ":" + msg + ":" + str(fields["k"]));
+    return null;
+  }
+}
+struct L2 { on: bool; }
+impl L2 {
+  func enabled(self, level) { std.console.write_line("L2.enabled:" + level); return self.on; }
+  func emit(self, level, msg) {
+    std.console.write_line("L2.emit:" + level + ":" + msg);
+    return null;
+  }
+}
+func make(): L1 {
+  std.console.write_line("make");
+  return L1 { on: true };
+}
+std.log.log_to!(make(), debug, "to logger", {"k": 1});
+let off = L1 { on: false };
+std.log.log_to!(off, debug, "never", {"k": std.error.fail!("no")});
+let two = L2 { on: true };
+let v = std.log.log_to!(two, error, "two");
+std.console.write_line("v=" + str(v));
+''',
+        "make\nL1.enabled:debug\nL1.emit:debug:to logger:1\n"
+        "L1.enabled:debug\nL2.enabled:error\nL2.emit:error:two\nv=null\n",
+    ),
+    (
+        "builtin_capture_macro",
+        '''import std;
+let r = capture! { return 42; };
+std.console.write_line(str(std.result.is_ok(r)));
+std.console.write_line(str(std.result.value(r)));
+let e = std.result.capture! { std.error.fail!("bad"); };
+std.console.write_line(str(std.result.is_err(e)));
+std.console.write_line(str(std.error.message(std.result.error(e))));
+let empty = capture! {};
+std.console.write_line(str(std.result.is_ok(empty)));
+std.console.write_line(str(std.result.value(empty)));
+func with_capture(): int {
+  let inner = capture! { return 7; };
+  return std.result.value(inner) + 1;
+}
+std.console.write_line(str(with_capture()));
+let s = capture! { fail!; };
+std.console.write_line(str(std.result.is_err(s)));
+let m = "boom";
+let sm = capture! { fail! m; };
+std.console.write_line(str(std.error.message(std.result.error(sm))));
+let cr = capture! { std.error.fail!("caught inside"); } on error(e) {
+  std.error.recover!(std.result.ok(1));
+};
+std.console.write_line(str(std.result.value(cr)));
+std.console.write_line(str(std.result.is_err(cr)));
+''',
+        "true\n42\ntrue\nbad\ntrue\nnull\n8\ntrue\nboom\n1\nfalse\n",
+    ),
+    (
+        "builtin_assert_macros",
+        '''import std;
+std.console.write_line(str(assert!(1 == 1)));
+std.console.write_line(str(assert!(1 == 1, "equal")));
+std.console.write_line(str(assert_schema!({"name": "alice"}, {"name": "string", "age?": "int"})));
+std.console.write_line(str(std.assert.that!(true)));
+std.console.write_line(str(std.assert.schema!({"a": 1}, {"a": "int"})));
+let r = std.result.capture(func() { std.assert.that!(false, "bad macro assert"); });
+std.console.write_line(str(std.result.is_err(r)));
+std.console.write_line(std.error.kind(std.result.error(r)));
+std.console.write_line(std.error.message(std.result.error(r)));
+let msg = "";
+std.assert.that!(false, "via on error") on error(e) {
+  msg = std.error.message(e);
+  std.error.recover!(null);
+};
+std.console.write_line(msg);
+let s = std.result.capture(func() { std.assert.schema!({"user": {"age": "old"}}, {"user": {"age": "int"}}); });
+std.console.write_line(std.error.message(std.result.error(s)));
+''',
+        "true\ntrue\ntrue\ntrue\ntrue\ntrue\nassert\nbad macro assert\n"
+        "via on error\nexpected int at value.user.age, got string\n",
+    ),
+    (
+        "builtin_try_catch_macros",
+        '''import std;
+let r = try! { 5; } catch!(e) { recover!(7); };
+std.console.write_line(str(r));
+let r2 = try! { std.error.fail!("boom"); } catch!(e) {
+  std.console.write_line("caught:" + str(e));
+  recover!(7);
+};
+std.console.write_line(str(r2));
+let r3 = try! { std.result.err("bad"); } catch!(e) {
+  std.console.write_line("caught:" + str(e));
+  recover!(7);
+};
+std.console.write_line(str(r3));
+func boom(): int { std.error.fail!(123); return 1; }
+let r4 = try! { boom(); } catch!(e) {
+  std.console.write_line("caught:" + str(e));
+  recover!(7);
+};
+std.console.write_line(str(r4));
+let r5 = std.error.try! {
+  std.error.fail!("boom");
+} std.error.catch!(e) {
+  std.console.write_line("caught:" + str(e));
+  recover!(7);
+};
+std.console.write_line(str(r5));
+let r6 = try! { 9; };
+std.console.write_line(str(r6));
+let r7 = try! { let x = 1; x + 1; };
+std.console.write_line(str(r7));
+func early(flag: bool): int {
+  if (flag) { return 1; }
+  let r = try! { return 42; };
+  return r;
+}
+std.console.write_line(str(early(false)));
+std.console.write_line(str(early(true)));
+''',
+        "5\ncaught:boom\n7\ncaught:bad\n7\ncaught:123\n7\ncaught:boom\n7\n"
+        "9\n2\n42\n1\n",
+    ),
+    (
+        "builtin_lock_macros",
+        '''import std;
+let m = std.thread.Locked(1);
+lock!(m) {
+  m = m + 1;
+}
+std.console.write_line(str(m.get()));
+lock_as!(m, v) {
+  v = v + 10;
+}
+std.console.write_line(str(m.get()));
+let r = lock!(m) { m = m * 2; };
+std.console.write_line(str(r));
+std.console.write_line(str(m.get()));
+let r2 = std.sync.lock!(m) { m = m + 3; };
+std.console.write_line(str(r2));
+std.console.write_line(str(m.get()));
+std.sync.lock_as!(m, q) { q = q + 1; };
+std.console.write_line(str(m.get()));
+''',
+        "2\n12\n24\n24\n27\n27\n28\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -3374,6 +3544,164 @@ ERROR_CASES = [
         'macro m(x: expr) { return #y; }\n',
         "PAR0001",
         "unknown macro placeholder",
+    ),
+    (
+        "builtin_log_missing_args",
+        'import std;\nstd.log.log!(info);\n',
+        "PAR0001",
+        "macro expects more expression arguments",
+    ),
+    (
+        "builtin_log_rejects_block",
+        'import std;\nstd.log.log!(info, "x") { 1; };\n',
+        "PAR0001",
+        "macro does not accept a block: std.log.log",
+    ),
+    (
+        "builtin_log_level_ident",
+        'import std;\nstd.log.log!("info", "x");\n',
+        "PAR0001",
+        "ident fragment expects a plain identifier: level",
+    ),
+    (
+        "builtin_log_unknown_level",
+        'import std;\nstd.log.log!(verbose, "x");\n',
+        "PAR0001",
+        "unknown macro ident value: verbose",
+    ),
+    (
+        "builtin_log_to_unknown_level",
+        'import std;\nlet lg = std.log.new({});\n'
+        'std.log.log_to!(lg, verbose, "x");\n',
+        "PAR0001",
+        "unknown macro ident value: verbose",
+    ),
+    (
+        "builtin_log_to_missing_args",
+        'import std;\nlet lg = std.log.new({});\n'
+        'std.log.log_to!(lg, debug);\n',
+        "PAR0001",
+        "macro expects more expression arguments",
+    ),
+    (
+        "builtin_log_alias_unknown",
+        'import std;\ninfo!("x");\n',
+        "PAR0001",
+        "macro info is not a known built-in or user-defined macro",
+    ),
+    (
+        "builtin_capture_requires_block",
+        'import std;\nlet r = capture!();\n',
+        "PAR0001",
+        "macro std.result.capture expects a block",
+    ),
+    (
+        "builtin_capture_rejects_args",
+        'import std;\nlet r = capture!(1) {};\n',
+        "PAR0001",
+        "macro std.result.capture does not accept expression arguments",
+    ),
+    (
+        "builtin_try_requires_block",
+        'import std;\ntry!;\n',
+        "PAR0001",
+        "macro std.error.try expects a block",
+    ),
+    (
+        "builtin_try_rejects_args",
+        'import std;\nlet r = try!(1) { 5; };\n',
+        "PAR0001",
+        "macro std.error.try does not accept expression arguments",
+    ),
+    (
+        "builtin_catch_requires_receiver",
+        'import std;\nstd.error.catch!(e) { recover!(1); };\n',
+        "PAR0001",
+        "postfix macro std.error.catch requires a receiver",
+    ),
+    (
+        "builtin_catch_requires_block",
+        'import std;\nlet r = try! { 5; } catch!(e);\n',
+        "PAR0001",
+        "macro std.error.catch expects a block",
+    ),
+    (
+        "builtin_catch_ident_arg",
+        'import std;\nlet r = try! { 5; } catch!(e, 2) { recover!(1); };\n',
+        "PAR0001",
+        "macro std.error.catch expects 1 identifier argument",
+    ),
+    (
+        "builtin_assert_arity",
+        'import std;\nassert!();\n',
+        "PAR0001",
+        "macro std.assert.that expects 1 or 2 expression arguments",
+    ),
+    (
+        "builtin_assert_rejects_block",
+        'import std;\nassert!(true) { 1; };\n',
+        "PAR0001",
+        "macro std.assert.that does not accept a block",
+    ),
+    (
+        "builtin_assert_rejects_spread",
+        'import std;\nlet xs = [true];\nassert!(...xs);\n',
+        "PAR0001",
+        "macro std.assert.that does not accept spread arguments",
+    ),
+    (
+        "builtin_assert_schema_arity",
+        'import std;\nlet x = assert_schema!(1);\n',
+        "PAR0001",
+        "macro std.assert.schema expects 2 expression arguments",
+    ),
+    (
+        "builtin_lock_requires_block",
+        'import std;\nlet m = 1;\nlock!(m);\n',
+        "PAR0001",
+        "macro std.sync.lock expects a block",
+    ),
+    (
+        "builtin_lock_target_ident",
+        'import std;\nlet m = 1;\nlock!(m + 1) { }\n',
+        "PAR0001",
+        "macro std.sync.lock target must be a simple identifier",
+    ),
+    (
+        "builtin_lock_as_binding_ident",
+        'import std;\nlet m = 1;\nlock_as!(m, 1) { }\n',
+        "PAR0001",
+        "macro std.sync.lock_as binding name must be an identifier",
+    ),
+    (
+        "builtin_lock_as_arity",
+        'import std;\nlet m = 1;\nlock_as!(m) { }\n',
+        "PAR0001",
+        "macro std.sync.lock_as expects a place and a binding name",
+    ),
+    (
+        "builtin_lock_rejects_spread",
+        'import std;\nlet xs = [1];\nlock!(...xs) { };\n',
+        "PAR0001",
+        "macro std.sync.lock does not accept spread arguments",
+    ),
+    (
+        "builtin_postfix_receiver_rejected",
+        'import std;\nstd.console.write_line(str(1 fail!()));\n',
+        "PAR0001",
+        "macro std.error.fail does not accept a postfix receiver",
+    ),
+    (
+        "builtin_fail_extra_args",
+        'import std;\nstd.error.fail!(1, 2);\n',
+        "PAR0001",
+        "macro std.error.fail expects 0 or 1 arguments",
+    ),
+    (
+        "builtin_fail_rejects_block",
+        'import std;\nfail! { std.console.write_line(1); };\n',
+        "PAR0001",
+        "macro std.error.fail does not accept a block",
     ),
 ]
 
