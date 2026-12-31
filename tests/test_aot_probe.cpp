@@ -1473,7 +1473,7 @@ bool run_from_source() {
                 uint32_t fields = 0;
                 value_method_plan_ok =
                     def && add_method && bump_method && label_method &&
-                    run_ir && add_ir &&
+                    run_ir && run_ir->scalar_plan.eligible && add_ir &&
                     ski::bc::scalar_plan_flattened_method(
                         *add_ir, add_ir->scalar_plan, fields) &&
                     fields == 1 && add_ir->scalar_plan.eligible &&

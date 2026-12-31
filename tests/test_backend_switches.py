@@ -176,6 +176,19 @@ ERROR_PROGRAM = (
     "std.console.write_line(str(calc(0)));\n",
 )
 
+METHOD_ERROR_PROGRAM = (
+    "method-overflow-errors",
+    "struct ErrorCounter { n: int; }\n"
+    "impl ErrorCounter {\n"
+    "  func add(self, d) { return self.n + d; }\n"
+    "}\n"
+    "func run(): int {\n"
+    "  let c = ErrorCounter { n: 9223372036854775807 };\n"
+    "  return c.add(1);\n"
+    "}\n"
+    "run();\n",
+)
+
 VM_SWITCHES = [
     ("vm-default", {}),
     ("vm-scalar-off", {"SKI_SCALAR_FASTPATH": "0"}),
@@ -385,54 +398,58 @@ def main():
 
         checked += check_default_enable(binary, temp, failures)
 
-        error_name, error_source = ERROR_PROGRAM
-        error_script = temp / f"{error_name}.ski"
-        error_script.write_text(error_source, encoding="utf-8")
-        backends = [
-            ("vm", {"SKI_JIT": "0"}, VM_SWITCHES),
-            ("jit", {"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "0"},
-             JIT_SWITCHES),
-        ]
-        for backend_name, base, switches in backends:
-            baseline = execute(binary, error_script, {}, base)
-            for cfg_name, cfg in switches[1:]:
-                proc = execute(binary, error_script, cfg, base)
-                checked += 1
-                if (proc.returncode != baseline.returncode or
-                        proc.stdout != baseline.stdout or
-                        proc.stderr != baseline.stderr):
-                    failures.append(
-                        f"{error_name}/{backend_name}/{cfg_name}: "
-                        f"diagnostic mismatch rc={proc.returncode} "
-                        f"err={proc.stderr!r} baseline={baseline.stderr!r}")
-        if aot_available:
-            baseline_image = None
-            for cfg_name, cfg in AOT_SWITCHES[:2]:
-                image_dir = temp / f"error-{cfg_name}"
-                image_dir.mkdir()
-                image, build_proc = build_aot(
-                    binary, error_script, image_dir, cfg)
-                if image is None:
-                    if args.require_aot:
-                        failures.append(
-                            f"{error_name}/{cfg_name}: AOT build failed: "
-                            f"{build_proc.stderr.strip()}")
-                    break
-                proc = run([binary, "image", "run", image], clean_env())
-                if baseline_image is None:
-                    baseline_image = proc
-                else:
+        for error_name, error_source in (
+                ERROR_PROGRAM, METHOD_ERROR_PROGRAM):
+            error_script = temp / f"{error_name}.ski"
+            error_script.write_text(error_source, encoding="utf-8")
+            backends = [
+                ("vm", {"SKI_JIT": "0"}, VM_SWITCHES),
+                ("jit", {"SKI_JIT": "1", "SKI_JIT_THRESHOLD": "0"},
+                 JIT_SWITCHES),
+            ]
+            for backend_name, base, switches in backends:
+                baseline = execute(binary, error_script, {}, base)
+                for cfg_name, cfg in switches[1:]:
+                    proc = execute(binary, error_script, cfg, base)
                     checked += 1
-                    first_line = proc.stderr.splitlines()[:1]
-                    baseline_line = baseline_image.stderr.splitlines()[:1]
-                    if (proc.returncode != baseline_image.returncode or
-                            proc.stdout != baseline_image.stdout or
-                            first_line != baseline_line):
+                    if (proc.returncode != baseline.returncode or
+                            proc.stdout != baseline.stdout or
+                            proc.stderr != baseline.stderr):
                         failures.append(
-                            f"{error_name}/{cfg_name}: AOT diagnostic "
-                            f"mismatch rc={proc.returncode} "
+                            f"{error_name}/{backend_name}/{cfg_name}: "
+                            f"diagnostic mismatch rc={proc.returncode} "
                             f"err={proc.stderr!r} "
-                            f"baseline={baseline_image.stderr!r}")
+                            f"baseline={baseline.stderr!r}")
+            if aot_available:
+                baseline_image = None
+                for cfg_name, cfg in AOT_SWITCHES[:2]:
+                    image_dir = temp / f"error-{error_name}-{cfg_name}"
+                    image_dir.mkdir()
+                    image, build_proc = build_aot(
+                        binary, error_script, image_dir, cfg)
+                    if image is None:
+                        if args.require_aot:
+                            failures.append(
+                                f"{error_name}/{cfg_name}: AOT build "
+                                f"failed: {build_proc.stderr.strip()}")
+                        break
+                    proc = run([binary, "image", "run", image], clean_env())
+                    if baseline_image is None:
+                        baseline_image = proc
+                    else:
+                        checked += 1
+                        first_line = proc.stderr.splitlines()[:1]
+                        baseline_line = (
+                            baseline_image.stderr.splitlines()[:1])
+                        if (proc.returncode !=
+                                baseline_image.returncode or
+                                proc.stdout != baseline_image.stdout or
+                                first_line != baseline_line):
+                            failures.append(
+                                f"{error_name}/{cfg_name}: AOT diagnostic "
+                                f"mismatch rc={proc.returncode} "
+                                f"err={proc.stderr!r} "
+                                f"baseline={baseline_image.stderr!r}")
 
     if failures:
         for failure in failures:

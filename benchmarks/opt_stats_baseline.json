@@ -299,8 +299,8 @@
         "inferred": 6,
         "total": 6
       },
-      "eligible_function_ratio": 0.3333,
-      "eligible_instructions": 4,
+      "eligible_function_ratio": 0.6667,
+      "eligible_instructions": 28,
       "facts": {
         "hint": 5,
         "proven": 18,
@@ -315,7 +315,7 @@
         "typevar": 0,
         "union": 0
       },
-      "ineligible_functions": 2,
+      "ineligible_functions": 1,
       "infer_any": 28,
       "infer_any_ratio": 0.3733,
       "infer_by_kind": {
@@ -333,17 +333,17 @@
       "infer_total": 75,
       "infer_typevar": 2,
       "infer_union": 0,
-      "instructions": 114,
+      "instructions": 111,
       "ir_types": {
         "fallback": {},
         "instructions": {
-          "analyzed": 114,
-          "scalar-valid-ops": 48,
-          "total": 114
+          "analyzed": 111,
+          "scalar-valid-ops": 54,
+          "total": 111
         },
         "operand_facts": {
-          "dynamic": 109,
-          "exact": 22,
+          "dynamic": 97,
+          "exact": 28,
           "unknown": 0
         },
         "units": {
@@ -373,14 +373,13 @@
         "union": 0
       },
       "scalar_fallback": {
-        "closure-or-upvalue": 1,
-        "return-type-unchecked": 1
+        "closure-or-upvalue": 1
       },
-      "scalar_functions": 1,
-      "scalar_ops_total": 4,
-      "scalar_ops_typed": 4,
-      "slot_scalar_typed": 2,
-      "slot_total": 3
+      "scalar_functions": 2,
+      "scalar_ops_total": 28,
+      "scalar_ops_typed": 18,
+      "slot_scalar_typed": 3,
+      "slot_total": 4
     },
     "runtime_mixed_bench": {
       "any_by_kind": {

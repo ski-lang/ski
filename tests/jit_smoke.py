@@ -307,6 +307,21 @@ def main():
         )
         ok &= compare(binary, "method-error", method_error)
 
+        method_overflow = tmp_path / "method_overflow.ski"
+        method_overflow.write_text(
+            "struct Counter { n: int; }\n"
+            "impl Counter {\n"
+            "  func add(self, d) { return self.n + d; }\n"
+            "}\n"
+            "func f(n) {\n"
+            "  let c = Counter { n: 9223372036854775807 };\n"
+            "  return c.add(1);\n"
+            "}\n"
+            "f(0);\n",
+            encoding="utf-8",
+        )
+        ok &= compare(binary, "method-overflow-error", method_overflow)
+
         top_error = tmp_path / "top_error.ski"
         top_error.write_text(
             "import std;\nlet total = 0;\n"

@@ -1,5 +1,9 @@
 #include "compiler_optimize.h"
 
+#include "ast.h"
+#include "compiler.h"
+#include "diagnostics.h"
+#include "scalar_contract.h"
 #include "structtype.h"
 #include "structeval.h"
 #include "value_ops.h"
@@ -654,10 +658,378 @@ struct struct_slot_sroa {
     uint32_t new_struct_pc = 0;
     uint32_t define_slot_pc = 0;
     uint32_t pop_pc = 0;
+    struct_def *def = nullptr;
     std::vector<uint32_t> field_stack_positions;
     std::vector<uint32_t> field_slots;
     std::unordered_map<std::string, uint32_t> field_slot_by_name;
+    std::unordered_map<std::string, const value_t *> initial_field_values;
 };
+
+struct ConstScalar {
+    ski::bc::ScalarKind kind = ski::bc::ScalarKind::None;
+    std::uint64_t bits = 0;
+};
+
+bool scalar_bits_from_value(const value_t *value, ConstScalar &out) {
+    out = ConstScalar{};
+    if (!value)
+        return false;
+    switch (value->type) {
+        case T_int:
+            out.kind = ski::bc::ScalarKind::Int;
+            out.bits = static_cast<std::uint64_t>(
+                static_cast<std::int64_t>(
+                    ((const int_value_t *)value)->value));
+            return true;
+        case T_float: {
+            out.kind = ski::bc::ScalarKind::Float;
+            const double d = ((const float_value_t *)value)->value;
+            std::memcpy(&out.bits, &d, sizeof(out.bits));
+            return true;
+        }
+        case T_bool:
+            out.kind = ski::bc::ScalarKind::Bool;
+            out.bits = ((const bool_value_t *)value)->value ? 1 : 0;
+            return true;
+        case T_char:
+            out.kind = ski::bc::ScalarKind::Char;
+            out.bits = ((const char_value_t *)value)->value;
+            return true;
+        case T_byte:
+            out.kind = ski::bc::ScalarKind::Byte;
+            out.bits = ((const byte_value_t *)value)->value & 0xffu;
+            return true;
+        default:
+            return false;
+    }
+}
+
+value_t *box_scalar_const(const ConstScalar &value) {
+    switch (value.kind) {
+        case ski::bc::ScalarKind::Int:
+            return newintval_fast(static_cast<long long>(value.bits));
+        case ski::bc::ScalarKind::Float: {
+            double d = 0.0;
+            std::memcpy(&d, &value.bits, sizeof(d));
+            return newfloatval(d);
+        }
+        case ski::bc::ScalarKind::Bool:
+            return newboolval(value.bits != 0);
+        case ski::bc::ScalarKind::Char:
+            return newcharval(static_cast<unsigned int>(value.bits));
+        case ski::bc::ScalarKind::Byte:
+            return newbyteval(static_cast<unsigned int>(value.bits & 0xffu));
+        default:
+            return nullptr;
+    }
+}
+
+bool scalar_const_truthy(const ConstScalar &value) {
+    if (value.kind == ski::bc::ScalarKind::Float) {
+        double d = 0.0;
+        std::memcpy(&d, &value.bits, sizeof(d));
+        return d != 0.0;
+    }
+    if (value.kind == ski::bc::ScalarKind::Char)
+        return true;
+    return value.bits != 0;
+}
+
+bool scalar_const_binary(ski::bc::Op op, const ConstScalar &lhs,
+                         const ConstScalar &rhs,
+                         ski::bc::ScalarKind result_kind,
+                         std::uint64_t &out) {
+    using K = ski::bc::ScalarKind;
+    char source = 0;
+    switch (op) {
+        case ski::bc::Op::Add: source = '+'; break;
+        case ski::bc::Op::Sub: source = '-'; break;
+        case ski::bc::Op::Mul: source = '*'; break;
+        case ski::bc::Op::Div: source = '/'; break;
+        case ski::bc::Op::Mod: source = '%'; break;
+        case ski::bc::Op::BitAnd: source = '&'; break;
+        case ski::bc::Op::BitOr: source = '|'; break;
+        case ski::bc::Op::BitXor: source = '^'; break;
+        case ski::bc::Op::Shl: source = 's'; break;
+        case ski::bc::Op::Shr: source = 'r'; break;
+        case ski::bc::Op::Ushr: source = 'z'; break;
+        default: return false;
+    }
+    if (result_kind == K::Int) {
+        if (lhs.kind == K::Float || rhs.kind == K::Float)
+            return false;
+        const long long a = lhs.kind == K::Byte
+                                ? static_cast<long long>(lhs.bits & 0xffu)
+                                : static_cast<long long>(lhs.bits);
+        const long long b = rhs.kind == K::Byte
+                                ? static_cast<long long>(rhs.bits & 0xffu)
+                                : static_cast<long long>(rhs.bits);
+        long long result = 0;
+        if ((source == 's' || source == 'r' || source == 'z') &&
+            (lhs.kind == K::Byte || rhs.kind == K::Byte)) {
+            if (!ski::scalar::byte_mixed_shift(
+                    source, a, b, lhs.kind == K::Byte, result))
+                return false;
+        } else if (!ski::scalar::int_binary(source, a, b, result)) {
+            return false;
+        }
+        out = static_cast<std::uint64_t>(result);
+        return true;
+    }
+    if (result_kind == K::Byte) {
+        if (lhs.kind != K::Byte || rhs.kind != K::Byte)
+            return false;
+        long long result = 0;
+        if (!ski::scalar::byte_binary(
+                source, static_cast<long long>(lhs.bits & 0xffu),
+                static_cast<long long>(rhs.bits & 0xffu), result))
+            return false;
+        out = static_cast<std::uint64_t>(result & 0xff);
+        return true;
+    }
+    if (result_kind == K::Float) {
+        auto as_double = [](const ConstScalar &value) -> double {
+            if (value.kind == K::Float) {
+                double d = 0.0;
+                std::memcpy(&d, &value.bits, sizeof(d));
+                return d;
+            }
+            if (value.kind == K::Byte)
+                return static_cast<double>(value.bits & 0xffu);
+            if (value.kind == K::Int)
+                return static_cast<double>(
+                    static_cast<long long>(value.bits));
+            return 0.0;
+        };
+        if (lhs.kind == K::Bool || lhs.kind == K::Char ||
+            rhs.kind == K::Bool || rhs.kind == K::Char)
+            return false;
+        double result = 0.0;
+        if (!ski::scalar::float_binary(source, as_double(lhs),
+                                       as_double(rhs), result))
+            return false;
+        std::memcpy(&out, &result, sizeof(out));
+        return true;
+    }
+    return false;
+}
+
+bool evaluate_constant_method_ir(const BytecodeIr &ir,
+                                 const std::vector<ConstScalar> &initial,
+                                 ConstScalar &result) {
+    const ski::bc::ScalarPlan &plan = ir.scalar_plan;
+    if (!plan.eligible || plan.version != 1 ||
+        plan.ops.size() != ir.code.size() || ir.checks_return_type)
+        return false;
+    uint32_t fields = 0;
+    if (!ski::bc::scalar_plan_flattened_method(ir, plan, fields) ||
+        plan.params.size() != initial.size())
+        return false;
+    for (std::size_t i = 0; i < initial.size(); ++i) {
+        if (i >= plan.params.size() ||
+            plan.params[i].kind != initial[i].kind ||
+            plan.params[i].kind == ski::bc::ScalarKind::None)
+            return false;
+    }
+    std::vector<ConstScalar> params = initial;
+    std::vector<ConstScalar> stack;
+    stack.reserve(8);
+    for (std::size_t pc = 0; pc < ir.code.size(); ++pc) {
+        const Instr &ins = ir.code[pc];
+        const ski::bc::Op op = static_cast<ski::bc::Op>(ins.op);
+        const ski::bc::ScalarOpInfo &info = plan.ops[pc];
+        switch (op) {
+            case ski::bc::Op::Nop:
+                break;
+            case ski::bc::Op::LoadNull:
+                return false;
+            case ski::bc::Op::LoadParam: {
+                const uint32_t mapped = ski::bc::scalar_plan_ir_param_index(
+                    ir, plan, ins.b);
+                if (mapped == UINT32_MAX || mapped >= params.size())
+                    return false;
+                stack.push_back(params[mapped]);
+                break;
+            }
+            case ski::bc::Op::LoadConst: {
+                if (ins.b >= ir.consts.size())
+                    return false;
+                const ski::bc::Constant &constant = ir.consts[ins.b];
+                if (constant.kind != ski::bc::ConstantKind::Value ||
+                    !constant.value)
+                    return false;
+                ConstScalar value;
+                if (!scalar_bits_from_value(constant.value.get(), value) ||
+                    value.kind != info.result_kind)
+                    return false;
+                stack.push_back(value);
+                break;
+            }
+            case ski::bc::Op::GetIndexBaseCached: {
+                if (ins.b >= ir.index_ops.size() ||
+                    info.result_kind == ski::bc::ScalarKind::None)
+                    return false;
+                const ski::bc::IndexDesc &desc = ir.index_ops[ins.b];
+                if (desc.base_kind != ski::bc::IndexBaseKind::Param ||
+                    desc.base_index != 0 || desc.fields.size() != 1 ||
+                    !desc.fields[0] ||
+                    (!desc.slices.empty() && desc.slices[0]) ||
+                    desc.field_hint < 1 || desc.field_hint > fields)
+                    return false;
+                const uint32_t field =
+                    static_cast<uint32_t>(desc.field_hint - 1);
+                if (field >= params.size() ||
+                    params[field].kind != info.result_kind)
+                    return false;
+                stack.push_back(params[field]);
+                break;
+            }
+            case ski::bc::Op::Add:
+            case ski::bc::Op::Sub:
+            case ski::bc::Op::Mul:
+            case ski::bc::Op::Div:
+            case ski::bc::Op::Mod:
+            case ski::bc::Op::BitAnd:
+            case ski::bc::Op::BitOr:
+            case ski::bc::Op::BitXor:
+            case ski::bc::Op::Shl:
+            case ski::bc::Op::Shr:
+            case ski::bc::Op::Ushr: {
+                if (stack.size() < 2)
+                    return false;
+                const ConstScalar rhs = stack.back();
+                stack.pop_back();
+                const ConstScalar lhs = stack.back();
+                stack.pop_back();
+                if (lhs.kind != info.lhs_kind ||
+                    rhs.kind != info.rhs_kind ||
+                    info.result_kind == ski::bc::ScalarKind::None)
+                    return false;
+                ConstScalar out;
+                out.kind = info.result_kind;
+                if (!scalar_const_binary(op, lhs, rhs, out.kind, out.bits))
+                    return false;
+                stack.push_back(out);
+                break;
+            }
+            case ski::bc::Op::Neg: {
+                if (stack.empty() || ins.flags != 0)
+                    return false;
+                ConstScalar value = stack.back();
+                stack.pop_back();
+                if (value.kind != info.lhs_kind ||
+                    value.kind != info.result_kind)
+                    return false;
+                using K = ski::bc::ScalarKind;
+                if (value.kind == K::Int) {
+                    long long out = 0;
+                    if (!ski::scalar::int_negate(
+                            static_cast<long long>(value.bits), out))
+                        return false;
+                    value.bits = static_cast<std::uint64_t>(out);
+                } else if (value.kind == K::Float) {
+                    double d = 0.0;
+                    std::memcpy(&d, &value.bits, sizeof(d));
+                    double out = 0.0;
+                    ski::scalar::float_negate(d, out);
+                    std::memcpy(&value.bits, &out, sizeof(out));
+                } else if (value.kind == K::Byte) {
+                    value.bits =
+                        (0u - (static_cast<unsigned>(value.bits) & 0xffu)) &
+                        0xffu;
+                } else {
+                    return false;
+                }
+                stack.push_back(value);
+                break;
+            }
+            case ski::bc::Op::BitNot: {
+                if (stack.empty() || ins.flags != 0)
+                    return false;
+                ConstScalar value = stack.back();
+                stack.pop_back();
+                if (value.kind != info.lhs_kind ||
+                    value.kind != info.result_kind ||
+                    (value.kind != ski::bc::ScalarKind::Int &&
+                     value.kind != ski::bc::ScalarKind::Byte))
+                    return false;
+                value.bits = ~value.bits;
+                if (value.kind == ski::bc::ScalarKind::Byte)
+                    value.bits &= 0xffu;
+                stack.push_back(value);
+                break;
+            }
+            case ski::bc::Op::Not: {
+                if (stack.empty() || ins.flags != 0)
+                    return false;
+                ConstScalar value = stack.back();
+                stack.pop_back();
+                if (value.kind != info.lhs_kind ||
+                    info.result_kind != ski::bc::ScalarKind::Bool)
+                    return false;
+                ConstScalar out;
+                out.kind = ski::bc::ScalarKind::Bool;
+                out.bits = scalar_const_truthy(value) ? 0 : 1;
+                stack.push_back(out);
+                break;
+            }
+            case ski::bc::Op::Return: {
+                if (stack.size() != 1 || pc + 1 != ir.code.size())
+                    return false;
+                const ConstScalar value = stack.back();
+                if (value.kind != plan.return_kind ||
+                    value.kind != info.lhs_kind)
+                    return false;
+                result = value;
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
+bool evaluate_constant_method_call(const function_code *method_code,
+                                   const std::vector<ConstScalar> &initial,
+                                   ConstScalar &result) {
+    if (!method_code || method_code->variadic ||
+        method_code->is_generator || !method_code->is_method ||
+        method_code->generic_params.size() != 0 ||
+        method_code->nparams != method_code->required_params)
+        return false;
+    if (!function_body_ast(const_cast<function_code *>(method_code)))
+        return false;
+    static SKI_THREAD_LOCAL std::unordered_set<const function_code *> active;
+    if (!active.insert(method_code).second)
+        return false;
+    struct active_guard {
+        const function_code *code;
+        ~active_guard() { active.erase(code); }
+    } guard{method_code};
+    struct probe_suppress_guard {
+        bool saved;
+        probe_suppress_guard() : saved(yyerror_is_suppressed()) {
+            yyerror_set_suppressed(true);
+            diag_suppress_push();
+        }
+        ~probe_suppress_guard() {
+            diag_suppress_pop();
+            yyerror_set_suppressed(saved);
+        }
+    };
+    ski::bc::BytecodeIrPtr method_ir;
+    {
+        probe_suppress_guard suppress;
+        std::string error;
+        method_ir = ski_compile_function_body(
+            const_cast<function_code *>(method_code),
+            method_code->package, error);
+    }
+    if (!method_ir)
+        return false;
+    return evaluate_constant_method_ir(*method_ir, initial, result);
+}
 
 /*
  * Scalarize read-only, non-escaping local structs whose fields are all
@@ -792,15 +1164,218 @@ bool scalarize_local_struct_slots(BytecodeIr &ir) {
         candidate.new_struct_pc = static_cast<uint32_t>(pc);
         candidate.define_slot_pc = static_cast<uint32_t>(pc + 1);
         candidate.pop_pc = static_cast<uint32_t>(pc + 2);
+        candidate.def = def;
         candidate.field_stack_positions = field_slots;
         candidate.field_slots = std::move(field_slots);
-        for (uint32_t i = 0; i < nfields; ++i)
+        for (uint32_t i = 0; i < nfields; ++i) {
             candidate.field_slot_by_name.emplace(
                 construct.fields[i], i);
+            candidate.initial_field_values.emplace(
+                construct.fields[i],
+                ir.consts[ir.code[init_start + i].b].value.get());
+        }
         candidates.emplace(candidate.slot, std::move(candidate));
     }
     if (candidates.empty())
         return false;
+
+    // Fold readonly value-receiver method calls on non-escaping local struct
+    // literals with scalar constant fields and scalar constant arguments.
+    // Only pure scalar method IR is evaluated, and any failure leaves the
+    // original call untouched so diagnostics and fallback semantics stay
+    // identical.  Removing the call lets the receiver SROA pass scalarize the
+    // fields and makes the surrounding loop eligible for the shared plan.
+    struct fold_site {
+        uint32_t start = 0;
+        uint32_t call = 0;
+        std::vector<uint32_t> arg_pcs;
+        ConstScalar result;
+    };
+    for (auto &entry : candidates) {
+        struct_slot_sroa &candidate = entry.second;
+        if (!candidate.def || candidate.initial_field_values.empty())
+            continue;
+        std::vector<fold_site> sites;
+        std::vector<uint8_t> in_site(count, 0);
+        for (size_t pc = 0; pc < count; ++pc) {
+            if (in_site[pc])
+                continue;
+            const Instr &head = ir.code[pc];
+            if (static_cast<Op>(head.op) != Op::LoadSlot ||
+                head.flags != 0 || head.b != candidate.slot)
+                continue;
+            std::vector<uint32_t> arg_pcs;
+            std::vector<ConstScalar> arg_values;
+            size_t q = pc + 1;
+            while (q < count) {
+                const Instr &arg = ir.code[q];
+                if (static_cast<Op>(arg.op) != Op::LoadConst ||
+                    arg.flags != 0 || arg.b >= ir.consts.size() ||
+                    ir.consts[arg.b].kind != ConstantKind::Value ||
+                    !ir.consts[arg.b].value)
+                    break;
+                ConstScalar value;
+                if (!scalar_bits_from_value(
+                        ir.consts[arg.b].value.get(), value)) {
+                    arg_pcs.clear();
+                    arg_values.clear();
+                    break;
+                }
+                arg_pcs.push_back(static_cast<uint32_t>(q));
+                arg_values.push_back(value);
+                ++q;
+            }
+            if (q >= count || arg_pcs.size() != arg_values.size())
+                continue;
+            const Instr &call = ir.code[q];
+            if (static_cast<Op>(call.op) != Op::CallMethod ||
+                (call.flags & 1u) != 0 ||
+                call.a != arg_pcs.size() ||
+                call.b >= ir.consts.size() ||
+                ir.consts[call.b].kind != ConstantKind::Name)
+                continue;
+            bool jump_inside = false;
+            for (size_t j = pc + 1; j <= q; ++j)
+                if (j < jump_targets.size() && jump_targets[j]) {
+                    jump_inside = true;
+                    break;
+                }
+            if (jump_inside)
+                continue;
+            ski::intrusive_ptr<function_def> method =
+                structtype_method(candidate.def,
+                                  ir.consts[call.b].name);
+            if (!method || !method->code || !method->code->is_method ||
+                structtype_method_self_is_inout(method.get()) ||
+                method->code->nparams !=
+                    static_cast<int>(arg_values.size() + 1))
+                continue;
+            std::vector<ConstScalar> initial;
+            initial.reserve(candidate.def->fields.size() +
+                            arg_values.size());
+            bool fields_ok = true;
+            for (const field_def &field : candidate.def->fields) {
+                auto it = candidate.initial_field_values.find(field.name);
+                ConstScalar value;
+                if (it == candidate.initial_field_values.end() ||
+                    !scalar_bits_from_value(it->second, value)) {
+                    fields_ok = false;
+                    break;
+                }
+                initial.push_back(value);
+            }
+            if (!fields_ok)
+                continue;
+            for (const ConstScalar &arg : arg_values)
+                initial.push_back(arg);
+            ConstScalar result;
+            if (!evaluate_constant_method_call(method->code.get(),
+                                               initial, result))
+                continue;
+            fold_site site;
+            site.start = static_cast<uint32_t>(pc);
+            site.call = static_cast<uint32_t>(q);
+            site.arg_pcs = std::move(arg_pcs);
+            site.result = result;
+            for (size_t j = pc; j <= q; ++j)
+                in_site[j] = 1;
+            sites.push_back(std::move(site));
+            pc = q;
+        }
+        if (sites.empty())
+            continue;
+        bool safe = true;
+        for (const ski::bc::StoreBackDesc &store_back :
+             ir.store_back_descs) {
+            if (store_back.index_desc < ir.index_ops.size()) {
+                const ski::bc::IndexDesc &desc =
+                    ir.index_ops[store_back.index_desc];
+                if (desc.base_kind == ski::bc::IndexBaseKind::Slot &&
+                    desc.base_index == candidate.slot)
+                    safe = false;
+            }
+        }
+        for (size_t pc = 0; pc < count && safe; ++pc) {
+            if (in_site[pc])
+                continue;
+            const Instr &ins = ir.code[pc];
+            const Op op = static_cast<Op>(ins.op);
+            if (op == Op::BinarySlots) {
+                if (ins.a == candidate.slot ||
+                    (ins.b & 0xffffu) == candidate.slot ||
+                    (ins.b >> 16) == candidate.slot)
+                    safe = false;
+            } else if (op == Op::LoadSlot || op == Op::StoreSlot ||
+                       op == Op::CompoundSlot || op == Op::IncDecSlot ||
+                       op == Op::ClearSlot) {
+                if (ins.b == candidate.slot)
+                    safe = false;
+            } else if (op == Op::DefineSlot) {
+                if (ins.b == candidate.slot &&
+                    pc != candidate.define_slot_pc)
+                    safe = false;
+            } else if (op == Op::BindName) {
+                if (ins.a == candidate.slot)
+                    safe = false;
+            } else if (op == Op::GetIndexBaseCached ||
+                       op == Op::AssignIndex ||
+                       op == Op::CompoundIndex ||
+                       op == Op::IncDecIndex) {
+                if (ins.b >= ir.index_ops.size())
+                    continue;
+                const ski::bc::IndexDesc &desc = ir.index_ops[ins.b];
+                if (desc.base_kind != ski::bc::IndexBaseKind::Slot ||
+                    desc.base_index != candidate.slot)
+                    continue;
+                bool allowed = false;
+                if (op == Op::GetIndexBaseCached &&
+                    desc.fields.size() == 1 && desc.fields[0] &&
+                    (desc.slices.empty() || !desc.slices[0]) &&
+                    desc.const_key < ir.consts.size() &&
+                    ir.consts[desc.const_key].kind ==
+                        ConstantKind::Value &&
+                    ir.consts[desc.const_key].value &&
+                    ir.consts[desc.const_key].value->type == T_string) {
+                    const std::string &field_name =
+                        ((const struct string_value_t *)
+                             ir.consts[desc.const_key].value.get())
+                            ->value;
+                    allowed = candidate.field_slot_by_name.contains(
+                        field_name);
+                }
+                if (!allowed)
+                    safe = false;
+            }
+        }
+        if (!safe)
+            continue;
+        for (const fold_site &site : sites) {
+            value_t *boxed = box_scalar_const(site.result);
+            if (!boxed)
+                continue;
+            Constant constant;
+            constant.kind = ConstantKind::Value;
+            constant.value = std::shared_ptr<value_t>(
+                boxed, [](value_t *value) { freeval(value); });
+            uint32_t value_index =
+                static_cast<uint32_t>(ir.consts.size());
+            ir.consts.push_back(std::move(constant));
+            Instr load;
+            load.op = static_cast<uint8_t>(Op::LoadConst);
+            load.flags = 0;
+            load.a = 0;
+            load.b = value_index;
+            ir.code[site.start] = load;
+            for (uint32_t pc : site.arg_pcs) {
+                Instr nop;
+                nop.op = static_cast<uint8_t>(Op::Nop);
+                ir.code[pc] = nop;
+            }
+            Instr nop;
+            nop.op = static_cast<uint8_t>(Op::Nop);
+            ir.code[site.call] = nop;
+        }
+    }
 
     // A field store / escape / alias disqualifies the candidate slot.
     for (const ski::bc::StoreBackDesc &store_back : ir.store_back_descs) {
@@ -1129,6 +1704,7 @@ bool finalize_ir(ski::bc::BytecodeIr &ir, std::string &error) {
 
     optimize_ir(ir);
     scalarize_local_struct_slots(ir);
+    remove_nops(ir);
     ir.call_method_ic.assign(ir.code.size(),
                                 ski::bc::MethodCallCacheEntry{});
     uint32_t max_stack = 0;
