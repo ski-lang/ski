@@ -30,8 +30,11 @@ Known differences being tracked separately:
 - Seed currently reports earlier diagnostics for undefined names, duplicate
   declarations, unknown fields/members, some operator mismatches, and too few
   arguments where the C++ strict typechecker defers to runtime or stays silent.
-- `GEN0001` warnings for unused labels and partial diagnostic recovery are
-  still C++-only.
+- `GEN0001` unused-label warnings now match C++ (`label X is never used`), and
+  parser semicolon diagnostics / multi-error recovery cover missing statement
+  semicolons with C++-compatible line/column spans (`missing_semicolon_*`
+  fixtures). Broader partial diagnostic recovery, expression-level recovery,
+  and exact expected-token lists for every context still lag the C++ parser.
 - Imported module metadata now covers aliases, relative and nested package
   paths, exported structs / enums / protos / functions / globals, imported
   protocol conformance and default methods, cross-module generic constraints,
@@ -57,4 +60,8 @@ Known differences being tracked separately:
   package-qualified struct field access inside macro bodies
   (`p1_syntax_valid.ski`, `generic_function_value_constraint.ski`). Complete
   generic callable inference and complete `ref` / `weak` writeback / container
-  conversion lowering remain future slices.
+  conversion lowering remain future slices. Stage1 driver and parser parity
+  now also covers cross-module type resolution (aliases, relative / nested
+  package paths, exported types / functions / globals, imported protocol
+  conformance and default methods), missing-semicolon diagnostics and
+  multi-error statement recovery, and `GEN0001` unused-label warnings.

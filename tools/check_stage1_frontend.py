@@ -3881,6 +3881,18 @@ ERROR_CASES = [
         "let a = 1 is ;\n",
         "PAR0001",
     ),
+    (
+        "missing_semicolon_expression_recovery",
+        "let a = 1;\na + 1\na + 2\n",
+        "PAR0001",
+        "missing ';' after expression",
+    ),
+    (
+        "missing_semicolon_let_recovery",
+        "let a = 1\nlet b = 2\n",
+        "PAR0001",
+        "unexpected end of line, expecting **, **=, ?., on, and, or, ...",
+    ),
 ]
 
 # (name, source, expected runtime error message)

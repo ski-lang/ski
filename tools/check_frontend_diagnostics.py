@@ -221,6 +221,37 @@ def check_typecheck_diff_case(ski: str, source_path: Path) -> None:
     print(f"ok: diff {source_path.name}")
 
 
+def check_warning_case(ski: str, name: str, source: str,
+                       expected_code: str, expected_message: str) -> None:
+    with tempfile.TemporaryDirectory() as td:
+        src = Path(td) / f"{name}.ski"
+        src.write_text(source, encoding="utf-8")
+        rc, out, err = run([ski, str(src)])
+        if rc != 0 or out != "1\n":
+            raise AssertionError(
+                f"warning {name}: cpp run failed rc={rc} out={out!r} err={err!r}")
+        if expected_message not in err:
+            raise AssertionError(
+                f"warning {name}: cpp warning missing {expected_message!r}: {err!r}")
+        rc, out, err = run(
+            [ski, str(ROOT / "tools" / "ski_frontend_seed_typecheck.ski"),
+             str(src)])
+        if rc != 0:
+            raise AssertionError(
+                f"warning {name}: seed checker failed rc={rc}\n{err or out}")
+        diags = json.loads(out.strip().splitlines()[-1])
+        matched = any(
+            d.get("severity") == "warning" and
+            d.get("code") == expected_code and
+            d.get("message") == expected_message
+            for d in diags)
+        if not matched:
+            raise AssertionError(
+                f"warning {name}: seed missing {expected_code} "
+                f"{expected_message!r}: {diags}")
+    print(f"ok: warning {name}")
+
+
 def main() -> int:
     ski = sys.argv[1] if len(sys.argv) > 1 else str(ROOT / "build-wsl-jit" / "ski")
     diag_cases = [
@@ -229,6 +260,17 @@ def main() -> int:
     ]
     for name, source, code in diag_cases:
         check_diag_case(ski, name, source, code)
+    warning_cases = [
+        ("unused_label",
+         'func f() {\n'
+         '  let x = 1;\n'
+         '  unused: return x;\n'
+         '}\n'
+         'std.console.write_line(str(f()));\n',
+         "GEN0001", "label unused is never used"),
+    ]
+    for name, source, code, message in warning_cases:
+        check_warning_case(ski, name, source, code, message)
 
     token_dir = ROOT / "tests" / "frontend_oracle" / "tokens"
     token_sources = sorted(token_dir.glob("*.ski"))
@@ -276,7 +318,7 @@ def main() -> int:
             f"self-check failed: rc={rc}\n{out}\n{err}")
     print(f"ok: self-check {len(self_sources)} source(s)")
 
-    print(f"frontend harness: {len(diag_cases)} diag, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck, {len(diff_sources)} typecheck-diff, {len(self_sources)} self-source case(s) passed")
+    print(f"frontend harness: {len(diag_cases)} diag, {len(warning_cases)} warning, {len(token_sources)} token, {len(parse_sources)} parse, {len(typecheck_sources)} typecheck, {len(diff_sources)} typecheck-diff, {len(self_sources)} self-source case(s) passed")
     return 0
 
 

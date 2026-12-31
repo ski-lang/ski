@@ -20,6 +20,7 @@ package parser {
   let parse_builtin_seq = 0;
   let parse_struct_methods = {};
   let parse_proto_methods = {};
+  let parse_pending_errors = [];
 
   let mp_param_prefix = "$mp$p$";
   let mp_arg_prefix = "$mp$a$";
@@ -171,6 +172,89 @@ package parser {
     return {"file": a["file"], "startOffset": a["startOffset"], "startLine": a["startLine"], "startCol": a["startCol"], "endOffset": b["endOffset"], "endLine": b["endLine"], "endCol": b["endCol"]};
   }
   func node(kind, sp, fields) { return {"kind": kind, "span": sp, "fields": fields}; }
+
+  func parse_zero_span(file, off, line, col) {
+    return {"file": file, "startOffset": off, "endOffset": off,
+            "startLine": line, "startCol": col, "endLine": line,
+            "endCol": col};
+  }
+
+  func parse_expected_token_sp(toks, j) {
+    let cur = tok(toks, j);
+    let prev = tok(toks, j - 1);
+    if (cur["kind"] != "eof" &&
+        cur["span"]["startLine"] == prev["span"]["endLine"]) {
+      let s = cur["span"];
+      return parse_zero_span(s["file"], s["startOffset"],
+                             s["startLine"], s["startCol"]);
+    }
+    let s = prev["span"];
+    return parse_zero_span(s["file"], s["endOffset"],
+                           s["endLine"], s["endCol"]);
+  }
+
+  func parse_semi_token_text(toks, j) {
+    let cur = tok(toks, j);
+    if (cur["kind"] == "eof") { return "end of line"; }
+    return "'" + cur["text"] + "'";
+  }
+
+  func parse_semi_message(toks, j, kind) {
+    let cur = tok(toks, j);
+    let at_eol = cur["kind"] == "eof" ||
+                 cur["span"]["startLine"] >
+                 tok(toks, j - 1)["span"]["endLine"];
+    let got = parse_semi_token_text(toks, j);
+    if (kind == "expr" || kind == "assign") {
+      return "missing ';' after expression";
+    }
+    if (kind == "import") {
+      if (at_eol) {
+        return "unexpected end of line, expecting as, '.' or ';'";
+      }
+      return "unexpected " + got + ", expecting as, '.' or ';'";
+    }
+    if (kind == "break" || kind == "continue") {
+      if (cur["kind"] == "eof") {
+        return "unexpected end of line, expecting identifier or ';'";
+      }
+      return "unexpected " + got + ", expecting identifier or ';'";
+    }
+    if (kind == "include" || kind == "goto") {
+      if (at_eol) { return "unexpected end of line, expecting ';'"; }
+      return "unexpected " + got + ", expecting ';'";
+    }
+    if (at_eol) {
+      return "unexpected end of line, expecting **, **=, ?., on, and, or, ...";
+    }
+    return "unexpected " + got +
+           ", expecting **, **=, ?., on, and, or, ...";
+  }
+
+  func parse_require_semi(toks, j, kind) {
+    if (tok(toks, j)["kind"] == "semi") { return j + 1; }
+    if (parse_template_depth > 0) { return j; }
+    let cur = tok(toks, j);
+    let sp = parse_expected_token_sp(toks, j);
+    if ((kind == "break" || kind == "continue") &&
+        cur["kind"] != "eof") {
+      let s = cur["span"];
+      sp = parse_zero_span(s["file"], s["startOffset"],
+                           s["startLine"], s["startCol"]);
+    }
+    let msg = parse_semi_message(toks, j, kind);
+    parse_pending_errors.append_in_place(
+      node("error", sp, {"message": msg,
+                         "token": tok(toks, j)["text"]}));
+    return j;
+  }
+
+  func parse_drain_errors_into(builder, start) {
+    while ((parse_pending_errors).length() > start) {
+      builder.push(parse_pending_errors[start]);
+      parse_pending_errors.remove_at_in_place(start);
+    }
+  }
 
   func is_assign_op(kind) {
     if (kind == "eq" || kind == "pluseq" || kind == "minuseq" ||
@@ -2026,17 +2110,21 @@ package parser {
   func parse_block(toks, i) {
     let t = tok(toks, i);
     if (t["kind"] != "lbrace") {
+      let before = (parse_pending_errors).length();
       let s = parse_stmt(toks, i);
       let single = std.list.builder();
       parse_append_item(single, s[0]);
+      parse_drain_errors_into(single, before);
       return [node("block", s[0]["span"], {"items": single.build()}), s[1]];
     }
     let j = i + 1;
     let items = std.list.builder();
     while (tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
+      let before = (parse_pending_errors).length();
       let r = parse_stmt(toks, j);
       parse_append_item(items, r[0]);
+      parse_drain_errors_into(items, before);
       if (r[1] == j) { j = j + 1; } else { j = r[1]; }
     }
     if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
@@ -2559,7 +2647,7 @@ package parser {
         path = path + it["text"];
         j += 1;
       }
-      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      j = parse_require_semi(toks, j, "import");
       let sp = span_dict(t["span"], tok(toks, j - 1)["span"]);
       return parse_build_selector_import(t, sp, path, selectors, j);
     }
@@ -2579,7 +2667,7 @@ package parser {
         j += 1;
       }
     }
-    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    j = parse_require_semi(toks, j, "import");
     return [node("import", span_dict(t["span"], tok(toks, j - 1)["span"]), {
       "path": path,
       "alias": alias
@@ -2743,8 +2831,10 @@ package parser {
     let items = std.list.builder();
     while (tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
+      let before = (parse_pending_errors).length();
       let r = parse_stmt(toks, j);
       parse_append_item(items, r[0]);
+      parse_drain_errors_into(items, before);
       if (r[1] == j) { j = j + 1; } else { j = r[1]; }
     }
     if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
@@ -2771,8 +2861,7 @@ package parser {
     }
     if (tok(toks, j)["kind"] == "eq") { j += 1; }
     let rhs = parse_expr(toks, j);
-    j = rhs[1];
-    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    j = parse_require_semi(toks, rhs[1], "let");
     let fields = {"name": name["text"], "value": rhs[0]};
     if (typ != "") { fields["type"] = typ; }
     return [node("const", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
@@ -2873,8 +2962,7 @@ package parser {
     let j = pr[1];
     if (tok(toks, j)["kind"] == "eq") { j += 1; }
     let rhs = parse_expr(toks, j);
-    j = rhs[1];
-    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    j = parse_require_semi(toks, rhs[1], "let");
     return [node("destructure",
                  span_dict(t["span"], tok(toks, j - 1)["span"]),
                  {"pattern": pat, "value": rhs[0],
@@ -2953,8 +3041,7 @@ package parser {
     let j = nr["next"];
     if (tok(toks, j)["kind"] == "eq") { j += 1; }
     let rhs = parse_py_assign_rhs(toks, j);
-    j = rhs[1];
-    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    j = parse_require_semi(toks, rhs[1], "let");
     let pat = pattern_tuple_node(nr["patterns"], nr["spans"]);
     return [node("destructure",
                  span_dict(t["span"], tok(toks, j - 1)["span"]),
@@ -2975,8 +3062,7 @@ package parser {
     let j = nr["next"];
     if (tok(toks, j)["kind"] == "eq") { j += 1; }
     let rhs = parse_py_assign_rhs(toks, j);
-    j = rhs[1];
-    if (tok(toks, j)["kind"] == "semi") { j += 1; }
+    j = parse_require_semi(toks, rhs[1], "assign");
     let endspan = tok(toks, j - 1)["span"];
     parse_hidden_counter += 1;
     let id = parse_hidden_counter;
@@ -3722,8 +3808,7 @@ package parser {
     if (t["kind"] == "ident" && t["text"] == "include" &&
         tok(toks, i + 1)["kind"] == "string") {
       let raw = tok(toks, i + 1);
-      let j = i + 2;
-      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      let j = parse_require_semi(toks, i + 2, "include");
       return [node("include", span_dict(t["span"], tok(toks, j - 1)["span"]),
                    {"path": parse_unquote(raw["text"])}), j];
     }
@@ -3761,8 +3846,7 @@ package parser {
     }
     if (t["kind"] == "keyword" && t["text"] == "goto") {
       let name = tok(toks, i + 1);
-      let j = i + 2;
-      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      let j = parse_require_semi(toks, i + 2, "goto");
       return [node("goto", span_dict(t["span"], tok(toks, j - 1)["span"]),
                    {"name": name["text"]}), j];
     }
@@ -3784,7 +3868,7 @@ package parser {
       if (tok(toks, j)["kind"] == "eq") { j = j + 1; }
       let rhs = parse_expr(toks, j);
       j = rhs[1];
-      if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+      j = parse_require_semi(toks, j, "let");
       let fields = {"name": name["text"], "value": rhs[0]};
       if (typ != "") { fields["type"] = typ; }
       return [node("let", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
@@ -3800,8 +3884,7 @@ package parser {
     }
     if (t["kind"] == "keyword" && t["text"] == "defer") {
       let r = parse_expr(toks, i + 1);
-      let j = r[1];
-      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      let j = parse_require_semi(toks, r[1], "defer");
       return [node("defer", span_dict(t["span"], tok(toks, j - 1)["span"]),
                    {"expr": r[0]}), j];
     }
@@ -3812,12 +3895,14 @@ package parser {
       }
       if (tok(toks, i + 1)["kind"] == "rbrace" ||
           tok(toks, i + 1)["kind"] == "eof") {
-        return [node("return", t["span"], {"value": null}), i + 1];
+        let j = parse_require_semi(toks, i + 1, "return");
+        return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                     {"value": null}), j];
       }
       let rhs = parse_expr(toks, i + 1);
-      let j = rhs[1];
-      if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
-      return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]), {"value": rhs[0]}), j];
+      let j = parse_require_semi(toks, rhs[1], "return");
+      return [node("return", span_dict(t["span"], tok(toks, j - 1)["span"]),
+                   {"value": rhs[0]}), j];
     }
     if (t["kind"] == "keyword" &&
         (t["text"] == "break" || t["text"] == "continue")) {
@@ -3827,7 +3912,7 @@ package parser {
         fields["label"] = tok(toks, j)["text"];
         j += 1;
       }
-      if (tok(toks, j)["kind"] == "semi") { j += 1; }
+      j = parse_require_semi(toks, j, t["text"]);
       return [node(t["text"], span_dict(t["span"], tok(toks, j - 1)["span"]),
                    fields), j];
     }
@@ -3878,7 +3963,7 @@ package parser {
         let cond = parse_expr(toks, j);
         j = cond[1];
         if (tok(toks, j)["kind"] == "rparen") { j += 1; }
-        if (tok(toks, j)["kind"] == "semi") { j += 1; }
+        j = parse_require_semi(toks, j, "expr");
         return [node("do_while",
                      span_dict(t["span"], tok(toks, j - 1)["span"]),
                      {"body": db["fields"]["block"], "cond": cond[0]}), j];
@@ -3947,8 +4032,7 @@ package parser {
     if (t["kind"] == "ident" && is_assign_op(nk)) {
       let op = tok(toks, i + 1)["text"];
       let rhs = parse_expr(toks, i + 2);
-      let j = rhs[1];
-      if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+      let j = parse_require_semi(toks, rhs[1], "assign");
       let fields = {"name": t["text"], "value": rhs[0]};
       if (op != "=") { fields["op"] = op; }
       return [node("assign", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
@@ -3959,15 +4043,19 @@ package parser {
     if (is_assign_op(ak)) {
       let op = tok(toks, j)["text"];
       let rhs = parse_expr(toks, j + 1);
-      j = rhs[1];
-      if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+      j = parse_require_semi(toks, rhs[1], "assign");
       let fields = {"target": ex[0], "value": rhs[0]};
       if (op != "=") { fields["op"] = op; }
       return [node("assign_target",
                    span_dict(t["span"], tok(toks, j - 1)["span"]),
                    fields), j];
     }
-    if (tok(toks, j)["kind"] == "semi") { j = j + 1; }
+    if (ex[0] != null && tok(toks, j)["kind"] != "semi" &&
+        (ex[0]["kind"] == "do_block" ||
+         std.dict.get(ex[0]["fields"], "macro_block", false) == true)) {
+      return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
+    }
+    j = parse_require_semi(toks, j, "expr");
     return [node("expr_stmt", ex[0]["span"], {"expr": ex[0]}), j];
   }
 
@@ -4008,6 +4096,7 @@ package parser {
 
   export func parse_program(toks) {
     parse_hidden_counter = 0;
+    parse_pending_errors = [];
     parse_type_extra_gt = 0;
     parse_macros = {};
     parse_template_depth = 0;
@@ -4020,8 +4109,10 @@ package parser {
     let i = 0;
     let items = std.list.builder();
     while (tok(toks, i)["kind"] != "eof") {
+      let before = (parse_pending_errors).length();
       let r = parse_stmt(toks, i);
       parse_append_item(items, r[0]);
+      parse_drain_errors_into(items, before);
       if (r[1] == i) { i = i + 1; } else { i = r[1]; }
     }
     let start = tok(toks, 0)["span"];
@@ -6513,9 +6604,17 @@ package parser {
       if (mp_eget(env, "failed")) { return mp_error_dummy(span); }
     }
     if (bname != "") {
-      return mp_expand_builtin_macro(bname, receiver, args, cblock, span);
+      let out = mp_expand_builtin_macro(bname, receiver, args, cblock, span);
+      if (cblock != null && out != null && out["kind"] != "error") {
+        out["fields"]["macro_block"] = true;
+      }
+      return out;
     }
-    return mp_apply_macro(name, decl_e, receiver, args, cblock, span);
+    let out = mp_apply_macro(name, decl_e, receiver, args, cblock, span);
+    if (cblock != null && out != null && out["kind"] != "error") {
+      out["fields"]["macro_block"] = true;
+    }
+    return out;
   }
 
   func mp_make_validate_env(params, postfix) {
@@ -7134,8 +7233,12 @@ package parser {
     if (builtin_name != "") {
       let receiver = null;
       if (is_postfix) { receiver = callee; }
-      return [mp_expand_builtin_macro(builtin_name, receiver, entries,
-                                      block_node, sp), k];
+      let out = mp_expand_builtin_macro(builtin_name, receiver, entries,
+                                        block_node, sp);
+      if (block_node != null && out != null && out["kind"] != "error") {
+        out["fields"]["macro_block"] = true;
+      }
+      return [out, k];
     }
     if (decl_node == null) {
       return [node("error", sp,
@@ -7147,6 +7250,9 @@ package parser {
     if (is_postfix) { receiver = callee; }
     let res = mp_apply_macro(name, decl_node, receiver, entries,
                              block_node, sp);
+    if (block_node != null && res != null && res["kind"] != "error") {
+      res["fields"]["macro_block"] = true;
+    }
     return [res, k];
   }
 

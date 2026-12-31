@@ -66,6 +66,8 @@ package typecheck {
   let tc_import_aliases = {};
   let tc_type_aliases = {};
   let tc_import_resolutions = {};
+  let tc_label_names = {};
+  let tc_label_used = {};
 
   export func register_import_module(source_file, start_offset, path,
                                       module_name) {
@@ -7486,6 +7488,76 @@ package typecheck {
     }
   }
 
+  func tc_label_scan_value(v) {
+    if (v == null) { return; }
+    let tk = std.type.kind_of(v);
+    if (tk == "list") {
+      let i = 0;
+      while (i < (v).length()) {
+        tc_label_scan_value(v[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (tk != "dict") { return; }
+    if (std.dict.has(v, "kind") == 0 ||
+        std.dict.has(v, "fields") == 0) {
+      let ks = std.dict.keys(v);
+      let i = 0;
+      while (i < (ks).length()) {
+        if (ks[i] != "span") { tc_label_scan_value(v[ks[i]]); }
+        i += 1;
+      }
+      return;
+    }
+    let kind = v["kind"];
+    if (kind == "func" || kind == "lambda") { return; }
+    let fields = v["fields"];
+    if (kind == "label") {
+      let nm = std.dict.get(fields, "name", "");
+      if (nm != "" && std.dict.has(tc_label_names, nm) == 0) {
+        tc_label_names[nm] = v;
+      }
+      tc_label_scan_value(std.dict.get(fields, "stmt", null));
+      return;
+    }
+    if (kind == "goto") {
+      let nm = std.dict.get(fields, "name", "");
+      if (nm != "") { tc_label_used[nm] = true; }
+      return;
+    }
+    if (kind == "break" || kind == "continue") {
+      let lb = std.dict.get(fields, "label", "");
+      if (lb != null && lb != "") { tc_label_used[lb] = true; }
+      return;
+    }
+    let ks = std.dict.keys(fields);
+    let i = 0;
+    while (i < (ks).length()) {
+      if (ks[i] != "span") { tc_label_scan_value(fields[ks[i]]); }
+      i += 1;
+    }
+  }
+
+  func tc_check_unused_labels(body) {
+    if (body == null) { return; }
+    tc_label_names = {};
+    tc_label_used = {};
+    tc_label_scan_value(body);
+    let names = std.dict.keys(tc_label_names);
+    names = std.list.sort(names);
+    let i = 0;
+    while (i < (names).length()) {
+      let nm = names[i];
+      if (std.dict.has(tc_label_used, nm) == 0) {
+        tc_add_warning("GEN0001",
+                       "label " + nm + " is never used",
+                       tc_label_names[nm]);
+      }
+      i += 1;
+    }
+  }
+
   func tc_is_callable_type(ty) {
     if (ty == null || ty == "" || ty == "any" || ty == "callable" ||
         ty == "Callable" || ty == "function" || ty == "builtin") {
@@ -7746,6 +7818,7 @@ package typecheck {
       i += 1;
     }
     tc_check_node(fields["body"]);
+    tc_check_unused_labels(fields["body"]);
     tc_pop_scope();
     let inferred = tc_return_inferred;
     let gen_ty = "";
