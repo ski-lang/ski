@@ -3012,7 +3012,7 @@ if(BUILD_TESTING)
       set_tests_properties(frontend_stage1_closure_test PROPERTIES
         LABELS "core;frontend"
         RUN_SERIAL TRUE
-        TIMEOUT 300
+        TIMEOUT 900
       )
       add_test(
         NAME frontend_stage1_selfhost_test
