@@ -23,56 +23,96 @@ SERVER_START_DELAY = (
 EXAMPLE_HTTP_DIR = os.path.abspath(os.path.join(
     os.path.dirname(__file__), "..", "..", "examples", "http"))
 
+# Port -> (subprocess, label), used to surface early server exits with stderr
+# instead of waiting for the connection retry deadline.
+_SERVER_PROCS = {}
 
-def start_server(source, label):
-    proc = subprocess.Popen(
-        [BIN],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-    )
-    proc.stdin.write(source)
-    proc.stdin.close()
-    line = proc.stdout.readline().strip()
-    if not line.isdigit():
-        proc.terminate()
+
+def _read_proc_stderr(proc):
+    try:
+        return proc.stderr.read()
+    except Exception:
+        return ""
+
+
+def _terminate_server(proc):
+    if proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
         proc.wait(timeout=5)
-        raise AssertionError(f"{label} did not listen: {line!r}")
-    # The port is printed before worker pools finish binding their handlers.
-    time.sleep(SERVER_START_DELAY)
-    return proc, int(line)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
 
 
-def start_server_file(path, label, env=None):
-    proc = subprocess.Popen(
-        [BIN, path],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        env=env,
-    )
+def _start_server_proc(proc, label):
     line = proc.stdout.readline().strip()
     if not line.isdigit():
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=5)
-        stderr = proc.stderr.read()
+        _terminate_server(proc)
+        stderr = _read_proc_stderr(proc)
         raise AssertionError(
             f"{label} did not listen: {line!r} "
             f"rc={proc.returncode} stderr={stderr!r}")
+    port = int(line)
+    # The port is printed before worker pools finish binding their handlers.
     time.sleep(SERVER_START_DELAY)
-    return proc, int(line)
+    if proc.poll() is not None:
+        stderr = _read_proc_stderr(proc)
+        raise AssertionError(
+            f"{label} exited before serving: rc={proc.returncode} "
+            f"stderr={stderr!r}")
+    _SERVER_PROCS[port] = (proc, label)
+    return proc, port
+
+
+def start_server(source, label, attempts=2):
+    last_error = None
+    for attempt in range(attempts):
+        proc = subprocess.Popen(
+            [BIN],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        proc.stdin.write(source)
+        proc.stdin.close()
+        try:
+            return _start_server_proc(proc, label)
+        except AssertionError as exc:
+            last_error = exc
+            if attempt + 1 >= attempts:
+                raise
+    raise last_error
+
+
+def start_server_file(path, label, env=None, attempts=2):
+    last_error = None
+    for attempt in range(attempts):
+        proc = subprocess.Popen(
+            [BIN, path],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        try:
+            return _start_server_proc(proc, label)
+        except AssertionError as exc:
+            last_error = exc
+            if attempt + 1 >= attempts:
+                raise
+    raise last_error
 
 
 def stop_server(proc):
+    for port, entry in list(_SERVER_PROCS.items()):
+        if entry[0] is proc:
+            _SERVER_PROCS.pop(port, None)
     try:
         proc.wait(timeout=10)
     except subprocess.TimeoutExpired:
@@ -90,10 +130,22 @@ def connect_with_retry(port, timeout=5, deadline_seconds=10.0):
         try:
             conn.connect()
             return conn
-        except ConnectionRefusedError:
+        except ConnectionRefusedError as exc:
             conn.close()
+            entry = _SERVER_PROCS.get(port)
+            if entry is not None and entry[0].poll() is not None:
+                proc, label = _SERVER_PROCS.pop(port)
+                stderr = _read_proc_stderr(proc)
+                raise AssertionError(
+                    f"{label} exited before accepting connections: "
+                    f"rc={proc.returncode} stderr={stderr!r}") from exc
             if time.monotonic() >= deadline:
-                raise
+                detail = ""
+                if entry is not None:
+                    detail = f" ({entry[1]} still running)"
+                raise AssertionError(
+                    f"could not connect to 127.0.0.1:{port} within "
+                    f"{deadline_seconds}s{detail}") from exc
             time.sleep(delay)
             delay = min(delay * 2, 0.2)
 
