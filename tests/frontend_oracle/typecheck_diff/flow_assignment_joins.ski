@@ -1,0 +1,30 @@
+func takes_string(v: string) { }
+func takes_bool(v: bool) { }
+func if_join() {
+  let x = 1;
+  if true { x = "s"; }
+  takes_string(x);
+}
+func if_else_merge(c: bool) {
+  let x = 1;
+  if c { x = "s"; } else { x = 2.5; }
+  takes_bool(x);
+}
+func drop_old(c: bool) {
+  let x = "start";
+  if c { x = 1; } else { x = 2; }
+  takes_bool(x);
+}
+func switch_merge(n: int) {
+  let x = 1;
+  switch (n) {
+    case 1 => x = "s";
+    default => x = 2.5;
+  }
+  takes_bool(x);
+}
+func loop_join(c: bool) {
+  let x = 1;
+  while c { x = "s"; break; }
+  takes_bool(x);
+}

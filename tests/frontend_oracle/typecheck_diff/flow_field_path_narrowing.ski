@@ -1,0 +1,25 @@
+func use_int(v: int) { }
+func use_string(v: string) { }
+struct Box { value: union<int, string>; }
+struct Outer { box: Box; }
+impl Box { func clear(self) { } }
+func guarded(b: Box) {
+  if (b.value is int) { use_int(b.value); }
+  else { use_string(b.value); }
+  match (b.value) {
+    case is int => use_int(b.value);
+    default => use_string(b.value);
+  };
+}
+func nested(o: Outer) {
+  if (o.box.value is int) { use_int(o.box.value); }
+}
+func mismatch(b: Box) {
+  if (b.value is int) { use_string(b.value); }
+}
+func invalidated(b: Box) {
+  if (b.value is int) {
+    b.clear();
+    use_int(b.value);
+  }
+}

@@ -2,7 +2,7 @@ package typecheck {
   import std;
 
   let tc_diags = std.list.builder();
-  let tc_scopes = [{"std": "any"}];
+  let tc_scopes: list<any> = [{"std": "any"}];
   let tc_functions = {};
   let tc_structs = {};
   let tc_enums = {};
@@ -71,6 +71,10 @@ package typecheck {
   let tc_fn_type_templates = {};
   let tc_field_scopes = [{}];
   let tc_hashable_seen = {};
+  let tc_narrowed = {};
+  let tc_narrow_stack = [];
+  let tc_no_union_narrow = 0;
+  let tc_force_element_depth = 0;
 
   export func register_import_module(source_file, start_offset, path,
                                       module_name) {
@@ -109,11 +113,18 @@ package typecheck {
   func tc_push_scope() {
     tc_scopes.append_in_place({});
     tc_field_scopes.append_in_place({});
+    tc_narrow_stack.append_in_place(tc_meta_copy_dict(tc_narrowed));
   }
 
   func tc_pop_scope() {
     tc_scopes.remove_at_in_place((tc_scopes).length() - 1);
     tc_field_scopes.remove_at_in_place((tc_field_scopes).length() - 1);
+    let at = (tc_narrow_stack).length() - 1;
+    if (at >= 0) {
+      let snap = tc_narrow_stack[at];
+      tc_narrow_stack.remove_at_in_place(at);
+      tc_narrowed = snap;
+    }
   }
 
   func tc_define_var(name, ty, node, annotated) {
@@ -130,6 +141,9 @@ package typecheck {
     }
     if (idx < (tc_field_scopes).length()) {
       tc_field_scopes[idx][name] = {};
+    }
+    if (std.dict.has(tc_narrowed, name) == 1) {
+      std.dict.delete_in_place(tc_narrowed, name);
     }
   }
 
@@ -149,6 +163,8 @@ package typecheck {
   }
 
   func tc_lookup_var(name) {
+    let narrowed = std.dict.get(tc_narrowed, name, null);
+    if (narrowed != null) { return narrowed; }
     let raw = tc_lookup_var_raw(name);
     if (raw == null) { return null; }
     if (std.string.starts_with(raw, "~")) {
@@ -868,6 +884,51 @@ package typecheck {
     if (tc_is_open_var(a) || tc_is_open_var(b)) {
       return tc_join_type_parts([a, b]);
     }
+    let acore = a;
+    let bcore = b;
+    let anull = false;
+    let bnull = false;
+    let ainner = tc_nullable_inner(a);
+    if (ainner != null) {
+      anull = true;
+      acore = ainner;
+    }
+    let binner = tc_nullable_inner(b);
+    if (binner != null) {
+      bnull = true;
+      bcore = binner;
+    }
+    if (std.string.ends_with(acore, ">") == 1 &&
+        std.string.ends_with(bcore, ">") == 1 &&
+        std.string.contains(acore, "<") == 1 &&
+        std.string.contains(bcore, "<") == 1) {
+      let abase = tc_type_base_name(acore);
+      let bbase = tc_type_base_name(bcore);
+      if (abase == bbase) {
+        let aknown = abase == "list" || abase == "dict" ||
+                     abase == "pair" || abase == "tuple" ||
+                     abase == "set" || abase == "deque" ||
+                     abase == "heap" || abase == "result" ||
+                     abase == "task" || abase == "generator";
+        if (aknown) {
+          let aa = tc_type_args(acore);
+          let ba = tc_type_args(bcore);
+          if ((aa).length() == (ba).length() && (aa).length() > 0) {
+            let outa = "";
+            let ji = 0;
+            while (ji < (aa).length()) {
+              if (ji > 0) { outa = outa + ","; }
+              outa = outa + tc_join_types(
+                std.string.trim(aa[ji]), std.string.trim(ba[ji]));
+              ji += 1;
+            }
+            let joined = abase + "<" + outa + ">";
+            if (anull || bnull) { return tc_type_nullable(joined); }
+            return joined;
+          }
+        }
+      }
+    }
     let ap = tc_union_top_parts(a);
     let bp = tc_union_top_parts(b);
     let all = [];
@@ -1230,6 +1291,626 @@ package typecheck {
     return [text];
   }
 
+  func tc_join_union_text(parts) {
+    let keep = [];
+    let i = 0;
+    while (i < (parts).length()) {
+      let p = std.string.trim(parts[i]);
+      if (p != "") { keep.append_in_place(p); }
+      i += 1;
+    }
+    if ((keep).length() == 0) { return "null"; }
+    if ((keep).length() == 1) { return keep[0]; }
+    return tc_join_type_parts(keep);
+  }
+
+  func tc_union_add_unique(out, item) {
+    if (item == null || item == "") { return out; }
+    let i = 0;
+    while (i < (out).length()) {
+      if (out[i] == item) { return out; }
+      i += 1;
+    }
+    out.append_in_place(item);
+    return out;
+  }
+
+  func tc_type_union_members_inner(ty, out) {
+    if (ty == null) { return out; }
+    let t = std.string.trim(str(ty));
+    if (t == "") { return out; }
+    if (std.string.starts_with(t, "union<") == 1 &&
+        std.string.ends_with(t, ">") == 1) {
+      let args = tc_type_args(t);
+      let i = 0;
+      while (i < (args).length()) {
+        out = tc_type_union_members_inner(args[i], out);
+        i += 1;
+      }
+      return out;
+    }
+    let inner = tc_nullable_inner(t);
+    if (inner != null) {
+      out = tc_type_union_members_inner(inner, out);
+      out = tc_union_add_unique(out, "null");
+      return out;
+    }
+    let parts = tc_fn_split_top(t, 124);
+    if ((parts).length() > 1) {
+      let j = 0;
+      while (j < (parts).length()) {
+        out = tc_type_union_members_inner(parts[j], out);
+        j += 1;
+      }
+      return out;
+    }
+    return tc_union_add_unique(out, t);
+  }
+
+  func tc_type_union_members(ty) {
+    return tc_type_union_members_inner(ty, []);
+  }
+
+  func tc_nonnull_type(ty) {
+    let t = std.string.trim(str(ty));
+    if (t == "" || t == "any" || t == "null") { return t; }
+    let members = tc_type_union_members(t);
+    let keep = [];
+    let removed = false;
+    let i = 0;
+    while (i < (members).length()) {
+      if (members[i] == "null") {
+        removed = true;
+      } else {
+        keep = tc_union_add_unique(keep, members[i]);
+      }
+      i += 1;
+    }
+    if (!removed) { return t; }
+    if ((keep).length() == 0) { return "null"; }
+    if ((keep).length() == 1) { return keep[0]; }
+    return tc_join_union_text(keep);
+  }
+
+  func tc_type_pattern_overlaps(member, pattern) {
+    if (member == null || pattern == null) { return false; }
+    let m = std.string.trim(str(member));
+    let p = std.string.trim(str(pattern));
+    if (m == p) { return true; }
+    if (m == "any" || p == "any") { return true; }
+    if (tc_compatible(p, m) || tc_compatible(m, p)) { return true; }
+    return false;
+  }
+
+  func tc_narrow_include(base, pattern) {
+    let b = std.string.trim(str(base));
+    let p = std.string.trim(str(pattern));
+    if (b == "" || p == "") { return b; }
+    if (b == "any") { return p; }
+    if (b == p) { return b; }
+    let members = tc_type_union_members(b);
+    if ((members).length() > 1) {
+      let has_null = false;
+      let i = 0;
+      while (i < (members).length()) {
+        if (members[i] == "null") { has_null = true; }
+        i += 1;
+      }
+      if (has_null && p == "null") { return "null"; }
+      if (has_null) {
+        return tc_narrow_include(tc_nonnull_type(b), p);
+      }
+      let kept = [];
+      i = 0;
+      while (i < (members).length()) {
+        let m = members[i];
+        if (tc_type_pattern_overlaps(m, p)) {
+          kept = tc_union_add_unique(kept, tc_narrow_include(m, p));
+        }
+        i += 1;
+      }
+      if ((kept).length() == 0) { return b; }
+      if ((kept).length() == 1) { return kept[0]; }
+      return tc_join_union_text(kept);
+    }
+    if (tc_compatible(p, b)) { return b; }
+    if (tc_compatible(b, p)) { return p; }
+    if (tc_is_proto_constraint(p) || tc_is_open_var(b) ||
+        tc_is_open_var(p)) {
+      return p;
+    }
+    return b;
+  }
+
+  func tc_narrow_exclude(base, pattern) {
+    let b = std.string.trim(str(base));
+    let p = std.string.trim(str(pattern));
+    if (b == "" || p == "" || b == "any") { return b; }
+    let members = tc_type_union_members(b);
+    if ((members).length() > 1) {
+      let kept = [];
+      let i = 0;
+      while (i < (members).length()) {
+        let m = members[i];
+        let drop = false;
+        if (p == "null") {
+          if (m == "null") { drop = true; }
+        } else if (m == p || tc_compatible(p, m)) {
+          drop = true;
+        }
+        if (!drop) { kept = tc_union_add_unique(kept, m); }
+        i += 1;
+      }
+      if ((kept).length() == 0 || (kept).length() == (members).length()) {
+        return b;
+      }
+      if ((kept).length() == 1) { return kept[0]; }
+      return tc_join_union_text(kept);
+    }
+    return b;
+  }
+
+  func tc_narrow_any_of(base, patterns) {
+    let b = std.string.trim(str(base));
+    if (b == "" || b == "any" || (patterns).length() == 0) { return b; }
+    let members = tc_type_union_members(b);
+    if ((members).length() <= 1) { return b; }
+    let include_null = false;
+    let pi = 0;
+    while (pi < (patterns).length()) {
+      if (patterns[pi] == "null") { include_null = true; }
+      pi += 1;
+    }
+    let kept = [];
+    let i = 0;
+    while (i < (members).length()) {
+      let m = members[i];
+      if (m == "null") {
+        if (include_null) { kept = tc_union_add_unique(kept, m); }
+        i += 1;
+        continue;
+      }
+      let matched = false;
+      pi = 0;
+      while (pi < (patterns).length()) {
+        if (tc_type_pattern_overlaps(m, patterns[pi])) {
+          matched = true;
+        }
+        pi += 1;
+      }
+      if (matched) { kept = tc_union_add_unique(kept, m); }
+      i += 1;
+    }
+    if ((kept).length() == 0 || (kept).length() == (members).length()) {
+      return b;
+    }
+    if ((kept).length() == 1) { return kept[0]; }
+    return tc_join_union_text(kept);
+  }
+
+  func tc_narrow_apply_map(map) {
+    if (map == null) { return; }
+    let keys = std.dict.keys(map);
+    let i = 0;
+    while (i < (keys).length()) {
+      tc_narrowed[keys[i]] = map[keys[i]];
+      i += 1;
+    }
+  }
+
+  func tc_narrow_merge_into(dst, src) {
+    if (src == null) { return dst; }
+    let keys = std.dict.keys(src);
+    let i = 0;
+    while (i < (keys).length()) {
+      dst[keys[i]] = src[keys[i]];
+      i += 1;
+    }
+    return dst;
+  }
+
+  func tc_narrow_is_null_literal(node) {
+    if (node == null) { return false; }
+    return node["kind"] == "literal" &&
+           node["fields"]["value"] == "null";
+  }
+
+  func tc_flow_copy_scopes(scopes) {
+    let out = [];
+    let i = 0;
+    while (i < (scopes).length()) {
+      out.append_in_place(tc_meta_copy_dict(scopes[i]));
+      i += 1;
+    }
+    return out;
+  }
+
+  func tc_flow_snapshot() {
+    return {"scopes": tc_flow_copy_scopes(tc_scopes),
+            "narrow": tc_meta_copy_dict(tc_narrowed)};
+  }
+
+  func tc_flow_restore(snap) {
+    let ss = snap["scopes"];
+    let i = 0;
+    while (i < (tc_scopes).length() && i < (ss).length()) {
+      tc_scopes[i] = tc_meta_copy_dict(ss[i]);
+      i += 1;
+    }
+    tc_narrowed = tc_meta_copy_dict(snap["narrow"]);
+  }
+
+  func tc_flow_merge(base, branches, include_base) {
+    let bscopes = base["scopes"];
+    let bnarrow = base["narrow"];
+    if ((branches).length() == 0) {
+      tc_flow_restore(base);
+      return;
+    }
+    let out_scopes = [];
+    let si = 0;
+    while (si < (bscopes).length()) {
+      let base_sc = bscopes[si];
+      let keys = [];
+      let seen = {};
+      let bk = std.dict.keys(base_sc);
+      let bi = 0;
+      while (bi < (bk).length()) {
+        keys.append_in_place(bk[bi]);
+        seen[bk[bi]] = true;
+        bi += 1;
+      }
+      let ci = 0;
+      while (ci < (branches).length()) {
+        let brs = branches[ci]["scopes"];
+        if (si < (brs).length()) {
+          let ck = std.dict.keys(brs[si]);
+          let ki = 0;
+          while (ki < (ck).length()) {
+            if (std.dict.has(seen, ck[ki]) != 1) {
+              seen[ck[ki]] = true;
+              keys.append_in_place(ck[ki]);
+            }
+            ki += 1;
+          }
+        }
+        ci += 1;
+      }
+      let out = {};
+      let kix = 0;
+      while (kix < (keys).length()) {
+        let key = keys[kix];
+        let base_raw = std.dict.get(base_sc, key, null);
+        let have = false;
+        let joined = "any";
+        let any_mut = false;
+        if (include_base && base_raw != null) {
+          joined = str(base_raw);
+          if (std.string.starts_with(joined, "~") == 1) {
+            any_mut = true;
+            joined = std.string.substr(joined, 1,
+                                       (joined).length() - 1);
+          }
+          have = true;
+        }
+        ci = 0;
+        while (ci < (branches).length()) {
+          let brs = branches[ci]["scopes"];
+          let raw = null;
+          if (si < (brs).length()) {
+            raw = std.dict.get(brs[si], key, null);
+          }
+          if (raw == null) { raw = base_raw; }
+          if (raw != null) {
+            let actual = str(raw);
+            if (std.string.starts_with(actual, "~") == 1) {
+              any_mut = true;
+              actual = std.string.substr(actual, 1,
+                                         (actual).length() - 1);
+            }
+            if (!have) {
+              joined = actual;
+              have = true;
+            } else {
+              joined = tc_join_types(joined, actual);
+            }
+          }
+          ci += 1;
+        }
+        if (have) {
+          if (any_mut) { out[key] = "~" + joined; }
+          else { out[key] = joined; }
+        }
+        kix += 1;
+      }
+      out_scopes.append_in_place(out);
+      si += 1;
+    }
+    let out_narrow = {};
+    let bkeys = std.dict.keys(bnarrow);
+    let nk = 0;
+    while (nk < (bkeys).length()) {
+      let key = bkeys[nk];
+      let val = bnarrow[key];
+      let keep = true;
+      let ci = 0;
+      while (ci < (branches).length()) {
+        let bv = std.dict.get(branches[ci]["narrow"], key, null);
+        if (bv == null || bv != val) { keep = false; }
+        ci += 1;
+      }
+      if (keep) { out_narrow[key] = val; }
+      nk += 1;
+    }
+    if (!include_base && (branches).length() > 0) {
+      let bk0 = std.dict.keys(branches[0]["narrow"]);
+      let ki = 0;
+      while (ki < (bk0).length()) {
+        let key = bk0[ki];
+        if (std.string.contains(key, ".") == 0) {
+          let val = branches[0]["narrow"][key];
+          let same = true;
+          let ci = 0;
+          while (ci < (branches).length()) {
+            let bv = std.dict.get(branches[ci]["narrow"], key, null);
+            if (bv == null || bv != val) { same = false; }
+            ci += 1;
+          }
+          if (same) { out_narrow[key] = val; }
+        }
+        ki += 1;
+      }
+    }
+    let idx = 0;
+    while (idx < (tc_scopes).length() && idx < (out_scopes).length()) {
+      tc_scopes[idx] = out_scopes[idx];
+      idx += 1;
+    }
+    tc_narrowed = out_narrow;
+  }
+
+  func tc_path_type_from_parts(parts) {
+    if ((parts).length() == 0) { return null; }
+    let cur = tc_lookup_var(parts[0]);
+    if (cur == null) { return null; }
+    let i = 1;
+    while (i < (parts).length()) {
+      cur = tc_member_type_quiet(cur, parts[i]);
+      if (cur == null) { return null; }
+      i += 1;
+    }
+    return cur;
+  }
+
+  func tc_narrow_expr_path(node) {
+    if (node == null) { return ""; }
+    if (node["kind"] == "group") {
+      return tc_narrow_expr_path(node["fields"]["expr"]);
+    }
+    return tc_member_path(node);
+  }
+
+  func tc_condition_path_type(node) {
+    if (node == null) { return null; }
+    let path = tc_narrow_expr_path(node);
+    if (path == "") { return null; }
+    let nv = std.dict.get(tc_narrowed, path, null);
+    if (nv != null) { return nv; }
+    let parts = std.string.split(path, ".");
+    return tc_path_type_from_parts(parts);
+  }
+
+  func tc_narrow_condition(node) {
+    let out: dict<string, any> = {"then": {}, "else": {}};
+    if (node == null) { return out; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "group") {
+      return tc_narrow_condition(fields["expr"]);
+    }
+    if (kind == "unary" && fields["op"] == "!") {
+      let inner = tc_narrow_condition(fields["expr"]);
+      out["then"] = inner["else"];
+      out["else"] = inner["then"];
+      return out;
+    }
+    if (kind == "binary") {
+      let op = fields["op"];
+      if (op == "&&") {
+        let a = tc_narrow_condition(fields["left"]);
+        let saved = tc_meta_copy_dict(tc_narrowed);
+        tc_narrow_apply_map(a["then"]);
+        let b = tc_narrow_condition(fields["right"]);
+        tc_narrowed = saved;
+        out["then"] = tc_narrow_merge_into({}, a["then"]);
+        out["then"] = tc_narrow_merge_into(out["then"], b["then"]);
+        return out;
+      }
+      if (op == "||") {
+        let a = tc_narrow_condition(fields["left"]);
+        let saved = tc_meta_copy_dict(tc_narrowed);
+        tc_narrow_apply_map(a["else"]);
+        let b = tc_narrow_condition(fields["right"]);
+        tc_narrowed = saved;
+        out["else"] = tc_narrow_merge_into({}, a["else"]);
+        out["else"] = tc_narrow_merge_into(out["else"], b["else"]);
+        return out;
+      }
+      if (op == "==" || op == "!=") {
+        let path = "";
+        let path_node = null;
+        if (fields["left"] != null &&
+            tc_narrow_expr_path(fields["left"]) != "" &&
+            tc_narrow_is_null_literal(fields["right"])) {
+          path = tc_narrow_expr_path(fields["left"]);
+          path_node = fields["left"];
+        } else if (fields["right"] != null &&
+                   tc_narrow_expr_path(fields["right"]) != "" &&
+                   tc_narrow_is_null_literal(fields["left"])) {
+          path = tc_narrow_expr_path(fields["right"]);
+          path_node = fields["right"];
+        }
+        if (path != "") {
+          let base = tc_condition_path_type(path_node);
+          if (base != null) {
+            let nn = tc_nonnull_type(base);
+            if (op == "!=") {
+              out["then"][path] = nn;
+              out["else"][path] = "null";
+            } else {
+              out["then"][path] = "null";
+              out["else"][path] = nn;
+            }
+          }
+        }
+        return out;
+      }
+    }
+    if (kind == "is") {
+      let val = fields["value"];
+      let path = "";
+      if (val != null) { path = tc_narrow_expr_path(val); }
+      if (path != "") {
+        let base = tc_condition_path_type(val);
+        if (base != null) {
+          let target = tc_norm_type_node(fields["type"], node);
+          out["then"][path] = tc_narrow_include(base, target);
+          out["else"][path] = tc_narrow_exclude(base, target);
+        }
+      }
+      return out;
+    }
+    let path = tc_narrow_expr_path(node);
+    if (path != "") {
+      let base = tc_condition_path_type(node);
+      if (base != null && base != "any" && base != "null") {
+        out["then"][path] = tc_nonnull_type(base);
+      }
+    }
+    return out;
+  }
+
+  func tc_literal_expr_type(node) {
+    if (node == null) { return ""; }
+    let kind = node["kind"];
+    if (kind == "int" || kind == "float" || kind == "string" ||
+        kind == "char" || kind == "byte_char") {
+      let t = kind;
+      if (t == "byte_char") { t = "byte"; }
+      return t;
+    }
+    if (kind == "group") {
+      return tc_literal_expr_type(node["fields"]["expr"]);
+    }
+    if (kind == "unary" && node["fields"]["op"] == "-") {
+      return tc_literal_expr_type(node["fields"]["expr"]);
+    }
+    if (kind == "literal") {
+      if (node["fields"]["value"] == "null") { return "null"; }
+      return "bool";
+    }
+    return "";
+  }
+
+  func tc_stmt_terminates(node) {
+    if (node == null) { return false; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "return" || kind == "break" || kind == "continue" ||
+        kind == "goto" || kind == "error_flow") {
+      return true;
+    }
+    if (kind == "block") {
+      let items = fields["items"];
+      let i = 0;
+      while (i < (items).length()) {
+        if (tc_stmt_terminates(items[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (kind == "label") {
+      return tc_stmt_terminates(fields["stmt"]);
+    }
+    if (kind == "do_block") {
+      return tc_stmt_terminates(fields["block"]);
+    }
+    if (kind == "if") {
+      if (fields["else"] == null) { return false; }
+      return tc_stmt_terminates(fields["then"]) &&
+             tc_stmt_terminates(fields["else"]);
+    }
+    return false;
+  }
+
+  func tc_narrow_invalidate_path(path: string) {
+    if (path == null || path == "") { return; }
+    let keys = std.dict.keys(tc_narrowed);
+    let i = 0;
+    while (i < (keys).length()) {
+      let key = keys[i];
+      if (key == path ||
+          std.string.starts_with(key, path + ".") == 1) {
+        std.dict.delete_in_place(tc_narrowed, key);
+      }
+      i += 1;
+    }
+  }
+
+  func tc_narrow_invalidate_root(root: string, include_simple: bool) {
+    if (root == null || root == "") { return; }
+    let keys = std.dict.keys(tc_narrowed);
+    let i = 0;
+    while (i < (keys).length()) {
+      let key = keys[i];
+      let has_dot = std.string.contains(key, ".") == 1;
+      let match_root = key == root ||
+                       std.string.starts_with(key, root + ".") == 1;
+      if (match_root && (include_simple || has_dot)) {
+        std.dict.delete_in_place(tc_narrowed, key);
+      }
+      i += 1;
+    }
+  }
+
+  func tc_path_root(path: string) {
+    if (path == null || path == "") { return ""; }
+    let dot = std.string.find(path, ".");
+    if (dot < 0) { return path; }
+    return std.string.substr(path, 0, dot);
+  }
+
+  func tc_lvalue_root_name(node) {
+    if (node == null) { return ""; }
+    let kind = node["kind"];
+    let fields = node["fields"];
+    if (kind == "ident") { return fields["value"]; }
+    if (kind == "member") {
+      return tc_lvalue_root_name(fields["target"]);
+    }
+    if (kind == "index") {
+      return tc_lvalue_root_name(fields["target"]);
+    }
+    if (kind == "group") {
+      return tc_lvalue_root_name(fields["expr"]);
+    }
+    return "";
+  }
+
+  func tc_invalidate_lvalue_node(target) {
+    if (target == null) { return; }
+    let path = tc_member_path(target);
+    if (path != "") {
+      tc_narrow_invalidate_path(path);
+      return;
+    }
+    let root = tc_lvalue_root_name(target);
+    if (root != "") {
+      tc_narrow_invalidate_path(root);
+    }
+  }
+
+
   func tc_add_possibly_null(ty, node, use, slot) {
     if (node == null || ty == null) { return; }
     let text = str(ty);
@@ -1424,29 +2105,36 @@ package typecheck {
       return true;
     }
     if (actual == "null" && tc_is_nullable_type(expected)) { return true; }
-    if (std.string.contains(expected, "|") == 1 &&
-        std.string.starts_with(expected, "(") == 0) {
-      let eparts = tc_union_top_parts(expected);
-      if ((eparts).length() > 1) {
-        if (std.string.contains(actual, "|") == 1) {
-          let aparts = tc_union_top_parts(actual);
-          if ((aparts).length() > 1) {
-            let ai = 0;
-            while (ai < (aparts).length()) {
-              let matched = false;
-              let ei = 0;
-              while (ei < (eparts).length()) {
-                if (tc_compatible(eparts[ei], aparts[ai])) {
-                  matched = true;
-                  break;
-                }
-                ei += 1;
+    let efunc = tc_is_function_type(expected);
+    let afunc = tc_is_function_type(actual);
+    let eparts = [];
+    let aparts = [];
+    if (!efunc && std.string.starts_with(expected, "(") == 0) {
+      eparts = tc_type_union_members(expected);
+    }
+    if (!afunc && std.string.starts_with(actual, "(") == 0) {
+      aparts = tc_type_union_members(actual);
+    }
+    let e_union = (eparts).length() > 1;
+    let a_union = (aparts).length() > 1;
+    if (e_union || a_union) {
+      if (e_union) {
+        if (a_union) {
+          let ai = 0;
+          while (ai < (aparts).length()) {
+            let matched = false;
+            let ei = 0;
+            while (ei < (eparts).length()) {
+              if (tc_compatible(eparts[ei], aparts[ai])) {
+                matched = true;
+                break;
               }
-              if (!matched) { return false; }
-              ai += 1;
+              ei += 1;
             }
-            return true;
+            if (!matched) { return false; }
+            ai += 1;
           }
+          return true;
         }
         let ei = 0;
         while (ei < (eparts).length()) {
@@ -1455,6 +2143,7 @@ package typecheck {
         }
         return false;
       }
+      if (a_union) { return false; }
     }
     if (std.string.contains(expected, "&") == 1 &&
         std.string.starts_with(expected, "(") == 0) {
@@ -1469,10 +2158,6 @@ package typecheck {
         }
         return true;
       }
-    }
-    if (std.string.contains(actual, "|") == 1 &&
-        std.string.starts_with(actual, "(") == 0) {
-      return false;
     }
     if (std.string.contains(actual, "&") == 1 &&
         std.string.starts_with(actual, "(") == 0) {
@@ -1595,6 +2280,26 @@ package typecheck {
       let ai = std.string.substr(actual, 5, (actual).length() - 6);
       return tc_compatible(ei, ai);
     }
+    if ((std.string.starts_with(expected, "pair<") == 1 ||
+         std.string.starts_with(expected, "tuple<") == 1) &&
+        (std.string.starts_with(actual, "pair<") == 1 ||
+         std.string.starts_with(actual, "tuple<") == 1) &&
+        std.string.ends_with(expected, ">") == 1 &&
+        std.string.ends_with(actual, ">") == 1) {
+      let pei = tc_type_args(expected);
+      let pai = tc_type_args(actual);
+      if ((pei).length() == (pai).length() && (pei).length() == 2) {
+        let pi2 = 0;
+        let same2 = true;
+        while (pi2 < 2) {
+          let ep = std.string.trim(pei[pi2]);
+          let ap = std.string.trim(pai[pi2]);
+          if (!tc_compatible(ep, ap)) { same2 = false; }
+          pi2 += 1;
+        }
+        if (same2) { return true; }
+      }
+    }
     if (std.string.starts_with(expected, "tuple<") &&
         std.string.starts_with(actual, "tuple<") &&
         std.string.ends_with(expected, ">") == 1 &&
@@ -1713,18 +2418,100 @@ package typecheck {
     return false;
   }
 
+  func tc_add_implicit_any_error(expected, node) {
+    let shown = tc_type_display(expected);
+    tc_add_error("TYP0001",
+                 "implicit any assigned to " + shown +
+                 "; use 'as " + shown + "' if intentional", node);
+  }
+
+  func tc_type_has_concrete_arg(ty) {
+    let args = tc_type_args(ty);
+    let i = 0;
+    while (i < (args).length()) {
+      let a = std.string.trim(args[i]);
+      if (a != "any" && a != "" && !tc_is_open_var(a)) {
+        return true;
+      }
+      i += 1;
+    }
+    return false;
+  }
+
+  func tc_is_static_capability(ty) {
+    let t = std.string.trim(str(ty));
+    return t == "tcp_socket" || t == "tcp_listener" ||
+           t == "udp_socket" || t == "websocket" ||
+           t == "socket" || t == "listener" || t == "stream" ||
+           t == "worker_pool" || t == "worker_job" ||
+           t == "thread" || t == "thread_message" ||
+           t == "thread_endpoint" || t == "thread_pool" ||
+           t == "thread_future" || t == "endpoint" || t == "job" ||
+           t == "process" || t == "process_io" ||
+           t == "process_pipe" || t == "process_handle" ||
+           t == "file" || t == "shared" || t == "locked" ||
+           t == "locked_guard";
+  }
+
+  func tc_needs_static_check(ty) {
+    if (ty == null) { return false; }
+    let t = std.string.trim(str(ty));
+    if (t == "" || t == "any") { return false; }
+    if (t == "byte") { return true; }
+    if (std.string.starts_with(t, "ref ") == 1 ||
+        std.string.starts_with(t, "weak ") == 1) {
+      return true;
+    }
+    if (tc_is_function_type(t)) {
+      let info = tc_function_type_info(t);
+      if (info == null) { return false; }
+      let pi = 0;
+      while (pi < (info["params"]).length()) {
+        let p = std.string.trim(info["params"][pi]);
+        if (p != "any" && !tc_is_open_var(p)) { return true; }
+        pi += 1;
+      }
+      let rt = std.string.trim(str(info["ret"]));
+      if (rt != "any" && !tc_is_open_var(rt)) { return true; }
+      return false;
+    }
+    let members = tc_type_union_members(t);
+    if ((members).length() > 1) {
+      let mi = 0;
+      while (mi < (members).length()) {
+        if (std.string.trim(members[mi]) == "any") { return false; }
+        mi += 1;
+      }
+      return true;
+    }
+    let iparts = tc_fn_split_top(t, 38);
+    if ((iparts).length() > 1) { return true; }
+    if (tc_is_builtin_proto_name(t)) { return true; }
+    if (tc_is_static_capability(t)) { return true; }
+    let base = tc_type_base_name(t);
+    let args = tc_type_args(t);
+    if ((args).length() > 0) {
+      if (tc_get_struct(base) != null || tc_get_enum(base) != null) {
+        return true;
+      }
+      if (base == "list" || base == "dict" || base == "tuple" ||
+          base == "pair" || base == "set" || base == "deque" ||
+          base == "heap" || base == "result" || base == "task" ||
+          base == "generator") {
+        return tc_type_has_concrete_arg(t);
+      }
+    }
+    if (tc_get_enum(base) != null) { return true; }
+    return false;
+  }
+
   func tc_require(expected, actual, node, what) {
-    if (actual == "any" &&
-        (std.string.starts_with(expected, "ref ") ||
-         std.string.starts_with(expected, "weak ") ||
-         tc_is_function_type(expected))) {
-      tc_add_error("TYP0001",
-                   "implicit any assigned to " + tc_type_display(expected) +
-                   "; use 'as " + tc_type_display(expected) +
-                   "' if intentional", node);
+    if (actual == "any" && tc_needs_static_check(expected)) {
+      tc_add_implicit_any_error(expected, node);
       return;
     }
-    if (tc_is_nullable_type(actual) &&
+    if (tc_no_union_narrow == 0 &&
+        tc_is_nullable_type(actual) &&
         !tc_is_nullable_type(expected) &&
         !tc_is_function_type(actual) &&
         !tc_is_function_type(expected)) {
@@ -1739,22 +2526,33 @@ package typecheck {
       }
     }
     if (expected != "any" && !tc_is_open_var(expected) &&
+        tc_no_union_narrow == 0 &&
         std.string.contains(actual, "|") == 1 &&
         std.string.contains(expected, "|") == 0 &&
         std.string.starts_with(actual, "(") == 0) {
       let apart = tc_union_top_parts(actual);
       if ((apart).length() > 1) {
+        let fits = 0;
         let ai = 0;
         while (ai < (apart).length()) {
-          if (tc_compatible(expected, apart[ai])) {
-            tc_add_error(
-              "TYP0001",
-              "implicit " + tc_type_display(actual) + " assigned to " +
-              tc_type_display(expected) + "; use 'as " +
-              tc_type_display(expected) + "' to narrow explicitly", node);
+          if (tc_compatible(expected, apart[ai])) { fits += 1; }
+          ai += 1;
+        }
+        if (fits > 0) {
+          if (tc_force_element_depth > 0 && fits < (apart).length()) {
+            tc_add_warning(
+              "TYP0002",
+              "possible type error: expected " +
+              tc_type_display(expected) + ", got " +
+              tc_type_display(actual), node);
             return;
           }
-          ai += 1;
+          tc_add_error(
+            "TYP0001",
+            "implicit " + tc_type_display(actual) + " assigned to " +
+            tc_type_display(expected) + "; use 'as " +
+            tc_type_display(expected) + "' to narrow explicitly", node);
+          return;
         }
       }
     }
@@ -1810,6 +2608,25 @@ package typecheck {
     return false;
   }
 
+  func tc_require_forced_value(expected, actual, node) {
+    if (actual == "any" && expected != "any" &&
+        !tc_is_open_var(expected)) {
+      tc_add_implicit_any_error(expected, node);
+      return;
+    }
+    if (std.string.starts_with(expected, "ref ") == 1 &&
+        actual != "any" && actual != "null" &&
+        std.string.starts_with(actual, "ref ") != 1) {
+      tc_add_error("TYP0001",
+                   "expected " + tc_type_display(expected) +
+                   ", got " + tc_type_display(actual), node);
+      return;
+    }
+    tc_force_element_depth += 1;
+    tc_require_node(expected, actual, node, "");
+    tc_force_element_depth -= 1;
+  }
+
   func tc_require_node(expected, actual, node, what) {
     if (tc_gen_active && node != null && node["kind"] == "ident") {
       tc_refine_gen_send(node["fields"]["value"], expected);
@@ -1837,18 +2654,55 @@ package typecheck {
       let i = 0;
       while (i < (items).length()) {
         let item_ty = tc_check_node(items[i]);
-        if (std.string.starts_with(inner, "ref ") &&
+        if (item_ty == "any" && inner != "any" &&
+            !tc_is_open_var(inner)) {
+          tc_add_implicit_any_error(inner, items[i]);
+        } else if (std.string.starts_with(inner, "ref ") &&
             !std.string.starts_with(item_ty, "ref ") &&
             item_ty != "any" && item_ty != "null") {
           tc_add_error("TYP0001",
                        "expected " + tc_type_display(inner) +
                        ", got " + tc_type_display(item_ty), items[i]);
         } else {
-          tc_require_node(inner, item_ty, items[i], "");
+          tc_require_forced_value(inner, item_ty, items[i]);
         }
         i += 1;
       }
       return;
+    }
+    if ((std.string.starts_with(expected, "tuple<") == 1 ||
+         std.string.starts_with(expected, "pair<") == 1) &&
+        node != null && node["kind"] == "tuple") {
+      let eargs = tc_type_args(expected);
+      let items = node["fields"]["items"];
+      if ((eargs).length() == (items).length()) {
+        let ti = 0;
+        while (ti < (items).length()) {
+          let at = tc_check_node(items[ti]);
+          tc_require_forced_value(std.string.trim(eargs[ti]), at,
+                                  items[ti]);
+          ti += 1;
+        }
+        return;
+      }
+    }
+    if (std.string.starts_with(expected, "dict<") &&
+        node != null && node["kind"] == "dict") {
+      let eargs = tc_type_args(expected);
+      if ((eargs).length() >= 2) {
+        let ek = std.string.trim(eargs[0]);
+        let ev = std.string.trim(eargs[1]);
+        let entries = node["fields"]["fields"];
+        let di = 0;
+        while (di < (entries).length()) {
+          let kt = tc_check_node(entries[di]["key"]);
+          tc_require_forced_value(ek, kt, entries[di]["key"]);
+          let vt = tc_check_node(entries[di]["value"]);
+          tc_require_forced_value(ev, vt, entries[di]["value"]);
+          di += 1;
+        }
+        return;
+      }
     }
     tc_require(expected, actual, node, what);
   }
@@ -4683,7 +5537,20 @@ package typecheck {
     let fields = node["fields"];
     let op = fields["op"];
     let left = tc_check_node(fields["left"]);
-    let right = tc_check_node(fields["right"]);
+    let right = "any";
+    if (op == "&&" || op == "||") {
+      let maps = tc_narrow_condition(fields["left"]);
+      let saved = tc_meta_copy_dict(tc_narrowed);
+      if (op == "&&") {
+        tc_narrow_apply_map(maps["then"]);
+      } else {
+        tc_narrow_apply_map(maps["else"]);
+      }
+      right = tc_check_node(fields["right"]);
+      tc_narrowed = saved;
+    } else {
+      right = tc_check_node(fields["right"]);
+    }
     if (tc_is_open_var(left) || tc_is_open_var(right)) {
       if (op == "==" || op == "!=" || op == "<" || op == ">" ||
           op == "<=" || op == ">=" || op == "&&" || op == "||") {
@@ -4836,11 +5703,16 @@ package typecheck {
   func tc_check_ternary(node) {
     let fields = node["fields"];
     tc_check_node(fields["cond"]);
+    let maps = tc_narrow_condition(fields["cond"]);
+    let saved = tc_meta_copy_dict(tc_narrowed);
+    tc_narrow_apply_map(maps["then"]);
     let a = tc_check_node(fields["then"]);
+    tc_narrowed = tc_meta_copy_dict(saved);
+    tc_narrow_apply_map(maps["else"]);
     let b = tc_check_node(fields["else"]);
-    if (tc_compatible(a, b)) { return a; }
-    if (tc_compatible(b, a)) { return b; }
-    return "any";
+    tc_narrowed = saved;
+    if (a == b) { return a; }
+    return tc_join_types(a, b);
   }
 
   func tc_builtin_call(name, args, node) {
@@ -5797,6 +6669,13 @@ package typecheck {
   func tc_check_call(node) {
     let result = tc_check_call_inner(node);
     let fields = node["fields"];
+    let callee = fields["callee"];
+    if (callee != null && callee["kind"] == "member") {
+      let cpath = tc_member_path(callee);
+      if (cpath != "") {
+        tc_narrow_invalidate_root(tc_path_root(cpath), false);
+      }
+    }
     if (std.dict.get(fields, "launch", false)) {
       if (tc_is_task_type(result)) {
         tc_add_error("TYP0001",
@@ -6312,12 +7191,112 @@ package typecheck {
     return tc_check_function_sig_call(name, sig, args, node, callee);
   }
 
+  func tc_member_type_quiet(ty, name) {
+    if (ty == null) { return null; }
+    let t = std.string.trim(str(ty));
+    if (t == "") { return null; }
+    if (t == "any" || tc_is_open_var(t)) { return "any"; }
+    if (std.string.starts_with(t, "ref ") == 1) {
+      t = std.string.trim(std.string.substr(t, 4, (t).length() - 4));
+    } else if (std.string.starts_with(t, "weak ") == 1) {
+      t = std.string.trim(std.string.substr(t, 5, (t).length() - 5));
+    }
+    let inner = tc_nullable_inner(t);
+    if (inner != null) { t = std.string.trim(inner); }
+    let members = tc_type_union_members(t);
+    if ((members).length() > 1) {
+      let out = null;
+      let i = 0;
+      while (i < (members).length()) {
+        if (members[i] != "null") {
+          let mt = tc_member_type_quiet(members[i], name);
+          if (mt == null) { return null; }
+          if (out == null) { out = mt; }
+          else { out = tc_join_types(out, mt); }
+        }
+        i += 1;
+      }
+      return out;
+    }
+    let lookup_ty = tc_type_base_name(t);
+    let lookup_mod = tc_type_module_name(lookup_ty);
+    let info = tc_get_struct(lookup_ty);
+    if (info != null) {
+      let fty = std.dict.get(info["fields"], name, null);
+      if (fty == null) { return null; }
+      let gparams = std.dict.get(info, "generic_params", []);
+      let raw_fmap = std.dict.get(info, "raw_fields", null);
+      if (lookup_mod != "") {
+        fty = tc_meta_qualify_type(fty, lookup_mod, gparams);
+      }
+      if (raw_fmap != null && (gparams).length() > 0) {
+        let raw = std.dict.get(raw_fmap, name, null);
+        if (raw != null) {
+          if (lookup_mod != "") {
+            raw = tc_meta_qualify_type(raw, lookup_mod, gparams);
+          }
+          fty = tc_substitute_from_type(raw, fty, gparams, t);
+        }
+      }
+      return fty;
+    }
+    let einfo = tc_get_enum(lookup_ty);
+    if (einfo != null) {
+      let ety = std.dict.get(einfo["fields"], name, null);
+      if (ety == null) { return null; }
+      if (lookup_mod != "") {
+        ety = tc_meta_qualify_type(
+          ety, lookup_mod, std.dict.get(einfo, "generic_params", []));
+      }
+      return ety;
+    }
+    return null;
+  }
+
   func tc_check_member(node) {
     let fields = node["fields"];
     let target_ty = tc_check_node(fields["target"]);
     if (std.string.starts_with(target_ty, "ref ")) {
       target_ty = std.string.substr(target_ty, 4,
                                     (target_ty).length() - 4);
+    }
+    let npath = tc_member_path(node);
+    if (npath != "") {
+      let narrowed = std.dict.get(tc_narrowed, npath, null);
+      if (narrowed != null) { return narrowed; }
+    }
+    let union_members = tc_type_union_members(target_ty);
+    if ((union_members).length() > 1) {
+      let keep = [];
+      let ui = 0;
+      while (ui < (union_members).length()) {
+        if (union_members[ui] != "null") {
+          keep.append_in_place(union_members[ui]);
+        }
+        ui += 1;
+      }
+      if ((keep).length() > 0) {
+        if ((keep).length() == 1) {
+          target_ty = keep[0];
+        } else {
+          let out = "";
+          let unknown = false;
+          let mi = 0;
+          while (mi < (keep).length()) {
+            let mt = tc_member_type_quiet(keep[mi], fields["name"]);
+            if (mt == null) {
+              unknown = true;
+            } else if (out == "") {
+              out = mt;
+            } else {
+              out = tc_join_types(out, mt);
+            }
+            mi += 1;
+          }
+          if (unknown || out == "") { return "any"; }
+          return out;
+        }
+      }
     }
     let minner = tc_nullable_inner(target_ty);
     if (minner != null) { target_ty = minner; }
@@ -6450,6 +7429,16 @@ package typecheck {
       }
       tc_note_lambda_param_use(fields["target"], "Indexable<any, any>");
       return "any";
+    }
+    let umembers = tc_type_union_members(target_ty);
+    if ((umembers).length() > 1) {
+      let unonnull = 0;
+      let uidx = 0;
+      while (uidx < (umembers).length()) {
+        if (umembers[uidx] != "null") { unonnull += 1; }
+        uidx += 1;
+      }
+      if (unonnull > 1) { return "any"; }
     }
     if (std.string.starts_with(target_ty, "list<")) {
       tc_require("int", index_ty, fields["index"], "index");
@@ -6921,34 +7910,81 @@ package typecheck {
     }
   }
 
+  func tc_match_type_pattern(pat) {
+    if (pat == null) { return null; }
+    let pk = pat["kind"];
+    if (pk == "match_as") {
+      return tc_match_type_pattern(pat["fields"]["pattern"]);
+    }
+    if (pk == "match_type") { return pat; }
+    return null;
+  }
+
+  func tc_match_pattern_catch_all(pat, guard) {
+    if (guard != null || pat == null) { return false; }
+    let pk = pat["kind"];
+    return pk == "match_wildcard" || pk == "match_binding";
+  }
+
   func tc_check_match(node) {
     let fields = node["fields"];
     let subj_ty = tc_check_node(fields["expr"]);
-    let arms = fields["arms"];
+    let subj_path = tc_narrow_expr_path(fields["expr"]);
+    let base = tc_flow_snapshot();
+    let excluded = [];
+    let branches = [];
+    let has_catch_all = false;
     let result = "void";
     let seen = false;
+    let arms = fields["arms"];
     let i = 0;
     while (i < (arms).length()) {
       let arm = arms[i];
-      tc_push_scope();
+      tc_flow_restore(base);
       let pat = arm["pattern"];
+      let guard = arm["guard"];
+      let narrowed = subj_ty;
+      let ei = 0;
+      while (ei < (excluded).length()) {
+        narrowed = tc_narrow_exclude(narrowed, excluded[ei]);
+        ei += 1;
+      }
+      let tpat = tc_match_type_pattern(pat);
+      let target = "";
+      if (tpat != null) {
+        target = tc_norm_type_node(tpat["fields"]["type"], tpat);
+        narrowed = tc_narrow_include(narrowed, target);
+      }
+      if (subj_path != "" && narrowed != subj_ty) {
+        tc_narrowed[subj_path] = narrowed;
+      }
+      tc_push_scope();
       tc_pat_seen = {};
       tc_check_pattern_values(pat);
       tc_bind_match_pattern(pat, true, subj_ty);
-      if (arm["guard"] != null) { tc_check_node(arm["guard"]); }
+      if (guard != null) { tc_check_node(guard); }
       let ty = tc_check_node(arm["body"]);
       tc_pop_scope();
+      if (!tc_stmt_terminates(arm["body"])) {
+        branches.append_in_place(tc_flow_snapshot());
+      }
+      if (guard == null && tpat != null) {
+        excluded.append_in_place(target);
+      }
+      if (tc_match_pattern_catch_all(pat, guard)) {
+        has_catch_all = true;
+      }
       if (ty != "void") {
         if (!seen) {
           result = ty;
           seen = true;
-        } else if (!tc_compatible(result, ty) &&
-                   !tc_compatible(ty, result)) {
-          result = "any";
+        } else {
+          result = tc_join_types(result, ty);
         }
       }
       i += 1;
     }
+    tc_flow_merge(base, branches, !has_catch_all);
     return result;
   }
 
@@ -7130,8 +8166,28 @@ package typecheck {
   func tc_check_lambda(node, expected_ty) {
     let fields = node["fields"];
     if (std.dict.get(fields, "is_generator", false)) {
-      tc_check_function(node, null);
-      return "any";
+      let gty = tc_check_function(node, null);
+      let gparams = [];
+      let grest = "";
+      let gvariadic = std.dict.get(fields, "variadic", false);
+      let gvindex = std.dict.get(fields, "variadic_index", -1);
+      let gpann = std.dict.get(fields, "param_types", null);
+      let gp = fields["params"];
+      let gpi = 0;
+      while (gpi < (gp).length()) {
+        let gt = "any";
+        if (gpann != null && gpi < (gpann).length() &&
+            gpann[gpi] != "") {
+          gt = gpann[gpi];
+        }
+        if (gpi == gvindex) {
+          grest = gt;
+        } else {
+          gparams.append_in_place(gt);
+        }
+        gpi += 1;
+      }
+      return tc_make_function_type(gparams, gty, gvariadic, grest);
     }
     let einfo = null;
     if (expected_ty != null && tc_is_function_type(expected_ty)) {
@@ -7571,7 +8627,9 @@ package typecheck {
          tc_is_callable_annotation(exp))) {
       at = tc_check_lambda(arg_node, exp);
     }
+    tc_no_union_narrow += 1;
     tc_require_node(exp, at, arg_node, "");
+    tc_no_union_narrow -= 1;
   }
 
   func tc_require_param_constraint(cons, actual, arg_node) {
@@ -8071,6 +9129,7 @@ package typecheck {
         let actual = tc_check_value(raw, fields["value"]);
         tc_require_node(raw, actual, fields["value"], "");
       }
+      tc_narrow_invalidate_path(name);
       return "void";
     }
     if (kind == "assign_target") {
@@ -8081,11 +9140,25 @@ package typecheck {
         tc_note_lambda_assign_target(fields["target"],
                                      "MutableIndexable<any, any>");
       }
+      tc_invalidate_lvalue_node(fields["target"]);
       let expected = tc_check_node(fields["target"]);
       let actual = tc_check_value(expected, fields["value"]);
       let op = std.dict.get(fields, "op", "=");
       if (op == "=") {
-        tc_require_node(expected, actual, fields["value"], "");
+        let forced_index = fields["target"] != null &&
+                           fields["target"]["kind"] == "index";
+        if (forced_index && actual == "any" && expected != "any" &&
+            !tc_is_open_var(expected)) {
+          tc_add_error("TYP0001",
+                       "implicit any assigned to " +
+                       tc_type_display(expected) +
+                       "; use 'as " + tc_type_display(expected) +
+                       "' if intentional", fields["value"]);
+        } else {
+          if (forced_index) { tc_force_element_depth += 1; }
+          tc_require_node(expected, actual, fields["value"], "");
+          if (forced_index) { tc_force_element_depth -= 1; }
+        }
         tc_record_field_override(fields["target"], actual);
       } else if (expected != "any" && actual != "any" &&
                  !tc_is_open_var(expected) && !tc_is_open_var(actual) &&
@@ -8111,7 +9184,9 @@ package typecheck {
         ty = tc_check_node(value);
       }
       if (expect != null) {
+        tc_no_union_narrow += 1;
         tc_require_node(expect, ty, value, "");
+        tc_no_union_narrow -= 1;
       } else if (tc_return_inferred == "") {
         tc_return_inferred = ty;
       } else {
@@ -8122,14 +9197,46 @@ package typecheck {
     if (kind == "if") {
       let fields = node["fields"];
       tc_check_node(fields["cond"]);
+      let maps = tc_narrow_condition(fields["cond"]);
+      let base = tc_flow_snapshot();
+      tc_flow_restore(base);
+      tc_narrow_apply_map(maps["then"]);
       tc_check_node(fields["then"]);
-      if (fields["else"] != null) { tc_check_node(fields["else"]); }
+      let then_snap = tc_flow_snapshot();
+      let then_term = tc_stmt_terminates(fields["then"]);
+      let else_snap = null;
+      let else_term = false;
+      if (fields["else"] != null) {
+        tc_flow_restore(base);
+        tc_narrow_apply_map(maps["else"]);
+        tc_check_node(fields["else"]);
+        else_snap = tc_flow_snapshot();
+        else_term = tc_stmt_terminates(fields["else"]);
+      }
+      let branches = [];
+      if (!then_term) { branches.append_in_place(then_snap); }
+      if (fields["else"] != null) {
+        if (!else_term) { branches.append_in_place(else_snap); }
+      }
+      let include_base = fields["else"] == null;
+      tc_flow_merge(base, branches, include_base);
+      if (then_term && !else_term) {
+        tc_narrow_apply_map(maps["else"]);
+      } else if (else_term && !then_term) {
+        tc_narrow_apply_map(maps["then"]);
+      }
       return "void";
     }
     if (kind == "while") {
       let fields = node["fields"];
       tc_check_node(fields["cond"]);
+      let maps = tc_narrow_condition(fields["cond"]);
+      let base = tc_flow_snapshot();
+      tc_flow_restore(base);
+      tc_narrow_apply_map(maps["then"]);
       tc_check_node(fields["body"]);
+      let body_snap = tc_flow_snapshot();
+      tc_flow_merge(base, [body_snap], true);
       return "void";
     }
     if (kind == "do_while") {
@@ -8166,29 +9273,75 @@ package typecheck {
       tc_push_scope();
       if (fields["init"] != null) { tc_check_node(fields["init"]); }
       if (fields["cond"] != null) { tc_check_node(fields["cond"]); }
+      let base = tc_flow_snapshot();
       tc_check_node(fields["body"]);
       if (fields["step"] != null) { tc_check_node(fields["step"]); }
+      let body_snap = tc_flow_snapshot();
+      tc_flow_merge(base, [body_snap], true);
       tc_pop_scope();
       return "void";
     }
     if (kind == "switch") {
       let fields = node["fields"];
-      tc_check_node(fields["expr"]);
+      let subj_ty = tc_check_node(fields["expr"]);
+      let subj_path = tc_narrow_expr_path(fields["expr"]);
       let cases = fields["cases"];
-      let i = 0;
-      while (i < (cases).length()) {
-        let item = cases[i];
+      let case_types_list = [];
+      let all_case_types = [];
+      let ci = 0;
+      while (ci < (cases).length()) {
+        let item = cases[ci];
+        let literal_types = [];
         if (item["values"] != null) {
           let values = item["values"];
           let k = 0;
           while (k < (values).length()) {
             tc_check_node(values[k]);
+            let vt = tc_literal_expr_type(values[k]);
+            if (vt != "") {
+              literal_types.append_in_place(vt);
+              all_case_types.append_in_place(vt);
+            }
             k += 1;
           }
         }
-        tc_check_node(item["body"]);
-        i += 1;
+        case_types_list.append_in_place(literal_types);
+        ci += 1;
       }
+      let base = tc_flow_snapshot();
+      let has_default = false;
+      let branches = [];
+      ci = 0;
+      while (ci < (cases).length()) {
+        let item = cases[ci];
+        tc_flow_restore(base);
+        if (subj_path != "" && subj_ty != "any") {
+          let narrowed = subj_ty;
+          if (item["values"] != null) {
+            narrowed = tc_narrow_any_of(subj_ty, case_types_list[ci]);
+          } else {
+            let ai = 0;
+            while (ai < (all_case_types).length()) {
+              narrowed = tc_narrow_exclude(narrowed, all_case_types[ai]);
+              ai += 1;
+            }
+          }
+          if (narrowed != subj_ty) {
+            let m = {};
+            m[subj_path] = narrowed;
+            tc_narrow_apply_map(m);
+          }
+        } else if (item["values"] == null) {
+          has_default = true;
+        }
+        if (item["values"] == null) { has_default = true; }
+        tc_check_node(item["body"]);
+        if (!tc_stmt_terminates(item["body"])) {
+          branches.append_in_place(tc_flow_snapshot());
+        }
+        ci += 1;
+      }
+      tc_flow_merge(base, branches, !has_default);
       return "void";
     }
     if (kind == "break" || kind == "continue" || kind == "goto") {
@@ -9284,6 +10437,7 @@ package typecheck {
         }
       }
     }
+    return gen_ty;
   }
 
   func tc_check_struct_node(node) {
@@ -9385,6 +10539,8 @@ package typecheck {
     tc_fn_type_templates = {};
     tc_field_scopes = [{}];
     tc_hashable_seen = {};
+    tc_narrowed = {};
+    tc_narrow_stack = [];
     tc_import_aliases = {};
     tc_type_aliases = {};
     let items = program["fields"]["items"];

@@ -1,0 +1,10 @@
+func takes_string(v: string) { }
+func ternary(c: bool) {
+  let x = c ? "s" : 2;
+  takes_string(x);
+}
+func nested(c: bool) {
+  let x = 1;
+  x = c ? "s" : 2;
+  takes_string(x);
+}

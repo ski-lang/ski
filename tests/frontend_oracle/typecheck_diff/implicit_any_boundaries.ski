@@ -1,0 +1,22 @@
+func give(): any { return 1; }
+struct A { x: int; }
+struct B { y: int; }
+struct Box<T any> { v: T; }
+enum E { One; Two; }
+let v: any = 1;
+let a: union<int, string> = v;
+let b: A & B = v;
+let c: list<int> = v;
+let d: tuple<int, string> = v;
+let e: pair<int, string> = v;
+let f: dict<string, int> = v;
+let g: Box<int> = v;
+let h: E = v;
+let i: byte = v;
+let j: ref int = v;
+let k: weak int = v;
+let l: Indexable<int, int> = v;
+let m: int? = v;
+let n: int = v;
+let o: bool = v;
+let p: A = v;

@@ -1,0 +1,17 @@
+func takes_int(v: int) { }
+func takes_string(v: string) { }
+func guarded(x: int?) {
+  if (x != null) { takes_int(x); }
+  if (x) { takes_int(x); }
+  while (x != null) { takes_int(x); }
+  if (x != null && x > 0) { takes_int(x); }
+  takes_string(x);
+}
+func early(x: int?) {
+  if (x == null) { return; }
+  takes_int(x);
+}
+func early_else(x: int?) {
+  if (x != null) { } else { return; }
+  takes_int(x);
+}

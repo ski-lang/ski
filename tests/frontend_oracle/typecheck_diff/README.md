@@ -74,7 +74,21 @@ Known differences being tracked separately:
   / list / set / deque / heap element and callback diagnostics
   (`generic_constraint_*`, `generic_protocol_*`, `generic_default_*`,
   `generic_explicit_ref_constraint.ski`, `generic_container_diagnostics.ski`,
-  `strict_export_signature_warnings.ski`). Complete generic callable
+  `strict_export_signature_warnings.ski`). Strict flow / nullable parities now
+  cover null comparisons, truthiness guards, early-return continuation,
+  guarded `&&` / `||` conditions, field-path narrowing and invalidation,
+  branch assignment joins across `if` / `else` / `switch` / `match` / loops,
+  terminating branches, ternary result joins, switch case/default and match
+  arm subject narrowing, and union member field distribution
+  (`nullable_flow_narrowing.ski`, `flow_assignment_joins.ski`,
+  `flow_termination_narrowing.ski`, `flow_field_path_narrowing.ski`,
+  `flow_switch_match_narrowing.ski`, `flow_ternary_join.ski`). Implicit `any`
+  assignment boundaries now cover union / intersection / container / tuple /
+  pair / generic struct / enum / nullable / capability / byte / ref / weak
+  targets, forced list / tuple / dict / index elements, union element
+  narrowing warnings, and the distinct variable-store vs call/return messages
+  (`implicit_any_boundaries.ski`, `implicit_any_elements.ski`,
+  `strict_union_narrowing_messages.ski`). Complete generic callable
   inference through every higher-order stdlib container and complete
   `ref` / `weak` writeback / container conversion lowering remain future
   slices. Stage1 driver and parser parity now also covers cross-module type

@@ -1,0 +1,15 @@
+func takes_string(v: string) { }
+func takes_int(v: int) { }
+func terminating(c: bool) {
+  let x = 1;
+  if c { x = "s"; return; }
+  takes_string(x);
+}
+func early_return(x: int?) {
+  if (x == null) { return; }
+  takes_int(x);
+}
+func both_terminate(x: int?) {
+  if (x != null) { return; } else { return; }
+  takes_int(x);
+}

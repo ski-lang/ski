@@ -1,0 +1,24 @@
+func give(): any { return 1; }
+func list_elem() {
+  let v: any = 1;
+  let xs: list<int> = [v];
+}
+func tuple_elem() {
+  let v: any = 1;
+  let ys: tuple<int, string> = (v, "s");
+}
+func dict_elem() {
+  let v: any = 1;
+  let ds: dict<string, int> = {"a": v};
+}
+func list_union_elem(x: int | string) {
+  let es: list<string> = [x];
+}
+func dict_union_elem(x: int | string) {
+  let de: dict<string, string> = {"a": x};
+}
+func index_assign() {
+  let v: any = 1;
+  let array: list<int> = [];
+  array[0] = v;
+}

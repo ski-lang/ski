@@ -1,0 +1,14 @@
+func takes_string(v: string) { }
+func let_msg(x: int | string) {
+  let y: string = x;
+}
+func assign_msg(x: int | string) {
+  let y: string = "";
+  y = x;
+}
+func call_msg(x: int | string) {
+  takes_string(x);
+}
+func return_msg(x: int | string): string {
+  return x;
+}

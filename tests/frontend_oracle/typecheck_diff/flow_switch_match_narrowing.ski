@@ -1,0 +1,23 @@
+struct A { f: int; }
+struct B { s: string; }
+func takes_string(v: string) { }
+func takes_int(v: int) { }
+func switch_case(x: int | string) {
+  switch (x) { case 1 => { takes_string(x); } }
+}
+func switch_default(x: int | string) {
+  switch (x) { case 1 => { } default => { takes_int(x); } }
+}
+func match_expr(x: A | B) {
+  let y = match (x) {
+    case is A => x.f;
+    case is B => x.s;
+  };
+  takes_string(y);
+}
+func match_stmt(x: A | B) {
+  match (x) {
+    case is A => { takes_string(x.f); }
+    case is B => { takes_string(x.s); }
+  };
+}

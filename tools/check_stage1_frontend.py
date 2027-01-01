@@ -3979,6 +3979,41 @@ ERROR_CASES = [
         "TYP0001",
         "expected int, got string",
     ),
+    (
+        "nullable_flow_narrowing_reject",
+        "func takes_string(v: string) { }\n"
+        "func f(x: int?) {\n"
+        "  if (x == null) { return; }\n"
+        "  takes_string(x);\n"
+        "}\n",
+        "TYP0001",
+        "expected string, got int",
+    ),
+    (
+        "flow_assignment_join_reject",
+        "func takes_bool(v: bool) { }\n"
+        "func f(c: bool) {\n"
+        "  let x = 1;\n"
+        '  if c { x = "s"; } else { x = 2.5; }\n'
+        "  takes_bool(x);\n"
+        "}\n",
+        "TYP0001",
+        "expected bool, got union<string, float>",
+    ),
+    (
+        "implicit_any_boundary_reject",
+        "let v: any = 1;\n"
+        "let xs: list<int> = v;\n",
+        "TYP0001",
+        "implicit any assigned to list<int>",
+    ),
+    (
+        "implicit_any_element_reject",
+        "func give(): any { return 1; }\n"
+        "let xs: list<int> = [give()];\n",
+        "TYP0001",
+        "implicit any assigned to int",
+    ),
 ]
 
 # (name, source, expected runtime error message)
