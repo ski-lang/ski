@@ -64,8 +64,18 @@ Known differences being tracked separately:
   protocol constraints through `let` / `const` bindings, parameters, returns,
   assignments and unannotated struct-field overrides, nested list / pair / dict
   return-type preservation, and higher-order generic callbacks
-  (`generic_callable_*` / `generic_lambda_*` fixtures). Complete generic
-  callable inference through every higher-order stdlib container and complete
+  (`generic_callable_*` / `generic_lambda_*` fixtures). Generic constraint and
+  container diagnostics also cover default type parameter trailing/constraint
+  validation, `any` union/intersection and concrete `&` constraint rejection,
+  ref-capable constraints and `ref T` declaration / type-argument validation,
+  generic protocol conformance (including self-referential and multi-method
+  type-parameter consistency), Hashable / Iterable / Callable and `std.ops`
+  protocol constraints, exported signature annotation warnings, and dict key
+  / list / set / deque / heap element and callback diagnostics
+  (`generic_constraint_*`, `generic_protocol_*`, `generic_default_*`,
+  `generic_explicit_ref_constraint.ski`, `generic_container_diagnostics.ski`,
+  `strict_export_signature_warnings.ski`). Complete generic callable
+  inference through every higher-order stdlib container and complete
   `ref` / `weak` writeback / container conversion lowering remain future
   slices. Stage1 driver and parser parity now also covers cross-module type
   resolution (aliases, relative / nested package paths, exported types /

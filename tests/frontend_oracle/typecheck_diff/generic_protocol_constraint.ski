@@ -1,0 +1,10 @@
+proto PairKeyed<K any> {
+  func first(self): K;
+  func second(self): K;
+}
+struct Bad {
+  func first(self): int { return 1; }
+  func second(self): string { return "x"; }
+}
+func need<T PairKeyed>(x: T): T { return x; }
+let a = need(Bad {});

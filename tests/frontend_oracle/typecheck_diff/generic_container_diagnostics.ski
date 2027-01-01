@@ -1,0 +1,10 @@
+import std;
+let d: dict<int, int> = {1: 2};
+d["a"] = 3;
+let s: set<int> = std.set.from_list([1]);
+s = std.set.add(s, "a");
+let q: deque<int> = std.deque.from_list([1]);
+q = std.deque.push_back(q, "a");
+let h: heap<int> = std.heap.from_list([1], func(a: int, b: int): bool -> a < b);
+h = std.heap.push(h, "a");
+let s2: set<int> = std.set.from_list([1, "a"]);

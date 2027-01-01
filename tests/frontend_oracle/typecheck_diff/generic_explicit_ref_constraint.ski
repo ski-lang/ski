@@ -1,0 +1,7 @@
+struct Box<T any | ref any> { value: T; }
+struct Plain<T any> { value: T; }
+struct Strict<T Hashable> { value: T; }
+let r = ref(1);
+let a: Box<ref int> = Box { value: r };
+let b: Plain<ref int> = Plain { value: r };
+let c: Strict<ref int> = Strict { value: r };

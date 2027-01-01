@@ -1,0 +1,4 @@
+struct BadAnyOr<T any | int> { }
+struct BadAnyAnd<T any & Hashable> { }
+struct BadConcrete<T int & Hashable> { }
+struct BadConcrete2<T int | Hashable & string> { }

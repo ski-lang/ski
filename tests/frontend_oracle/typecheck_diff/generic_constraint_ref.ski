@@ -1,0 +1,3 @@
+func keep<T>(x: T): T { return x; }
+keep(ref(1));
+func bad<T any | ref any>(x: ref T) { }

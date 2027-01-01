@@ -1,0 +1,3 @@
+proto Add<R any, O any> { func op_add(self, rhs: R): O; }
+struct BadRhs { func op_add(self, rhs: int): BadRhs { return self; } }
+func add<T Add<T, T> = BadRhs>(x: T): T { return x.op_add(x); }

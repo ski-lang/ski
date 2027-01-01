@@ -3943,6 +3943,42 @@ ERROR_CASES = [
         "let bad: bool = map2(1, x -> x + 1);\n",
         "TYP0001",
     ),
+    (
+        "generic_default_constraint_reject",
+        "struct Bad<T int | string = bool> { }\n",
+        "TYP0001",
+        "does not satisfy the constraint",
+    ),
+    (
+        "generic_protocol_constraint_reject",
+        "proto PairKeyed<K any> {\n"
+        "  func first(self): K;\n"
+        "  func second(self): K;\n"
+        "}\n"
+        "struct Bad {\n"
+        "  func first(self): int { return 1; }\n"
+        "  func second(self): string { return \"x\"; }\n"
+        "}\n"
+        "func need<T PairKeyed>(x: T): T { return x; }\n"
+        "let a = need(Bad {});\n",
+        "TYP0001",
+        "does not satisfy generic constraint for need",
+    ),
+    (
+        "generic_ref_constraint_reject",
+        "func keep<T>(x: T): T { return x; }\n"
+        "keep(ref(1));\n",
+        "TYP0001",
+        "does not satisfy generic constraint for keep",
+    ),
+    (
+        "generic_container_mismatch",
+        "import std;\n"
+        "let s: set<int> = std.set.from_list([1]);\n"
+        's = std.set.add(s, "a");\n',
+        "TYP0001",
+        "expected int, got string",
+    ),
 ]
 
 # (name, source, expected runtime error message)

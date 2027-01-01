@@ -2817,8 +2817,8 @@ package parser {
                    {"name": name, "alias": alias}), j];
     }
     let r = parse_stmt(toks, i + 1);
+    r[0]["fields"]["exported"] = true;
     if (r[0]["kind"] == "macro") {
-      r[0]["fields"]["exported"] = true;
       let exname = r[0]["fields"]["name"];
       if (std.dict.has(parse_macros, exname) == 1) {
         parse_macros[exname]["exported"] = true;

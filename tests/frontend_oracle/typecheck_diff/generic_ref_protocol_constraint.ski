@@ -1,0 +1,6 @@
+struct S { v: int; }
+func need<T Hashable | ref Hashable>(x: T): T { return x; }
+let good = ref(S { v: 1 });
+need(good);
+let bad = ref([1, 2]);
+need(bad);
