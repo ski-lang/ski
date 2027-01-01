@@ -2942,6 +2942,30 @@ std.console.write_line(str(o));
 ''',
         "7\n2\n3\n4\nnull\nOutput.Stdout\n",
     ),
+    (
+        "generic_callable_values_and_lambdas",
+        '''import std;
+func identity(x) { return x; }
+func id<T any>(x: T): T { return x; }
+func make_adder() { return x -> x + 1; }
+struct Holder { f: any; }
+let g = identity;
+let gid = id;
+let lifted = make_adder();
+let h = Holder { f: 0 };
+h.f = x -> x * 2;
+let fs = std.list.map([1, 2], lifted);
+std.console.write_line(str(g(3)));
+std.console.write_line(str(gid(7)));
+std.console.write_line(str(gid("s")));
+std.console.write_line(str(lifted(4)));
+std.console.write_line(str(h.f(5)));
+std.console.write_line(str(g("ok")));
+std.console.write_line(str(fs));
+std.console.write_line(str(std.list.map([1, 2], x -> x + 1)));
+''',
+        "3\n7\ns\n5\n10\nok\n[2, 3]\n[2, 3]\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -3892,6 +3916,32 @@ ERROR_CASES = [
         "let a = 1\nlet b = 2\n",
         "PAR0001",
         "unexpected end of line, expecting **, **=, ?., on, and, or, ...",
+    ),
+    (
+        "generic_callable_return_mismatch",
+        "func id(x) { return x; }\n"
+        "let g = id;\n"
+        "let bad: bool = g(1);\n",
+        "TYP0001",
+    ),
+    (
+        "generic_lambda_return_mismatch",
+        "let id = x -> x;\n"
+        "let bad: bool = id(1);\n",
+        "TYP0001",
+    ),
+    (
+        "generic_lambda_constraint_reject",
+        "import std.ops;\n"
+        "let inc = x -> x + 1;\n"
+        'inc("s");\n',
+        "TYP0001",
+    ),
+    (
+        "generic_callback_return_mismatch",
+        "func map2<T any, U any>(x: T, f: (T) -> U): U { return f(x); }\n"
+        "let bad: bool = map2(1, x -> x + 1);\n",
+        "TYP0001",
     ),
 ]
 

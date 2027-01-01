@@ -1,0 +1,4 @@
+import std.ops;
+let first = xs -> xs[0];
+let bad: bool = first([1]);
+first(1);

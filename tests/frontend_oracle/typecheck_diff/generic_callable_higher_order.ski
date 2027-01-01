@@ -1,0 +1,4 @@
+func id(x) { return x; }
+func apply(f, x) { return f(x); }
+let a: int = apply(id, 1);
+let b: bool = apply(id, 1);

@@ -1,0 +1,5 @@
+func map2<T any, U any>(x: T, f: (T) -> U): U { return f(x); }
+let g = map2;
+let a: int = g(1, x -> x + 1);
+let b: bool = g(1, x -> x + 1);
+let c: bool = map2(1, x -> x + 1);

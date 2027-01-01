@@ -1,0 +1,6 @@
+let wrap = x -> [x];
+let a: list<string> = wrap(1);
+let pair_of = (x, y) -> (x, y);
+let p: pair<int, int> = pair_of(1, "s");
+let dict_of = x -> ({"value": x});
+let d: dict<string, string> = dict_of(1);

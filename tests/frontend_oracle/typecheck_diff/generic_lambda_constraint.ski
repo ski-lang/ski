@@ -1,0 +1,4 @@
+import std.ops;
+let inc = x -> x + 1;
+let bad: string = inc(2);
+inc("s");

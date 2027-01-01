@@ -1,0 +1,4 @@
+struct S { f: any; }
+let s = S { f: 0 };
+s.f = x -> x;
+let bad: bool = s.f(1);

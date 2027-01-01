@@ -1,0 +1,5 @@
+func make() { return x -> x; }
+let g = make();
+let a: int = g(1);
+let b: string = g("s");
+let bad: bool = g(1);

@@ -1,0 +1,6 @@
+func id<T any>(x: T): T { return x; }
+struct S { f: any; }
+let s = S { f: 0 };
+s.f = id;
+let good: int = s.f(1);
+let bad: bool = s.f(1);

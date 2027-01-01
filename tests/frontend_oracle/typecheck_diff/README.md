@@ -58,10 +58,17 @@ Known differences being tracked separately:
   package-qualified enum value access (`std.log.Output.Stdout`) are also
   covered, together with node-source-aware macro type resolution for
   package-qualified struct field access inside macro bodies
-  (`p1_syntax_valid.ski`, `generic_function_value_constraint.ski`). Complete
-  generic callable inference and complete `ref` / `weak` writeback / container
-  conversion lowering remain future slices. Stage1 driver and parser parity
-  now also covers cross-module type resolution (aliases, relative / nested
-  package paths, exported types / functions / globals, imported protocol
-  conformance and default methods), missing-semicolon diagnostics and
-  multi-error statement recovery, and `GEN0001` unused-label warnings.
+  (`p1_syntax_valid.ski`, `generic_function_value_constraint.ski`). Generic
+  callable parity now also covers bare generic function values (`let g = id`),
+  generic lambda implicit parameters preserving call-site return types and
+  protocol constraints through `let` / `const` bindings, parameters, returns,
+  assignments and unannotated struct-field overrides, nested list / pair / dict
+  return-type preservation, and higher-order generic callbacks
+  (`generic_callable_*` / `generic_lambda_*` fixtures). Complete generic
+  callable inference through every higher-order stdlib container and complete
+  `ref` / `weak` writeback / container conversion lowering remain future
+  slices. Stage1 driver and parser parity now also covers cross-module type
+  resolution (aliases, relative / nested package paths, exported types /
+  functions / globals, imported protocol conformance and default methods),
+  missing-semicolon diagnostics and multi-error statement recovery, and
+  `GEN0001` unused-label warnings.

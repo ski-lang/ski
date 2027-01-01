@@ -1,0 +1,5 @@
+import std.ops;
+struct S { x: int; }
+impl S { func first(self, xs) { return xs[0]; } }
+let s = S { x: 1 };
+let value: bool = s.first([5]);

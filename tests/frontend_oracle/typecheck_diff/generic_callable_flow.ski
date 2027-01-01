@@ -1,0 +1,5 @@
+func id<T any>(x: T): T { return x; }
+let g = id;
+let a: int = g(1);
+let b: string = g("s");
+let bad: bool = g(1);

@@ -1292,7 +1292,8 @@ package parser {
     let er = [null, j];
     if (tok(toks, j)["kind"] == "lbrace") {
       let br = parse_block(toks, j);
-      let db = node("do_block", br[0]["span"], {"block": br[0]});
+      let db = node("do_block", br[0]["span"],
+                    {"block": br[0], "lambda_block": true});
       er = [db, br[1]];
     } else {
       er = parse_expr(toks, j);

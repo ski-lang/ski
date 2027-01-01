@@ -1,0 +1,5 @@
+func add(a, b) { return a + b; }
+struct S { f: any; }
+let s = S { f: 0 };
+s.f = add;
+let bad: string = s.f(1, 2);
