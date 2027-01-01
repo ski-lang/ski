@@ -478,5 +478,6 @@ Principle: **the core stays general-purpose and predictable; optional third-part
 - [`docs/embedding.md`](embedding.md): Host embedding C API
 - [`docs/backends.md`](backends.md): Compute backends and plugins
 - [`docs/releasing.md`](releasing.md): Release and packaging process
+- [`docs/release-notes/v0.4.0.md`](release-notes/v0.4.0.md): v0.4.0 release notes
 - [`docs/release-notes/v0.3.1.md`](release-notes/v0.3.1.md): v0.3.1 release notes
 - [`docs/release-notes/v0.3.0.md`](release-notes/v0.3.0.md): v0.3.0 release notes

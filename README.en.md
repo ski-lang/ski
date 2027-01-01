@@ -307,6 +307,7 @@ The current core mainline is complete and has entered a **maintenance + on-deman
 | [docs/whitepaper.en.md](docs/whitepaper.en.md) | Ski language whitepaper: design motivation, four native pillars, type system, and delivery architecture |
 | [docs/roadmap.md](docs/roadmap.md) | Single source of truth: current status, on-demand roadmap, explicit non-goals, and confirmed decisions |
 | [docs/roadmap-history.md](docs/roadmap-history.md) | Historical roadmap, phase execution records, audits, and historical benchmarks |
+| [docs/release-notes/v0.4.0.md](docs/release-notes/v0.4.0.md) | v0.4.0 release notes: unified `<...>` generic syntax, seed frontend self-hosting and diagnostic parity, scalar optimization, select APIs |
 | [docs/release-notes/v0.3.1.md](docs/release-notes/v0.3.1.md) | v0.3.1 release notes: `proto` keyword and `X-Forwarded-Proto` regression fixes, English documentation |
 | [docs/release-notes/v0.3.0.md](docs/release-notes/v0.3.0.md) | v0.3.0 release notes: generic call-site instantiation, embedded runtime/`.skie`, compatibility baseline, and performance updates |
 | [docs/release-notes/v0.2.1.md](docs/release-notes/v0.2.1.md) | v0.2.1 release notes: Windows installer fixes and icon updates |

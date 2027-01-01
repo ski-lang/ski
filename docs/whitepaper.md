@@ -478,5 +478,6 @@ Ski 的扩展按清晰接口划分为几类：
 - [`docs/embedding.md`](embedding.md)：宿主嵌入 C API
 - [`docs/backends.md`](backends.md)：计算后端与插件
 - [`docs/releasing.md`](releasing.md)：发布与打包流程
+- [`docs/release-notes/v0.4.0.md`](release-notes/v0.4.0.md)：v0.4.0 发布说明
 - [`docs/release-notes/v0.3.1.md`](release-notes/v0.3.1.md)：v0.3.1 发布说明
 - [`docs/release-notes/v0.3.0.md`](release-notes/v0.3.0.md)：v0.3.0 发布说明
