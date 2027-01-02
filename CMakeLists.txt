@@ -1199,6 +1199,7 @@ add_executable(${PROJECT_NAME}
   src/app/tools/lex_tool.cpp
   src/app/tools/lint_tool.cpp
   src/app/tools/image_tool.cpp
+  src/app/tools/seed_frontend.cpp
   src/app/tools/embed_tool.cpp
   src/app/tools/embed_pack.cpp
   src/app/tools/lsp/json_rpc.cpp
@@ -3021,6 +3022,17 @@ if(BUILD_TESTING)
                 --bin $<TARGET_FILE:${PROJECT_NAME}>
       )
       set_tests_properties(frontend_stage1_selfhost_test PROPERTIES
+        LABELS "core;frontend"
+        RUN_SERIAL TRUE
+        TIMEOUT 600
+      )
+      add_test(
+        NAME frontend_seed_cli_test
+        COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_seed_frontend_cli.py
+                $<TARGET_FILE:${PROJECT_NAME}>
+      )
+      set_tests_properties(frontend_seed_cli_test PROPERTIES
         LABELS "core;frontend"
         RUN_SERIAL TRUE
         TIMEOUT 600

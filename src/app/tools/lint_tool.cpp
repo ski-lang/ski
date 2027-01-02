@@ -1,9 +1,16 @@
 #include "lint_tool.h"
 
+#include <atomic>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 
+#include "path.h"
+#include "platform.h"
+#include "seed_frontend.h"
 #include "source_encoding.h"
 #include "tool_analysis.h"
 #include "typecheck.h"
@@ -13,6 +20,7 @@ namespace {
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
                  "usage: %s lint [--format=text|json] "
+                 "[--frontend=cpp|seed] "
                  "[--typecheck=off|loose|warn|strict] "
                  "[-k|--keep-going] [--no-keep-going] "
                  "[-I dir] [--encoding name] <file|->\n",
@@ -95,6 +103,7 @@ struct lint_options {
     std::string encoding;
     std::vector<std::string> package_dirs;
     ski::typecheck::Mode typecheck_mode = ski::typecheck::Mode::Warn;
+    frontend_kind frontend = frontend_kind::cpp;
     bool json = false;
     bool keep_going = true;
     bool have_source = false;
@@ -134,6 +143,25 @@ bool parse_options(const std::vector<std::string> &args,
             options.encoding = arg.substr(11);
             if (options.encoding.empty()) {
                 print_usage(program);
+                return false;
+            }
+        } else if (arg == "--frontend") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return false;
+            }
+            std::string error;
+            if (!frontend_parse_kind(args[++i], options.frontend, error)) {
+                std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                             error.c_str());
+                return false;
+            }
+        } else if (arg.starts_with("--frontend=")) {
+            std::string error;
+            if (!frontend_parse_kind(arg.substr(11), options.frontend,
+                                     error)) {
+                std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                             error.c_str());
                 return false;
             }
         } else if (arg == "--typecheck") {
@@ -210,11 +238,120 @@ bool read_source(const lint_options &options, std::string &source,
     return load_source_file(options.source, options.encoding, source, error);
 }
 
+std::string unique_temp_suffix() {
+    static std::atomic<unsigned long long> counter{0};
+    const auto now = std::chrono::steady_clock::now()
+                         .time_since_epoch()
+                         .count();
+    return std::to_string(now) + "-" +
+           std::to_string(counter.fetch_add(1));
+}
+
+bool filtered_diagnostics(
+    const seed_frontend_diagnostics &diags,
+    ski::typecheck::Mode mode,
+    std::vector<diagnostic_record> &records, int &error_count) {
+    records.clear();
+    error_count = 0;
+    for (const diagnostic_record &record : diags.records) {
+        if (mode == ski::typecheck::Mode::Off) {
+            const bool hard_parse_error =
+                record.code.rfind("LEX", 0) == 0 ||
+                record.code.rfind("PAR", 0) == 0 ||
+                record.code.rfind("RNT", 0) == 0;
+            if (!hard_parse_error)
+                continue;
+        }
+        records.push_back(record);
+        if (record.severity == DiagnosticSeverity::Error)
+            ++error_count;
+    }
+    return true;
+}
+
+int run_seed_lint(const lint_options &options, const std::string &source,
+                  const std::string &program) {
+    namespace fs = std::filesystem;
+    std::string input_path = options.source;
+    fs::path temp_path;
+    std::string source_from;
+    bool remove_temp = false;
+    const bool needs_temp =
+        options.source == "-" || !options.encoding.empty();
+    if (needs_temp) {
+        fs::path base_dir;
+        if (options.source != "-") {
+            base_dir = ski::path_from_utf8(options.source).parent_path();
+        }
+        if (base_dir.empty()) {
+            std::error_code ec;
+            base_dir = fs::current_path(ec);
+            if (ec)
+                base_dir = fs::path(".");
+        }
+        temp_path = base_dir /
+                    (".ski-seed-lint-" + unique_temp_suffix() + ".ski");
+        std::string write_error;
+        if (!platform_write_file(ski::path_to_utf8(temp_path), source,
+                                 false, write_error)) {
+            std::fprintf(stderr, "%s: cannot write temporary source: %s\n",
+                         program.c_str(), write_error.c_str());
+            return 2;
+        }
+        remove_temp = true;
+        input_path = ski::path_to_utf8(temp_path);
+        source_from = input_path;
+    }
+
+    seed_frontend_run_result run;
+    std::vector<std::string> driver_args = {input_path};
+    const bool ran = seed_frontend_run(driver_args, "lint",
+                                       options.package_dirs, run);
+    if (remove_temp) {
+        std::error_code ec;
+        fs::remove(temp_path, ec);
+    }
+    if (!ran) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     run.error.c_str());
+        return 2;
+    }
+
+    seed_frontend_diagnostics parsed;
+    std::string parse_error;
+    if (!seed_frontend_parse_diagnostics(
+            run.stdout_text, source_from,
+            source_from.empty() ? std::string() : options.source, parsed,
+            parse_error)) {
+        if (!run.stderr_text.empty())
+            std::fprintf(stderr, "%s\n", run.stderr_text.c_str());
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     parse_error.c_str());
+        return 2;
+    }
+
+    std::vector<diagnostic_record> records;
+    int error_count = 0;
+    filtered_diagnostics(parsed, options.typecheck_mode, records,
+                         error_count);
+    if (options.json)
+        print_json(records);
+    else
+        print_seed_diagnostics_text(records);
+    return error_count > 0 ? 1 : 0;
+}
+
 } // namespace
 
 int run_lint_tool(const std::vector<std::string> &args,
                   const std::string &program) {
     lint_options options;
+    std::string frontend_error;
+    if (!frontend_default_kind(options.frontend, frontend_error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     frontend_error.c_str());
+        return 2;
+    }
     if (!parse_options(args, program, options))
         return 2;
 
@@ -225,6 +362,8 @@ int run_lint_tool(const std::vector<std::string> &args,
                      read_error.c_str());
         return 2;
     }
+    if (options.frontend == frontend_kind::seed)
+        return run_seed_lint(options, source, program);
 
     analysis_options analysis;
     analysis.source_name = options.source;

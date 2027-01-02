@@ -27,6 +27,8 @@ let drv_inc_once = {};
 let drv_inc_stack = [];
 let drv_inc_dotted = "";
 let drv_macro_stack = [];
+let drv_package_dirs = [];
+let drv_mode = "build";
 
 func drv_last_separator(path: string) {
   let data = std.string.as_bytes(path);
@@ -87,6 +89,23 @@ func drv_path_slashes(text: string) {
     i += 1;
   }
   return std.bytes.to_string(out.build());
+}
+
+func drv_split_lines(text: string) {
+  let out = [];
+  let data = std.string.as_bytes(text);
+  let start = 0;
+  let i = 0;
+  while (i <= (data).length()) {
+    if (i == (data).length() || int(data[i]) == 10) {
+      if (i > start) {
+        out.append_in_place(drv_slice_text(text, start, i - start));
+      }
+      start = i + 1;
+    }
+    i += 1;
+  }
+  return out;
 }
 
 func drv_path_is_absolute(path: string) {
@@ -831,6 +850,29 @@ func drv_resolve_from_root(root: string, dotted_path: string,
   };
 }
 
+func drv_resolve_package_anywhere(dotted_path: string,
+                                  current_path: string,
+                                  import_path: string) {
+  let roots = [drv_entry_dir, drv_project_root_dir];
+  let pi = 0;
+  while (pi < (drv_package_dirs).length()) {
+    roots.append_in_place(drv_package_dirs[pi]);
+    pi += 1;
+  }
+  let last = null;
+  let ri = 0;
+  while (ri < (roots).length()) {
+    let res = drv_resolve_from_root(
+      roots[ri], dotted_path, current_path, import_path);
+    if (res["kind"] != "error") { return res; }
+    if (last == null) { last = res; }
+    ri += 1;
+  }
+  if (last != null) { return last; }
+  return {"kind": "error", "file": "", "dotted": "",
+          "error": "package not found: " + dotted_path};
+}
+
 func drv_resolve_import(current_path: string, base_dir: string,
                         current_dotted: string, import_path: string) {
   if (drv_is_std_import(import_path)) {
@@ -844,8 +886,7 @@ func drv_resolve_import(current_path: string, base_dir: string,
   let first_c = int(std.string.as_bytes(import_path)[0]);
   if (first_c == 64) {
     let rel = drv_slice_text(import_path, 1, n - 1);
-    return drv_resolve_from_root(drv_project_root_dir, rel,
-                                 current_path, import_path);
+    return drv_resolve_package_anywhere(rel, current_path, import_path);
   }
   if (first_c == 46) {
     let dots = 0;
@@ -876,8 +917,7 @@ func drv_resolve_import(current_path: string, base_dir: string,
       "dotted": drv_package_dotted_for_file(file)
     };
   }
-  return drv_resolve_from_root(drv_entry_dir, import_path, current_path,
-                               import_path);
+  return drv_resolve_package_anywhere(import_path, current_path, import_path);
 }
 
 func drv_report_error_at(span, message: string) {
@@ -1117,7 +1157,7 @@ func drv_collect_file(path: string, dotted: string) {
   let diags = typecheck.typecheck_program(program, dotted);
   i = 0;
   while (i < (diags).length()) {
-    if (diags[i]["severity"] == "error") {
+    if (drv_mode == "lint" || diags[i]["severity"] == "error") {
       drv_diags.append_in_place(diags[i]);
     }
     i += 1;
@@ -1172,6 +1212,9 @@ let input = "input.ski";
 let output = "output.skim";
 if ((args).length() > 0) { input = args[0]; }
 if ((args).length() > 1) { output = args[1]; }
+drv_mode = std.env.get("SKI_SEED_FRONTEND_MODE", "build");
+drv_package_dirs = drv_split_lines(
+  std.env.get("SKI_SEED_FRONTEND_PACKAGE_DIRS", ""));
 
 drv_entry_dir = drv_dir_name(input);
 drv_seen = {};
@@ -1193,6 +1236,18 @@ drv_root_loading = {};
 drv_error_seen = {};
 drv_project_root_dir = drv_find_project_root(drv_entry_dir);
 drv_collect_file(input, "");
+if (drv_mode == "lint") {
+  let result = drv_diags;
+  let has_error = false;
+  let hi = 0;
+  while (hi < (result).length()) {
+    if (result[hi]["severity"] == "error") { has_error = true; }
+    hi += 1;
+  }
+  std.console.write_line(std.json.stringify(result));
+  if (has_error) { std.sys.exit(1); }
+  std.sys.exit(0);
+}
 codegen.set_char_literals(drv_char_literals);
 codegen.set_ctor_calls(drv_ctor_calls);
 codegen.set_binding_types(drv_binding_types);

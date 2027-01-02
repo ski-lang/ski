@@ -14,6 +14,8 @@
 #include "vm_internal.h"
 #include "platform.h"
 #include "bytecode_ir_store.h"
+#include "seed_frontend.h"
+#include "source_encoding.h"
 #include "typecheck.h"
 
 #include <algorithm>
@@ -211,7 +213,7 @@ bool write_native_module_manifest(
 void print_usage(const std::string &program) {
     std::fprintf(stderr,
                  "usage: %s image build [--compress] [--strip-source] [--allow-source] "
-                 "[--level=bytecode|native] "
+                 "[--level=bytecode|native] [--frontend=cpp|seed] "
                  "[--typecheck=off|loose|warn|strict] [-I dir]... "
                  "<entry.ski> -o <image.skim>\n"
                  "       %s image inspect [--json] [--typecheck=...] <image>\n"
@@ -821,15 +823,176 @@ int pack_image(const std::vector<std::string> &args,
     return 0;
 }
 
+int build_image_seed(const std::string &entry, const std::string &output,
+                     bool compress, bool strip_source, bool hermetic,
+                     bool native, ski::typecheck::Mode mode,
+                     const std::vector<std::string> &package_dirs,
+                     const std::string &encoding, const std::string &program) {
+    namespace fs_local = std::filesystem;
+    std::error_code temp_ec;
+    fs_local::path temp_dir = fs_local::temp_directory_path(temp_ec);
+    if (temp_ec)
+        temp_dir = fs_local::current_path(temp_ec);
+    const fs_local::path temp_image =
+        temp_dir / ("ski-seed-build-" + unique_suffix() + ".skim");
+    const std::string temp_image_text = ski::path_to_utf8(temp_image);
+    std::string input_path = entry;
+    fs_local::path temp_source;
+    bool remove_temp_source = false;
+    if (!encoding.empty()) {
+        std::string converted;
+        std::string read_error;
+        if (!load_source_file(entry, encoding, converted, read_error)) {
+            std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
+                         entry.c_str(), read_error.c_str());
+            return 2;
+        }
+        fs_local::path base_dir = ski::path_from_utf8(entry).parent_path();
+        if (base_dir.empty())
+            base_dir = fs_local::current_path(temp_ec);
+        temp_source = base_dir /
+                      (".ski-seed-source-" + unique_suffix() + ".ski");
+        std::string write_error;
+        if (!platform_write_file(ski::path_to_utf8(temp_source), converted,
+                                 false, write_error)) {
+            std::fprintf(stderr, "%s: cannot write temporary source: %s\n",
+                         program.c_str(), write_error.c_str());
+            return 2;
+        }
+        remove_temp_source = true;
+        input_path = ski::path_to_utf8(temp_source);
+    }
+
+    seed_frontend_run_result run;
+    std::vector<std::string> driver_args = {input_path, temp_image_text};
+    const bool ran = seed_frontend_run(driver_args, "build", package_dirs,
+                                       run);
+    if (!ran) {
+        if (remove_temp_source) {
+            std::error_code ec;
+            fs_local::remove(temp_source, ec);
+        }
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     run.error.c_str());
+        return 2;
+    }
+    seed_frontend_diagnostics parsed;
+    std::string parse_error;
+    const bool parsed_ok = seed_frontend_parse_diagnostics(
+        run.stdout_text, remove_temp_source ? input_path : std::string(),
+        entry, parsed, parse_error);
+    if (remove_temp_source) {
+        std::error_code ec;
+        fs_local::remove(temp_source, ec);
+    }
+    if (!parsed_ok) {
+        std::error_code ec;
+        fs_local::remove(temp_image, ec);
+        if (!run.stderr_text.empty())
+            std::fprintf(stderr, "%s\n", run.stderr_text.c_str());
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     parse_error.c_str());
+        return run.status == 0 ? 2 : 1;
+    }
+    if (!parsed.records.empty())
+        print_seed_diagnostics_text(parsed.records);
+    if (parsed.error_count > 0 || run.status != 0) {
+        if (!run.stderr_text.empty())
+            std::fprintf(stderr, "%s\n", run.stderr_text.c_str());
+        std::error_code ec;
+        fs_local::remove(temp_image, ec);
+        return 1;
+    }
+
+    std::string image_bytes;
+    std::string read_error;
+    if (!platform_read_file(temp_image_text, image_bytes, read_error)) {
+        std::fprintf(stderr, "%s: cannot read generated image: %s\n",
+                     program.c_str(), read_error.c_str());
+        std::error_code ec;
+        fs_local::remove(temp_image, ec);
+        return 1;
+    }
+    std::error_code remove_ec;
+    fs_local::remove(temp_image, remove_ec);
+
+    ski::bc::store::artifact_header expected;
+    ski::bc::store::apply_runtime_profile(expected);
+    expected.typecheck_mode = (std::uint32_t)mode;
+    ski::bc::store::application_image image;
+    std::string decode_error;
+    if (!ski::bc::store::decode_image(image_bytes, expected, image,
+                                      decode_error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     decode_error.c_str());
+        return 1;
+    }
+    ski::bc::store::apply_runtime_profile(image.fingerprint);
+    image.fingerprint.typecheck_mode = (std::uint32_t)mode;
+    image.hermetic = hermetic;
+    image.entry.source_name = entry;
+    std::string entry_source;
+    if (!platform_read_file(entry, entry_source, read_error)) {
+        std::fprintf(stderr, "%s: %s: %s\n", program.c_str(), entry.c_str(),
+                     read_error.c_str());
+        return 1;
+    }
+    image.entry.line_count = count_lines(entry_source);
+    if (strip_source)
+        image.entry.source = std::string_view();
+    else
+        image.entry.source = entry_source;
+    if (native) {
+        std::string native_error;
+        ski::aot::native_compile_result compiled;
+        if (!ski::aot::compile_application_image_to_native(image, compiled,
+                                                           native_error)) {
+            std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                         native_error.c_str());
+            return 1;
+        }
+        image.native_provider = std::move(compiled.object_bytes);
+        image.entry.native_code_ids = std::move(compiled.entry_ids);
+        for (std::size_t i = 0; i < image.modules.size(); ++i) {
+            if (image.modules[i].payload.empty())
+                continue;
+            image.modules[i].native_code_id = compiled.module_ids[i];
+            image.modules[i].has_native_code_id = true;
+        }
+    }
+    ski::bc::store::image_encode_options options;
+    options.compress = compress;
+    std::string bytes;
+    std::string encode_error;
+    if (!ski::bc::store::encode_image(image, options, bytes, encode_error) ||
+        !ski::bc::store::write_image_file(output, bytes, encode_error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     encode_error.c_str());
+        return 1;
+    }
+    std::printf("packed %zu module(s) into %s (%zu bytes%s)\n",
+                image.modules.size(), output.c_str(), bytes.size(),
+                compress ? ", compressed" : "");
+    return 0;
+}
+
 int build_image(const std::vector<std::string> &args,
                 const std::string &program) {
     std::string entry;
     std::string output;
+    std::string encoding;
     bool compress = false;
     bool strip_source = false;
     bool hermetic = true;
     bool native = false;
     ski::typecheck::Mode mode = ski::typecheck::mode();
+    frontend_kind frontend = frontend_kind::cpp;
+    std::string frontend_error;
+    if (!frontend_default_kind(frontend, frontend_error)) {
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     frontend_error.c_str());
+        return 2;
+    }
     std::vector<std::string> forwarded;
     std::vector<std::string> package_dirs;
     for (std::size_t i = 3; i < args.size(); ++i) {
@@ -840,6 +1003,24 @@ int build_image(const std::vector<std::string> &args,
             strip_source = true;
         } else if (arg == "--allow-source") {
             hermetic = false;
+        } else if (arg == "--frontend") {
+            if (i + 1 >= args.size()) {
+                print_usage(program);
+                return 2;
+            }
+            std::string error;
+            if (!frontend_parse_kind(args[++i], frontend, error)) {
+                std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                             error.c_str());
+                return 2;
+            }
+        } else if (arg.rfind("--frontend=", 0) == 0) {
+            std::string error;
+            if (!frontend_parse_kind(arg.substr(11), frontend, error)) {
+                std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                             error.c_str());
+                return 2;
+            }
         } else if (arg.rfind("--level=", 0) == 0) {
             const std::string level = arg.substr(8);
             if (level == "bytecode") {
@@ -874,6 +1055,8 @@ int build_image(const std::vector<std::string> &args,
             forwarded.push_back(args[++i]);
             if (arg == "-I" || arg == "--package-path")
                 package_dirs.push_back(forwarded.back());
+            else if (arg == "--encoding")
+                encoding = forwarded.back();
         } else if (!arg.empty() && arg[0] == '-') {
             print_usage(program);
             return 2;
@@ -931,6 +1114,11 @@ int build_image(const std::vector<std::string> &args,
                 return 1;
             }
         }
+    }
+    if (frontend == frontend_kind::seed) {
+        return build_image_seed(entry, output, compress, strip_source,
+                                hermetic, native, mode, package_dirs,
+                                encoding, program);
     }
 
     const fs::path cache =
@@ -1107,6 +1295,7 @@ int build_image(const std::vector<std::string> &args,
     std::vector<std::string> lint_args;
     lint_args.push_back(program);
     lint_args.push_back("lint");
+    lint_args.push_back("--frontend=cpp");
     for (const std::string &flag : forwarded)
         lint_args.push_back(flag);
     lint_args.push_back(entry);

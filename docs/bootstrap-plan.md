@@ -254,3 +254,14 @@ ski embed sdk <input.ski|input.skie> -o <name>
 - 正确性：完整测试、ASan / LSan、Windows / Linux 回归通过后再评估进一步优化；
 - 共享库（启用时）：Linux / Windows 加载、卸载、内存与线程生命周期测试通过，
   且不出现双 runtime 状态冲突。
+
+## 7. Opt-in 前端切换
+
+在默认前端完全切换前，先保留 C++ oracle / fallback，并提供显式 opt-in 开关：
+
+- `SKI_FRONTEND=seed`（或 `ski`）或命令行 `--frontend=seed` 将 `ski lint`、`ski image build` 以及直接脚本执行切换到自举 seed frontend；默认仍使用 C++ 前端。
+- seed 前端以 stage1 driver 形式运行，首次按源码哈希构建并缓存 `.skim` 镜像；`SKI_FRONTEND_DRIVER` 可指定自定义 driver / 预编译镜像，`SKI_SEED_FRONTEND_CACHE=0` 可禁用缓存。
+- `ski lint --frontend=seed` 支持 `--format=text|json`、`--typecheck=...`、`-I`、`--encoding` 与 `-` 输入；诊断由 seed frontend 生成并转换回现有 lint JSON / 文本格式。
+- `ski image build --frontend=seed` 支持 `--compress`、`--strip-source`、`--allow-source`、`--level=native` 等镜像选项，将 seed codegen 结果解码后重新按运行时镜像配置编码。
+- 直接脚本执行通过 seed frontend 编译到临时镜像再执行；REPL 在性能达标前仍使用 C++ 前端（seed 模式会明确报错）。
+- 回归用例：`tools/check_seed_frontend_cli.py`（CTest `frontend_seed_cli_test`）。

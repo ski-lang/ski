@@ -477,6 +477,7 @@ int build_image_memory(const std::string &entry, const std::string &entry_name,
     std::vector<std::string> lint_args;
     lint_args.push_back("ski");
     lint_args.push_back("lint");
+    lint_args.push_back("--frontend=cpp");
     for (const std::string &flag : forwarded)
         lint_args.push_back(flag);
     lint_args.push_back(entry);

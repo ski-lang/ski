@@ -1,3 +1,5 @@
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -58,6 +60,7 @@
 #include "tools/lex_tool.h"
 #include "tools/lint_tool.h"
 #include "tools/image_tool.h"
+#include "tools/seed_frontend.h"
 #include "tools/embed_tool.h"
 #include "tools/lsp_tool.h"
 #include "tools/test_tool.h"
@@ -128,15 +131,204 @@ static struct value_t *runtime_call_builtin_raw(
     return call_builtin_raw(functype, args);
 }
 
-static void print_usage(const char *program) {
+static std::string seed_temp_suffix() {
+    static std::atomic<unsigned long long> counter{0};
+    const auto now = std::chrono::steady_clock::now()
+                         .time_since_epoch()
+                         .count();
+    return std::to_string(now) + "-" +
+           std::to_string(counter.fetch_add(1));
+}
+
+static std::string seed_shell_quote(const std::string &value) {
+#ifdef _WIN32
+    const bool needs_quotes =
+        value.empty() ||
+        value.find_first_of(" \t\"") != std::string::npos;
+    if (!needs_quotes)
+        return value;
+    std::string quoted = "\"";
+    std::size_t backslashes = 0;
+    for (char c : value) {
+        if (c == '\\') {
+            ++backslashes;
+        } else if (c == '"') {
+            quoted.append(backslashes * 2 + 1, '\\');
+            quoted.push_back('"');
+            backslashes = 0;
+        } else {
+            quoted.append(backslashes, '\\');
+            backslashes = 0;
+            quoted.push_back(c);
+        }
+    }
+    quoted.append(backslashes * 2, '\\');
+    quoted.push_back('"');
+    return quoted;
+#else
+    std::string quoted = "'";
+    for (char c : value) {
+        if (c == '\'')
+            quoted += "'\\''";
+        else
+            quoted += c;
+    }
+    quoted += "'";
+    return quoted;
+#endif
+}
+
+static bool script_path_is_image(const std::string &path) {
+    if (path.empty() || path == "-")
+        return false;
+    std::ifstream probe(ski::path_from_utf8(path), std::ios::binary);
+    char magic[6] = {};
+    return probe.read(magic, sizeof(magic)) &&
+           std::memcmp(magic, "SKIIMG", sizeof(magic)) == 0;
+}
+
+static int run_seed_frontend_script(const std::string &script_path,
+                             const std::vector<std::string> &script_args,
+                             const std::vector<std::string> &package_dirs,
+                             const std::string &encoding,
+                             const std::string &program) {
+    namespace fs = std::filesystem;
+    std::string source_path = script_path;
+    fs::path temp_source;
+    std::string source_from;
+    std::string source_to;
+    bool remove_source = false;
+    std::error_code ec;
+    if (script_path == "-") {
+        std::string source;
+        char buffer[8192];
+        for (;;) {
+            const std::size_t count =
+                std::fread(buffer, 1, sizeof(buffer), stdin);
+            source.append(buffer, count);
+            if (count < sizeof(buffer))
+                break;
+        }
+        fs::path base = fs::current_path(ec);
+        if (ec)
+            base = fs::path(".");
+        temp_source = base /
+                      (".ski-seed-stdin-" + seed_temp_suffix() + ".ski");
+        std::string write_error;
+        if (!platform_write_file(ski::path_to_utf8(temp_source), source,
+                                 false, write_error)) {
+            std::fprintf(stderr, "%s: cannot write temporary source: %s\n",
+                         program.c_str(), write_error.c_str());
+            return 2;
+        }
+        remove_source = true;
+        source_path = ski::path_to_utf8(temp_source);
+        source_from = source_path;
+        source_to = "-";
+    } else if (!encoding.empty()) {
+        std::string converted;
+        std::string read_error;
+        if (!load_source_file(script_path, encoding, converted, read_error)) {
+            std::fprintf(stderr, "%s: %s: %s\n", program.c_str(),
+                         script_path.c_str(), read_error.c_str());
+            return 2;
+        }
+        fs::path base = ski::path_from_utf8(script_path).parent_path();
+        if (base.empty()) {
+            base = fs::current_path(ec);
+            if (ec)
+                base = fs::path(".");
+        }
+        temp_source = base /
+                      (".ski-seed-source-" + seed_temp_suffix() + ".ski");
+        std::string write_error;
+        if (!platform_write_file(ski::path_to_utf8(temp_source), converted,
+                                 false, write_error)) {
+            std::fprintf(stderr, "%s: cannot write temporary source: %s\n",
+                         program.c_str(), write_error.c_str());
+            return 2;
+        }
+        remove_source = true;
+        source_path = ski::path_to_utf8(temp_source);
+        source_from = source_path;
+        source_to = script_path;
+    }
+
+    fs::path temp_dir = fs::temp_directory_path(ec);
+    if (ec)
+        temp_dir = fs::current_path(ec);
+    const fs::path temp_image =
+        temp_dir / ("ski-seed-run-" + seed_temp_suffix() + ".skim");
+    const std::string temp_image_path = ski::path_to_utf8(temp_image);
+
+    seed_frontend_run_result run;
+    std::vector<std::string> driver_args = {source_path, temp_image_path};
+    const bool ran = seed_frontend_run(driver_args, "build", package_dirs,
+                                       run);
+    if (remove_source) {
+        fs::remove(temp_source, ec);
+    }
+    if (!ran) {
+        fs::remove(temp_image, ec);
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     run.error.c_str());
+        return 2;
+    }
+    seed_frontend_diagnostics parsed;
+    std::string parse_error;
+    const bool parsed_ok = seed_frontend_parse_diagnostics(
+        run.stdout_text, source_from, source_to, parsed, parse_error);
+    if (!parsed_ok) {
+        fs::remove(temp_image, ec);
+        if (!run.stderr_text.empty())
+            std::fprintf(stderr, "%s\n", run.stderr_text.c_str());
+        std::fprintf(stderr, "%s: %s\n", program.c_str(),
+                     parse_error.c_str());
+        return run.status == 0 ? 2 : 1;
+    }
+    if (!parsed.records.empty())
+        print_seed_diagnostics_text(parsed.records);
+    if (parsed.error_count > 0 || run.status != 0) {
+        if (!run.stderr_text.empty())
+            std::fprintf(stderr, "%s\n", run.stderr_text.c_str());
+        fs::remove(temp_image, ec);
+        return 1;
+    }
+
+    std::string executable = platform_executable_path();
+    if (executable.empty())
+        executable = program;
+    std::string command = seed_shell_quote(executable);
+    for (const std::string &dir : package_dirs) {
+        command += " -I " + seed_shell_quote(dir);
+    }
+    command += " " + seed_shell_quote(temp_image_path);
+    for (const std::string &arg : script_args)
+        command += " " + seed_shell_quote(arg);
+    const std::vector<std::pair<std::string, std::string>> env = {
+        {"SKI_FRONTEND", "cpp"},
+    };
+    int status = -1;
+    const bool started =
+        platform_run_command_status(command, env, status);
+    fs::remove(temp_image, ec);
+    if (!started) {
+        std::fprintf(stderr, "%s: cannot start script process\n",
+                     program.c_str());
+        return 2;
+    }
+    return status;
+}
+
+void print_usage(const char *program) {
     std::fprintf(stderr,
                  "usage: %s [-i] [--vm|--no-vm] [--vm-stats] [--log-level trace|debug|info|warn|error] [--debug] [-I dir] "
                  "[--package-path dir] [--encoding name] "
-                 "[--typecheck=off|loose|warn|strict] "
+                 "[--typecheck=off|loose|warn|strict] [--frontend=cpp|seed] "
                  "[--watch [--watch-dir dir]] "
                  "[-k|--keep-going] [script|-]\n"
-                 "       %s lint [--format=text|json] [options] <file|->\n"
-                 "       %s image build [--compress] [options] <entry> -o <image>\n"
+                 "       %s lint [--format=text|json] [--frontend=cpp|seed] [options] <file|->\n"
+                 "       %s image build [--compress] [--frontend=cpp|seed] [options] <entry> -o <image>\n"
                  "       %s image inspect [options] <image>\n"
                  "       %s image run <image> [args...]\n"
                  "       %s embed build [--entry <name>] [--compress] [options] <entry.ski> -o <image.skie>\n"
@@ -269,6 +461,40 @@ int main(int argc, char **argv) {
 
     const char *program =
         args.empty() || args[0].empty() ? "ski" : args[0].c_str();
+
+    /* Global `--frontend=cpp|seed` selects the opt-in seed frontend for the
+     * tool subcommands (and overrides SKI_FRONTEND).  Per-tool flags and the
+     * environment variable are handled by the tools themselves as well. */
+    for (std::size_t i = 1; i < args.size();) {
+        const std::string &arg = args[i];
+        std::string value;
+        bool matched = false;
+        if (arg == "--frontend") {
+            if (i + 1 >= args.size()) {
+                std::fprintf(stderr, "%s: --frontend requires a value\n",
+                             program);
+                return 2;
+            }
+            value = args[i + 1];
+            matched = true;
+        } else if (arg.rfind("--frontend=", 0) == 0) {
+            value = arg.substr(11);
+            matched = true;
+        }
+        if (!matched)
+            break;
+        frontend_kind kind = frontend_kind::cpp;
+        std::string error;
+        if (!frontend_parse_kind(value, kind, error)) {
+            std::fprintf(stderr, "%s: %s\n", program, error.c_str());
+            return 2;
+        }
+        platform_set_env("SKI_FRONTEND", frontend_kind_name(kind));
+        const bool separate_value = (arg == "--frontend");
+        args.erase(args.begin() + (std::ptrdiff_t)i,
+                   args.begin() +
+                       (std::ptrdiff_t)(i + (separate_value ? 2 : 1)));
+    }
 
     if (native_ipc_worker) {
         std::unique_ptr<ski::bc::store::application_image> worker_image;
@@ -498,6 +724,29 @@ int main(int argc, char **argv) {
         script_args = std::move(packed_args);
     }
     ski::startup_profile::mark("arg_parse");
+
+    if (!run_entry && !packed && !watch_mode) {
+        frontend_kind selected = frontend_kind::cpp;
+        std::string frontend_error;
+        if (!frontend_default_kind(selected, frontend_error)) {
+            std::fprintf(stderr, "%s: %s\n", program,
+                         frontend_error.c_str());
+            return 2;
+        }
+        if (selected == frontend_kind::seed) {
+            if (script_path.empty()) {
+                std::fprintf(stderr,
+                             "%s: seed frontend does not support REPL yet\n",
+                             program);
+                return 2;
+            }
+            if (!script_path_is_image(script_path)) {
+                return run_seed_frontend_script(
+                    script_path, script_args, package_dirs,
+                    source_encoding, program);
+            }
+        }
+    }
 
     /* --log-level wins regardless of argument order; --debug is a shortcut
      * for --log-level debug.  Scripts can still override the level later. */
