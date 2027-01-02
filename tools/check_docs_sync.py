@@ -797,6 +797,20 @@ def check_typed_userdata(symbol_text, static_type_text):
                  f"{display[symbols[name]]}")
 
 
+def check_api_contracts_doc():
+    try:
+        import check_api_contracts as contracts
+    except Exception as exc:
+        fail(f"api contract checker import failed: {exc}")
+        return
+    rows_expected = contracts.expected_rows()
+    classes, rows = contracts.parse_doc(read(contracts.CONTRACTS))
+    contract_errors = []
+    contracts.validate(rows_expected, classes, rows, contract_errors)
+    for message in contract_errors:
+        fail(f"api contract: {message}")
+
+
 def run_self_test():
     global errors
     failures = []
@@ -987,6 +1001,7 @@ def main():
     check_signatures(typecheck_text)
     check_static_type_names(symbol_text, static_type_text)
     check_typed_userdata(symbol_text, static_type_text)
+    check_api_contracts_doc()
 
     if errors:
         for message in errors:

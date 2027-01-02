@@ -3568,6 +3568,14 @@ if(BUILD_TESTING)
       LABELS "docs"
     )
     add_test(
+      NAME stdlib_api_contracts_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_api_contracts.py
+    )
+    set_tests_properties(stdlib_api_contracts_test PROPERTIES
+      LABELS "docs"
+    )
+    add_test(
       NAME container_bench_test
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_containers.py

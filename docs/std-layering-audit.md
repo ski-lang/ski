@@ -219,13 +219,16 @@ P2 迁移目标（保留作记录）：
 | 公开 struct 私有字段 | `lib/std/*.ski` | 低：保持 package 私有 | 无 | P2 文档/检查 |
 | private `_kv_*` feature 映射 | `src/interpreter/std_layers.cpp` / `builtin_registry.cpp` | 低 | 无 | P1 |
 
-### F6 API 契约与静态签名（P3 审计）
+### F6 API 契约与静态签名（P3 已落地）
 
 - `docs_sync` 当前强制 30 个核心入口的静态签名与文档返回类型一致；
 - 465 个公开脚本 export 均已进入文档同步检查；
-- 尚未完成：所有公开 builtin / struct 方法的 options / timeout / result / close
-  契约逐项登记，以及非 `REQUIRED_SIGNATURES` 的静态签名覆盖统计。
-- P3 使用的契约模板：
+- P3 已建立 `docs/std-api-contracts.md` 契约登记表与
+  `tools/check_api_contracts.py` 检查器：登记 268 个核心 API，native 静态签名
+  覆盖率 97.1%，其余 7 个入口均有显式 `any:` 例外说明；回归位于
+  `tests/cases/api_contracts.py`。
+
+P3 使用的契约模板：
 
 ```text
 API:

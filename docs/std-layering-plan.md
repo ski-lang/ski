@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P0 / P1 / P2 已完成（2027-01-02）；P3 待实施 |
+| 状态 | P0 / P1 / P2 / P3 已完成（2027-01-02）；P4 待实施 |
 | 日期 | 2027-01-02 |
 | 定位 | 在现有 `std_layer` / package manifest / boundary check 基础上，把 API 可见性、模块分层、feature gate 与依赖方向变成可自动验证的约束 |
 | 关联 | [`std-layers.md`](std-layers.md)、[`architecture.md`](architecture.md)、[`stdlib.md`](stdlib.md)、[`type-inference-plan.md`](type-inference-plan.md) |
@@ -336,6 +336,27 @@ timeout_ms = 0 的统一语义（阻塞/无限等待或明确文档化的非阻�
 - `tests/ski/ipc.ski` 增加 internal hook 不可访问回归；`stdlib_builtins`（含
   IPC select / JSONL / Hybrid / Native / RPC / FS 场景）与 `ipc.ski` 通过；
 - 私有 native 模块元数据更新为 61 个（新增 `_process_io`）。
+
+### P3 实施记录（2027-01-02）
+
+- 新增契约登记表 `docs/std-api-contracts.md`：登记 268 个核心 API
+  （native 238 + script ipc 30），定义 25 个契约类，覆盖全局
+  `timeout_ms` / `options` / result / 所有权 / 错误 kind 约定；登记覆盖率 100%；
+- 新增 `tools/check_api_contracts.py` 并纳入 `docs_sync_test` 与
+  `stdlib_api_contracts_test`：校验核心 API 清单、契约类定义、覆盖率、
+  native 静态签名覆盖率（当前 97.1%）和缺失签名的显式 `any:` 例外说明；
+- 在 `src/interpreter/typecheck_builtin_types.cpp` 补齐核心缺失静态签名：
+  `std.io` / `std.fs` 同步与异步入口、`std.bytes` 打包/查找/切片/视图、
+  `std.string.join/split/format`、`std.net.close`、
+  `std.process.stderr_mode`；`std.string.substr` 与 `std.task.scope` 保留为
+  显式 `any:` 例外以维持既有渐进类型与运行时诊断兼容性；
+- 新增 `tests/cases/api_contracts.py` 回归并注册到 `tests/test_ski.py`，覆盖
+  `timeout_ms` 负数/类型错误、options 类型与未知 key 策略、close 幂等性、
+  标准流不可关闭、`ipc.connect` 借用流关闭和 `try_*` / `catch` result 约定；
+- 修复 `ipc.connect` 的 close 路径：对 process_io 调用适配器 close，对普通
+  stream 使用 `std.io.close`，使文档中的“关闭借用流”契约成立；
+- 定向验证：`typecheck`、`io_scripts`、`stdlib_builtins`、`api_contracts`、
+  `docs_sync`、`boundary_check`、`stdlib_api_contracts_test` 通过。
 
 ## 6. 风险与回滚策略
 

@@ -405,6 +405,139 @@ const TypeNode *builtin_polymorphic_type(const std::string &path) {
     const TypeNode *null_type = type_builtin(TYPE_NULL);
     const TypeNode *dict_any = poly_dict(text(), any_type());
 
+    if (path == "std.io.read")
+        return poly_builtin({stream_type, integer_type, dict_any},
+                            type_nullable(bytes_type), 1);
+    if (path == "std.io.read_exact")
+        return poly_builtin({stream_type, integer_type, dict_any},
+                            bytes_type, 1);
+    if (path == "std.io.read_all")
+        return poly_builtin({stream_type, dict_any}, bytes_type, 1);
+    if (path == "std.io.read_line")
+        return poly_builtin({stream_type, dict_any},
+                            type_nullable(bytes_type), 1);
+    if (path == "std.io.read_text")
+        return poly_builtin({stream_type, integer_type, dict_any},
+                            type_nullable(text()), 1);
+    if (path == "std.io.read_line_text")
+        return poly_builtin({stream_type, dict_any},
+                            type_nullable(text()), 1);
+    if (path == "std.io.write" || path == "std.io.write_all")
+        return poly_builtin({stream_type, bytes_type, dict_any},
+                            integer_type, 1);
+    if (path == "std.io.write_text")
+        return poly_builtin({stream_type, text(), dict_any},
+                            integer_type, 1);
+    if (path == "std.io.flush")
+        return poly_builtin({stream_type}, null_type);
+    if (path == "std.io.close")
+        return poly_builtin({stream_type}, bool_type);
+    if (path == "std.io.eof" || path == "std.io.readable" ||
+        path == "std.io.writable" || path == "std.io.seekable")
+        return poly_builtin({stream_type}, bool_type);
+    if (path == "std.io.seek")
+        return poly_builtin({stream_type, integer_type, dict_any},
+                            integer_type, 1);
+    if (path == "std.io.tell")
+        return poly_builtin({stream_type}, integer_type);
+    if (path == "std.io.copy")
+        return poly_builtin({stream_type, stream_type, dict_any},
+                            integer_type, 1);
+
+    if (path == "std.fs.read_bytes" ||
+        path == "std.fs.read_bytes_async")
+        return poly_builtin({text(), dict_any}, bytes_type, 1);
+    if (path == "std.fs.read_text" ||
+        path == "std.fs.read_text_async")
+        return poly_builtin({text(), dict_any}, text(), 1);
+    if (path == "std.fs.write_bytes" ||
+        path == "std.fs.write_bytes_async" ||
+        path == "std.fs.append_bytes" ||
+        path == "std.fs.append_bytes_async")
+        return poly_builtin({text(), bytes_type, dict_any},
+                            integer_type, 1);
+    if (path == "std.fs.write_text" ||
+        path == "std.fs.write_text_async" ||
+        path == "std.fs.append_text" ||
+        path == "std.fs.append_text_async")
+        return poly_builtin({text(), text(), dict_any},
+                            integer_type, 1);
+    if (path == "std.fs.exists")
+        return poly_builtin({text()}, bool_type);
+    if (path == "std.fs.exists_async")
+        return poly_builtin({text(), dict_any}, bool_type, 1);
+    if (path == "std.fs.listdir" ||
+        path == "std.fs.listdir_async")
+        return poly_builtin({text(), dict_any},
+                            poly_list(text()), 1);
+    if (path == "std.fs.stat" || path == "std.fs.stat_async")
+        return poly_builtin({text(), dict_any}, dict_any, 1);
+    if (path == "std.fs.mkdir" || path == "std.fs.mkdir_async" ||
+        path == "std.fs.remove" || path == "std.fs.remove_async")
+        return poly_builtin({text(), dict_any}, bool_type, 1);
+    if (path == "std.fs.rename" || path == "std.fs.rename_async")
+        return poly_builtin({text(), text(), dict_any},
+                            null_type, 1);
+    if (path == "std.fs.copy" || path == "std.fs.copy_async")
+        return poly_builtin({text(), text(), dict_any},
+                            integer_type, 1);
+    if (path == "std.fs.cwd")
+        return poly_builtin({}, text());
+    if (path == "std.fs.chdir")
+        return poly_builtin({text()}, null_type);
+    if (path == "std.fs.glob" || path == "std.fs.glob_async")
+        return poly_builtin({text(), dict_any},
+                            poly_list(text()), 1);
+    if (path == "std.fs.which" || path == "std.fs.which_async")
+        return poly_builtin({text(), dict_any},
+                            type_nullable(text()), 1);
+    if (path == "std.fs.mkdtemp" ||
+        path == "std.fs.mkdtemp_async")
+        return poly_builtin({dict_any}, text(), 1);
+
+    if (path == "std.bytes.byte_order")
+        return poly_builtin({text()}, byte_order_type());
+    if (path == "std.bytes.find")
+        return poly_builtin(
+            {bytes_type, any_type(), integer_type}, integer_type, 1);
+    if (path == "std.bytes.view" || path == "std.bytes.slice")
+        return poly_builtin(
+            {bytes_type, integer_type, integer_type}, bytes_type, 1);
+    if (path == "std.bytes.from_f16" ||
+        path == "std.bytes.from_f32" ||
+        path == "std.bytes.from_f64" ||
+        path == "std.bytes.from_bf16")
+        return poly_builtin(
+            {type_builtin(TYPE_NUMBER), byte_order_type()},
+            bytes_type, 1);
+    if (path == "std.bytes.from_i32")
+        return poly_builtin(
+            {integer_type, byte_order_type()}, bytes_type, 1);
+    if (path == "std.bytes.from_int")
+        return poly_builtin(
+            {integer_type, integer_type, byte_order_type()},
+            bytes_type, 1);
+    if (path == "std.bytes.from_byte")
+        return poly_builtin({any_type()}, bytes_type);
+    if (path == "std.bytes.to_int")
+        return poly_builtin(
+            {bytes_type, integer_type, byte_order_type(), integer_type,
+             bool_type},
+            integer_type, 2);
+
+    if (path == "std.string.join")
+        return poly_builtin({poly_list(any_type()), text()}, text());
+    if (path == "std.string.split")
+        return poly_builtin({text(), text()},
+                            poly_list(text()), 1);
+    if (path == "std.string.format")
+        return poly_builtin({any_type()}, text(), 0, true);
+
+    if (path == "std.net.close")
+        return poly_builtin({any_type()}, null_type);
+    if (path == "std.process.stderr_mode")
+        return poly_builtin({text()}, stderr_mode_type());
+
     if (path == "std.net.address_family")
         return poly_builtin({text()}, address_family_type());
     if (path == "std.net.tcp_connect_async")

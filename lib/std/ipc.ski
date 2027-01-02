@@ -427,6 +427,14 @@ package ipc {
     return channel._io();
   }
 
+  func _close_transport(io) {
+    if (std.type.name(io) == "process_io") {
+      io.close();
+    } else {
+      std.io.close(io);
+    }
+  }
+
   export func select(channels, timeout_ms: int = 0) {
     if (std.type.kind_of(channels) != "list") {
       std.error.fail!("ipc.select expects a list of channels");
@@ -659,7 +667,7 @@ package ipc {
       }
       state["closed"] = true;
       std.result.capture(func() {
-        state["io"].close();
+        _close_transport(state["io"]);
       });
       if (state["process"] != null) {
         std.result.capture(func() {

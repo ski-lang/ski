@@ -7617,6 +7617,10 @@ ski --check-ffi ./libshape.so shape.ffi.json
 
 ## 8. API 清单
 
+核心模块（`io` / `fs` / `process` / `ipc` / `net` / `task` / `thread` /
+`list` / `dict` / `string` / `bytes`）的 API 契约、超时/选项/所有权约定见
+[`std-api-contracts.md`](std-api-contracts.md)。
+
 当前提供的函数：
 
 ```text
