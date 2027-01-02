@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | 规划中（未实施） |
+| 状态 | P0 已完成（2027-01-02）；P1 待实施 |
 | 日期 | 2027-01-02 |
 | 定位 | 在现有 `std_layer` / package manifest / boundary check 基础上，把 API 可见性、模块分层、feature gate 与依赖方向变成可自动验证的约束 |
 | 关联 | [`std-layers.md`](std-layers.md)、[`architecture.md`](architecture.md)、[`stdlib.md`](stdlib.md)、[`type-inference-plan.md`](type-inference-plan.md) |
@@ -276,6 +276,24 @@ timeout_ms = 0 的统一语义（阻塞/无限等待或明确文档化的非阻�
 - 文档与自动检查成为新模块合并门槛；
 - 任何分层 / feature / 内部 API 漂移都能在 CI 本地阶段失败；
 - 完整 core 回归通过，`git diff --check` 干净。
+
+### P0 实施记录（2027-01-02）
+
+- 新增 [`std-layering-audit.md`](std-layering-audit.md)：盘点 74 个公开 `std` 模块、
+  51/23 native/script 划分、59 个 private native 模块描述、465 个公开脚本 export；
+- 冻结 `layer` 与 `distribution` 两个维度：
+  - layer 保持 `runtime < data < service < compute`，`application` 仅用于非 std 包；
+  - extension = `cache / grad / kv / metrics / nn / rpc / server / train`，其余 66 个为 base；
+  - `compute -> service` 冻结 allowlist：`grad -> env/random`、`nn -> random`；
+- 冻结 public/internal 规则并记录当前内部泄漏清单：
+  `process_io._*` 6 个内部方法和 `Channel.io`；16 个公开 struct 带包内私有字段；
+- 冻结 feature 分类与 hard/soft 依赖，记录 private `_kv_rocks` / `_kv_leveldb`
+  feature 映射缺口和 `std.server` / `std.cache` / `std.kv` 的 soft 依赖；
+- 更新 [`std-layers.md`](std-layers.md) 为完整模块清单、distribution、feature matrix
+  与边界决定草案（补齐 gc / inplace / matrix / vector / syntax / test / grad / train，
+  补全 feature 表）；
+- 建立 P2 迁移表与 P3 API 契约模板；本阶段未修改运行时、语法、诊断或公共 API；
+- 验收：`tools/check_docs_sync.py` 与 `tools/check_boundaries.py` 通过。
 
 ## 6. 风险与回滚策略
 

@@ -17,7 +17,14 @@ src/interpreter/std_layers.h
 src/interpreter/std_layers.cpp
 ```
 
+P0 审计与冻结结论见 [`std-layering-audit.md`](std-layering-audit.md)；
+实施阶段见 [`std-layering-plan.md`](std-layering-plan.md)。
+
 ## 模块分布
+
+当前公开 `std` 模块共 74 个：runtime 15、data 28、service 27、compute 4、
+application 0。`application` 只用于 `extras` / 独立 package，不进入 `std`
+注册表。
 
 ### runtime
 
@@ -25,6 +32,7 @@ src/interpreter/std_layers.cpp
 std.assert
 std.entry
 std.error
+std.gc
 std.generator
 std.meta
 std.module
@@ -51,10 +59,12 @@ std.enum
 std.encoding
 std.fn
 std.heap
+std.inplace
 std.iter
 std.json
 std.list
 std.math
+std.matrix
 std.ops
 std.pair
 std.path
@@ -66,6 +76,7 @@ std.tensor
 std.traits
 std.tuple
 std.unicode
+std.vector
 ```
 
 ### service
@@ -93,6 +104,8 @@ std.random
 std.rpc
 std.server
 std.sys
+std.syntax
+std.test
 std.tls
 std.time
 std.websocket
@@ -101,25 +114,113 @@ std.websocket
 ### compute
 
 ```text
+std.grad
 std.linalg
 std.nn
+std.train
 ```
 
 规划中（当前未注册）：`std.image`、`std.audio`、`std.graphics`、`std.mesh` 同属 `compute` 层。
 
+### distribution 分类
+
+`distribution` 与 `layer` 是两个正交维度：
+
+```text
+base        标准库基础模块（当前 66 个）
+extension   标准库内的高层组合 / 可选门面模块（当前 8 个，仍留在 std）
+application 不进入 std 注册表的 examples / 独立 package
+```
+
+当前 `extension` 模块：
+
+```text
+std.cache
+std.grad
+std.kv
+std.metrics
+std.nn
+std.rpc
+std.server
+std.train
+```
+
 ## feature matrix
 
-| 模块 | feature | 默认 |
+非 `always` feature 的模块如下（`std.compress` 模块始终存在；其 gzip / zlib /
+brotli codec 受 `SKI_ENABLE_COMPRESSION` 与 ZLIB/BROTLI 探测影响）：
+
+| 模块 | feature | 说明 |
 | --- | --- | --- |
-| `std.ffi` | `SKI_ENABLE_FFI` | 可选 |
-| `std.db` | `SKI_ENABLE_DB` | 可选 |
-| `std.tls` | `SKI_ENABLE_TLS` | 可选 |
-| `std.http` | `SKI_ENABLE_HTTP2` 仅影响 `h2_session` | 模块始终存在 |
+| `std.thread` | `threads` | `SKI_ENABLE_THREADS` |
+| `std.worker` | `threads` | `SKI_ENABLE_THREADS` |
+| `std.process` | `process` | `SKI_ENABLE_PROCESS` |
+| `std.ipc` | `process` | `SKI_ENABLE_PROCESS` |
+| `std.rpc` | `process` | `SKI_ENABLE_PROCESS` |
+| `std.net` | `net` | `SKI_ENABLE_NET` |
+| `std.http` | `http` | `SKI_ENABLE_HTTP` |
+| `std.http` 的 `h2_session` | `http2` | `SKI_ENABLE_HTTP2`（函数级能力） |
+| `std.websocket` | `websocket` | `SKI_ENABLE_WEBSOCKET` |
+| `std.server` | `http_server` | `SKI_ENABLE_HTTP_SERVER` |
+| `std.metrics` | `http_server` | `SKI_ENABLE_HTTP_SERVER` |
+| `std.tensor` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.complex` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.array` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.matrix` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.vector` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.linalg` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.grad` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.nn` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.train` | `tensor` | `SKI_ENABLE_TENSOR` |
+| `std.ffi` | `ffi` | `SKI_ENABLE_FFI` |
+| `std.db` | `db` | `SKI_ENABLE_DB` |
+| `std.tls` | `tls` | `SKI_ENABLE_TLS` |
+| `std.cache` | `cache` | `SKI_ENABLE_CACHE` |
+| `std.kv` | `kv` | `SKI_ENABLE_KV` |
+
+构建配置中的 hard feature 依赖：
+
+```text
+SKI_ENABLE_HTTP          需要 SKI_ENABLE_NET
+SKI_ENABLE_HTTP_SERVER   需要 SKI_ENABLE_HTTP
+SKI_ENABLE_WEBSOCKET     需要 SKI_ENABLE_HTTP
+SKI_ENABLE_TLS           需要 SKI_ENABLE_NET
+SKI_ENABLE_HTTP2         需要 SKI_ENABLE_HTTP
+```
+
+脚本层的 soft feature 引用（feature 关闭时保持既有运行时分支/诊断，不新增拒绝）：
+
+```text
+std.server (http_server) -> std.net / std.process / std.thread / std.http / std.tls
+std.cache  (cache)       -> std.net / std.tls
+std.kv     (kv)          -> std.db / 私有 _kv_rocks / _kv_leveldb
+```
 
 `std.crypto` / `std.password` / `std.compress` 当前属于 service，但默认随构建启用；
 如果未来需要单独裁剪，应增加独立 feature，而不是直接移出 `std`。
 
 ## 边界决定
+
+### 依赖方向
+
+```text
+runtime -> runtime
+data    -> runtime / data
+service -> runtime / data / service
+compute -> runtime / data / compute
+```
+
+`compute -> service` 默认禁止；冻结的显式例外仅：
+
+```text
+std.grad -> std.env / std.random
+std.nn   -> std.random
+```
+
+新增 `compute -> service` 依赖必须修改 allowlist 并经过评审，不能仅依赖 layer rank。
+
+`base` 不能依赖 `extension` / `application`；`extension` 可以依赖 `base`
+（以及同层 extension 的既有方向）；`application` 不进入 `std` 注册表。
 
 ### tensor
 
@@ -130,32 +231,37 @@ std.tensor -> data
 `tensor` 是内建 COW 值类型，默认编译；构造、索引、切片、reshape、元素运算和
 基础归约属于核心数据能力。
 
-### linalg / media / graphics / mesh / nn
+### linalg / media / graphics / mesh / nn / grad / train
 
 ```text
 std.linalg  -> compute
+std.grad    -> compute
+std.nn      -> compute
+std.train   -> compute
 std.image   -> compute（规划中，当前未注册）
 std.audio   -> compute（规划中，当前未注册）
 std.graphics -> compute（规划中，当前未注册）
-std.mesh     -> compute（规划中，当前未注册）
-std.nn       -> compute
+std.mesh    -> compute（规划中，当前未注册）
 ```
 
 `std.linalg` 是脚本算法层；`std.image` / `std.audio` / `std.graphics` / `std.mesh`
-规划为同层的媒体与图形基础算法包；`std.nn` 是可选推理层。媒体文件格式/编解码由第三方
-native plugin / 外部包提供，OpenGL / Vulkan / Metal 等设备与渲染接口不属于这些 std 包；
+规划为同层的媒体与图形基础算法包；`std.nn` / `std.grad` / `std.train` 是可选
+计算与推理层。媒体文件格式/编解码由第三方 native plugin / 外部包提供；
+OpenGL / Vulkan / Metal 等设备与渲染接口不属于这些 std 包；
 OpenBLAS / LAPACK、GPU 或 ONNX 后端属于 `compute` 的实现后端，不是新的核心模块。
 
-### cache / kv / rpc / db
+### cache / kv / rpc / db / server / metrics
 
 ```text
-std.cache -> service
-std.kv    -> service
-std.rpc   -> service
-std.db    -> service
+std.cache   -> service + extension
+std.kv      -> service + extension
+std.rpc     -> service + extension
+std.db      -> service
+std.server  -> service + extension
+std.metrics -> service + extension
 ```
 
-这些模块暂时保留在 `std`。它们需要网络、存储或驱动依赖，不属于核心层；
+这些模块暂时保留在 `std`。它们需要网络、存储或驱动依赖，不属于核心 runtime/data；
 在标准库边界进一步收缩前，不迁移到 examples 或独立仓库。
 
 ### application
@@ -164,7 +270,18 @@ std.db    -> service
 web / auth / graph / lru / fsm / llm / mysql
 ```
 
-继续留在 `examples` 或独立 package，不进入 `std` 注册表。
+继续留在 `examples` / `extras` 或独立 package，不进入 `std` 注册表。
+
+## 内部 / 私有接口规则
+
+- 公开 `std` 用户 API 不以下划线开头，并必须进入文档同步检查；
+- 导出 struct 中以下划线开头的字段为包内私有实现存储，不属于公共 API；
+- 跨模块内部 helper 优先放在 `lib/std/internal/`、`std._raw.*` 或 private native
+  模块，不通过公共可发现字段传递；
+- 当前待清理的内部钩子（P2）：`process_io` 的 `_fill` / `_peek_line` /
+  `_peek_exact` / `_consume` / `_consume_line` / `_pending_size` 与 `Channel.io`；
+- `lib/std/internal/container_adapter.ski`、`std._script` 和 private native 模块
+  （如 `std._ipc_shared`、`std._kv_rocks`、`std._kv_leveldb`）保持内部可见性。
 
 ## 注册策略
 
@@ -191,4 +308,5 @@ application     不进入 std
 ```
 
 脚本模块的层信息同样记录在 `std_layers.cpp` 中；`check_boundaries.py` 会拒绝
-低层脚本依赖高层模块。
+低层脚本依赖高层模块。P1 将把这里的模块 / feature / distribution 表改为单一
+元数据源并自动校验文档一致性。
