@@ -144,7 +144,7 @@ extension   标准库内的高层组合 / 可选门面模块（当前 8 个，�
 application 不进入 std 注册表的 examples / 独立 package
 ```
 
-当前 `extension` 模块：
+当前 `extension` 模块（8 个，全部为 script 且 feature 非 `always`）：
 
 ```text
 std.cache
@@ -156,6 +156,17 @@ std.rpc
 std.server
 std.train
 ```
+
+P4 收口规则：
+
+- `extension` 必须是 script 模块且必须有可裁剪 feature，由
+  `tools/check_boundaries.py` 强制检查；
+- `application` 不进入 `std` 注册表，仅用于 `extras` / 独立 package；
+- feature 被关闭时，`import std.<name>` 对 script / native 模块统一返回
+  `package not found: std.<name>`，不会回退到源码目录解析；
+- `base` 不能依赖 `extension` / `application`；`extension` 可以依赖 `base`
+  或同层既有方向；
+- 公开 `std.*` 路径和已有签名保持不变，分类调整只影响元数据、feature gate 与检查器。
 
 ## feature matrix
 

@@ -333,6 +333,74 @@ def check_manifest_metadata(source_dir, manifest, layers, errors):
                 f"{path.relative_to(source_dir)} exists")
 
 
+def check_distribution_policy(layers, errors):
+    for module, spec in sorted(layers.items()):
+        if spec["distribution"] != "extension":
+            continue
+        if spec["kind"] != "script":
+            errors.append(
+                f"module metadata: extension module {module} must be script, "
+                f"got {spec['kind']}")
+        if spec["feature"] == "always":
+            errors.append(
+                f"module metadata: extension module {module} must have a "
+                "non-always feature")
+
+
+def check_feature_metadata(source_dir, layers, errors):
+    header = source_dir / "src" / "interpreter" / "std_layers.h"
+    source = source_dir / "src" / "interpreter" / "std_layers.cpp"
+    package_std = source_dir / "src" / "interpreter" / "package_std.cpp"
+    try:
+        header_text = header.read_text(encoding="utf-8")
+        source_text = source.read_text(encoding="utf-8")
+        package_text = package_std.read_text(encoding="utf-8")
+    except OSError as exc:
+        errors.append(f"module metadata: cannot read feature metadata: {exc}")
+        return
+    enum_match = re.search(
+        r"enum\s+class\s+std_feature\s*\{(.*?)\};", header_text, re.S)
+    if not enum_match:
+        errors.append("module metadata: missing std_feature enum")
+        return
+    enum_features = set(re.findall(r"[a-z0-9_]+", enum_match.group(1)))
+    if enum_features != VALID_FEATURES:
+        errors.append(
+            "module metadata: std_feature enum disagrees with checker policy: "
+            f"missing={sorted(enum_features - VALID_FEATURES)} "
+            f"extra={sorted(VALID_FEATURES - enum_features)}")
+    switch_match = re.search(
+        r"bool\s+std_feature_enabled\s*\([^)]*\)\s*\{(.*?)\n\}",
+        source_text, re.S)
+    if not switch_match:
+        errors.append("module metadata: missing std_feature_enabled")
+    else:
+        cases = set(re.findall(
+            r"case\s+std_feature::([a-z0-9_]+)\s*:", switch_match.group(1)))
+        missing_cases = sorted(enum_features - cases)
+        if missing_cases:
+            errors.append(
+                "module metadata: std_feature_enabled missing cases: " +
+                ", ".join(missing_cases))
+    known_match = re.search(
+        r"std_feature_known.*?static const std::set<std::string> known = "
+        r"\{(.*?)\};", package_text, re.S)
+    if not known_match:
+        errors.append("module metadata: missing package_std std_feature_known")
+    else:
+        known = set(re.findall(r'"(SKI_ENABLE_[A-Z0-9_]+)"',
+                               known_match.group(1)))
+        expected_known = {
+            FEATURE_DEFINE[feature] for feature in VALID_FEATURES
+            if feature not in ("always", "http2")
+        }
+        if known != expected_known:
+            errors.append(
+                "module metadata: package_std std_feature_known disagrees with "
+                f"std_feature enum: missing={sorted(expected_known - known)} "
+                f"extra={sorted(known - expected_known)}")
+
+
 def check_private_metadata(registry_modules, private_metadata, layers, errors):
     for private in sorted(set(registry_modules) - set(private_metadata)):
         errors.append(
@@ -454,6 +522,8 @@ def check_module_layers(source_dir, errors):
     manifest = parse_manifest_metadata(source_dir, errors)
     registry_modules = parse_registry_modules(source_dir, errors)
     check_manifest_metadata(source_dir, manifest, layers, errors)
+    check_distribution_policy(layers, errors)
+    check_feature_metadata(source_dir, layers, errors)
     check_private_metadata(registry_modules, private_metadata, layers, errors)
     check_hard_feature_dependencies(source_dir, hard_pairs, errors)
 
@@ -759,6 +829,18 @@ constexpr std_layer_spec kLayers[] = {
     expect_error(
         "malformed layer metadata",
         lambda e: parse_layers_metadata(malformed, e))
+    expect_error(
+        "extension must be script",
+        lambda e: check_distribution_policy({
+            "std.bad": {"layer": "service", "feature": "net",
+                        "distribution": "extension", "kind": "native",
+                        "visibility": "public_api"}}, e))
+    expect_error(
+        "extension must be feature-gated",
+        lambda e: check_distribution_policy({
+            "std.bad": {"layer": "service", "feature": "always",
+                        "distribution": "extension", "kind": "script",
+                        "visibility": "public_api"}}, e))
 
     # End-to-end metadata/manifest validation on a tiny synthetic tree.
     with tempfile.TemporaryDirectory(prefix="ski-layer-self-test-") as raw:
@@ -788,6 +870,32 @@ constexpr builtin_module_spec kModules[] = {
             "module foo = script;\n", encoding="utf-8")
         (root / "lib" / "std" / "foo.ski").write_text(
             "package foo {}\n", encoding="utf-8")
+        all_features = sorted(VALID_FEATURES)
+        (root / "src" / "interpreter" / "std_layers.h").write_text(
+            "enum class std_feature {\n" +
+            "".join(f"    {name},\n" for name in all_features) +
+            "};\n",
+            encoding="utf-8")
+        cases = "".join(
+            f"case std_feature::{name}: return true;\n"
+            for name in all_features)
+        (root / "src" / "interpreter" / "std_layers.cpp").write_text(
+            (root / "src" / "interpreter" / "std_layers.cpp").read_text(
+                encoding="utf-8") +
+            "bool std_feature_enabled(std_feature feature) {\n"
+            "switch (feature) {\n" + cases +
+            "}\nreturn false;\n}\n",
+            encoding="utf-8")
+        known_features = [
+            FEATURE_DEFINE[name] for name in all_features
+            if name not in ("always", "http2")
+        ]
+        (root / "src" / "interpreter" / "package_std.cpp").write_text(
+            "bool std_feature_known() {\n"
+            "static const std::set<std::string> known = {\n" +
+            ", ".join(f'"{name}"' for name in known_features) +
+            "};\nreturn true;\n}\n",
+            encoding="utf-8")
         errors = []
         check_module_layers(root, errors)
         if errors:

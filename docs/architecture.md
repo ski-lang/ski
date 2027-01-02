@@ -199,8 +199,14 @@ application examples / 独立 package
 层元数据维护在 `src/interpreter/std_layers.h/.cpp`：
 
 ```text
-std_layer_spec { module, layer, feature }
+std_layer_spec           module / layer / feature / distribution / kind / visibility
+std_private_module_spec  private native module / public module
+std_feature_dependency   feature / target / hard|soft
 ```
+
+`distribution` 区分 `base` 与 `extension`（`application` 不进入 std 注册表）；
+`extension` 必须是 script 且 feature 非 `always`；`feature` 关闭时 script / native
+模块导入统一报 `package not found: std.<name>`。
 
 builtin 注册使用单一描述表：
 
@@ -219,9 +225,11 @@ compute            可选模块或插件
 application        不进入 std 注册表
 ```
 
-`docs_sync` 校验每个 `std` 模块都有 layer、feature 与 manifest 一致，
-并拒绝重复路径、冲突签名和缺少模块描述的 `registry_module`。完整模块分布和
-边界决定见 [std-layers.md](std-layers.md)。
+`docs_sync` / `check_api_contracts.py` 校验每个 `std` 模块的 layer / feature /
+distribution 与 manifest、文档、核心 API 契约登记表一致，并拒绝重复路径、冲突签名、
+缺少模块描述的 `registry_module`、未声明的内部 API 泄漏和缺失静态签名的无理由例外。
+完整模块分布和边界决定见 [std-layers.md](std-layers.md)，核心 API 契约见
+[std-api-contracts.md](std-api-contracts.md)。
 
 
 判据：
@@ -242,10 +250,11 @@ lib/std/server.ski 保持脚本门面。
 `tools/check_boundaries.py` 会校验：
 
 ```text
-应用模块仍为 script
-base script 不依赖 application 模块
-native 模块属于基础层允许列表
-新增 script 模块已归入 base / application
+extension 仍为 script 且 feature 非 always
+base 不依赖 extension / application
+模块 layer / distribution / feature / kind 与 std_layers.cpp 一致
+脚本依赖方向、compute -> service allowlist、feature hard/soft 依赖与脚本环
+native private 模块 feature 映射与 manifest / registry 一致
 ```
 
 后续通用化目标见 [`generic-server-plan.md`](generic-server-plan.md)：`std.server` 成为

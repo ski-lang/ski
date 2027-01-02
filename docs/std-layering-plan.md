@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P0 / P1 / P2 / P3 已完成（2027-01-02）；P4 待实施 |
+| 状态 | P0 / P1 / P2 / P3 / P4 已完成（2027-01-02） |
 | 日期 | 2027-01-02 |
 | 定位 | 在现有 `std_layer` / package manifest / boundary check 基础上，把 API 可见性、模块分层、feature gate 与依赖方向变成可自动验证的约束 |
 | 关联 | [`std-layers.md`](std-layers.md)、[`architecture.md`](architecture.md)、[`stdlib.md`](stdlib.md)、[`type-inference-plan.md`](type-inference-plan.md) |
@@ -357,6 +357,20 @@ timeout_ms = 0 的统一语义（阻塞/无限等待或明确文档化的非阻�
   stream 使用 `std.io.close`，使文档中的“关闭借用流”契约成立；
 - 定向验证：`typecheck`、`io_scripts`、`stdlib_builtins`、`api_contracts`、
   `docs_sync`、`boundary_check`、`stdlib_api_contracts_test` 通过。
+
+### P4 实施记录（2027-01-02）
+
+- distribution 最终收口：8 个 `extension` 模块全部为 script + feature 非 `always`，
+  `base` 66 个，`application` 不进入 `std`；`check_boundaries.py` 新增强制检查，
+  self-test 覆盖 native extension / always extension 失败路径；
+- feature 元数据一致性：检查 `std_layers.h` 的 `std_feature` 枚举、`std_layers.cpp`
+  的 `std_feature_enabled` 分支、`package_std.cpp` 的 `std_feature_known` 集合与
+  模块 feature 集合一致；hard feature 依赖继续与 CMake 强制规则校验；
+- 统一 feature 关闭导入路径：`package.cpp` 在解析 `std.*` 导入前检查 layer feature，
+  对 script / native 被裁模块统一返回 `package not found: std.<name>`，禁止源码目录回退；
+- 更新 `docs/std-layers.md`、`docs/architecture.md` 与
+  `docs/release-notes/v0.4.0.md`，补充 P4 distribution/feature gate 规则；
+- 保持公开 `std.*` 路径、签名与已有 feature 默认矩阵不变。
 
 ## 6. 风险与回滚策略
 

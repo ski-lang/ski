@@ -532,6 +532,15 @@ value_t *package_import_impl(const char *dotted_path, const char *base_dir,
     import_spec spec;
     if (!parse_import_spec(dotted_path, spec, error))
         return NULL;
+    if (is_std_submodule(spec.dotted)) {
+        if (const stdlib::std_layer_spec *layer =
+                stdlib::find_std_layer(spec.dotted.c_str())) {
+            if (!stdlib::std_feature_enabled(layer->feature)) {
+                error = "package not found: " + spec.dotted;
+                return NULL;
+            }
+        }
+    }
     ski::startup_profile::span_scope import_span("import ", spec.dotted);
 
     /* `main` is the entry script's package and is never importable. */
