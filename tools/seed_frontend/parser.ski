@@ -3122,19 +3122,40 @@ package parser {
   }
 
   func parse_build_selector_import(t, sp, path, selectors, next_j) {
-    let seen = {};
+    if ((selectors).length() == 0) {
+      return [node("error", sp,
+                   {"message": "selective import requires at least one name",
+                    "token": path}), next_j];
+    }
+    let seen_names = {};
+    let seen_aliases = {};
+    let dup_msg = "";
     let i = 0;
     while (i < (selectors).length()) {
       let sel = selectors[i];
+      let mpre = "v:";
+      if (sel["is_macro"]) { mpre = "m:"; }
+      let nkey = mpre + sel["name"];
+      if (std.dict.has(seen_names, nkey) == 1) {
+        if (dup_msg != "") { dup_msg = dup_msg + "; "; }
+        dup_msg = dup_msg + "duplicate import name: " + sel["name"];
+      } else {
+        seen_names[nkey] = true;
+      }
       let binding = sel["name"];
       if (sel["alias"] != null) { binding = sel["alias"]; }
-      if (std.dict.has(seen, binding) == 1) {
-        return [node("error", sp,
-                     {"message": "duplicate import alias",
-                      "token": binding}), next_j];
+      let akey = mpre + binding;
+      if (std.dict.has(seen_aliases, akey) == 1) {
+        if (dup_msg != "") { dup_msg = dup_msg + "; "; }
+        dup_msg = dup_msg + "duplicate import alias: " + binding;
+      } else {
+        seen_aliases[akey] = true;
       }
-      seen[binding] = true;
       i += 1;
+    }
+    if (dup_msg != "") {
+      return [node("error", sp, {"message": dup_msg,
+                                 "token": selectors[0]["name"]}), next_j];
     }
     let err_msg = "";
     i = 0;
@@ -3209,46 +3230,34 @@ package parser {
     if (!has_value) {
       return [node("empty", sp, {}), next_j];
     }
-    let items = [];
-    let alias = "";
-    let need_import = false;
+    let value_sels = [];
     i = 0;
     while (i < (selectors).length()) {
-      if (!selectors[i]["is_macro"]) {
-        need_import = true;
-        i = (selectors).length();
-      } else {
-        i += 1;
+      let sel = selectors[i];
+      if (!sel["is_macro"]) {
+        value_sels.append_in_place({
+          "name": sel["name"],
+          "alias": sel["alias"]
+        });
       }
+      i += 1;
     }
-    if (need_import) {
-      parse_macro_import_seq += 1;
-      alias = "__sel" + str(parse_macro_import_seq);
-      items.append_in_place(node("import", sp, {
-        "path": path,
-        "alias": alias
-      }));
-      i = 0;
-      while (i < (selectors).length()) {
-        let sel = selectors[i];
-        if (!sel["is_macro"]) {
-          let binding = sel["name"];
-          if (sel["alias"] != null) { binding = sel["alias"]; }
-          let alias_ident = node("ident", sp, {"value": alias});
-          let member = node("member", sp,
-                            {"target": alias_ident, "name": sel["name"]});
-          items.append_in_place(node("let", sp,
-                                     {"name": binding, "value": member}));
-        }
-        i += 1;
-      }
-    }
-    return [node("stmts", sp, {"items": items}), next_j];
+    return [node("import", sp, {
+      "path": path,
+      "alias": null,
+      "selections": value_sels
+    }), next_j];
   }
 
   func parse_export_decl(toks, i) {
     let t = tok(toks, i);
     let next = tok(toks, i + 1);
+    if (next["kind"] == "ident" &&
+        tok(toks, i + 2)["kind"] == "semi") {
+      return [node("export_name",
+                   span_dict(t["span"], tok(toks, i + 2)["span"]),
+                   {"name": next["text"]}), i + 3];
+    }
     if (next["kind"] == "keyword" && next["text"] == "package") {
       let name = tok(toks, i + 2)["text"];
       let alias = name;

@@ -45,9 +45,14 @@ Known differences being tracked separately:
 - Imported module metadata now covers aliases, relative and nested package
   paths, exported structs / enums / protos / functions / globals, imported
   protocol conformance and default methods, cross-module generic constraints,
-  and selective-import type aliases; complete package-manifest / re-export
-  behavior, selective value-import runtime lowering, and some ambiguous
-  protocol-method names still lag the C++ checker.
+  and selective-import type aliases. Stage1 module/runtime parity now also
+  covers directory `module.ski` manifests (name/root/nesting validation,
+  export-package aliases, duplicate alias and missing-symbol checks, project
+  `@module` imports, relative-import module-boundary enforcement), package
+  re-exports (`export Name;` for types, functions and globals with preserved
+  type identity), and native selective value-import lowering with runtime
+  type/value binding, aliases, missing-name diagnostics and generic functions.
+  Some ambiguous protocol-method names still lag the C++ checker.
 - Full user macro definitions / expansions are now covered by the stage1
   frontend tests (fragments, constraints, template placeholders, paste /
   stringify, hygiene, `#join`, `#each`, postfix macros, recursive-macro

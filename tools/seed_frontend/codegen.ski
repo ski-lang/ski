@@ -63,11 +63,13 @@ package codegen {
   let cg_diags = [];
   let cg_in_function = false;
   let cg_package = "main";
+  let cg_module_name = "";
   let cg_source = "";
   let cg_base_dir = ".";
   let cg_hidden_counter = 0;
   let cg_char_literals = {};
   let cg_ctor_calls = {};
+  let cg_type_aliases = {};
   let cg_module_aliases: list<any> = [];
   let cg_generic_names: list<any> = [];
   let cg_defer_refs: list<any> = [];
@@ -87,6 +89,57 @@ package codegen {
 
   export func set_ctor_calls(calls) {
     cg_ctor_calls = calls;
+  }
+
+  export func set_type_aliases(aliases) {
+    cg_type_aliases = aliases;
+  }
+
+  export func set_module_name(name) {
+    cg_module_name = name;
+  }
+
+  func cg_type_alias_for(source, name) {
+    return std.dict.get(cg_type_aliases, source + "\x1f" + name, name);
+  }
+
+  func cg_rewrite_type_aliases(text, source) {
+    if (text == null || text == "") { return text; }
+    let data = std.string.as_bytes(text);
+    let n = (data).length();
+    let out = "";
+    let i = 0;
+    while (i < n) {
+      let c = int(data[i]);
+      let ident = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                  c == 95;
+      if (ident) {
+        let start = i;
+        i += 1;
+        while (i < n) {
+          let d = int(data[i]);
+          if ((d >= 65 && d <= 90) || (d >= 97 && d <= 122) ||
+              (d >= 48 && d <= 57) || d == 95) {
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        let word = std.string.substr(text, start, i - start);
+        let prev_dot = false;
+        if (start > 0 && int(data[start - 1]) == 46) { prev_dot = true; }
+        if (!prev_dot && std.dict.has(cg_type_aliases,
+                                      source + "\x1f" + word) == 1) {
+          out = out + cg_type_aliases[source + "\x1f" + word];
+        } else {
+          out = out + word;
+        }
+      } else {
+        out = out + std.string.substr(text, i, 1);
+        i += 1;
+      }
+    }
+    return out;
   }
 
   func cg_node_key(node) {
@@ -231,6 +284,7 @@ package codegen {
 
   func cg_type_from_text(text: string, source: string) {
     if (text == "" || text == "any") { return null; }
+    text = cg_rewrite_type_aliases(text, source);
     let gi = 0;
     while (gi < (cg_generic_names).length()) {
       if (text == cg_generic_names[gi]) {
@@ -705,7 +759,7 @@ package codegen {
     }
     cg_ir["enum_decls"].append_in_place({
       "source": cg_source,
-      "module": cg_package,
+      "module": cg_module_name,
       "name": name,
       "exported": exported,
       "generic_params": std.dict.get(nf, "generic_params", []),
@@ -1008,7 +1062,7 @@ package codegen {
     }
     cg_ir["protocol_decls"].append_in_place({
       "source": cg_source,
-      "module": cg_package,
+      "module": cg_module_name,
       "name": name,
       "exported": exported,
       "generic_params": proto_gparams,
@@ -1043,7 +1097,7 @@ package codegen {
     }
     cg_ir["struct_decls"].append_in_place({
       "source": cg_source,
-      "module": cg_package,
+      "module": cg_module_name,
       "name": name,
       "exported": exported,
       "generic_params": std.dict.get(node_fields, "generic_params", []),
@@ -2507,8 +2561,10 @@ package codegen {
         i += 1;
       }
       let type_args = std.dict.get(fields, "type_args", []);
+      let struct_name = cg_type_alias_for(cg_node_source(node),
+                                          fields["name"]);
       let cons = cg_add_construct(
-        cg_node_source(node), fields["name"], "", names, spreads,
+        cg_node_source(node), struct_name, "", names, spreads,
         type_args);
       cg_emit(90, 0, 0, cons);
       return;
@@ -2525,8 +2581,10 @@ package codegen {
         i += 1;
       }
       let type_args = std.dict.get(fields, "type_args", []);
+      let enum_type = cg_type_alias_for(cg_node_source(node),
+                                        fields["type"]);
       let cons = cg_add_construct(
-        cg_node_source(node), fields["type"], fields["variant"], names,
+        cg_node_source(node), enum_type, fields["variant"], names,
         spreads, type_args);
       cg_emit(91, 0, 0, cons);
       return;
@@ -2575,6 +2633,9 @@ package codegen {
       }
       let full_path = cg_member_path(node);
       let target_path = cg_member_path(target);
+      let aliased_path = cg_type_alias_for(cg_node_source(node),
+                                           target_path);
+      if (aliased_path != target_path) { target_path = aliased_path; }
       let tdot = -1;
       let ti = (target_path).length() - 1;
       while (ti >= 0) {
@@ -2669,13 +2730,16 @@ package codegen {
       if (it != null) {
         let k = it["kind"];
         if (k == "import") {
-          let af = it["fields"]["alias"];
-          let an = "";
-          if (af != null) { an = af; }
-          if (an == "") {
-            an = cg_import_last_segment(it["fields"]["path"]);
+          let sels = std.dict.get(it["fields"], "selections", null);
+          if (sels == null || (sels).length() == 0) {
+            let af = it["fields"]["alias"];
+            let an = "";
+            if (af != null) { an = af; }
+            if (an == "") {
+              an = cg_import_last_segment(it["fields"]["path"]);
+            }
+            if (an != "") { cg_module_aliases.append_in_place(an); }
           }
-          if (an != "") { cg_module_aliases.append_in_place(an); }
         } else if (k == "package" || k == "module") {
           cg_collect_import_aliases(it["fields"]["items"]);
         } else if (k == "export") {
@@ -4802,11 +4866,27 @@ package codegen {
     if (std.dict.has(fields, "base_dir") == 1) {
       base = fields["base_dir"];
     }
+    let selections = [];
+    let raw_sels = std.dict.get(fields, "selections", null);
+    if (raw_sels != null) {
+      let si = 0;
+      while (si < (raw_sels).length()) {
+        let sel = raw_sels[si];
+        let salias = std.dict.get(sel, "alias", null);
+        if (salias == null) { salias = ""; }
+        selections.append_in_place({
+          "name": sel["name"],
+          "alias": salias,
+          "slot": -1
+        });
+        si += 1;
+      }
+    }
     cg_ir["imports"].append_in_place({
       "path": path,
       "alias": alias,
       "base": base,
-      "selections": []
+      "selections": selections
     });
     let idx = (cg_ir["imports"]).length() - 1;
     cg_emit(101, 0, idx, -1);
@@ -4828,6 +4908,12 @@ package codegen {
       return;
     }
     if (kind == "export_package") {
+      return;
+    }
+    if (kind == "export_name") {
+      let name_idx = cg_add_name(fields["name"]);
+      cg_emit(118, 0, 0, name_idx);
+      cg_emit(29, 0, 0, 0);
       return;
     }
     if (kind == "module") {
@@ -4853,6 +4939,10 @@ package codegen {
         cg_compile_extern_lib(item);
       } else if (item != null && item["kind"] == "macro") {
         return;
+      } else if (item != null && item["kind"] == "export_name") {
+        let name_idx = cg_add_name(item["fields"]["name"]);
+        cg_emit(118, 0, 0, name_idx);
+        cg_emit(29, 0, 0, 0);
       } else {
         cg_error("codegen does not support this export form", node);
       }

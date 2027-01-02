@@ -13,12 +13,18 @@ let drv_diags = [];
 let drv_entry_dir = ".";
 let drv_char_literals = {};
 let drv_ctor_calls = {};
+let drv_type_aliases = {};
+let drv_manifest_cache = {};
+let drv_root_seen = {};
+let drv_root_loading = {};
+let drv_project_root_dir = ".";
+let drv_error_seen = {};
 let drv_inc_once = {};
 let drv_inc_stack = [];
 let drv_inc_dotted = "";
 let drv_macro_stack = [];
 
-func drv_last_separator(path) {
+func drv_last_separator(path: string) {
   let data = std.string.as_bytes(path);
   let i = (data).length() - 1;
   while (i >= 0) {
@@ -29,7 +35,7 @@ func drv_last_separator(path) {
   return -1;
 }
 
-func drv_dir_name(path) {
+func drv_dir_name(path: string) {
   let at = drv_last_separator(path);
   if (at < 0) { return "."; }
   if (at == 0) { return "/"; }
@@ -37,7 +43,7 @@ func drv_dir_name(path) {
   return std.bytes.to_string(std.bytes.slice(data, 0, at));
 }
 
-func drv_find_dot(text, from) {
+func drv_find_dot(text: string, from: int) {
   let data = std.string.as_bytes(text);
   let i = from;
   while (i < (data).length()) {
@@ -47,7 +53,7 @@ func drv_find_dot(text, from) {
   return -1;
 }
 
-func drv_last_dot(text) {
+func drv_last_dot(text: string) {
   let data = std.string.as_bytes(text);
   let i = 0;
   let last = -1;
@@ -58,12 +64,12 @@ func drv_last_dot(text) {
   return last;
 }
 
-func drv_slice_text(text, start, length) {
+func drv_slice_text(text: string, start: int, length: int) {
   let data = std.string.as_bytes(text);
   return std.bytes.to_string(std.bytes.slice(data, start, length));
 }
 
-func drv_path_slashes(text) {
+func drv_path_slashes(text: string) {
   let data = std.string.as_bytes(text);
   let out = std.bytes.builder();
   let i = 0;
@@ -79,7 +85,7 @@ func drv_path_slashes(text) {
   return std.bytes.to_string(out.build());
 }
 
-func drv_path_is_absolute(path) {
+func drv_path_is_absolute(path: string) {
   let s = drv_path_slashes(path);
   let data = std.string.as_bytes(s);
   let n = (data).length();
@@ -94,7 +100,7 @@ func drv_path_is_absolute(path) {
   return false;
 }
 
-func drv_path_normalize(text) {
+func drv_path_normalize(text: string) {
   let s = drv_path_slashes(text);
   let data = std.string.as_bytes(s);
   let n = (data).length();
@@ -144,14 +150,14 @@ func drv_path_normalize(text) {
   return joined;
 }
 
-func drv_path_join(base, child) {
+func drv_path_join(base: string, child: string) {
   if (drv_path_is_absolute(child)) {
     return drv_path_normalize(child);
   }
   return drv_path_normalize(base + "/" + child);
 }
 
-func drv_include_error(node, message) {
+func drv_include_error(node, message: string) {
   drv_diags.append_in_place({
     "severity": "error",
     "code": "RNT0001",
@@ -238,7 +244,8 @@ func drv_include_decl_allowed(item) {
   return false;
 }
 
-func drv_expand_include(node, current_file, current_dotted) {
+func drv_expand_include(node, current_file: string,
+                        current_dotted: string) {
   let raw = node["fields"]["path"];
   let resolved = drv_path_join(drv_dir_name(current_file), raw);
   let out = std.list.builder();
@@ -307,7 +314,8 @@ func drv_expand_include(node, current_file, current_dotted) {
   return expanded;
 }
 
-func drv_expand_items(items, current_file, current_dotted, annotate_base) {
+func drv_expand_items(items, current_file: string,
+                      current_dotted: string, annotate_base: bool) {
   let out = std.list.builder();
   let i = 0;
   while (i < (items).length()) {
@@ -340,44 +348,370 @@ func drv_expand_items(items, current_file, current_dotted, annotate_base) {
   return out.build();
 }
 
-func drv_is_std_import(path) {
+func drv_is_std_import(path: string) {
   if (path == "std") { return true; }
   if (std.string.starts_with(path, "std.") == 1) { return true; }
   return false;
 }
 
-func drv_manifest_package_file(module_dir, package_name) {
-  let manifest = module_dir + "/module.ski";
-  if (!std.fs.exists(manifest)) {
-    return package_name + ".ski";
+func drv_path_parent(path: string) {
+  let s = drv_path_normalize(path);
+  let data = std.string.as_bytes(s);
+  let n = (data).length();
+  if (n == 0) { return "."; }
+  let i = n - 1;
+  while (i >= 0 && int(data[i]) != 47) { i -= 1; }
+  if (i < 0) { return "."; }
+  if (i == 0) { return "/"; }
+  if (i == 2 && int(data[1]) == 58) {
+    return drv_slice_text(s, 0, 3);
   }
-  let text = std.fs.read_text(manifest);
-  let toks = parser.lex_parse_tokens(manifest, text);
-  let program = parser.parse_program(toks);
-  let items = program["fields"]["items"];
+  return drv_slice_text(s, 0, i);
+}
+
+func drv_path_leaf(path: string) {
+  let s = drv_path_normalize(path);
+  let data = std.string.as_bytes(s);
+  let n = (data).length();
+  let i = n - 1;
+  while (i >= 0 && int(data[i]) != 47) { i -= 1; }
+  return drv_slice_text(s, i + 1, n - i - 1);
+}
+
+func drv_dotted_to_path(text: string) {
+  let data = std.string.as_bytes(text);
+  let out = std.bytes.builder();
   let i = 0;
-  while (i < (items).length()) {
-    let it = items[i];
-    if (it != null && (it["kind"] == "module" || it["kind"] == "package")) {
-      let sub = it["fields"]["items"];
-      let j = 0;
-      while (j < (sub).length()) {
-        let exp = sub[j];
-        if (exp != null && exp["kind"] == "export_package") {
-          let ef = exp["fields"];
-          if (ef["alias"] == package_name || ef["name"] == package_name) {
-            return ef["name"] + ".ski";
-          }
-        }
-        j += 1;
-      }
+  while (i < (data).length()) {
+    if (int(data[i]) == 46) {
+      out.push(47);
+    } else {
+      out.push(int(data[i]));
     }
     i += 1;
   }
-  return package_name + ".ski";
+  return std.bytes.to_string(out.build());
 }
 
-func drv_record_manifest(module_dir, module_name) {
+func drv_strip_ski(text: string) {
+  if (std.string.ends_with(text, ".ski") == 1) {
+    return drv_slice_text(text, 0, (text).length() - 4);
+  }
+  return text;
+}
+
+func drv_relative_path(base: string, file: string) {
+  let b = drv_path_normalize(base);
+  let f = drv_path_normalize(file);
+  if (f == b) { return ""; }
+  let prefix = b;
+  if (b == "/") {
+    prefix = "/";
+  } else if (std.string.ends_with(b, "/") == 0) {
+    prefix = b + "/";
+  }
+  if (std.string.starts_with(f, prefix) != 1) { return ""; }
+  return drv_slice_text(f, (prefix).length(),
+                        (f).length() - (prefix).length());
+}
+
+func drv_path_under(base: string, file: string) {
+  let rel = drv_relative_path(base, file);
+  return rel != "";
+}
+
+func drv_dotted_path_from_relative(rel: string) {
+  let data = std.string.as_bytes(rel);
+  let out = std.bytes.builder();
+  let i = 0;
+  while (i < (data).length()) {
+    if (int(data[i]) == 47) {
+      out.push(46);
+    } else {
+      out.push(int(data[i]));
+    }
+    i += 1;
+  }
+  return std.bytes.to_string(out.build());
+}
+
+func drv_find_project_root(start_dir: string) {
+  let cur = drv_path_normalize(start_dir);
+  let guard = 0;
+  while (guard < 256) {
+    if (std.fs.exists(cur + "/.skiroot") ||
+        std.fs.exists(cur + "/ski.mod")) {
+      return cur;
+    }
+    let parent = drv_path_parent(cur);
+    if (parent == cur) { break; }
+    cur = parent;
+    guard += 1;
+  }
+  return drv_path_normalize(start_dir);
+}
+
+func drv_find_enclosing_module(file: string) {
+  let norm = drv_path_normalize(file);
+  let cur = drv_path_parent(norm);
+  let guard = 0;
+  while (guard < 256) {
+    if (std.fs.exists(cur + "/module.ski")) { return cur; }
+    let parent = drv_path_parent(cur);
+    if (parent == cur) { return ""; }
+    cur = parent;
+    guard += 1;
+  }
+  return "";
+}
+
+func drv_package_dotted_for_file(file: string) {
+  let norm = drv_path_normalize(file);
+  let enc = drv_find_enclosing_module(norm);
+  if (enc != "") {
+    let rel = drv_relative_path(enc, norm);
+    if (rel != "") {
+      rel = drv_strip_ski(rel);
+      let suffix = drv_dotted_path_from_relative(rel);
+      let name = drv_path_leaf(enc);
+      if (suffix == "") { return name; }
+      return name + "." + suffix;
+    }
+  }
+  let root = drv_project_root_dir;
+  let rel = drv_relative_path(root, norm);
+  if (rel != "") {
+    rel = drv_strip_ski(rel);
+    return drv_dotted_path_from_relative(rel);
+  }
+  return "";
+}
+
+func drv_manifest_synthetic_span(manifest: string) {
+  return {
+    "file": manifest,
+    "startOffset": 0,
+    "startLine": 1,
+    "startCol": 1,
+    "endOffset": 0,
+    "endLine": 1,
+    "endCol": 1
+  };
+}
+
+func drv_find_nested_manifest(dir: string) {
+  let entries = std.fs.listdir(dir, {});
+  let i = 0;
+  while (i < (entries).length()) {
+    let child = drv_path_join(dir, entries[i]);
+    let st = std.fs.stat(child);
+    if (st["kind"] == std.fs.FileKind.Dir) {
+      if (std.fs.exists(child + "/module.ski")) { return child + "/module.ski"; }
+      let found = drv_find_nested_manifest(child);
+      if (found != "") { return found; }
+    }
+    i += 1;
+  }
+  return "";
+}
+
+func drv_join_parts_path(parts) {
+  let out = "";
+  let i = 0;
+  while (i < (parts).length()) {
+    if (i > 0) { out = out + "."; }
+    out = out + parts[i];
+    i += 1;
+  }
+  return out;
+}
+
+func drv_parse_manifest(module_dir: string) {
+  let key = drv_path_normalize(module_dir);
+  if (std.dict.has(drv_manifest_cache, key) == 1) {
+    return drv_manifest_cache[key];
+  }
+  let manifest = module_dir + "/module.ski";
+  let result = {"ok": false, "name": "", "exports": [],
+                "error": "", "span": drv_manifest_synthetic_span(manifest)};
+  if (!std.fs.exists(manifest)) {
+    result["error"] = "cannot load module manifest " + manifest;
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  let text = std.fs.read_text(manifest);
+  let toks = parser.lex_parse_tokens(manifest, text);
+  let n = (toks).length();
+  let i = 0;
+  if (i >= n || toks[i]["text"] != "module") {
+    result["error"] = "expected 'module'";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  result["span"] = toks[i]["span"];
+  i += 1;
+  if (i >= n || (toks[i]["kind"] != "ident" &&
+                 toks[i]["kind"] != "keyword")) {
+    result["error"] = "expected module name";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  let name = toks[i]["text"];
+  result["name"] = name;
+  i += 1;
+  if (i >= n || toks[i]["kind"] != "lbrace") {
+    result["error"] = "expected '{'";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  i += 1;
+  let exports = [];
+  let aliases = {};
+  let done = false;
+  while (i < n && !done) {
+    let t = toks[i];
+    let kind = t["kind"];
+    if (kind == "eof") {
+      result["error"] = "expected '}'";
+      drv_manifest_cache[key] = result;
+      return result;
+    }
+    if (kind == "rbrace") {
+      i += 1;
+      done = true;
+    } else if (t["text"] == "native") {
+      i += 1;
+      if (i >= n || toks[i]["kind"] != "lbrace") {
+        result["error"] = "expected '{'";
+        drv_manifest_cache[key] = result;
+        return result;
+      }
+      let depth = 1;
+      i += 1;
+      while (i < n && depth > 0) {
+        let k = toks[i]["kind"];
+        if (k == "eof") {
+          result["error"] = "expected '}'";
+          drv_manifest_cache[key] = result;
+          return result;
+        }
+        if (k == "lbrace") { depth += 1; }
+        if (k == "rbrace") { depth -= 1; }
+        i += 1;
+      }
+    } else if (t["text"] == "export") {
+      i += 1;
+      let is_pkg = false;
+      if (i < n && toks[i]["text"] == "package") {
+        is_pkg = true;
+        i += 1;
+      }
+      if (i >= n || (toks[i]["kind"] != "ident" &&
+                     toks[i]["kind"] != "keyword")) {
+        result["error"] = "expected export path";
+        drv_manifest_cache[key] = result;
+        return result;
+      }
+      let parts = [];
+      while (true) {
+        parts.append_in_place(toks[i]["text"]);
+        i += 1;
+        if (i < n && toks[i]["kind"] == "dot") {
+          i += 1;
+          if (i >= n || (toks[i]["kind"] != "ident" &&
+                         toks[i]["kind"] != "keyword")) {
+            result["error"] = "expected name after '.'";
+            drv_manifest_cache[key] = result;
+            return result;
+          }
+        } else {
+          let stop = true;
+          if (stop) { break; }
+        }
+      }
+      let path = drv_join_parts_path(parts);
+      let alias = parts[(parts).length() - 1];
+      if (i < n && toks[i]["text"] == "as") {
+        i += 1;
+        if (i >= n || (toks[i]["kind"] != "ident" &&
+                       toks[i]["kind"] != "keyword")) {
+          result["error"] = "expected alias after 'as'";
+          drv_manifest_cache[key] = result;
+          return result;
+        }
+        alias = toks[i]["text"];
+        i += 1;
+      }
+      if (!is_pkg && (parts).length() < 2) {
+        result["error"] = "symbol export must be <package>.<symbol>";
+        drv_manifest_cache[key] = result;
+        return result;
+      }
+      if (std.dict.has(aliases, alias) == 1) {
+        result["error"] = "duplicate module export alias '" + alias + "'";
+        drv_manifest_cache[key] = result;
+        return result;
+      }
+      aliases[alias] = true;
+      if (i >= n || toks[i]["kind"] != "semi") {
+        result["error"] = "expected ';'";
+        drv_manifest_cache[key] = result;
+        return result;
+      }
+      i += 1;
+      exports.append_in_place({
+        "is_package": is_pkg,
+        "path": path,
+        "alias": alias,
+        "parts": parts
+      });
+    } else {
+      result["error"] = "expected 'export'";
+      drv_manifest_cache[key] = result;
+      return result;
+    }
+  }
+  if (!done) {
+    result["error"] = "expected '}'";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  if (i < n && toks[i]["kind"] != "eof") {
+    result["error"] = "unexpected token after module manifest";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  let dir_leaf = drv_path_leaf(module_dir);
+  if (name != dir_leaf) {
+    result["error"] = "module name '" + name +
+                      "' does not match directory '" + dir_leaf + "'";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  if (name != "module" && std.fs.exists(module_dir + "/" + name + ".ski")) {
+    result["error"] = "module root cannot contain package file '" +
+                      name + ".ski'; move it into a package directory";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  if (std.fs.exists(module_dir + "/index.ski")) {
+    result["error"] = "module root cannot contain index.ski";
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  let nested = drv_find_nested_manifest(module_dir);
+  if (nested != "") {
+    result["error"] = "nested module manifest is not supported: " + nested;
+    drv_manifest_cache[key] = result;
+    return result;
+  }
+  result["ok"] = true;
+  result["exports"] = exports;
+  drv_manifest_cache[key] = result;
+  return result;
+}
+
+func drv_record_manifest(module_dir: string, module_name: string) {
   let manifest = module_dir + "/module.ski";
   if (!std.fs.exists(manifest)) { return; }
   if (std.dict.has(drv_manifest_seen, manifest) == 1) { return; }
@@ -390,54 +724,181 @@ func drv_record_manifest(module_dir, module_name) {
   });
 }
 
-func drv_resolve_import(current_path, base_dir, current_dotted,
-                        import_path) {
-  if (drv_is_std_import(import_path)) {
-    return {"file": "", "dotted": ""};
-  }
-  let n = (import_path).length();
-  if (n > 0 && int(std.string.as_bytes(import_path)[0]) == 46) {
-    let relative = drv_slice_text(import_path, 1, n - 1);
-    let file = base_dir + "/" + relative + ".ski";
-    let dotted = relative;
-    let at = drv_last_dot(current_dotted);
-    if (at >= 0) {
-      dotted = drv_slice_text(current_dotted, 0, at) + "." + relative;
+func drv_manifest_find_export(parsed, alias: string, want_pkg: bool) {
+  let ex = parsed["exports"];
+  let i = 0;
+  while (i < (ex).length()) {
+    let e = ex[i];
+    if (e["alias"] == alias && e["is_package"] == want_pkg) {
+      return e;
     }
-    return {"file": file, "dotted": dotted};
+    i += 1;
   }
-  let first_dot = drv_find_dot(import_path, 0);
-  let module_name = import_path;
+  return null;
+}
+
+func drv_resolve_from_root(root: string, dotted_path: string,
+                           current_path: string, import_path: string) {
+  let n = (dotted_path).length();
+  if (n == 0) {
+    return {"kind": "error", "file": "", "dotted": "",
+            "error": "empty package path"};
+  }
+  let first_dot = drv_find_dot(dotted_path, 0);
+  let first = dotted_path;
+  let rest = "";
   if (first_dot >= 0) {
-    module_name = drv_slice_text(import_path, 0, first_dot);
+    first = drv_slice_text(dotted_path, 0, first_dot);
+    rest = drv_slice_text(dotted_path, first_dot + 1,
+                          n - first_dot - 1);
   }
-  let last_dot = drv_last_dot(import_path);
-  let package_name = import_path;
-  if (last_dot >= 0) {
-    package_name = drv_slice_text(
-      import_path, last_dot + 1, n - last_dot - 1);
-  }
-  let module_dir = drv_entry_dir + "/" + module_name;
-  drv_record_manifest(module_dir, module_name);
-  let file_name = drv_manifest_package_file(module_dir, package_name);
-  let module_file = module_dir + "/" + file_name;
-  if (!std.fs.exists(module_file) && first_dot < 0) {
-    let sibling = base_dir + "/" + package_name + ".ski";
-    if (std.fs.exists(sibling)) {
-      return {"file": sibling, "dotted": package_name};
+  let module_dir = drv_path_join(root, first);
+  if (std.fs.exists(module_dir + "/module.ski")) {
+    let key = drv_path_normalize(module_dir);
+    if (std.dict.has(drv_root_loading, key) == 1) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "cyclic module import: " + first};
     }
+    let parsed = drv_parse_manifest(module_dir);
+    if (!parsed["ok"]) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": parsed["error"], "span": parsed["span"]};
+    }
+    if (parsed["name"] != first) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "module name '" + parsed["name"] +
+                       "' does not match import path '" + first + "'",
+              "span": parsed["span"]};
+    }
+    if (rest == "") {
+      drv_record_manifest(module_dir, parsed["name"]);
+      return {
+        "kind": "module",
+        "file": "",
+        "dotted": parsed["name"],
+        "module_name": parsed["name"],
+        "module_dir": module_dir,
+        "manifest": parsed
+      };
+    }
+    if (drv_find_dot(rest, 0) >= 0) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "module member is not exported: " + dotted_path,
+              "span": parsed["span"]};
+    }
+    let spec = drv_manifest_find_export(parsed, rest, true);
+    if (spec == null) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "module " + parsed["name"] +
+                       " does not export package '" + rest + "'",
+              "span": parsed["span"]};
+    }
+    let pkg_path = spec["path"];
+    let file = drv_path_join(
+      module_dir, drv_dotted_to_path(pkg_path) + ".ski");
+    if (!std.fs.exists(file)) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "module " + parsed["name"] + " export '" +
+                       spec["alias"] + "': package not found: " + pkg_path,
+              "span": parsed["span"]};
+    }
+    drv_record_manifest(module_dir, parsed["name"]);
+    return {
+      "kind": "package",
+      "file": file,
+      "dotted": parsed["name"] + "." + pkg_path
+    };
   }
-  let stem = file_name;
-  if (std.string.ends_with(file_name, ".ski") == 1) {
-    stem = drv_slice_text(file_name, 0, (file_name).length() - 4);
+  let file = drv_path_join(root, drv_dotted_to_path(dotted_path) + ".ski");
+  if (!std.fs.exists(file)) {
+    let alt = drv_path_join(
+      drv_dir_name(current_path), drv_dotted_to_path(dotted_path) + ".ski");
+    if (std.fs.exists(alt)) { file = alt; }
+  }
+  if (!std.fs.exists(file)) {
+    return {"kind": "error", "file": "", "dotted": "",
+            "error": "package not found: " + dotted_path +
+                     "\n  searched: " + file};
   }
   return {
-    "file": module_file,
-    "dotted": module_name + "." + stem
+    "kind": "package",
+    "file": file,
+    "dotted": drv_package_dotted_for_file(file)
   };
 }
 
-func drv_collect_imports(items, current_path, current_dotted, out) {
+func drv_resolve_import(current_path: string, base_dir: string,
+                        current_dotted: string, import_path: string) {
+  if (drv_is_std_import(import_path)) {
+    return {"kind": "std", "file": "", "dotted": ""};
+  }
+  let n = (import_path).length();
+  if (n == 0) {
+    return {"kind": "error", "file": "", "dotted": "",
+            "error": "empty package path"};
+  }
+  let first_c = int(std.string.as_bytes(import_path)[0]);
+  if (first_c == 64) {
+    let rel = drv_slice_text(import_path, 1, n - 1);
+    return drv_resolve_from_root(drv_project_root_dir, rel,
+                                 current_path, import_path);
+  }
+  if (first_c == 46) {
+    let dots = 0;
+    let data = std.string.as_bytes(import_path);
+    while (dots < n && int(data[dots]) == 46) { dots += 1; }
+    let up = dots - 1;
+    let rel = drv_slice_text(import_path, dots, n - dots);
+    if (rel == "") {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "empty package path"};
+    }
+    let base = base_dir;
+    let ui = 0;
+    while (ui < up) {
+      base = drv_path_parent(base);
+      ui += 1;
+    }
+    let file = drv_path_join(
+      base, drv_dotted_to_path(rel) + ".ski");
+    let enc = drv_find_enclosing_module(current_path);
+    if (enc != "" && !drv_path_under(enc, file)) {
+      return {"kind": "error", "file": "", "dotted": "",
+              "error": "relative import escapes module root"};
+    }
+    return {
+      "kind": "package",
+      "file": file,
+      "dotted": drv_package_dotted_for_file(file)
+    };
+  }
+  return drv_resolve_from_root(drv_entry_dir, import_path, current_path,
+                               import_path);
+}
+
+func drv_report_error_at(span, message: string) {
+  let key = "";
+  if (span != null) {
+    key = str(span["file"]) + "\x1f" + str(span["startOffset"]) + "\x1f" + message;
+  } else {
+    key = "." + "\x1f" + message;
+  }
+  if (std.dict.has(drv_error_seen, key) == 1) { return; }
+  drv_error_seen[key] = true;
+  if (span == null) {
+    span = drv_manifest_synthetic_span(".");
+  }
+  drv_diags.append_in_place({
+    "severity": "error",
+    "code": "RNT0001",
+    "message": message,
+    "span": span,
+    "notes": []
+  });
+}
+
+func drv_collect_imports(items, current_path: string,
+                         current_dotted: string, out) {
   let i = 0;
   while (i < (items).length()) {
     let it = items[i];
@@ -451,7 +912,12 @@ func drv_collect_imports(items, current_path, current_dotted, out) {
         }
         let target = drv_resolve_import(
           current_path, base, current_dotted, fields["path"]);
-        if (target["file"] != "") {
+        if (target["kind"] == "error") {
+          let sp = it["span"];
+          if (std.dict.has(target, "span") == 1) { sp = target["span"]; }
+          drv_report_error_at(sp, target["error"]);
+        } else if (target["kind"] == "module" ||
+                   target["kind"] == "package") {
           let sp = it["span"];
           typecheck.register_import_module(
             sp["file"], str(sp["startOffset"]), fields["path"],
@@ -504,7 +970,8 @@ func drv_macro_scan_imports(toks) {
   return out;
 }
 
-func drv_preload_macro_imports(path, toks, dotted) {
+func drv_preload_macro_imports(path: string, toks,
+                               dotted: string) {
   let reqs = drv_macro_scan_imports(toks);
   let ri = 0;
   while (ri < (reqs).length()) {
@@ -543,7 +1010,78 @@ func drv_preload_macro_imports(path, toks, dotted) {
   }
 }
 
-func drv_collect_file(path, dotted) {
+func drv_collect_target(target) {
+  if (target["kind"] == "package") {
+    drv_collect_file(target["file"], target["dotted"]);
+  } else if (target["kind"] == "module") {
+    drv_collect_module_root(target);
+  }
+}
+
+func drv_collect_module_root(target) {
+  let module_dir = target["module_dir"];
+  let key = drv_path_normalize(module_dir);
+  if (std.dict.has(drv_root_seen, key) == 1) { return; }
+  drv_root_loading[key] = true;
+  let parsed = target["manifest"];
+  let name = target["module_name"];
+  let ex = parsed["exports"];
+  let symbol_exports = [];
+  let pkg_aliases = [];
+  let i = 0;
+  while (i < (ex).length()) {
+    let spec = ex[i];
+    let parts = spec["parts"];
+    let pkg_path = "";
+    let symbol = "";
+    if (spec["is_package"]) {
+      pkg_path = spec["path"];
+    } else {
+      let k = 0;
+      while (k < (parts).length() - 1) {
+        if (k > 0) { pkg_path = pkg_path + "."; }
+        pkg_path = pkg_path + parts[k];
+        k += 1;
+      }
+      symbol = parts[(parts).length() - 1];
+    }
+    let file = drv_path_join(
+      module_dir, drv_dotted_to_path(pkg_path) + ".ski");
+    if (!std.fs.exists(file)) {
+      drv_report_error_at(
+        parsed["span"],
+        "module " + name + " export '" + spec["alias"] +
+        "': package not found: " + pkg_path);
+    } else {
+      let dotted = name + "." + pkg_path;
+      drv_collect_file(file, dotted);
+      if (spec["is_package"]) {
+        pkg_aliases.append_in_place({
+          "alias": spec["alias"],
+          "module": dotted
+        });
+      } else {
+        symbol_exports.append_in_place({
+          "alias": spec["alias"],
+          "module": dotted,
+          "member": symbol
+        });
+      }
+    }
+    i += 1;
+  }
+  let errs = typecheck.register_module_root(name, symbol_exports,
+                                             pkg_aliases);
+  let ei = 0;
+  while (ei < (errs).length()) {
+    drv_report_error_at(parsed["span"], errs[ei]);
+    ei += 1;
+  }
+  std.dict.delete_in_place(drv_root_loading, key);
+  drv_root_seen[key] = true;
+}
+
+func drv_collect_file(path: string, dotted: string) {
   if (std.dict.has(drv_seen, path) == 1) { return; }
   drv_seen[path] = true;
   let text = std.fs.read_text(path);
@@ -569,7 +1107,7 @@ func drv_collect_file(path, dotted) {
   let i = 0;
   while (i < (imports).length()) {
     let imp = imports[i];
-    drv_collect_file(imp["file"], imp["dotted"]);
+    drv_collect_target(imp);
     i += 1;
   }
   let diags = typecheck.typecheck_program(program, dotted);
@@ -588,12 +1126,21 @@ func drv_collect_file(path, dotted) {
   for (let ctor_key in std.dict.keys(ctor_keys)) {
     drv_ctor_calls[ctor_key] = ctor_keys[ctor_key];
   }
+  let alias_keys = typecheck.get_type_aliases();
+  let alias_prefix = str(path) + "\x1f";
+  for (let alias_key in std.dict.keys(alias_keys)) {
+    drv_type_aliases[alias_prefix + str(alias_key)] = alias_keys[alias_key];
+  }
   if (dotted == "") {
     drv_entry_program = program;
   } else {
+    let enc_mod = drv_find_enclosing_module(path);
+    let mod_name = "";
+    if (enc_mod != "") { mod_name = drv_path_leaf(enc_mod); }
     drv_modules.append_in_place({
       "path": path,
       "dotted": dotted,
+      "module_name": mod_name,
       "base_dir": drv_dir_name(path),
       "program": program
     });
@@ -615,9 +1162,16 @@ drv_entry_program = null;
 drv_diags = [];
 drv_char_literals = {};
 drv_ctor_calls = {};
+drv_type_aliases = {};
+drv_manifest_cache = {};
+drv_root_seen = {};
+drv_root_loading = {};
+drv_error_seen = {};
+drv_project_root_dir = drv_find_project_root(drv_entry_dir);
 drv_collect_file(input, "");
 codegen.set_char_literals(drv_char_literals);
 codegen.set_ctor_calls(drv_ctor_calls);
+codegen.set_type_aliases(drv_type_aliases);
 
 let image_modules = [];
 if ((drv_diags).length() == 0) {
@@ -637,6 +1191,7 @@ if ((drv_diags).length() == 0) {
   let pj = 0;
   while (pj < (drv_modules).length()) {
     let rec = drv_modules[pj];
+    codegen.set_module_name(rec["module_name"]);
     let compiled = codegen.compile_package(
       rec["program"], rec["dotted"], rec["base_dir"], rec["path"]);
     let mod_diags = compiled["diagnostics"];
@@ -659,6 +1214,7 @@ if ((drv_diags).length() == 0) {
   }
 }
 if ((drv_diags).length() == 0) {
+  codegen.set_module_name("");
   let compiled_entry = codegen.compile_entry(
     drv_entry_program, "main", drv_entry_dir, input);
   let entry_diags = compiled_entry["diagnostics"];

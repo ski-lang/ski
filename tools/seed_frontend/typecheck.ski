@@ -65,6 +65,9 @@ package typecheck {
   let tc_current_source = "";
   let tc_import_aliases = {};
   let tc_type_aliases = {};
+  let tc_import_selected = {};
+  let tc_exports_map = {};
+  let tc_bound_imports = {};
   let tc_import_resolutions = {};
   let tc_label_names = {};
   let tc_label_used = {};
@@ -476,10 +479,87 @@ package typecheck {
     return out;
   }
 
+  func tc_rewrite_reexport_types(ty) {
+    if (ty == null || ty == "") { return ty; }
+    let data = std.string.as_bytes(ty);
+    let n = (data).length();
+    let out = "";
+    let i = 0;
+    let is_ident = false;
+    while (i < n) {
+      let c = int(data[i]);
+      is_ident = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ||
+                 c == 95;
+      if (!is_ident) {
+        out = out + std.string.substr(ty, i, 1);
+        i += 1;
+      } else {
+        let start = i;
+        i += 1;
+        while (i < n) {
+          let d = int(data[i]);
+          if ((d >= 65 && d <= 90) || (d >= 97 && d <= 122) ||
+              (d >= 48 && d <= 57) || d == 95) {
+            i += 1;
+          } else {
+            break;
+          }
+        }
+        let last_dot = -1;
+        while (i < n && int(data[i]) == 46) {
+          let dot_at = i;
+          let j = i + 1;
+          if (j >= n) { break; }
+          let e = int(data[j]);
+          if (!((e >= 65 && e <= 90) || (e >= 97 && e <= 122) ||
+                e == 95)) {
+            break;
+          }
+          while (j < n) {
+            let f = int(data[j]);
+            if ((f >= 65 && f <= 90) || (f >= 97 && f <= 122) ||
+                (f >= 48 && f <= 57) || f == 95) {
+              j += 1;
+            } else {
+              break;
+            }
+          }
+          last_dot = dot_at;
+          i = j;
+        }
+        let full = std.string.substr(ty, start, i - start);
+        let replaced = full;
+        if (last_dot > 0) {
+          let prefix = std.string.substr(ty, start, last_dot - start);
+          let base = std.string.substr(ty, last_dot + 1,
+                                       i - last_dot - 1);
+          let meta = std.dict.get(tc_modules, prefix, null);
+          if (meta != null) {
+            let info = null;
+            if (std.dict.has(meta["structs"], base) == 1) {
+              info = meta["structs"][base];
+            } else if (std.dict.has(meta["enums"], base) == 1) {
+              info = meta["enums"][base];
+            } else if (std.dict.has(meta["protos"], base) == 1) {
+              info = meta["protos"][base];
+            }
+            if (info != null) {
+              let alias_of = std.dict.get(info, "alias_of", "");
+              if (alias_of != "") { replaced = alias_of; }
+            }
+          }
+        }
+        out = out + replaced;
+      }
+    }
+    return out;
+  }
+
   func tc_norm_type(ty) {
     if (ty == null) { return ty; }
     let out = tc_rewrite_type_tokens(ty, tc_import_aliases);
     out = tc_rewrite_type_tokens(out, tc_type_aliases);
+    out = tc_rewrite_reexport_types(out);
     return out;
   }
 
@@ -585,6 +665,97 @@ package typecheck {
     }
     out["simple_body"] = false;
     out["ast_index"] = -1;
+    return out;
+  }
+
+  func tc_qualify_type_map(m, modname, skip) {
+    let out = {};
+    if (m == null) { return out; }
+    let ks = std.dict.keys(m);
+    let i = 0;
+    while (i < (ks).length()) {
+      out[ks[i]] = tc_meta_qualify_type(str(m[ks[i]]), modname, skip);
+      i += 1;
+    }
+    return out;
+  }
+
+  func tc_qualify_nested_type_map(m, modname, skip) {
+    let out = {};
+    if (m == null) { return out; }
+    let ks = std.dict.keys(m);
+    let i = 0;
+    while (i < (ks).length()) {
+      out[ks[i]] = tc_qualify_type_map(m[ks[i]], modname, skip);
+      i += 1;
+    }
+    return out;
+  }
+
+  func tc_qualify_sig_map(methods, modname) {
+    let out = {};
+    if (methods == null) { return out; }
+    let ks = std.dict.keys(methods);
+    let i = 0;
+    while (i < (ks).length()) {
+      out[ks[i]] = tc_qualify_sig_for_module(methods[ks[i]], modname);
+      i += 1;
+    }
+    return out;
+  }
+
+  func tc_qualify_struct_export(info, modname) {
+    let out = tc_meta_copy_dict(info);
+    let gp = std.dict.get(info, "generic_params", []);
+    out["fields"] = tc_qualify_type_map(
+      std.dict.get(info, "fields", {}), modname, gp);
+    if (std.dict.has(info, "raw_fields") == 1) {
+      out["raw_fields"] = tc_qualify_type_map(info["raw_fields"], modname, gp);
+    }
+    out["methods"] = tc_qualify_sig_map(
+      std.dict.get(info, "methods", {}), modname);
+    if (std.dict.has(info, "generic_constraints") == 1) {
+      out["generic_constraints"] = tc_meta_qualify_list(
+        info["generic_constraints"], modname, gp);
+    }
+    if (std.dict.has(info, "generic_defaults") == 1) {
+      out["generic_defaults"] = tc_meta_qualify_list(
+        info["generic_defaults"], modname, gp);
+    }
+    return out;
+  }
+
+  func tc_qualify_enum_export(info, modname) {
+    let out = tc_meta_copy_dict(info);
+    let gp = std.dict.get(info, "generic_params", []);
+    out["fields"] = tc_qualify_type_map(
+      std.dict.get(info, "fields", {}), modname, gp);
+    if (std.dict.has(info, "raw_fields") == 1) {
+      out["raw_fields"] = tc_qualify_type_map(info["raw_fields"], modname, gp);
+    }
+    out["variant_fields"] = tc_qualify_nested_type_map(
+      std.dict.get(info, "variant_fields", {}), modname, gp);
+    if (std.dict.has(info, "raw_variant_fields") == 1) {
+      out["raw_variant_fields"] = tc_qualify_nested_type_map(
+        info["raw_variant_fields"], modname, gp);
+    }
+    out["methods"] = tc_qualify_sig_map(
+      std.dict.get(info, "methods", {}), modname);
+    if (std.dict.has(info, "generic_constraints") == 1) {
+      out["generic_constraints"] = tc_meta_qualify_list(
+        info["generic_constraints"], modname, gp);
+    }
+    if (std.dict.has(info, "generic_defaults") == 1) {
+      out["generic_defaults"] = tc_meta_qualify_list(
+        info["generic_defaults"], modname, gp);
+    }
+    return out;
+  }
+
+  func tc_qualify_proto_export(info, modname) {
+    let out = tc_meta_copy_dict(info);
+    out["methods"] = tc_qualify_sig_map(
+      std.dict.get(info, "methods", {}), modname);
     return out;
   }
 
@@ -2713,6 +2884,10 @@ package typecheck {
 
   export func get_ctor_calls() {
     return tc_ctor_calls;
+  }
+
+  export func get_type_aliases() {
+    return tc_type_aliases;
   }
 
   func tc_erase_generic_type(ty, gparams) {
@@ -5209,6 +5384,74 @@ package typecheck {
     }
   }
 
+  func tc_export_name_node(node) {
+    let name = node["fields"]["name"];
+    let sel = std.dict.get(tc_import_selected, name, null);
+    if (sel != null) {
+      let src = sel["module"];
+      let member = sel["member"];
+      let smeta = std.dict.get(tc_modules, src, null);
+      if (sel["kind"] == "type" && smeta != null) {
+        if (tc_meta_exported(smeta, "structs", member) == true) {
+          let info = tc_module_lookup_type(src + "." + member, "structs");
+          if (info != null) {
+            let copy = tc_qualify_struct_export(info, src);
+            copy["alias_of"] = src + "." + member;
+            tc_structs[name] = copy;
+            tc_exports_map["structs"][name] = true;
+            return "void";
+          }
+        } else if (tc_meta_exported(smeta, "enums", member) == true) {
+          let info = tc_module_lookup_type(src + "." + member, "enums");
+          if (info != null) {
+            let copy = tc_qualify_enum_export(info, src);
+            copy["alias_of"] = src + "." + member;
+            tc_enums[name] = copy;
+            tc_exports_map["enums"][name] = true;
+            return "void";
+          }
+        } else if (tc_meta_exported(smeta, "protos", member) == true) {
+          let info = tc_module_lookup_type(src + "." + member, "protos");
+          if (info != null) {
+            let copy = tc_qualify_proto_export(info, src);
+            copy["alias_of"] = src + "." + member;
+            tc_protos[name] = copy;
+            tc_exports_map["protos"][name] = true;
+            return "void";
+          }
+        }
+      } else if (sel["kind"] == "function") {
+        tc_exports_map["functions"][name] = true;
+        return "void";
+      } else if (sel["kind"] == "global") {
+        tc_exports_map["globals"][name] = true;
+        return "void";
+      }
+    }
+    if (std.dict.has(tc_structs, name) == 1) {
+      tc_exports_map["structs"][name] = true;
+      return "void";
+    }
+    if (std.dict.has(tc_enums, name) == 1) {
+      tc_exports_map["enums"][name] = true;
+      return "void";
+    }
+    if (std.dict.has(tc_protos, name) == 1) {
+      tc_exports_map["protos"][name] = true;
+      return "void";
+    }
+    if (std.dict.get(tc_functions, name, null) != null) {
+      tc_exports_map["functions"][name] = true;
+      return "void";
+    }
+    if (tc_lookup_var(name) != null) {
+      tc_exports_map["globals"][name] = true;
+      return "void";
+    }
+    tc_add_error("TYP0001", "export " + name + ": unknown name", node);
+    return "void";
+  }
+
   func tc_unwrap_export(node) {
     if (node["kind"] == "export") { return node["fields"]["item"]; }
     return node;
@@ -5222,10 +5465,67 @@ package typecheck {
       name = std.string.substr(name, dot + 1,
                                (name).length() - dot - 1);
     }
-    while (std.string.starts_with(name, ".") == 1) {
+    while (std.string.starts_with(name, ".") == 1 ||
+           std.string.starts_with(name, "@") == 1) {
       name = std.string.substr(name, 1, (name).length() - 1);
     }
     return name;
+  }
+
+  func tc_bind_import_selection_bindings(node, resolved, path, is_std) {
+    let sels = std.dict.get(node["fields"], "selections", []);
+    let has_module = !is_std && resolved != "" &&
+                     std.dict.has(tc_modules, resolved) == 1;
+    let i = 0;
+    while (i < (sels).length()) {
+      let sel = sels[i];
+      let member = sel["name"];
+      let alias = std.dict.get(sel, "alias", null);
+      let binding = member;
+      if (alias != null && alias != "") { binding = alias; }
+      if (has_module) {
+        let raw = tc_module_member_raw(resolved, member);
+        if (raw == null) {
+          tc_add_error("RNT0001", "import name not found: " + member, node);
+          tc_set_global(binding, "any");
+        } else if (raw["kind"] == "type") {
+          let ty = raw["type"];
+          tc_type_aliases[binding] = ty;
+          tc_set_global(binding, "type:" + ty);
+          tc_import_selected[binding] = {
+            "module": resolved,
+            "member": member,
+            "kind": "type",
+            "type": ty
+          };
+        } else if (raw["kind"] == "function") {
+          let sig = tc_qualify_sig_for_module(raw["sig"], resolved);
+          tc_set_function(binding, sig);
+          tc_set_global(binding, tc_function_sig_type(sig));
+          tc_import_selected[binding] = {
+            "module": resolved,
+            "member": member,
+            "kind": "function"
+          };
+        } else if (raw["kind"] == "global") {
+          let ty = raw["type"];
+          if (std.string.starts_with(ty, "~") == 1) {
+            ty = std.string.substr(ty, 1, (ty).length() - 1);
+          }
+          ty = tc_meta_qualify_type(ty, resolved, []);
+          tc_set_global(binding, ty);
+          tc_import_selected[binding] = {
+            "module": resolved,
+            "member": member,
+            "kind": "global",
+            "type": ty
+          };
+        }
+      } else {
+        tc_set_global(binding, "any");
+      }
+      i += 1;
+    }
   }
 
   func tc_bind_import(node) {
@@ -5235,6 +5535,9 @@ package typecheck {
     let resolved = "";
     let sp = std.dict.get(node, "span", null);
     if (sp != null) {
+      let bkey = str(sp["file"]) + "\x1f" + str(sp["startOffset"]);
+      if (std.dict.has(tc_bound_imports, bkey) == 1) { return; }
+      tc_bound_imports[bkey] = true;
       let key = str(sp["file"]) + "\x1f" + str(sp["startOffset"]) +
                 "\x1f" + path;
       resolved = std.dict.get(tc_import_resolutions, key, "");
@@ -5242,6 +5545,11 @@ package typecheck {
     if (resolved == null) { resolved = ""; }
     let is_std = path == "std" ||
                  std.string.starts_with(path, "std.") == 1;
+    let selections = std.dict.get(fields, "selections", null);
+    if (selections != null && (selections).length() > 0) {
+      tc_bind_import_selection_bindings(node, resolved, path, is_std);
+      return;
+    }
     if (!is_std && resolved != "" &&
         std.dict.has(tc_modules, resolved) == 1) {
       let binding = alias;
@@ -9408,6 +9716,7 @@ package typecheck {
       return "void";
     }
     if (kind == "export") { return tc_check_node(node["fields"]["item"]); }
+    if (kind == "export_name") { return tc_export_name_node(node); }
     if (kind == "export_package") { return "void"; }
     if (kind == "import") { tc_bind_import(node); return "void"; }
     if (kind == "error") {
@@ -10499,6 +10808,88 @@ package typecheck {
     }
   }
 
+  export func register_module_root(module_name, root_exports, pkg_aliases) {
+    let exps = tc_exports_new();
+    let structs = {};
+    let enums = {};
+    let protos = {};
+    let funcs = {};
+    let globals = {};
+    let errors = [];
+    let i = 0;
+    while (i < (root_exports).length()) {
+      let e = root_exports[i];
+      let src = e["module"];
+      let member = e["member"];
+      let alias = e["alias"];
+      let meta = std.dict.get(tc_modules, src, null);
+      if (meta == null) {
+        errors.append_in_place(
+          "module " + module_name + " export '" + alias +
+          "': package not found");
+      } else {
+        let raw = tc_module_member_raw(src, member);
+        if (raw == null) {
+          errors.append_in_place(
+            "module " + module_name + " export '" + alias +
+            "': package '" + src + "' does not export '" + member + "'");
+        } else if (raw["kind"] == "type") {
+          if (tc_meta_exported(meta, "structs", member) == true) {
+            let info = tc_module_lookup_type(src + "." + member, "structs");
+            if (info != null) {
+              structs[alias] = tc_qualify_struct_export(info, src);
+              exps["structs"][alias] = true;
+            }
+          } else if (tc_meta_exported(meta, "enums", member) == true) {
+            let info = tc_module_lookup_type(src + "." + member, "enums");
+            if (info != null) {
+              enums[alias] = tc_qualify_enum_export(info, src);
+              exps["enums"][alias] = true;
+            }
+          } else if (tc_meta_exported(meta, "protos", member) == true) {
+            let info = tc_module_lookup_type(src + "." + member, "protos");
+            if (info != null) {
+              protos[alias] = tc_qualify_proto_export(info, src);
+              exps["protos"][alias] = true;
+            }
+          }
+        } else if (raw["kind"] == "function") {
+          funcs[alias] = tc_qualify_sig_for_module(raw["sig"], src);
+          exps["functions"][alias] = true;
+        } else if (raw["kind"] == "global") {
+          let ty = raw["type"];
+          if (std.string.starts_with(ty, "~") == 1) {
+            ty = std.string.substr(ty, 1, (ty).length() - 1);
+          }
+          globals[alias] = tc_meta_qualify_type(ty, src, []);
+          exps["globals"][alias] = true;
+        }
+      }
+      i += 1;
+    }
+    i = 0;
+    while (i < (pkg_aliases).length()) {
+      let pa = pkg_aliases[i];
+      let meta = std.dict.get(tc_modules, pa["module"], null);
+      if (meta != null) {
+        let copy = tc_meta_copy_dict(meta);
+        copy["module"] = module_name + "." + pa["alias"];
+        tc_modules[module_name + "." + pa["alias"]] = copy;
+      }
+      i += 1;
+    }
+    tc_modules[module_name] = {
+      "module": module_name,
+      "structs": structs,
+      "enums": enums,
+      "protos": protos,
+      "functions": funcs,
+      "globals": globals,
+      "exported": exps
+    };
+    return errors;
+  }
+
   export func typecheck_program(program, module_name = "") {
     tc_current_source = std.dict.get(program["span"], "file", "");
     tc_current_module = module_name;
@@ -10543,8 +10934,10 @@ package typecheck {
     tc_narrow_stack = [];
     tc_import_aliases = {};
     tc_type_aliases = {};
+    tc_import_selected = {};
+    tc_bound_imports = {};
     let items = program["fields"]["items"];
-    let exports_map = tc_collect_exports(items);
+    tc_exports_map = tc_collect_exports(items);
     tc_validate_defers(items);
     tc_defer_failed = false;
     tc_collect(items);
@@ -10554,7 +10947,7 @@ package typecheck {
       i += 1;
     }
     let globals = {};
-    let gnames = std.dict.keys(exports_map["globals"]);
+    let gnames = std.dict.keys(tc_exports_map["globals"]);
     let gi = 0;
     while (gi < (gnames).length()) {
       let gn = gnames[gi];
@@ -10569,7 +10962,7 @@ package typecheck {
       "protos": tc_protos,
       "functions": tc_functions,
       "globals": globals,
-      "exported": exports_map
+      "exported": tc_exports_map
     };
     if (tc_current_source != "") {
       tc_file_modules[tc_current_source] = module_rec;

@@ -4685,7 +4685,164 @@ INCLUDE_CASES = [
         "expected": "5\n",
         "check_direct": True,
     },
+    {
+        "name": "module_manifest_exports_selection",
+        "files": {
+            "math/module.ski": (
+                "module math {\n"
+                "  export add.add;\n"
+                "  export add.pkg_name;\n"
+                "  export add.mod_name;\n"
+                "  export vector.sum as sum;\n"
+                "  export internal.helpers.normalize as normalize;\n"
+                "  export package internal.helpers as helpers;\n"
+                "}\n"
+            ),
+            "math/add.ski": (
+                "import std;\n"
+                "package add {\n"
+                "  export struct Item { value: int; }\n"
+                "  export func add(a: int, b: int): int { return a + b; }\n"
+                "  export func make(): Item { return Item { value: 7 }; }\n"
+                "  export func pkg_name(): string {\n"
+                "    return std.type.package_name(Item { value: 1 });\n"
+                "  }\n"
+                "  export func mod_name(): string {\n"
+                '    return std.meta.type_info(Item { value: 1 })["module"];\n'
+                "  }\n"
+                "}\n"
+            ),
+            "math/vector.ski": (
+                "package vector {\n"
+                "  import .internal.helpers;\n"
+                "  export func sum(xs) {\n"
+                "    return helpers.normalize(xs[0] + xs[1]);\n"
+                "  }\n"
+                "}\n"
+            ),
+            "math/internal/helpers.ski": (
+                "package helpers {\n"
+                "  export func normalize(x) { return x + 1; }\n"
+                '  export func tag() { return "helpers"; }\n'
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import math;\n"
+                "import math.helpers as h;\n"
+                "import {add, normalize as norm} from math;\n"
+                "std.console.write_line(str(math.add(2, 3)));\n"
+                "std.console.write_line(str(math.sum([4, 5])));\n"
+                "std.console.write_line(str(math.normalize(41)));\n"
+                "std.console.write_line(str(math.helpers.tag()));\n"
+                "std.console.write_line(str(h.tag()));\n"
+                "std.console.write_line(str(add(4, 5)));\n"
+                "std.console.write_line(str(norm(9)));\n"
+                "std.console.write_line(math.pkg_name());\n"
+                "std.console.write_line(math.mod_name());\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": (
+            "5\n10\n42\nhelpers\nhelpers\n9\n10\nmath.add\nmath\n"
+        ),
+        "check_direct": True,
+    },
+    {
+        "name": "module_project_import",
+        "files": {
+            ".skiroot": "",
+            "math/module.ski": (
+                "module math {\n"
+                "  export add.describe;\n"
+                "  export add.module_of;\n"
+                "}\n"
+            ),
+            "math/add.ski": (
+                "import std;\n"
+                "package add {\n"
+                "  export struct T { x: int; }\n"
+                "  export func describe(): string {\n"
+                "    return std.type.package_name(T { x: 1 });\n"
+                "  }\n"
+                "  export func module_of(): string {\n"
+                '    return std.meta.type_info(T { x: 1 })["module"];\n'
+                "  }\n"
+                "}\n"
+            ),
+            "app/main.ski": (
+                "import std;\n"
+                "import @math;\n"
+                "std.console.write_line(math.describe());\n"
+                "std.console.write_line(math.module_of());\n"
+            ),
+        },
+        "entry": "app/main.ski",
+        "expected": "math.add\nmath\n",
+        "check_direct": True,
+    },
+    {
+        "name": "module_package_reexport",
+        "files": {
+            "origin.ski": (
+                "package origin {\n"
+                "  export struct Item { value: int; }\n"
+                "  export func make(): Item { return Item { value: 7 }; }\n"
+                "  export let answer: int = 42;\n"
+                "}\n"
+            ),
+            "facade.ski": (
+                "package facade {\n"
+                "  import {Item, make, answer} from origin;\n"
+                "  export Item;\n"
+                "  export make;\n"
+                "  export answer;\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import facade;\n"
+                "let item: facade.Item = facade.make();\n"
+                "std.console.write_line(str(item.value));\n"
+                "std.console.write_line(str(facade.answer));\n"
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "7\n42\n",
+        "check_direct": True,
+    },
+    {
+        "name": "selective_value_import_runtime",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  export struct Point { x: int; }\n"
+                "  export enum Color { Red; Blue; }\n"
+                "  export let answer: int = 42;\n"
+                "  export func make(): Point { return Point { x: 7 }; }\n"
+                "  export func id<T any>(x: T): T { return x; }\n"
+                "  struct Secret { x: int; }\n"
+                "}\n"
+            ),
+            "main.ski": (
+                "import std;\n"
+                "import {Point as P, Color as C, answer as a, make as mk,"
+                " id} from aa;\n"
+                "let p: P = mk();\n"
+                "let q: P = P { x: 9 };\n"
+                "let c: C = C.Blue;\n"
+                'std.console.write_line(str(p.x) + ":" + str(q.x));\n'
+                "std.console.write_line(str(c));\n"
+                "std.console.write_line(str(a));\n"
+                'std.console.write_line(str(id(5)) + ":" + id<string>("z"));\n'
+            ),
+        },
+        "entry": "main.ski",
+        "expected": "7:9\nColor.Blue\n42\n5:z\n",
+        "check_direct": True,
+    },
 ]
+
 
 INCLUDE_ERROR_CASES = [
     {
@@ -4920,6 +5077,201 @@ INCLUDE_ERROR_CASES = [
         "entry": "main.ski",
         "code": "TYP0001",
         "message": "unknown struct 'aa.Secret'",
+    },
+    {
+        "name": "module_manifest_missing_package",
+        "files": {
+            "main.ski": "import math;\n",
+            "math/module.ski": "module math { export missing.pkg; }\n",
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "package not found",
+    },
+    {
+        "name": "module_manifest_name_mismatch",
+        "files": {
+            "main.ski": "import math;\n",
+            "math/module.ski": "module wrong { export add.add; }\n",
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "does not match directory",
+    },
+    {
+        "name": "module_manifest_duplicate_alias",
+        "files": {
+            "main.ski": "import math;\n",
+            "math/module.ski": (
+                "module math {\n"
+                "  export add.add;\n"
+                "  export vector.sum as add;\n"
+                "}\n"
+            ),
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+            "math/vector.ski": (
+                "package vector { export func sum(xs) { return 0; } }\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "duplicate module export alias",
+    },
+    {
+        "name": "module_manifest_missing_symbol",
+        "files": {
+            "main.ski": "import math;\n",
+            "math/module.ski": "module math { export add.missing; }\n",
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "does not export 'missing'",
+    },
+    {
+        "name": "module_hidden_import",
+        "files": {
+            "main.ski": "import math.internal.helpers;\n",
+            "math/module.ski": "module math { export add.add; }\n",
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+            "math/internal/helpers.ski": (
+                "package helpers { export func normalize(x) { return x; } }\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "module member is not exported",
+    },
+    {
+        "name": "module_missing_public_package",
+        "files": {
+            "main.ski": "import math.add;\n",
+            "math/module.ski": "module math { export add.add; }\n",
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "does not export package 'add'",
+    },
+    {
+        "name": "module_cyclic_import",
+        "files": {
+            "main.ski": "import math;\n",
+            "math/module.ski": "module math { export loop.loop; }\n",
+            "math/loop.ski": (
+                "package loop {\n"
+                "  import math;\n"
+                "  export func loop() { return 1; }\n"
+                "}\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "cyclic module import",
+    },
+    {
+        "name": "module_nested_manifest",
+        "files": {
+            "main.ski": "import @math;\n",
+            "math/module.ski": "module math { export add.add; }\n",
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+            "math/sub/module.ski": "module sub { export leaf.v; }\n",
+            "math/sub/leaf.ski": "package leaf { export let v = 1; }\n",
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "nested module manifest is not supported",
+    },
+    {
+        "name": "module_relative_escape",
+        "files": {
+            "main.ski": "import @esc;\n",
+            "esc/module.ski": "module esc { export add.go; }\n",
+            "esc/add.ski": (
+                "package add {\n"
+                "  import ..outside;\n"
+                "  export let go = outside.value;\n"
+                "}\n"
+            ),
+            "outside.ski": "package outside { export let value = 1; }\n",
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "relative import escapes module root",
+    },
+    {
+        "name": "module_root_package_conflict",
+        "files": {
+            "main.ski": "import math;\n",
+            "math/module.ski": "module math { export add.add; }\n",
+            "math/math.ski": (
+                "package math { export func add() { return 1; } }\n"
+            ),
+            "math/add.ski": (
+                "package add { export func add(a, b) { return a + b; } }\n"
+            ),
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "module root cannot contain package file",
+    },
+    {
+        "name": "selective_import_missing",
+        "files": {
+            "aa.ski": "package aa { export func make() { return 1; } }\n",
+            "main.ski": "import {missing} from aa;\n",
+        },
+        "entry": "main.ski",
+        "code": "RNT0001",
+        "message": "import name not found: missing",
+    },
+    {
+        "name": "selective_import_empty",
+        "files": {
+            "aa.ski": "package aa { export func make() { return 1; } }\n",
+            "main.ski": "import {} from aa;\n",
+        },
+        "entry": "main.ski",
+        "code": "PAR0001",
+        "message": "selective import requires at least one name",
+    },
+    {
+        "name": "selective_import_duplicate_name",
+        "files": {
+            "aa.ski": "package aa { export func make() { return 1; } }\n",
+            "main.ski": "import {make, make} from aa;\n",
+        },
+        "entry": "main.ski",
+        "code": "PAR0001",
+        "message": "duplicate import name: make",
+    },
+    {
+        "name": "selective_import_duplicate_alias",
+        "files": {
+            "aa.ski": (
+                "package aa {\n"
+                "  export func make() { return 1; }\n"
+                "  export func other() { return 2; }\n"
+                "}\n"
+            ),
+            "main.ski": "import {make as x, other as x} from aa;\n",
+        },
+        "entry": "main.ski",
+        "code": "PAR0001",
+        "message": "duplicate import alias: x",
     },
 ]
 
