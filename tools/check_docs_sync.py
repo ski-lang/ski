@@ -797,6 +797,21 @@ def check_typed_userdata(symbol_text, static_type_text):
                  f"{display[symbols[name]]}")
 
 
+def check_layering_guide():
+    text = read(ROOT / "docs" / "std-layers.md")
+    required = (
+        "## 新增模块检查清单",
+        "## 后续可选",
+        "`layer` / `distribution` / `feature`",
+        "boundary_check",
+        "docs_sync",
+        "typecheck",
+    )
+    for marker in required:
+        if marker not in text:
+            fail(f"docs/std-layers.md is missing required gate text: {marker}")
+
+
 def check_api_contracts_doc():
     try:
         import check_api_contracts as contracts
@@ -1002,6 +1017,7 @@ def main():
     check_static_type_names(symbol_text, static_type_text)
     check_typed_userdata(symbol_text, static_type_text)
     check_api_contracts_doc()
+    check_layering_guide()
 
     if errors:
         for message in errors:

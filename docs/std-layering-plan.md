@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P0 / P1 / P2 / P3 / P4 已完成（2027-01-02） |
+| 状态 | P0 / P1 / P2 / P3 / P4 / P5 全部完成（2027-01-02） |
 | 日期 | 2027-01-02 |
 | 定位 | 在现有 `std_layer` / package manifest / boundary check 基础上，把 API 可见性、模块分层、feature gate 与依赖方向变成可自动验证的约束 |
 | 关联 | [`std-layers.md`](std-layers.md)、[`architecture.md`](architecture.md)、[`stdlib.md`](stdlib.md)、[`type-inference-plan.md`](type-inference-plan.md) |
@@ -371,6 +371,20 @@ timeout_ms = 0 的统一语义（阻塞/无限等待或明确文档化的非阻�
 - 更新 `docs/std-layers.md`、`docs/architecture.md` 与
   `docs/release-notes/v0.4.0.md`，补充 P4 distribution/feature gate 规则；
 - 保持公开 `std.*` 路径、签名与已有 feature 默认矩阵不变。
+
+### P5 实施记录（2027-01-02）
+
+- `CMakeLists.txt` 将 `docs_sync_test`、`boundary_check_test`、
+  `stdlib_layering_policy_test`、`stdlib_docs_layering_policy_test`、
+  `stdlib_api_contracts_test` 的标签改为 `core;docs`，纳入 core 回归门禁；
+- `tools/check_docs_sync.py` 增加 `check_layering_guide()`，强制
+  `docs/std-layers.md` 保留新增模块检查清单与后续可选章节及关键门禁文本；
+- `docs/std-layers.md` 固定“新增模块检查清单”与“后续可选”，覆盖 layer /
+  distribution / feature 选择、元数据与 registry、静态签名与 `any:` 例外、
+  文档/错误路径/feature 关闭测试、本地完整检查命令；
+- 更新 `docs/release-notes/v0.4.0.md` 记录分层与 API 契约检查门禁；
+- 验收：完整 core 回归（含新增 docs/layering/API contract 检查）通过，
+  `git diff --check` 干净。
 
 ## 6. 风险与回滚策略
 

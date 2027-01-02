@@ -3540,7 +3540,7 @@ if(BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_docs_sync.py
     )
-    set_tests_properties(docs_sync_test PROPERTIES LABELS "docs")
+    set_tests_properties(docs_sync_test PROPERTIES LABELS "core;docs")
     add_test(
       NAME boundary_check_test
       COMMAND ${Python3_EXECUTABLE}
@@ -3548,7 +3548,7 @@ if(BUILD_TESTING)
               --source-dir ${CMAKE_CURRENT_SOURCE_DIR}
               --build-dir ${CMAKE_CURRENT_BINARY_DIR}
     )
-    set_tests_properties(boundary_check_test PROPERTIES LABELS "docs")
+    set_tests_properties(boundary_check_test PROPERTIES LABELS "core;docs")
     add_test(
       NAME stdlib_layering_policy_test
       COMMAND ${Python3_EXECUTABLE}
@@ -3556,7 +3556,7 @@ if(BUILD_TESTING)
               --self-test
     )
     set_tests_properties(stdlib_layering_policy_test PROPERTIES
-      LABELS "docs"
+      LABELS "core;docs"
     )
     add_test(
       NAME stdlib_docs_layering_policy_test
@@ -3565,7 +3565,7 @@ if(BUILD_TESTING)
               --self-test
     )
     set_tests_properties(stdlib_docs_layering_policy_test PROPERTIES
-      LABELS "docs"
+      LABELS "core;docs"
     )
     add_test(
       NAME stdlib_api_contracts_test
@@ -3573,7 +3573,7 @@ if(BUILD_TESTING)
               ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_api_contracts.py
     )
     set_tests_properties(stdlib_api_contracts_test PROPERTIES
-      LABELS "docs"
+      LABELS "core;docs"
     )
     add_test(
       NAME container_bench_test

@@ -335,3 +335,38 @@ application     不进入 std
 脚本模块的层信息同样记录在 `std_layers.cpp` 中；`check_boundaries.py` 会拒绝
 低层脚本依赖高层模块。P1 将把这里的模块 / feature / distribution 表改为单一
 元数据源并自动校验文档一致性。
+
+## 新增模块检查清单
+
+新增或调整 `std.*` 模块必须按以下顺序完成，缺一不可：
+
+1. 选择 `layer` / `distribution` / `feature` / `visibility`（公开模块通常为 `public_api`）；
+   新增模块默认 script；`extension` 必须 script 且 feature 非 `always`；
+   `application` 不进入 std 注册表。
+2. 更新单一元数据源 `src/interpreter/std_layers.cpp`（`std_layer_spec`，必要时
+   `std_private_module_spec` / `std_feature_dependency`）、
+   `src/interpreter/builtin_registry.cpp` 的 private/public 模块描述和
+   `lib/std/modules.ski`；同步 `std_layers.h` feature 枚举与
+   `package_std.cpp` 的 `std_feature_known` / `std_feature_enabled`。
+3. 实现脚本 `lib/std/<name>.ski` 或 native builtin；公共入口补齐
+   `typecheck_builtin_types.cpp` 静态签名；无法静态签名的入口必须在
+   `docs/std-api-contracts.md` 写明 `any:` 原因并登记到
+   `tools/check_api_contracts.py` 的例外表；禁止未登记的公共下划线 API 或内部钩子泄漏。
+4. 更新 `docs/std-layers.md` 模块表 / feature matrix、`docs/stdlib.md`、
+   `SYNTAX.md` 与 `docs/std-api-contracts.md`；补充错误路径测试和 feature 关闭
+   导入测试（统一诊断为 `package not found: std.<name>`）。
+5. 本地运行 `boundary_check`（含 `--self-test`）、`docs_sync`（含 `--self-test`）、
+   `check_api_contracts`、typecheck 定向测试和完整 core 回归：
+   `ctest --test-dir build -L core --output-on-failure`。
+
+以上检查对应的 CTest 项均标记 `core;docs`：`docs_sync_test`、
+`boundary_check_test`、`stdlib_layering_policy_test`、
+`stdlib_docs_layering_policy_test`、`stdlib_api_contracts_test`，失败即阻止合并。
+
+## 后续可选
+
+- 由 `src/interpreter/std_layers.cpp` 生成 `docs/std-layers.md` 的模块 / feature 表格；
+- 按 layer 生成 API 契约覆盖率与静态签名覆盖报告；
+- 为 extension / application 包提供独立测试矩阵（feature off 组合、embed/app/full
+  profile 组合）；
+- 将内部 helper 的跨包访问进一步收紧为编译期 / 运行时强制的 private 模块边界。
