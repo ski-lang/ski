@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P0 已完成（2027-01-02）；P1 待实施 |
+| 状态 | P0 / P1 已完成（2027-01-02）；P2 待实施 |
 | 日期 | 2027-01-02 |
 | 定位 | 在现有 `std_layer` / package manifest / boundary check 基础上，把 API 可见性、模块分层、feature gate 与依赖方向变成可自动验证的约束 |
 | 关联 | [`std-layers.md`](std-layers.md)、[`architecture.md`](architecture.md)、[`stdlib.md`](stdlib.md)、[`type-inference-plan.md`](type-inference-plan.md) |
@@ -294,6 +294,33 @@ timeout_ms = 0 的统一语义（阻塞/无限等待或明确文档化的非阻�
   补全 feature 表）；
 - 建立 P2 迁移表与 P3 API 契约模板；本阶段未修改运行时、语法、诊断或公共 API；
 - 验收：`tools/check_docs_sync.py` 与 `tools/check_boundaries.py` 通过。
+
+### P1 实施记录（2027-01-02）
+
+- `src/interpreter/std_layers.h/.cpp` 扩展为单一元数据源：
+  - `std_layer_spec` 增加 `distribution` / `kind` / `visibility`；
+  - 新增 `std_private_module_spec`（60 个 private native 模块，含内部 `_script`）；
+  - 新增 `std_feature_dependency`（5 条 hard、6 条 soft feature 依赖）；
+  - `std_feature_for_module` 从 private → public → layer spec 派生 feature，
+    修复 `_kv_rocks` / `_kv_leveldb` 的 feature 映射缺口。
+- `tools/check_boundaries.py` 改为读取同一元数据：
+  - 删除 `BASE_SCRIPT_MODULES` / `APP_SCRIPT_MODULES` / `BASE_NATIVE_MODULES`
+    等硬编码分类集合；
+  - 校验 `std_layers.cpp`、`lib/std/modules.ski`、`builtin_registry.cpp` 的模块、
+    kind、feature 条件、private 映射一致；
+  - 校验脚本依赖的 layer、distribution、feature 规则，compute -> service
+    allowlist，feature hard/soft 依赖，脚本 import 环与 private 引用边界；
+  - 校验 CMake 中的 hard feature 依赖；
+  - 增加 `--self-test` 合成用例覆盖跨层、base→extension、always→feature、
+    未声明 feature 依赖、环、缺失元数据/文档等失败路径。
+- `tools/check_docs_sync.py`：
+  - 解析新的元数据表并校验 `docs/std-layers.md` 的层模块列表、extension 列表、
+    feature matrix、hard/soft feature 依赖；
+  - 增加 public/internal 命名扫描（拒绝公共下划线 export，native 内部方法
+    采用显式 allowlist）；
+  - 增加 `--self-test` 覆盖文档模块缺失检测。
+- `CMakeLists.txt` 新增 `stdlib_layering_policy_test` 与
+  `stdlib_docs_layering_policy_test`；`docs/std-layers.md` / 审计文档同步更新。
 
 ## 6. 风险与回滚策略
 

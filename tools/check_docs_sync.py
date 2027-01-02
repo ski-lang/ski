@@ -45,6 +45,7 @@ STD_NAMESPACE = ROOT / "src/interpreter/std_namespace.cpp"
 BUILTIN_REGISTRY = ROOT / "src/interpreter/builtin_registry.cpp"
 BUILTIN_METHODS = ROOT / "src/runtime/builtin_methods.cpp"
 STD_LAYERS = ROOT / "src/interpreter/std_layers.cpp"
+STD_LAYERS_DOC = ROOT / "docs" / "std-layers.md"
 TYPECHECK = ROOT / "src/interpreter/typecheck_builtins.cpp"
 SYMBOL = ROOT / "src/runtime/symbol.cpp"
 STATIC_TYPE = ROOT / "src/interpreter/static_type.cpp"
@@ -461,68 +462,55 @@ def check_registry_specs(text):
 def std_layers(text):
     pattern = re.compile(
         r'\{"(std\.[a-z0-9_]+)",\s*std_layer::([a-z]+),\s*'
-        r'std_feature::([a-z_]+)\}')
+        r'std_feature::([a-z0-9_]+),\s*std_distribution::([a-z]+),\s*'
+        r'std_module_kind::([a-z]+),\s*std_visibility::([a-z_]+)\}')
     layers = {}
-    for module, layer, feature in pattern.findall(text):
+    for module, layer, feature, distribution, kind, visibility in (
+            pattern.findall(text)):
         if module in layers:
             fail(f"std layer: duplicate module {module}")
-        layers[module] = (layer, feature)
+        layers[module] = {
+            "layer": layer,
+            "feature": feature,
+            "distribution": distribution,
+            "kind": kind,
+            "visibility": visibility,
+        }
     return layers
 
 
-# Modules whose std layer is gated by a build capability.
-EXPECTED_LAYER_FEATURES = {
-    "std.ffi": "ffi",
-    "std.db": "db",
-    "std.tls": "tls",
-    "std.net": "net",
-    "std.http": "http",
-    "std.websocket": "websocket",
-    "std.server": "http_server",
-    "std.cache": "cache",
-    "std.kv": "kv",
-    "std.thread": "threads",
-    "std.worker": "threads",
-    "std.process": "process",
-    "std.ipc": "process",
-    "std.rpc": "process",
-    "std.metrics": "http_server",
-    "std.tensor": "tensor",
-    "std.array": "tensor",
-    "std.complex": "tensor",
-    "std.matrix": "tensor",
-    "std.vector": "tensor",
-    "std.grad": "tensor",
-    "std.linalg": "tensor",
-    "std.nn": "tensor",
-    "std.train": "tensor",
-}
+def std_feature_dependencies(text):
+    match = re.search(
+        r"constexpr std_feature_dependency kFeatureDependencies\[\]\s*=\s*"
+        r"\{(.*?)\n\};", text, re.S)
+    if not match:
+        fail("std layer: missing kFeatureDependencies table")
+        return [], []
+    pattern = re.compile(
+        r"\{\s*std_feature::([a-z0-9_]+)\s*,\s*"
+        r"std_feature::([a-z0-9_]+)\s*,\s*"
+        r"std_feature_dependency_kind::(hard|soft)\s*\}")
+    hard = []
+    soft = []
+    for source, target, kind in pattern.findall(match.group(1)):
+        (hard if kind == "hard" else soft).append((source, target))
+    return hard, soft
 
 
 def check_std_layers(manifest, layers, builtin_text, std_namespace_text):
     manifest_modules = {f"std.{name}" for name in manifest}
-    documented = {module for module in layers}
+    documented = set(layers)
     for module in sorted(manifest_modules - documented):
         fail(f"std layer: {module} missing from std_layers.cpp")
     for module in sorted(documented - manifest_modules):
         fail(f"std layer: {module} is not in lib/std/modules.ski")
-    for module, (_layer, feature) in sorted(layers.items()):
-        expected = EXPECTED_LAYER_FEATURES.get(module, "always")
-        if feature != expected:
-            fail(f"std layer: {module} feature is {feature}, "
-                 f"expected {expected}")
-
-    expected_layers = {
-        "std.tensor": "data",
-        "std.matrix": "data",
-        "std.vector": "data",
-        "std.linalg": "compute",
-        "std.nn": "compute",
-    }
-    for module, layer in expected_layers.items():
-        actual = layers.get(module, (None, None))[0]
-        if actual != layer:
-            fail(f"std layer: {module} is {actual}, expected {layer}")
+    for module, spec in sorted(layers.items()):
+        name = module[len("std."):]
+        if manifest.get(name) != spec["kind"]:
+            fail(f"std layer: {module} kind is {spec['kind']}, "
+                 f"expected {manifest.get(name)}")
+        if spec["visibility"] != "public_api":
+            fail(f"std layer: {module} must have public_api visibility")
 
     module_pattern = re.compile(
         r'\{"(_[a-z0-9_]+)",\s*"(std\.[a-z0-9_]+)"\}')
@@ -538,6 +526,150 @@ def check_std_layers(manifest, layers, builtin_text, std_namespace_text):
                  "module descriptor")
 
 
+def check_std_layer_docs(layers, dependencies, docs_text):
+    if not docs_text:
+        return
+    layer_names = ("runtime", "data", "service", "compute", "application")
+    documented_layers = {}
+    for layer in layer_names:
+        section = re.search(
+            rf"^### {layer}\s*\n(.*?)(?=^### |^## |\Z)", docs_text,
+            re.M | re.S)
+        if not section:
+            fail(f"std-layers.md: missing module section ### {layer}")
+            continue
+        block = re.search(r"```text\n(.*?)```", section.group(1), re.S)
+        if not block:
+            fail(f"std-layers.md: missing code block for ### {layer}")
+            continue
+        modules = re.findall(r"^(std\.[a-z0-9_]+)\s*$", block.group(1),
+                             re.M)
+        documented_layers[layer] = set(modules)
+    for layer in layer_names:
+        actual = {module for module, spec in layers.items()
+                  if spec["layer"] == layer}
+        documented = documented_layers.get(layer)
+        if documented is None:
+            continue
+        if actual != documented:
+            missing = sorted(actual - documented)
+            extra = sorted(documented - actual)
+            if missing:
+                fail(f"std-layers.md: {layer} missing modules: "
+                     + ", ".join(missing))
+            if extra:
+                fail(f"std-layers.md: {layer} has unknown modules: "
+                     + ", ".join(extra))
+
+    distribution = re.search(
+        r"^### distribution 分类\s*\n(.*?)(?=^### |^## |\Z)", docs_text,
+        re.M | re.S)
+    if not distribution:
+        fail("std-layers.md: missing distribution section")
+    else:
+        documented_ext = set(re.findall(
+            r"std\.[a-z0-9_]+", distribution.group(1)))
+        actual_ext = {module for module, spec in layers.items()
+                      if spec["distribution"] == "extension"}
+        if documented_ext != actual_ext:
+            missing = sorted(actual_ext - documented_ext)
+            extra = sorted(documented_ext - actual_ext)
+            if missing:
+                fail("std-layers.md: extension list missing: "
+                     + ", ".join(missing))
+            if extra:
+                fail("std-layers.md: extension list has unknown: "
+                     + ", ".join(extra))
+
+    feature_section = re.search(
+        r"^## feature matrix\s*\n(.*?)(?=^## |\Z)", docs_text,
+        re.M | re.S)
+    if not feature_section:
+        fail("std-layers.md: missing feature matrix section")
+    else:
+        documented_features = {}
+        for line in feature_section.group(1).splitlines():
+            if not line.lstrip().startswith("|"):
+                continue
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 2:
+                continue
+            module_match = re.fullmatch(r"`(std\.[a-z0-9_]+)`", cells[0])
+            feature_match = re.fullmatch(r"`([a-z0-9_]+)`", cells[1])
+            if module_match and feature_match:
+                documented_features[module_match.group(1)] = (
+                    feature_match.group(1))
+        expected_features = {module: spec["feature"]
+                             for module, spec in layers.items()
+                             if spec["feature"] != "always"}
+        if documented_features != expected_features:
+            missing = sorted(set(expected_features) - set(documented_features))
+            extra = sorted(set(documented_features) - set(expected_features))
+            if missing:
+                fail("std-layers.md: feature matrix missing modules: "
+                     + ", ".join(missing))
+            if extra:
+                fail("std-layers.md: feature matrix has unexpected modules: "
+                     + ", ".join(extra))
+            for module in sorted(set(expected_features) &
+                                 set(documented_features)):
+                if expected_features[module] != documented_features[module]:
+                    fail(f"std-layers.md: {module} feature is "
+                         f"{documented_features[module]}, expected "
+                         f"{expected_features[module]}")
+
+    hard, soft = dependencies
+    if hard:
+        hard_block = re.search(
+            r"构建配置中的 hard feature 依赖：\s*```text\n(.*?)```",
+            docs_text, re.S)
+        if not hard_block:
+            fail("std-layers.md: missing hard feature dependency block")
+        else:
+            text = hard_block.group(1)
+            for source, target in hard:
+                source_define = "SKI_ENABLE_" + source.upper()
+                target_define = "SKI_ENABLE_" + target.upper()
+                if not re.search(
+                        re.escape(source_define) + r"\s+需要\s+" +
+                        re.escape(target_define), text):
+                    fail(f"std-layers.md: missing hard dependency "
+                         f"{source_define} -> {target_define}")
+    if soft:
+        soft_block = re.search(
+            r"脚本层的 soft feature 引用.*?```text\n(.*?)```",
+            docs_text, re.S)
+        if not soft_block:
+            fail("std-layers.md: missing soft feature dependency block")
+
+
+def check_public_internal_names(source_dir):
+    export_pattern = re.compile(
+        r"^\s*export\s+(?:func|let|const|struct|proto|enum|macro)\s+"
+        r"(_[A-Za-z0-9_]*)\b", re.M)
+    source_dir = Path(source_dir)
+    for path in sorted((source_dir / "lib" / "std").glob("*.ski")):
+        for name in export_pattern.findall(read(path)):
+            fail(f"public API: {path.name} exports internal name {name}")
+
+    allowed_native = {
+        ("src/builtins/process_io.cpp", "_fill"),
+        ("src/builtins/process_io.cpp", "_peek_line"),
+        ("src/builtins/process_io.cpp", "_peek_exact"),
+        ("src/builtins/process_io.cpp", "_consume"),
+        ("src/builtins/process_io.cpp", "_consume_line"),
+        ("src/builtins/process_io.cpp", "_pending_size"),
+    }
+    pattern = re.compile(r'strcmp\(name,\s*"(_[A-Za-z0-9_]+)"\)')
+    builtins_dir = source_dir / "src" / "builtins"
+    if not builtins_dir.exists():
+        return
+    for path in sorted(builtins_dir.glob("*.cpp")):
+        rel = path.relative_to(source_dir).as_posix()
+        for name in pattern.findall(read(path)):
+            if (rel, name) not in allowed_native:
+                fail(f"public API: native method {name} in {rel} is not "
+                     "allowlisted")
 
 
 # std.io also exports stdin/stdout/stderr values, not functions.
@@ -671,7 +803,80 @@ def check_typed_userdata(symbol_text, static_type_text):
                  f"{display[symbols[name]]}")
 
 
+def run_self_test():
+    global errors
+    failures = []
+    sample_layers = """
+constexpr std_layer_spec kLayers[] = {
+    {"std.foo", std_layer::data, std_feature::always, std_distribution::base, std_module_kind::script, std_visibility::public_api},
+    {"std.bar", std_layer::service, std_feature::net, std_distribution::extension, std_module_kind::script, std_visibility::public_api},
+};
+constexpr std_feature_dependency kFeatureDependencies[] = {
+    {std_feature::http, std_feature::net, std_feature_dependency_kind::hard},
+};
+"""
+    errors = []
+    layers = std_layers(sample_layers)
+    deps = std_feature_dependencies(sample_layers)
+    if errors or len(layers) != 2 or len(deps[0]) != 1:
+        failures.append("std_layers metadata parser failed on synthetic input")
+
+    good_docs = """### runtime
+```text
+```
+### data
+```text
+std.foo
+```
+### service
+```text
+std.bar
+```
+### compute
+```text
+```
+### application
+```text
+```
+### distribution 分类
+当前 `extension` 模块：
+```text
+std.bar
+```
+## feature matrix
+| 模块 | feature | 说明 |
+| --- | --- | --- |
+| `std.bar` | `net` | test |
+构建配置中的 hard feature 依赖：
+```text
+SKI_ENABLE_HTTP 需要 SKI_ENABLE_NET
+```
+脚本层的 soft feature 引用：
+```text
+std.bar -> std.foo
+```
+"""
+    errors = []
+    check_std_layer_docs(layers, deps, good_docs)
+    if errors:
+        failures.append("std-layers doc check rejected valid synthetic docs: " +
+                        "; ".join(errors))
+    bad_docs = good_docs.replace("std.foo\n", "")
+    errors = []
+    check_std_layer_docs(layers, deps, bad_docs)
+    if not errors:
+        failures.append("std-layers doc check did not reject missing module")
+    if failures:
+        for message in failures:
+            print(f"docs sync self-test: {message}", file=sys.stderr)
+        return 1
+    print("docs sync self-test: OK")
+    return 0
+
+
 def main():
+    if "--self-test" in sys.argv:
+        return run_self_test()
     stdlib_text = read(STDLIB)
     syntax_text = read(SYNTAX)
     cmake_text = read(CMAKE)
@@ -699,8 +904,13 @@ def main():
     for module, functions in builtin_registry(std_namespace_text).items():
         registry.setdefault(module, set()).update(functions)
     check_registry_specs(builtin_text)
-    check_std_layers(std_manifest_modules(), std_layers(layers_text),
+    layer_metadata = std_layers(layers_text)
+    check_std_layers(std_manifest_modules(), layer_metadata,
                      builtin_text, std_namespace_text)
+    check_std_layer_docs(layer_metadata,
+                         std_feature_dependencies(layers_text),
+                         read(STD_LAYERS_DOC))
+    check_public_internal_names(ROOT)
     for module, functions in registry_specs(builtin_text).items():
         registry.setdefault(module, set()).update(functions)
     listed = function_list(stdlib_text)

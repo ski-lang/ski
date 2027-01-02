@@ -128,9 +128,9 @@
 
 - `lib/std/internal/container_adapter.ski`：私有嵌入源，不属于公开 `std` 模块；
 - native private 模块使用 `_name`，由 `builtin_module_spec` 映射到公开模块；
-- 私有 `_kv_rocks` / `_kv_leveldb` 当前在 `std_feature_for_module` 中未映射到
-  `std_feature::kv`，而是落到默认 `always`；P1 需要修复或改为从 public module
-  描述派生 feature；
+- 私有 `_kv_rocks` / `_kv_leveldb` 在 P0 时未映射到 `std_feature::kv`，而是落到
+  默认 `always`；P1 已改为由 `std_private_module_spec` → public module →
+  `std_layer_spec` 派生 feature；
 - `_script` 为内部脚本模块描述，无公开 `public_name`，保持 internal。
 
 ## 3. 发现与迁移清单

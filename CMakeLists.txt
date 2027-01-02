@@ -3550,6 +3550,24 @@ if(BUILD_TESTING)
     )
     set_tests_properties(boundary_check_test PROPERTIES LABELS "docs")
     add_test(
+      NAME stdlib_layering_policy_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_boundaries.py
+              --self-test
+    )
+    set_tests_properties(stdlib_layering_policy_test PROPERTIES
+      LABELS "docs"
+    )
+    add_test(
+      NAME stdlib_docs_layering_policy_test
+      COMMAND ${Python3_EXECUTABLE}
+              ${CMAKE_CURRENT_SOURCE_DIR}/tools/check_docs_sync.py
+              --self-test
+    )
+    set_tests_properties(stdlib_docs_layering_policy_test PROPERTIES
+      LABELS "docs"
+    )
+    add_test(
       NAME container_bench_test
       COMMAND ${Python3_EXECUTABLE}
               ${CMAKE_CURRENT_SOURCE_DIR}/tools/bench_containers.py

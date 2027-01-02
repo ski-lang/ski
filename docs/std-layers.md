@@ -10,12 +10,24 @@ compute      可选算法与推理
 application  examples / 独立 package
 ```
 
-分层描述维护在：
+分层描述的唯一元数据源是：
 
 ```text
 src/interpreter/std_layers.h
 src/interpreter/std_layers.cpp
 ```
+
+元数据表：
+
+```text
+std_layer_spec           module / layer / feature / distribution / kind / visibility
+std_private_module_spec  private native module / public module（或 nullptr）
+std_feature_dependency   feature / target / kind（hard 或 soft）
+```
+
+`std_feature_for_module` 从 private → public 映射和 `std_layer_spec` 派生 feature，
+`check_boundaries.py` / `check_docs_sync.py` 读取同一份元数据并校验
+`modules.ski`、`builtin_registry.cpp` 和本文档。
 
 P0 审计与冻结结论见 [`std-layering-audit.md`](std-layering-audit.md)；
 实施阶段见 [`std-layering-plan.md`](std-layering-plan.md)。
