@@ -183,9 +183,9 @@
 - P1 元数据增加 `requires` / `optional_requires`（或等价字段）与 feature closure
   检查；soft 依赖在 feature 关闭时保持现有运行时行为/错误，不新增编译期拒绝。
 
-### F5 内部钩子泄漏（P2 清理）
+### F5 内部钩子泄漏（P2 已清理）
 
-审计结果：
+审计结果（P0 基线）：
 
 - 公共脚本 export 中没有 `_` 开头的 export；
 - 公共 struct 的下划线字段（package 私有存储）当前 16 个结构体名：
@@ -200,7 +200,17 @@
 - 已存在的显式 internal 通道：`std._raw.*`、`std._ipc_shared`、`_kv_*` 等
   private native 模块、`lib/std/internal/container_adapter.ski`。
 
-P2 迁移目标：
+P2 迁移结果：
+
+- `process_io` 的 6 个内部缓冲方法已迁出 userdata，改由私有 native 模块
+  `std._process_io` 提供；`process_io` 公开方法仅保留
+  `write` / `flush` / `read_line` / `read_exact` / `close`；
+- `Channel.io` 公共字段已收回为包内私有 `_io`，`ipc.select` 通过同包私有
+  辅助函数读取 transport；
+- `check_docs_sync.py` 的 native 下划线方法 allowlist 已清空，公共下划线
+  export / native 方法泄漏会被自动检查拒绝。
+
+P2 迁移目标（保留作记录）：
 
 | 项 | 文件 | 风险 | 公共 API 影响 | 阶段 |
 | --- | --- | --- | --- | --- |

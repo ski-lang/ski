@@ -34,6 +34,7 @@ Exit status is non-zero when any check fails.
 
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -652,14 +653,7 @@ def check_public_internal_names(source_dir):
         for name in export_pattern.findall(read(path)):
             fail(f"public API: {path.name} exports internal name {name}")
 
-    allowed_native = {
-        ("src/builtins/process_io.cpp", "_fill"),
-        ("src/builtins/process_io.cpp", "_peek_line"),
-        ("src/builtins/process_io.cpp", "_peek_exact"),
-        ("src/builtins/process_io.cpp", "_consume"),
-        ("src/builtins/process_io.cpp", "_consume_line"),
-        ("src/builtins/process_io.cpp", "_pending_size"),
-    }
+    allowed_native = set()
     pattern = re.compile(r'strcmp\(name,\s*"(_[A-Za-z0-9_]+)"\)')
     builtins_dir = source_dir / "src" / "builtins"
     if not builtins_dir.exists():
@@ -866,6 +860,23 @@ std.bar -> std.foo
     check_std_layer_docs(layers, deps, bad_docs)
     if not errors:
         failures.append("std-layers doc check did not reject missing module")
+
+    with tempfile.TemporaryDirectory(prefix="ski-docs-self-test-") as raw:
+        root = Path(raw)
+        (root / "lib" / "std").mkdir(parents=True)
+        (root / "src" / "builtins").mkdir(parents=True)
+        (root / "lib" / "std" / "bad.ski").write_text(
+            "package bad {\n  export func _hidden() { return 1; }\n}\n",
+            encoding="utf-8")
+        (root / "src" / "builtins" / "bad.cpp").write_text(
+            'if (std::strcmp(name, "_leak") == 0) return NULL;\n',
+            encoding="utf-8")
+        errors = []
+        check_public_internal_names(root)
+        messages = " ".join(errors)
+        if "_hidden" not in messages or "_leak" not in messages:
+            failures.append(
+                "public/internal naming check did not reject synthetic leaks")
     if failures:
         for message in failures:
             print(f"docs sync self-test: {message}", file=sys.stderr)

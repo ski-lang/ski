@@ -3811,6 +3811,13 @@ def run_cases():
             stderr="process_io has no field wait",
         )
         check(
+            "process io hides internal buffer methods",
+            "import std;\n"
+            'let piped = std.process.spawn_pipe("/bin/cat");\n'
+            'piped["io"]._fill(0);\n',
+            stderr="process_io has no field _fill",
+        )
+        check(
             "process wait timeout leaves process alive",
             "import std;\n"
             'let p = std.process.spawn_command("/bin/sleep", '

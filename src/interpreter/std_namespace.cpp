@@ -168,6 +168,8 @@ value_t *build_namespace_impl() {
             newstrval("_process"), registry_module("_process")));
         root->payload->items.push_back(std::make_pair(
             newstrval("_ipc_shared"), registry_module("_ipc_shared")));
+        root->payload->items.push_back(std::make_pair(
+            newstrval("_process_io"), registry_module("_process_io")));
     }
     root->payload->items.push_back(std::make_pair(
         newstrval("_script"), registry_module("_script")));

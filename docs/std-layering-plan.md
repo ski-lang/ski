@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 | --- | --- |
-| 状态 | P0 / P1 已完成（2027-01-02）；P2 待实施 |
+| 状态 | P0 / P1 / P2 已完成（2027-01-02）；P3 待实施 |
 | 日期 | 2027-01-02 |
 | 定位 | 在现有 `std_layer` / package manifest / boundary check 基础上，把 API 可见性、模块分层、feature gate 与依赖方向变成可自动验证的约束 |
 | 关联 | [`std-layers.md`](std-layers.md)、[`architecture.md`](architecture.md)、[`stdlib.md`](stdlib.md)、[`type-inference-plan.md`](type-inference-plan.md) |
@@ -321,6 +321,21 @@ timeout_ms = 0 的统一语义（阻塞/无限等待或明确文档化的非阻�
   - 增加 `--self-test` 覆盖文档模块缺失检测。
 - `CMakeLists.txt` 新增 `stdlib_layering_policy_test` 与
   `stdlib_docs_layering_policy_test`；`docs/std-layers.md` / 审计文档同步更新。
+
+### P2 实施记录（2027-01-02）
+
+- 新增私有 native 模块 `std._process_io`（映射到 `std.ipc`，feature `process`），
+  提供 `fill` / `peek_line` / `peek_exact` / `consume` / `consume_line` /
+  `pending_size`；`process_io` userdata 不再暴露这些 `_` 方法，公开方法保持
+  `write` / `flush` / `read_line` / `read_exact` / `close` 不变；
+- `lib/std/ipc.ski` 通过 `import std._process_io as process_io_native` 调用内部
+  缓冲操作，内部 helper 不再依赖可重绑定的 `std` 全局路径；
+- `Channel.io` 公共字段收回为包内私有 `_io`，`ipc.select` 通过同包私有 helper
+  `_channel_io` 访问 transport；`check_docs_sync.py` 的 native 下划线方法
+  allowlist 清空，新增 `_` export / native 方法泄漏自动拒绝；
+- `tests/ski/ipc.ski` 增加 internal hook 不可访问回归；`stdlib_builtins`（含
+  IPC select / JSONL / Hybrid / Native / RPC / FS 场景）与 `ipc.ski` 通过；
+- 私有 native 模块元数据更新为 61 个（新增 `_process_io`）。
 
 ## 6. 风险与回滚策略
 

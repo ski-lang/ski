@@ -943,7 +943,14 @@ enum bifs {
     B_bytes_view,
     /* Appended select abstractions for tasks / io readiness. */
     B_task_select,
-    B_io_select
+    B_io_select,
+    /* Appended internal process_io frame-buffer helpers. */
+    B_process_io_fill,
+    B_process_io_peek_line,
+    B_process_io_peek_exact,
+    B_process_io_consume,
+    B_process_io_consume_line,
+    B_process_io_pending_size
 };
 
 #endif

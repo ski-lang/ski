@@ -115,6 +115,7 @@ constexpr std_private_module_spec kPrivateModules[] = {
     {"_fs", "std.fs"},
     {"_process", "std.process"},
     {"_ipc_shared", "std.ipc"},
+    {"_process_io", "std.ipc"},
     {"_server", "std.server"},
     {"_websocket", "std.websocket"},
     {"_complex", "std.complex"},

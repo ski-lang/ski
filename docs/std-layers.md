@@ -290,8 +290,10 @@ web / auth / graph / lru / fsm / llm / mysql
 - 导出 struct 中以下划线开头的字段为包内私有实现存储，不属于公共 API；
 - 跨模块内部 helper 优先放在 `lib/std/internal/`、`std._raw.*` 或 private native
   模块，不通过公共可发现字段传递；
-- 当前待清理的内部钩子（P2）：`process_io` 的 `_fill` / `_peek_line` /
-  `_peek_exact` / `_consume` / `_consume_line` / `_pending_size` 与 `Channel.io`；
+- P2 已将 `process_io` 的帧级缓冲操作迁到私有 `std._process_io` 模块
+  （`fill` / `peek_line` / `peek_exact` / `consume` / `consume_line` /
+  `pending_size`），`process_io` 值本身只保留公开方法；`Channel` 的底层
+  transport 通过包内私有 `_io` 字段访问，不再暴露公共 `io` 字段；
 - `lib/std/internal/container_adapter.ski`、`std._script` 和 private native 模块
   （如 `std._ipc_shared`、`std._kv_rocks`、`std._kv_leveldb`）保持内部可见性。
 

@@ -582,126 +582,6 @@ value_t *io_method(value_t *self,
             return data;
         });
     }
-    if (std::strcmp(name, "_fill") == 0) {
-        return method([state](const std::vector<value_t *> &args) {
-            if (args.empty() || args.size() > 2 ||
-                args[0]->type != T_int ||
-                ((int_value_t *)args[0])->value < 0) {
-                yyerror("process_io._fill expects timeout_ms[, message]");
-                return (value_t *)nullptr;
-            }
-            const char *message = "process pipe read timed out";
-            if (args.size() == 2) {
-                if (args[1]->type != T_string) {
-                    yyerror("process_io._fill message must be a string");
-                    return (value_t *)nullptr;
-                }
-                message = ((string_value_t *)args[1])->value;
-            }
-            std::string error;
-            const long long timeout =
-                ((int_value_t *)args[0])->value;
-            if (!state->io.fill_pending(timeout, error, message)) {
-                if (!error.empty()) {
-                    yyerror("%s", error.c_str());
-                    return (value_t *)nullptr;
-                }
-                return newboolval(false);
-            }
-            return newboolval(true);
-        });
-    }
-    if (std::strcmp(name, "_peek_line") == 0) {
-        return method([state](const std::vector<value_t *> &args) {
-            if (args.size() > 1 ||
-                (!args.empty() && (args[0]->type != T_int ||
-                                   ((int_value_t *)args[0])->value < 0))) {
-                yyerror("process_io._peek_line expects optional limit");
-                return (value_t *)nullptr;
-            }
-            const std::size_t limit =
-                args.empty() ? 0
-                             : (std::size_t)((int_value_t *)args[0])->value;
-            if (!state->io.stdout_stream) {
-                yyerror("process pipe has no stdout");
-                return (value_t *)nullptr;
-            }
-            std::string &pending = state->io.pending;
-            const std::size_t newline = pending.find('\n');
-            if (newline != std::string::npos) {
-                if (limit > 0 && newline > limit) {
-                    yyerror("process pipe line exceeds limit");
-                    return (value_t *)nullptr;
-                }
-                return newstrval(pending.substr(0, newline).c_str());
-            }
-            if (limit > 0 && pending.size() > limit) {
-                yyerror("process pipe line exceeds limit");
-                return (value_t *)nullptr;
-            }
-            if (state->io.read_eof) {
-                if (pending.empty())
-                    return newnull();
-                return newstrval(pending.c_str());
-            }
-            return newnull();
-        });
-    }
-    if (std::strcmp(name, "_peek_exact") == 0) {
-        return method([state](const std::vector<value_t *> &args) {
-            if (args.size() != 1 || args[0]->type != T_int ||
-                ((int_value_t *)args[0])->value < 0) {
-                yyerror("process_io._peek_exact expects size");
-                return (value_t *)nullptr;
-            }
-            const std::size_t size =
-                (std::size_t)((int_value_t *)args[0])->value;
-            if (state->io.pending.size() < size)
-                return newnull();
-            return newbytesval(state->io.pending.substr(0, size));
-        });
-    }
-    if (std::strcmp(name, "_consume") == 0) {
-        return method([state](const std::vector<value_t *> &args) {
-            if (args.size() != 1 || args[0]->type != T_int ||
-                ((int_value_t *)args[0])->value < 0) {
-                yyerror("process_io._consume expects size");
-                return (value_t *)nullptr;
-            }
-            const std::size_t size =
-                (std::size_t)((int_value_t *)args[0])->value;
-            if (size > state->io.pending.size()) {
-                yyerror("process pipe consume exceeds buffered bytes");
-                return (value_t *)nullptr;
-            }
-            state->io.pending.erase(0, size);
-            return newnull();
-        });
-    }
-    if (std::strcmp(name, "_consume_line") == 0) {
-        return method([state](const std::vector<value_t *> &args) {
-            if (!args.empty()) {
-                yyerror("process_io._consume_line expects no arguments");
-                return (value_t *)nullptr;
-            }
-            std::string &pending = state->io.pending;
-            const std::size_t newline = pending.find('\n');
-            const std::size_t size =
-                newline == std::string::npos ? pending.size()
-                                             : newline + 1;
-            pending.erase(0, size);
-            return newnull();
-        });
-    }
-    if (std::strcmp(name, "_pending_size") == 0) {
-        return method([state](const std::vector<value_t *> &args) {
-            if (!args.empty()) {
-                yyerror("process_io._pending_size expects no arguments");
-                return (value_t *)nullptr;
-            }
-            return newintval((long long)state->io.pending.size());
-        });
-    }
     if (std::strcmp(name, "close") == 0) {
         return method([state](const std::vector<value_t *> &args) {
             if (!args.empty()) {
@@ -801,6 +681,159 @@ const native_type kProcessIoType = {
     &process_io_ready,
 };
 
+static std::shared_ptr<process_io_value> get_process_io_arg(
+    value_t *value, const char *who) {
+    if (!value || value->type != T_userdata) {
+        yyerror("%s expects a process_io, got %s", who, typename_of(value));
+        return nullptr;
+    }
+    userdata_value_t *userdata = (userdata_value_t *)value;
+    if (userdata->meta != &kProcessIoType || !userdata->data) {
+        yyerror("%s expects a process_io, got %s", who, typename_of(value));
+        return nullptr;
+    }
+    return std::static_pointer_cast<process_io_value>(userdata->data);
+}
+
+static value_t *process_io_fill_builtin(const std::vector<value_t *> &args) {
+    if (args.size() < 2 || args.size() > 3 ||
+        args[1]->type != T_int ||
+        ((int_value_t *)args[1])->value < 0) {
+        yyerror("std._process_io.fill expects io, timeout_ms[, message]");
+        return nullptr;
+    }
+    auto state = get_process_io_arg(args[0], "std._process_io.fill");
+    if (!state)
+        return nullptr;
+    const char *message = "process pipe read timed out";
+    if (args.size() == 3) {
+        if (args[2]->type != T_string) {
+            yyerror("std._process_io.fill message must be a string");
+            return nullptr;
+        }
+        message = ((string_value_t *)args[2])->value;
+    }
+    std::string error;
+    const long long timeout = ((int_value_t *)args[1])->value;
+    if (!state->io.fill_pending(timeout, error, message)) {
+        if (!error.empty()) {
+            yyerror("%s", error.c_str());
+            return nullptr;
+        }
+        return newboolval(false);
+    }
+    return newboolval(true);
+}
+
+static value_t *process_io_peek_line_builtin(
+    const std::vector<value_t *> &args) {
+    if (args.size() < 1 || args.size() > 2 ||
+        (args.size() == 2 &&
+         (args[1]->type != T_int ||
+          ((int_value_t *)args[1])->value < 0))) {
+        yyerror("std._process_io.peek_line expects io[, limit]");
+        return nullptr;
+    }
+    auto state = get_process_io_arg(args[0], "std._process_io.peek_line");
+    if (!state)
+        return nullptr;
+    const std::size_t limit =
+        args.size() == 2
+            ? (std::size_t)((int_value_t *)args[1])->value
+            : 0;
+    if (!state->io.stdout_stream) {
+        yyerror("process pipe has no stdout");
+        return nullptr;
+    }
+    std::string &pending = state->io.pending;
+    const std::size_t newline = pending.find('\n');
+    if (newline != std::string::npos) {
+        if (limit > 0 && newline > limit) {
+            yyerror("process pipe line exceeds limit");
+            return nullptr;
+        }
+        return newstrval(pending.substr(0, newline).c_str());
+    }
+    if (limit > 0 && pending.size() > limit) {
+        yyerror("process pipe line exceeds limit");
+        return nullptr;
+    }
+    if (state->io.read_eof) {
+        if (pending.empty())
+            return newnull();
+        return newstrval(pending.c_str());
+    }
+    return newnull();
+}
+
+static value_t *process_io_peek_exact_builtin(
+    const std::vector<value_t *> &args) {
+    if (args.size() != 2 || args[1]->type != T_int ||
+        ((int_value_t *)args[1])->value < 0) {
+        yyerror("std._process_io.peek_exact expects io, size");
+        return nullptr;
+    }
+    auto state = get_process_io_arg(args[0], "std._process_io.peek_exact");
+    if (!state)
+        return nullptr;
+    const std::size_t size =
+        (std::size_t)((int_value_t *)args[1])->value;
+    if (state->io.pending.size() < size)
+        return newnull();
+    return newbytesval(state->io.pending.substr(0, size));
+}
+
+static value_t *process_io_consume_builtin(
+    const std::vector<value_t *> &args) {
+    if (args.size() != 2 || args[1]->type != T_int ||
+        ((int_value_t *)args[1])->value < 0) {
+        yyerror("std._process_io.consume expects io, size");
+        return nullptr;
+    }
+    auto state = get_process_io_arg(args[0], "std._process_io.consume");
+    if (!state)
+        return nullptr;
+    const std::size_t size =
+        (std::size_t)((int_value_t *)args[1])->value;
+    if (size > state->io.pending.size()) {
+        yyerror("process pipe consume exceeds buffered bytes");
+        return nullptr;
+    }
+    state->io.pending.erase(0, size);
+    return newnull();
+}
+
+static value_t *process_io_consume_line_builtin(
+    const std::vector<value_t *> &args) {
+    if (args.size() != 1) {
+        yyerror("std._process_io.consume_line expects io");
+        return nullptr;
+    }
+    auto state = get_process_io_arg(args[0],
+                                    "std._process_io.consume_line");
+    if (!state)
+        return nullptr;
+    std::string &pending = state->io.pending;
+    const std::size_t newline = pending.find('\n');
+    const std::size_t size =
+        newline == std::string::npos ? pending.size() : newline + 1;
+    pending.erase(0, size);
+    return newnull();
+}
+
+static value_t *process_io_pending_size_builtin(
+    const std::vector<value_t *> &args) {
+    if (args.size() != 1) {
+        yyerror("std._process_io.pending_size expects io");
+        return nullptr;
+    }
+    auto state = get_process_io_arg(args[0],
+                                    "std._process_io.pending_size");
+    if (!state)
+        return nullptr;
+    return newintval((long long)state->io.pending.size());
+}
+
 value_t *new_process_io_value(std::shared_ptr<process_io_value> state) {
     return newuserdataval(&kProcessIoType, std::move(state));
 }
@@ -850,6 +883,18 @@ value_t *call_process_io_builtin(
         }
         return new_process_io_value(std::move(state));
     }
+    if (functype == B_process_io_fill)
+        return process_io_fill_builtin(args);
+    if (functype == B_process_io_peek_line)
+        return process_io_peek_line_builtin(args);
+    if (functype == B_process_io_peek_exact)
+        return process_io_peek_exact_builtin(args);
+    if (functype == B_process_io_consume)
+        return process_io_consume_builtin(args);
+    if (functype == B_process_io_consume_line)
+        return process_io_consume_line_builtin(args);
+    if (functype == B_process_io_pending_size)
+        return process_io_pending_size_builtin(args);
     yyerror("unknown process_io builtin");
     return nullptr;
 }

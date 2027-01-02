@@ -1140,6 +1140,8 @@ static const builtin_dispatch_entry kBuiltinDispatch[] = {
     {B_process_stderr_mode, B_process_stderr_mode,
      call_process_spawn_builtin},
     {B_process_spawn_pipe, B_process_io, call_process_io_builtin},
+    {B_process_io_fill, B_process_io_pending_size,
+     call_process_io_builtin},
     {B_ipc_shared_open, B_ipc_shared_open, call_ipc_shared_builtin},
     {B_ipc_lock, B_ipc_lock, call_ipc_shared_builtin},
     {B_ipc_native_encode, B_ipc_native_encode, call_ipc_shared_builtin},
@@ -1207,11 +1209,11 @@ struct builtin_dispatch_table {
     std::vector<builtin_dispatch_fn> handlers;
 
     builtin_dispatch_table()
-        : handlers(static_cast<std::size_t>(B_io_select) + 1, nullptr) {
+        : handlers(static_cast<std::size_t>(B_process_io_pending_size) + 1, nullptr) {
         for (const builtin_dispatch_entry &entry : kBuiltinDispatch) {
             const int first = entry.first < 0 ? 0 : entry.first;
-            const int last = entry.last > B_io_select
-                                 ? B_io_select
+            const int last = entry.last > B_process_io_pending_size
+                                 ? B_process_io_pending_size
                                  : entry.last;
             for (int id = first; id <= last; ++id) {
                 if (!handlers[(std::size_t)id])
@@ -1224,7 +1226,7 @@ struct builtin_dispatch_table {
 struct value_t *call_builtin_inner(int functype,
                                    const std::vector<struct value_t *> &args) {
     static const builtin_dispatch_table table;
-    if (functype >= 0 && functype <= B_io_select) {
+    if (functype >= 0 && functype <= B_process_io_pending_size) {
         builtin_dispatch_fn handler =
             table.handlers[(std::size_t)functype];
         if (handler)
