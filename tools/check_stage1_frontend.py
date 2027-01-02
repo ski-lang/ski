@@ -3094,6 +3094,85 @@ std.console.write_line(str(std.list.map([1, 2], x -> x + 1)));
 ''',
         "3\n7\ns\n5\n10\nok\n[2, 3]\n[2, 3]\n",
     ),
+    (
+        "union_intersection_dispatch_runtime",
+        '''import std;
+struct A {
+  f: int;
+  func m(self): int { return self.f; }
+  func at(self, i: int): int { return self.f + i; }
+}
+struct B {
+  f: int;
+  func m(self): int { return self.f * 2; }
+  func at(self, i: int): int { return self.f - i; }
+}
+func show(v: A | B): int { return v.m(); }
+func field(v: A | B): int { return v.f; }
+func index(v: A | B, i: int): int { return v[i]; }
+func opt(v: A | B): int? { return v?.f; }
+let a = A { f: 3 };
+let b = B { f: 4 };
+println(str(show(a)) + ":" + str(show(b)));
+println(str(field(a)) + ":" + str(field(b)));
+println(str(index(a, 1)) + ":" + str(index(b, 1)));
+let p: int? = opt(a);
+println(str(p));
+''',
+        "3:8\n3:4\n4:3\n3\n",
+    ),
+    (
+        "stdlib_callback_inference_runtime",
+        '''import std;
+let xs: list<int> = [1, 2, 3];
+let ys: list<int> = std.list.map(xs, x -> x * 2);
+let zs: list<int> = std.list.filter(xs, x -> x > 1);
+let total: int = std.list.reduce(xs, func(a, b) { return a + b; }, 10);
+let groups = std.list.group_by(xs, x -> x % 2);
+let sorted = std.list.sort_by(xs, x -> 0 - x);
+let uniq = std.list.unique([1, 2, 1, 3, 2]);
+let uby = std.list.unique_by(xs, x -> x % 2);
+let top = std.list.top_k(xs, 2);
+let chunks = std.list.chunk([1, 2, 3, 4, 5], 2);
+let wins = std.list.window([1, 2, 3, 4], 3);
+let idx = std.dict.index_by(["a", "bb"], x -> str(x.length()));
+let dropped = std.iter.collect(std.iter.drop(xs, 1));
+let elements = std.iter.collect(std.iter.elements(xs));
+let im = std.iter.collect(std.iter.map(xs, x -> str(x)));
+let ifil = std.iter.collect(std.iter.filter(xs, x -> x % 2 == 1));
+let bs = std.list.binary_search(xs, 2);
+println(str(ys) + ":" + str(zs) + ":" + str(total));
+println(str(groups) + ":" + str(sorted));
+println(str(uniq) + ":" + str(uby));
+println(str(top) + ":" + str(chunks));
+println(str(wins) + ":" + str(idx));
+println(str(dropped) + ":" + str(elements));
+println(str(im) + ":" + str(ifil));
+println(str(bs["found"]) + ":" + str(bs["index"]));
+let appended = std.list.append(xs, 4);
+println(str(appended) + ":" + str(appended.contains(4)));
+println(str(uniq.unique()[0]));
+let d = {"a": 1};
+println(str(d.keys()) + ":" + str(d.keys().length()));
+let setv = std.set.from_list(xs);
+println(str(setv.has(3)));
+let q = std.deque.from_list(xs);
+println(str(q.to_list()));
+''',
+        "[2, 4, 6]:[2, 3]:16\n"
+        "{1: [1, 3], 0: [2]}:[3, 2, 1]\n"
+        "[1, 2, 3]:[1, 2]\n"
+        "[1, 2]:[[1, 2], [3, 4], [5]]\n"
+        "[[1, 2, 3], [2, 3, 4]]:{1: a, 2: bb}\n"
+        "[2, 3]:[1, 2, 3]\n"
+        "[1, 2, 3]:[1, 3]\n"
+        "true:1\n"
+        "[1, 2, 3, 4]:1\n"
+        "1\n"
+        "[a]:1\n"
+        "true\n"
+        "[1, 2, 3]\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -4141,6 +4220,58 @@ ERROR_CASES = [
         "let xs: list<int> = [give()];\n",
         "TYP0001",
         "implicit any assigned to int",
+    ),
+    (
+        "callback_return_mismatch",
+        "import std;\n"
+        "let xs: list<int> = [1];\n"
+        "std.list.filter(xs, x -> x);\n",
+        "TYP0001",
+        "expected bool, got int",
+    ),
+    (
+        "union_method_return_mismatch",
+        "struct A { func m(self): int { return 1; } }\n"
+        "struct B { func m(self): int { return 2; } }\n"
+        "func f(v: A | B): string { return v.m(); }\n",
+        "TYP0001",
+        "expected string, got int",
+    ),
+    (
+        "intersection_index_mismatch",
+        "struct A { func at(self, i: int): int { return i; } }\n"
+        "struct B { }\n"
+        "func f(v: A & B): string { return v[0]; }\n",
+        "TYP0001",
+        "expected string, got int",
+    ),
+    (
+        "optional_union_field_mismatch",
+        "struct A { f: int; }\n"
+        "struct B { f: int; }\n"
+        "func f(v: A | B) {\n"
+        "  let y = v?.f;\n"
+        "  let s: string = y;\n"
+        "}\n",
+        "TYP0001",
+        "expected string, got int?",
+    ),
+    (
+        "implicit_container_any_reject",
+        "import std;\n"
+        "let xs: list<int> = [1];\n"
+        "let f: any = x -> x;\n"
+        "let ys: list<int> = std.list.map(xs, f);\n",
+        "TYP0001",
+        "implicit list<any> assigned to list<int>",
+    ),
+    (
+        "container_method_arg_mismatch",
+        "import std;\n"
+        "let d: dict<string, int> = {\"a\": 1};\n"
+        "d.has(1);\n",
+        "TYP0001",
+        "expected string, got int",
     ),
 ]
 

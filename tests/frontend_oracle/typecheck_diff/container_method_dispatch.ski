@@ -1,0 +1,12 @@
+import std;
+let xs: list<int> = [1, 2];
+let d: dict<string, int> = {"a": 1};
+let s: set<int> = std.set.from_list(xs);
+let q: deque<int> = std.deque.from_list(xs);
+xs.contains("a");
+xs.filter(x -> x);
+let xs_map_bad: list<int> = xs.map(x -> x + 1);
+let d_keys_bad: list<int> = d.keys();
+d.has(1);
+s.has("a");
+let q_to_list_bad: list<int> = q.to_list();

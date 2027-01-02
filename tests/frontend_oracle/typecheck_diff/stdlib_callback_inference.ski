@@ -1,0 +1,27 @@
+import std;
+let xs: list<int> = [1, 2, 3];
+let map_bad: list<string> = std.list.map(xs, x -> x + 1);
+std.list.filter(xs, x -> x);
+let filter_bad: string = std.list.filter(xs, x -> x > 1);
+let reduce_bad: string = std.list.reduce(xs, func(a: int, b: int): int -> a + b, 0);
+let group_bad: dict<string, list<int>> = std.list.group_by(xs, x -> x % 2);
+let unique_bad: list<string> = std.list.unique(xs);
+std.list.unique(xs, func(x: string): int -> 1);
+let unique_by_bad: list<string> = std.list.unique_by(xs, x -> x + 1);
+let top_k_bad: list<string> = std.list.top_k(xs, 2);
+std.list.top_k(xs, "x");
+let chunk_bad: list<int> = std.list.chunk(xs, 2);
+std.list.chunk(xs, "x");
+let window_bad: list<int> = std.list.window(xs, 2);
+std.list.binary_search(xs, "x");
+let index_by_bad: dict<int, int> = std.dict.index_by(xs, x -> str(x));
+std.dict.index_by(xs, func(x: string): int -> 1);
+let drop_bad: list<string> = std.iter.collect(std.iter.drop(xs, 1));
+let elements_bad: list<string> = std.iter.collect(std.iter.elements(xs));
+let iter_map_bad: list<string> = std.iter.collect(std.iter.map(xs, x -> x + 1));
+std.iter.filter(xs, x -> x);
+func flip(f) { return func(x) { return f(x); }; }
+let flip_bad: list<int> = std.list.map(xs, flip(x -> str(x)));
+func mapper(xs, f) { return std.list.map(xs, f); }
+let mapper_bad: list<string> = mapper(xs, x -> str(x));
+std.list.filter(xs, flip(x -> x));

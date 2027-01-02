@@ -1,0 +1,36 @@
+func takes_string(v: string) { }
+struct A {
+  f: int;
+  func m(self): int { return self.f; }
+  func at(self, i: int): int { return self.f + i; }
+}
+struct B {
+  f: int;
+  func m(self): int { return self.f; }
+}
+func union_index(x: list<int> | dict<string, int>): string {
+  return x[0];
+}
+func union_field(x: A | B) {
+  takes_string(x.f);
+}
+func union_method(x: A | B): string {
+  return x.m();
+}
+func inter_field(v: A & B): string {
+  return v.f;
+}
+func inter_method(v: A & B): string {
+  return v.m();
+}
+func inter_index(v: A & B): string {
+  return v[0];
+}
+func union_method_missing(v: A | string) {
+  let y: any = v.m();
+  let s: string = y;
+}
+func opt_union_field(v: A | B) {
+  let y = v?.f;
+  let s: string = y;
+}

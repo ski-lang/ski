@@ -100,9 +100,17 @@ Known differences being tracked separately:
   targets, forced list / tuple / dict / index elements, union element
   narrowing warnings, and the distinct variable-store vs call/return messages
   (`implicit_any_boundaries.ski`, `implicit_any_elements.ski`,
-  `strict_union_narrowing_messages.ski`). Complete generic callable
-  inference through every higher-order stdlib container remains a future
-  slice. Stage1 driver and parser parity now also covers cross-module type
+  `strict_union_narrowing_messages.ski`). Higher-order stdlib callback
+  inference now covers list `map` / `filter` / `reduce` / `group_by` /
+  `sort_by` / `unique` / `unique_by` / `top_k` / `chunk` / `window` /
+  `binary_search`, dict `index_by`, iter `map` / `filter` / `drop` /
+  `elements` / `collect`, flip-style and generic function-to-callback result
+  propagation, container method aliases (`map`, `keys`, `has`, ...), and union
+  / intersection index, field, method and optional-chain dispatch
+  (`union_intersection_dispatch.ski`, `stdlib_callback_inference.ski`,
+  `container_method_dispatch.ski`), including strict implicit container-`any`
+  store diagnostics. Stage1 driver and parser parity now also covers
+  cross-module type
   resolution (aliases, relative / nested package paths, exported types /
   functions / globals, imported protocol conformance and default methods),
   missing-semicolon diagnostics, expression-level expected-token diagnostics,
@@ -113,4 +121,6 @@ Known differences being tracked separately:
   conversion, append / push element snapshots, generic struct literal
   type-argument inference, nested `ref.*` and place receiver `&self`
   write-back, weak read-only runtime errors, and slice syntax / read / assign /
-  write-back lowering.
+  write-back lowering. Stage1 frontend runtime parity now also covers
+  union/intersection dispatch and higher-order stdlib callback results, with
+  matching diagnostic error cases.
