@@ -1,0 +1,12 @@
+proto P {
+  func f(
+    self,
+    x: int = 1
+  );
+}
+proto Q {
+  func g(
+    self,
+    ...rest: int
+  );
+}

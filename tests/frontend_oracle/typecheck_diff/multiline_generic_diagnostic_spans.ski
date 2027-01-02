@@ -1,0 +1,7 @@
+struct Bad<
+  T int | string = bool
+> { }
+struct Bad2<
+  T = int,
+  U any
+> { }

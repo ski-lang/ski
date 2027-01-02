@@ -33,6 +33,26 @@ package lexer {
     };
   }
 
+  func emit_error_token(file, text, so, eo, sl, sc, el, ec,
+                        message, err_line, err_col) {
+    return {
+      "kind": "error",
+      "text": text,
+      "span": {
+        "file": file,
+        "startOffset": so,
+        "endOffset": eo,
+        "startLine": sl,
+        "startCol": sc,
+        "endLine": el,
+        "endCol": ec
+      },
+      "errorMessage": message,
+      "errorLine": err_line,
+      "errorCol": err_col
+    };
+  }
+
   func two_char_kind(c1, c2) {
     if (c1 == b'=' && c2 == b'=') { return "eqeq"; }
     if (c1 == b'!' && c2 == b'=') { return "neq"; }
@@ -162,19 +182,36 @@ package lexer {
             }
           }
         }
-        let kind = "comment";
-        if (!ok) { kind = "error"; }
-        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
-                            so, pos, sl, sc, line, col));
+        if (!ok) {
+          let err_line = line;
+          let err_col = 1;
+          if (pos > so && data[pos - 1] == b'\n') {
+            err_line = line - 1;
+            let bend = pos - 1;
+            if (bend > so && data[bend - 1] == b'\r') { bend -= 1; }
+            let cs = bend;
+            while (cs > so && data[cs - 1] != b'\n') { cs -= 1; }
+            err_col = bend - cs + 1;
+          }
+          out.push(emit_error_token(
+            source_name, text_slice(data, so, pos), so, pos, sl, sc,
+            line, col, "unterminated block comment", err_line, err_col));
+        } else {
+          out.push(emit_token(source_name, "comment",
+                              text_slice(data, so, pos),
+                              so, pos, sl, sc, line, col));
+        }
       } else if (c == b'b' && pos + 1 < n &&
                  data[pos + 1] == b'\'') {
         pos += 2;
         col += 2;
         let ok = true;
+        let eof_end = false;
         let cdone = false;
         while (!cdone) {
           if (pos >= n) {
             ok = false;
+            eof_end = true;
             cdone = true;
           } else {
             let d = data[pos];
@@ -204,10 +241,17 @@ package lexer {
             }
           }
         }
-        let kind = "byte_char";
-        if (!ok) { kind = "error"; }
-        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
-                            so, pos, sl, sc, line, col));
+        if (!ok) {
+          let msg = "unterminated byte literal";
+          if (eof_end) { msg = "unterminated byte literal at end of input"; }
+          out.push(emit_error_token(
+            source_name, text_slice(data, so, pos), so, pos, sl, sc,
+            line, col, msg, sl, sc));
+        } else {
+          out.push(emit_token(source_name, "byte_char",
+                              text_slice(data, so, pos),
+                              so, pos, sl, sc, line, col));
+        }
       } else if (is_alpha(c)) {
         while (pos < n) {
           let b = data[pos];
@@ -322,10 +366,12 @@ package lexer {
         pos += 1;
         col += 1;
         let ok = true;
+        let eof_end = false;
         let sdone = false;
         while (!sdone) {
           if (pos >= n) {
             ok = false;
+            eof_end = true;
             sdone = true;
           } else {
             let d = data[pos];
@@ -355,18 +401,27 @@ package lexer {
             }
           }
         }
-        let kind = "string";
-        if (!ok) { kind = "error"; }
-        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
-                            so, pos, sl, sc, line, col));
+        if (!ok) {
+          let msg = "unterminated string literal";
+          if (eof_end) { msg = "unterminated string literal at end of input"; }
+          out.push(emit_error_token(
+            source_name, text_slice(data, so, pos), so, pos, sl, sc,
+            line, col, msg, sl, sc));
+        } else {
+          out.push(emit_token(source_name, "string",
+                              text_slice(data, so, pos),
+                              so, pos, sl, sc, line, col));
+        }
       } else if (c == b'\'') {
         pos += 1;
         col += 1;
         let ok = true;
+        let eof_end = false;
         let cdone = false;
         while (!cdone) {
           if (pos >= n) {
             ok = false;
+            eof_end = true;
             cdone = true;
           } else {
             let d = data[pos];
@@ -396,10 +451,17 @@ package lexer {
             }
           }
         }
-        let kind = "char";
-        if (!ok) { kind = "error"; }
-        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
-                            so, pos, sl, sc, line, col));
+        if (!ok) {
+          let msg = "unterminated character literal";
+          if (eof_end) { msg = "unterminated character literal at end of input"; }
+          out.push(emit_error_token(
+            source_name, text_slice(data, so, pos), so, pos, sl, sc,
+            line, col, msg, sl, sc));
+        } else {
+          out.push(emit_token(source_name, "char",
+                              text_slice(data, so, pos),
+                              so, pos, sl, sc, line, col));
+        }
       } else {
         let c2 = -1;
         if (pos + 1 < n) { c2 = data[pos + 1]; }

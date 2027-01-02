@@ -3183,6 +3183,24 @@ ERROR_CASES = [
         "TYP0001",
     ),
     (
+        "lexer_unterminated_string",
+        'let x: int = "s";\nlet s = "oops\n',
+        "LEX0001",
+        "unterminated string literal",
+    ),
+    (
+        "duplicate_parameter_multiline",
+        'func dup(\n  a: int,\n  a: int\n): int { return a; }\n',
+        "RNT0001",
+        "duplicate parameter a in function dup",
+    ),
+    (
+        "method_first_param_self",
+        'struct P { x: int; }\nimpl P {\n  func m(\n    x: int\n  ) { return x; }\n}\n',
+        "RNT0001",
+        "method first parameter must be self",
+    ),
+    (
         "unsupported_call_assign",
         'func make(): list<int> { return [1, 2]; }\nmake()[0] = 2;\n',
         "CG0001",
@@ -3258,13 +3276,13 @@ ERROR_CASES = [
         "constructor_implicit_return",
         'struct Point { x: int; }\n'
         'impl Point { func new(x): Point { return Point { x: x }; } }\n',
-        "TYP0001",
+        "RNT0001",
     ),
     (
         "constructor_requires_struct",
         'enum Color { Red; }\n'
         'impl Color { func new() { return Color.Red; } }\n',
-        "TYP0001",
+        "RNT0001",
     ),
     (
         "constructor_missing",

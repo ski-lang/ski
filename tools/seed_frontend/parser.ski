@@ -21,6 +21,7 @@ package parser {
   let parse_struct_methods = {};
   let parse_proto_methods = {};
   let parse_pending_errors = [];
+  let parse_lex_error_lines = [];
   let parse_recovering = false;
   let parse_error_line = 0;
   let parse_token_depths = [];
@@ -379,6 +380,33 @@ package parser {
       parse_error_line = sp["startLine"];
     }
     return en;
+  }
+
+  func parse_record_lex_error(t) {
+    let file = t["span"]["file"];
+    let line = std.dict.get(t, "errorLine", t["span"]["startLine"]);
+    let col = std.dict.get(t, "errorCol", t["span"]["startCol"]);
+    let off = t["span"]["startOffset"];
+    let sp = parse_zero_span(file, off, line, col);
+    let msg = std.dict.get(t, "errorMessage", "invalid token");
+    let en = node("error", sp, {"code": "LEX0001", "message": msg,
+                                "token": t["text"], "pending": true});
+    if (!parse_recovering) {
+      parse_pending_errors.append_in_place(en);
+      parse_recovering = true;
+      parse_error_line = t["span"]["startLine"];
+      parse_lex_error_lines.append_in_place(t["span"]["startLine"]);
+    }
+    return en;
+  }
+
+  func parse_is_lex_error_line(line) {
+    let i = 0;
+    while (i < (parse_lex_error_lines).length()) {
+      if (parse_lex_error_lines[i] == line) { return true; }
+      i += 1;
+    }
+    return false;
   }
 
   func parse_collect_semantic_errors(v) {
@@ -1884,6 +1912,9 @@ package parser {
 
   func parse_primary(toks, i) {
     let t = tok(toks, i);
+    if (t["kind"] == "error") {
+      return [parse_record_lex_error(t), i + 1];
+    }
     if (t["kind"] == "ident" && tok(toks, i + 1)["kind"] == "arrow") {
       let pinfo = {"params": [t["text"]], "variadic": false,
                    "variadic_index": -1};
@@ -4353,6 +4384,9 @@ package parser {
     if (parse_recovering) {
       return [node("empty", t["span"], {}), i + 1];
     }
+    if (t["kind"] == "error") {
+      return [parse_record_lex_error(t), i + 1];
+    }
     if (t["kind"] == "semi") {
       return [node("empty", t["span"], {}), i + 1];
     }
@@ -4663,6 +4697,7 @@ package parser {
   export func parse_program(toks) {
     parse_hidden_counter = 0;
     parse_pending_errors = [];
+    parse_lex_error_lines = [];
     parse_recovering = false;
     parse_error_line = 0;
     parse_token_depths = [];
@@ -4722,7 +4757,26 @@ package parser {
     }
     let start = tok(toks, 0)["span"];
     let end = tok(toks, (toks).length() - 1)["span"];
-    return node("program", span_dict(start, end), {"items": items.build()});
+    let built = items.build();
+    if ((parse_lex_error_lines).length() > 0) {
+      let kept = std.list.builder();
+      let ki = 0;
+      while (ki < (built).length()) {
+        let it = built[ki];
+        let drop = false;
+        if (it != null && std.dict.get(it, "kind", "") != "error") {
+          let errspan = std.dict.get(it, "span", null);
+          if (errspan != null &&
+              parse_is_lex_error_line(errspan["startLine"])) {
+            drop = true;
+          }
+        }
+        if (!drop) { kept.push(it); }
+        ki += 1;
+      }
+      built = kept.build();
+    }
+    return node("program", span_dict(start, end), {"items": built});
   }
 
   export func register_macro_package(key, table) {

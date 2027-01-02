@@ -1,0 +1,24 @@
+extern "c" lib sample from "x.so" {
+  type Point { x: f64; y: f64; }
+  func point_len(p: Point) => f64;
+}
+struct S<
+  T any | int
+> { }
+enum E<
+  T = int,
+  U any
+> { A; }
+struct P { x: int; }
+impl P {
+  func m(
+    x: int
+  ) {
+    return x;
+  }
+}
+export func ex(
+  x
+): int {
+  return 1;
+}

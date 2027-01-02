@@ -5,9 +5,11 @@ These fixtures are run by `tools/check_frontend_diagnostics.py` against both:
 - C++ backend: `ski lint --typecheck=strict --format=json`
 - pure-Ski seed frontend: `tools/ski_frontend_seed_typecheck.ski`
 
-The harness compares `severity`, `code`, `message`, and `line`, and requires the
-C++ diagnostic column to fall inside the seed diagnostic span. Fixtures with no
-C++ diagnostics also assert that the seed checker produces no diagnostics.
+The harness compares diagnostics in emission order (without sorting) on
+`severity`, `code`, `message`, and `line` (the seed span `startLine`), requires
+seed diagnostic spans to stay on a single line, and requires the C++ diagnostic
+column to fall inside the seed diagnostic span. Fixtures with no C++ diagnostics
+also assert that the seed checker produces no diagnostics.
 
 Covered parity cases: typed `let`/`const`, `return`, assignment, function and
 method argument mismatch, too many function/method arguments, list element
@@ -24,6 +26,17 @@ inferred parameter types, valid spread call/struct copy-with forms, valid
 `goto`/label control-flow forms, decorator non-callable function/method/variable
 results, decorated constructor rejection, task-returning decorator diagnostics,
 valid named/inline/local decorators, valid `do` block expressions / `do ... while` loops, valid `on error` handlers / error-flow macros, destructuring function / method parameters, generator element and send type inference / `std.generator` / `std.iter` typing, function-type annotations and expression-bodied lambdas, `ref` / `weak` type-modifier diagnostics and implicit ref read / wrap compatibility, and `return` inside a block-expression warning. Function-type parity additionally covers parameter/return variance diagnostics, function-type calls / arity errors, optional and variadic callable compatibility, context-guided and inferred lambda parameter constraints (`Pow`, `Indexable`, `BitAnd`, `Iterable`), `std.iter` / `std.list` / `std.fn` callback diagnostics, and implicit ref rejection in container elements. Nullable parity additionally covers optional chaining (`?.`) parsing, checking and bytecode codegen, nullable function-type parsing (`((int) -> int)?` vs `(int) -> int?`), implicit `any` binding warnings, narrowing diagnostics for nullable stores, and `TYP0002` possibly-null operand warnings for arithmetic, indexing, `**` and call targets. Unannotated function/method inference parity additionally covers implicit generic parameter substitution, forward calls, function-value calls, local-expression return inference, recursive literal-base return seeding, union return types / narrowing diagnostics, and call-site return re-evaluation for simple bodies. Parameter-constraint inference additionally covers `std.ops` / `std.traits` operator protocols, string-literal `+` unions, iterable constraints (including tuple pattern loops), protocol intersections, unique protocol-method names (`at`, `set_at`, `op_pow`, `op_neg`, etc.), and constrained function-value calls. Stage1 driver parity additionally covers declaration-level `include` parsing, declaration-only validation, include-once / cycle / nesting-depth checks, relative and absolute include paths, relative imports resolved from the included file directory, inherited package/module identity, source-independent image execution, and contextual `include` identifiers in value position (`include_contextual_identifier.ski`). FFI declaration parity additionally covers `extern "c" lib NAME from "path" { ... }` parsing (struct / pointer alias / array / callback types, functions, constants, `owns` / `consumes` / `retains` annotations), manifest lowering, parse-time header and annotation errors (`RNT0001`), and the bare binding name `TYP0002` warning (`extern_lib_binding.ski`).
+
+Diagnostic order and span parity additionally covers lexer/parser diagnostics
+emitted before typechecker diagnostics (`diagnostic_order.ski`,
+`lexer_error_order.ski`), `LEX0001` messages and positions for unterminated
+string/character/byte literals and block comments at end of input
+(`lexer_error_block_comment.ski`), single-line declaration/method-validation
+diagnostic spans for multiline functions, protos, generic structs/enums,
+decorators, `impl` methods, and `extern_lib` bindings
+(`multiline_*_diagnostic_spans.ski`), grouped-expression diagnostics pointing
+at their inner expression, and `RNT0001` coding for method validation
+diagnostics.
 
 Known differences being tracked separately:
 

@@ -201,7 +201,7 @@ def normalize_diff_diags_cpp(diags: list[dict]) -> list[dict]:
             "line": d["line"],
             "column": d["column"],
         })
-    return sorted(out, key=lambda item: (item["line"], item["message"], item["code"], item["severity"]))
+    return out
 
 
 def normalize_diff_diags_seed(diags: list[dict]) -> list[dict]:
@@ -212,12 +212,13 @@ def normalize_diff_diags_seed(diags: list[dict]) -> list[dict]:
             "severity": d["severity"],
             "code": d["code"],
             "message": d["message"],
-            "line": span["endLine"],
+            "line": span["startLine"],
             "startLine": span["startLine"],
+            "endLine": span["endLine"],
             "startCol": span["startCol"],
             "endCol": span["endCol"],
         })
-    return sorted(out, key=lambda item: (item["line"], item["message"], item["code"], item["severity"]))
+    return out
 
 
 def check_typecheck_diff_case(ski: str, source_path: Path) -> None:
@@ -242,17 +243,16 @@ def check_typecheck_diff_case(ski: str, source_path: Path) -> None:
                     f"diff {source_path.name}: {key} mismatch\n"
                     f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
                     f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
-        if not (seed_diag["startLine"] <= cpp_diag["line"] <= seed_diag["line"]):
+        if seed_diag["startLine"] != seed_diag["endLine"]:
             raise AssertionError(
-                f"diff {source_path.name}: line outside span\n"
+                f"diff {source_path.name}: diagnostic span crosses lines\n"
                 f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
                 f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
-        if seed_diag["startLine"] == seed_diag["line"]:
-            if not (seed_diag["startCol"] <= cpp_diag["column"] <= seed_diag["endCol"]):
-                raise AssertionError(
-                    f"diff {source_path.name}: column outside span\n"
-                    f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
-                    f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
+        if not (seed_diag["startCol"] <= cpp_diag["column"] <= seed_diag["endCol"]):
+            raise AssertionError(
+                f"diff {source_path.name}: column outside span\n"
+                f"cpp ={json.dumps(cpp_diag, ensure_ascii=False)}\n"
+                f"seed={json.dumps(seed_diag, ensure_ascii=False)}")
     print(f"ok: diff {source_path.name}")
 
 

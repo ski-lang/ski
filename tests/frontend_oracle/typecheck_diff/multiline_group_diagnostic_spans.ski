@@ -1,0 +1,12 @@
+let a: int = 1;
+a = (
+  "s"
+);
+func f(x: int) { }
+f((
+  "s"
+));
+struct S { x: int; }
+let s = S { x: (
+  "s"
+) };

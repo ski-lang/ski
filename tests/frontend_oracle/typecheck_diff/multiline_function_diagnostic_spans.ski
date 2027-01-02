@@ -1,0 +1,12 @@
+func dup(
+  a: int,
+  a: int
+): int { return a; }
+func order(
+  a = 1,
+  b
+) { return b; }
+func var(
+  ...xs: int,
+  y: int
+): int { return y; }

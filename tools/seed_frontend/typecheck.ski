@@ -85,6 +85,7 @@ package typecheck {
   let tc_decl_init_depth = 0;
   let tc_index_write_depth = 0;
   let tc_deferred_lambdas = {};
+  let tc_pre_emitted_errors = {};
 
   export func register_import_module(source_file, start_offset, path,
                                       module_name) {
@@ -118,6 +119,57 @@ package typecheck {
       "span": sp,
       "notes": []
     });
+  }
+
+  func tc_diag_point_span(sp, line, col, off) {
+    return {
+      "file": sp["file"],
+      "startOffset": off,
+      "endOffset": off,
+      "startLine": line,
+      "startCol": col,
+      "endLine": line,
+      "endCol": col
+    };
+  }
+
+  func tc_diag_point_node(node, line, col, off) {
+    let sp = std.dict.get(node, "span", null);
+    if (sp == null) { return node; }
+    return {"kind": "diag_point",
+            "span": tc_diag_point_span(sp, line, col, off)};
+  }
+
+  func tc_diag_start(node) {
+    if (node == null) { return node; }
+    let sp = std.dict.get(node, "span", null);
+    if (sp == null) { return node; }
+    return tc_diag_point_node(node, sp["startLine"], sp["startCol"],
+                              sp["startOffset"]);
+  }
+
+  func tc_diag_end_brace(node) {
+    if (node == null) { return node; }
+    let sp = std.dict.get(node, "span", null);
+    if (sp == null) { return node; }
+    let col = sp["endCol"] - 1;
+    if (col < 1) { col = 1; }
+    let off = sp["endOffset"] - 1;
+    if (off < sp["startOffset"]) { off = sp["startOffset"]; }
+    return tc_diag_point_node(node, sp["endLine"], col, off);
+  }
+
+  func tc_decl_diag_node(node) {
+    if (node == null) { return node; }
+    let kind = std.dict.get(node, "kind", "");
+    if (kind == "func" || kind == "lambda") {
+      return tc_diag_start(node);
+    }
+    if (kind == "struct" || kind == "enum" || kind == "proto" ||
+        kind == "impl" || kind == "extern_lib") {
+      return tc_diag_end_brace(node);
+    }
+    return node;
   }
 
   func tc_push_scope() {
@@ -3033,6 +3085,9 @@ package typecheck {
   }
 
   func tc_require_node(expected, actual, node, what) {
+    while (node != null && std.dict.get(node, "kind", "") == "group") {
+      node = node["fields"]["expr"];
+    }
     if (tc_gen_active && node != null && node["kind"] == "ident") {
       tc_refine_gen_send(node["fields"]["value"], expected);
     }
@@ -3329,6 +3384,7 @@ package typecheck {
 
   func tc_check_export_annotations(fields, node) {
     if (!std.dict.get(fields, "exported", false)) { return; }
+    let anode = tc_diag_start(node);
     let fname = std.dict.get(fields, "name", "");
     let ptypes = std.dict.get(fields, "param_types", null);
     let params = std.dict.get(fields, "params", []);
@@ -3351,14 +3407,14 @@ package typecheck {
         tc_add_warning(
           "TYP0002",
           "parameter " + pn + " of " + fname +
-          " has no type annotation", node);
+          " has no type annotation", anode);
       }
       i += 1;
     }
     if (std.dict.get(fields, "return_type", "") == "") {
       tc_add_warning(
         "TYP0002",
-        "function " + fname + " has no return type annotation", node);
+        "function " + fname + " has no return type annotation", anode);
     }
   }
 
@@ -3405,6 +3461,7 @@ package typecheck {
   func tc_validate_generic_fields(fields, node) {
     let gparams = std.dict.get(fields, "generic_params", []);
     if ((gparams).length == 0) { return; }
+    let dnode = tc_decl_diag_node(node);
     let gcons = std.dict.get(fields, "generic_constraints", []);
     let gdefs = std.dict.get(fields, "generic_defaults", []);
     let seen_default = false;
@@ -3416,7 +3473,7 @@ package typecheck {
         seen_default = true;
       } else if (seen_default) {
         tc_add_error("TYP0001",
-                     "default type parameters must be trailing", node);
+                     "default type parameters must be trailing", dnode);
         break;
       }
       i += 1;
@@ -3425,7 +3482,7 @@ package typecheck {
     while (i < (gparams).length()) {
       let cons = "any";
       if (i < (gcons).length()) { cons = gcons[i]; }
-      tc_validate_generic_constraint_syntax(cons, gparams[i], node);
+      tc_validate_generic_constraint_syntax(cons, gparams[i], dnode);
       i += 1;
     }
     i = 0;
@@ -3442,7 +3499,7 @@ package typecheck {
           tc_add_error(
             "TYP0001",
             "default type " + tc_type_display(def) +
-            " does not satisfy the constraint for " + gparams[i], node);
+            " does not satisfy the constraint for " + gparams[i], dnode);
         }
       }
       i += 1;
@@ -3465,7 +3522,7 @@ package typecheck {
                   "TYP0001",
                   "ref " + inner + " requires " + inner +
                   " to be a value type, but its constraint admits ref types",
-                  node);
+                  dnode);
               }
             }
             gi += 1;
@@ -4437,7 +4494,8 @@ package typecheck {
     };
   }
 
-  func tc_validate_method(node, owner, is_struct) {
+  func tc_validate_method(node, owner, is_struct, owner_node) {
+    let dnode = tc_diag_end_brace(owner_node);
     let fields = node["fields"];
     let params = fields["params"];
     let name = fields["name"];
@@ -4445,31 +4503,31 @@ package typecheck {
     let has_self = false;
     if ((params).length() > 0 && params[0] == "self") { has_self = true; }
     if (inout && !is_struct) {
-      tc_add_error("TYP0001", "&self requires a struct type", node);
+      tc_add_error("RNT0001", "&self requires a struct type", dnode);
     }
     if (!has_self) {
       if (name == "new") {
         if (!is_struct) {
-          tc_add_error("TYP0001", "constructor requires a struct type", node);
+          tc_add_error("RNT0001", "constructor requires a struct type", dnode);
         }
         let ret_decl = std.dict.get(fields, "return_type", "");
         if (ret_decl != "") {
-          tc_add_error("TYP0001", "constructor return type is implicit", node);
+          tc_add_error("RNT0001", "constructor return type is implicit", dnode);
         }
       } else if ((params).length() > 0) {
-        tc_add_error("TYP0001",
-                     "method first parameter must be self", node);
+        tc_add_error("RNT0001",
+                     "method first parameter must be self", dnode);
       } else {
-        tc_add_error("TYP0001", "method requires self", node);
+        tc_add_error("RNT0001", "method requires self", dnode);
       }
     } else {
       let annotated = std.dict.get(fields, "param_types", null);
       if (annotated != null) {
         let st = annotated[0];
         if (inout && st != "") {
-          tc_add_error("TYP0001", "&self cannot declare a type", node);
+          tc_add_error("RNT0001", "&self cannot declare a type", dnode);
         } else if (st != "" && st != owner) {
-          tc_add_error("TYP0001", "method self has an invalid type", node);
+          tc_add_error("RNT0001", "method self has an invalid type", dnode);
         }
       }
       if (tc_param_default_at(fields, 0) != null) {
@@ -4478,10 +4536,10 @@ package typecheck {
           tc_add_error(
             "RNT0001",
             "decorated method " + name +
-            " cannot have a default self parameter", node);
+            " cannot have a default self parameter", dnode);
         }
         tc_add_error("RNT0001", "method self cannot have a default value",
-                     node);
+                     dnode);
       }
     }
   }
@@ -5483,7 +5541,7 @@ package typecheck {
     while (i < (ms).length()) {
       let m = ms[i];
       let mname = m["fields"]["name"];
-      tc_validate_method(m, name, true);
+      tc_validate_method(m, name, true, node);
       methods[mname] = tc_make_method_sig(m, name, true, gparams);
       i += 1;
     }
@@ -5547,6 +5605,7 @@ package typecheck {
   }
 
   func tc_predeclare_proto(node) {
+    let dnode = tc_diag_end_brace(node);
     let fields = node["fields"];
     let name = fields["name"];
     let gparams = std.dict.get(fields, "generic_params", []);
@@ -5561,32 +5620,37 @@ package typecheck {
       let has_self = (params).length() > 0 && params[0] == "self";
       if (!has_self) {
         tc_add_error("TYP0001",
-                     "proto method " + mname + " must start with self", m);
+                     "proto method " + mname + " must start with self", dnode);
       }
       let annotated = std.dict.get(mf, "param_types", null);
       if (has_self && annotated != null && annotated[0] != "") {
         tc_add_error("TYP0001",
-                     "proto method " + mname + " self must be untyped", m);
-      }
-      if (std.dict.get(mf, "variadic", false)) {
-        tc_add_error("RNT0001", "proto methods cannot be variadic", node);
+                     "proto method " + mname + " self must be untyped", dnode);
       }
       let mdefs = std.dict.get(mf, "param_defaults", null);
+      let def_at = -1;
       if (mdefs != null) {
         let mi = 0;
         while (mi < (mdefs).length()) {
           if (mdefs[mi] != null) {
-            tc_add_error("RNT0001",
-                         "proto method " + mname +
-                         " cannot have default parameter values", node);
+            def_at = mi;
             mi = (mdefs).length();
           } else {
             mi += 1;
           }
         }
       }
+      let is_var = std.dict.get(mf, "variadic", false);
+      let var_at = std.dict.get(mf, "variadic_index", -1);
+      if (is_var && (def_at < 0 || var_at < 0 || var_at <= def_at)) {
+        tc_add_error("RNT0001", "proto methods cannot be variadic", dnode);
+      } else if (def_at >= 0) {
+        tc_add_error("RNT0001",
+                     "proto method " + mname +
+                     " cannot have default parameter values", dnode);
+      }
       if (std.dict.has(methods, mname) == 1) {
-        tc_add_error("TYP0001", "proto method repeated " + mname, m);
+        tc_add_error("TYP0001", "proto method repeated " + mname, dnode);
       }
       let sig = tc_make_sig(m, name, gparams);
       sig["inout"] = std.dict.get(mf, "inout_receiver", false);
@@ -5631,7 +5695,7 @@ package typecheck {
     while (i < (list).length()) {
       let m = list[i];
       let mname = m["fields"]["name"];
-      tc_validate_method(m, name, is_struct);
+      tc_validate_method(m, name, is_struct, node);
       methods[mname] = tc_make_method_sig(m, name, is_struct, owner_gparams);
       i += 1;
     }
@@ -10495,6 +10559,91 @@ package typecheck {
     return tc_function_sig_type(temp);
   }
 
+  func tc_value_has_error_node(v) {
+    if (v == null) { return false; }
+    let tk = std.type.kind_of(v);
+    if (tk == "list") {
+      let i = 0;
+      while (i < (v).length()) {
+        if (tc_value_has_error_node(v[i])) { return true; }
+        i += 1;
+      }
+      return false;
+    }
+    if (tk != "dict") { return false; }
+    if (std.dict.has(v, "kind") == 1) {
+      if (v["kind"] == "error") { return true; }
+      if (std.dict.has(v, "fields") == 1) {
+        return tc_value_has_error_node(v["fields"]);
+      }
+    }
+    let ks = std.dict.keys(v);
+    let i = 0;
+    while (i < (ks).length()) {
+      if (tc_value_has_error_node(v[ks[i]])) { return true; }
+      i += 1;
+    }
+    return false;
+  }
+
+  func tc_emit_error_node(node) {
+    let efields = node["fields"];
+    let emsg = std.dict.get(efields, "message", "");
+    let ecode = std.dict.get(efields, "code", "PAR0001");
+    if (emsg == "") {
+      tc_add_error(ecode,
+                   "unexpected token '" + efields["token"] + "'", node);
+    } else {
+      tc_add_error(ecode, emsg, node);
+    }
+  }
+
+  func tc_prescan_node(node) {
+    if (node == null) { return; }
+    let kind = std.dict.get(node, "kind", "");
+    if (kind == "error") {
+      let key = tc_node_key(node);
+      if (key == "" || std.dict.has(tc_pre_emitted_errors, key) != 1) {
+        if (key != "") { tc_pre_emitted_errors[key] = true; }
+        tc_emit_error_node(node);
+      }
+      return;
+    }
+    let fields = std.dict.get(node, "fields", null);
+    if (fields == null) { return; }
+    let ks = std.dict.keys(fields);
+    let i = 0;
+    while (i < (ks).length()) {
+      tc_prescan_value(fields[ks[i]]);
+      i += 1;
+    }
+  }
+
+  func tc_prescan_value(v) {
+    if (v == null) { return; }
+    let tk = std.type.kind_of(v);
+    if (tk == "list") {
+      let i = 0;
+      while (i < (v).length()) {
+        tc_prescan_value(v[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (tk != "dict") { return; }
+    if (std.dict.has(v, "kind") == 1 &&
+        std.dict.has(v, "fields") == 1) {
+      tc_prescan_node(v);
+      return;
+    }
+    let ks = std.dict.keys(v);
+    let i = 0;
+    while (i < (ks).length()) {
+      tc_prescan_value(v[ks[i]]);
+      i += 1;
+    }
+  }
+
   func tc_check_node(node) {
     if (node == null) { return "any"; }
     let kind = std.dict.get(node, "kind", "");
@@ -10736,6 +10885,10 @@ package typecheck {
       tc_decl_init_depth -= 1;
       let ty = actual;
       let suppress_any_warning = false;
+      if (fields["value"] != null &&
+          tc_value_has_error_node(fields["value"])) {
+        suppress_any_warning = true;
+      }
       if (tc_error_count > err_before) {
         let lerrm = tc_last_error_message;
         let seed_only =
@@ -10751,9 +10904,21 @@ package typecheck {
         ty = declared;
       } else if (actual == "any" && fields["value"] != null &&
                  declared == null && !suppress_any_warning) {
+        let wnode = node;
+        let lsp = std.dict.get(node, "span", null);
+        let vnode = fields["value"];
+        while (vnode != null &&
+               std.dict.get(vnode, "kind", "") == "group") {
+          vnode = vnode["fields"]["expr"];
+        }
+        let vsp = std.dict.get(vnode, "span", null);
+        if (lsp != null && vsp != null &&
+            lsp["startLine"] != lsp["endLine"]) {
+          wnode = vnode;
+        }
         tc_add_warning(
           "TYP0002",
-          "cannot infer a type for " + name + "; annotate it", node);
+          "cannot infer a type for " + name + "; annotate it", wnode);
       }
       let bkey = tc_node_key(node);
       if (bkey != "") {
@@ -11071,7 +11236,8 @@ package typecheck {
       let name = node["fields"]["name"];
       tc_add_warning(
         "TYP0002",
-        "cannot infer a type for " + name + "; annotate it", node);
+        "cannot infer a type for " + name + "; annotate it",
+        tc_diag_end_brace(node));
       tc_define_var(name, "any", node, false);
       return "void";
     }
@@ -11106,14 +11272,10 @@ package typecheck {
     if (kind == "export_package") { return "void"; }
     if (kind == "import") { tc_bind_import(node); return "void"; }
     if (kind == "error") {
-      let efields = node["fields"];
-      let emsg = std.dict.get(efields, "message", "");
-      let ecode = std.dict.get(efields, "code", "PAR0001");
-      if (emsg == "") {
-        tc_add_error(ecode,
-                     "unexpected token '" + efields["token"] + "'", node);
-      } else {
-        tc_add_error(ecode, emsg, node);
+      let key = tc_node_key(node);
+      if (key == "" || std.dict.has(tc_pre_emitted_errors, key) != 1) {
+        if (key != "") { tc_pre_emitted_errors[key] = true; }
+        tc_emit_error_node(node);
       }
       return "any";
     }
@@ -11785,15 +11947,16 @@ package typecheck {
     if (decorators == null || (decorators).length() == 0) { return; }
     let params = fields["params"];
     let name = fields["name"];
+    let dstart = tc_diag_start(node);
     if (owner != null) {
       let has_self = (params).length() > 0 && params[0] == "self";
       if (name == "new" && !has_self) {
         tc_add_error("RNT0001",
-                     "constructor " + name + " cannot have decorators", node);
+                     "constructor " + name + " cannot have decorators", dstart);
       } else if (!has_self) {
         tc_add_error("RNT0001",
                      "decorated method " + name + " must start with self",
-                     node);
+                     dstart);
       }
       let ppats = std.dict.get(fields, "param_patterns", null);
       if (ppats != null) {
@@ -11807,7 +11970,7 @@ package typecheck {
           tc_add_error(
             "RNT0001",
             "decorated method " + name +
-            " parameters cannot use destructuring patterns", node);
+            " parameters cannot use destructuring patterns", dstart);
         }
       }
     }
@@ -11840,7 +12003,9 @@ package typecheck {
     }
     if (!tc_is_callable_type(result_ty)) {
       let err_node = top;
-      if (top_fn_return && owner == null) { err_node = node; }
+      if (top_fn_return && owner == null) {
+        err_node = tc_diag_end_brace(node);
+      }
       tc_add_error("TYP0001",
                    "expected callable, got " +
                    tc_callable_error_name(result_ty), err_node);
@@ -11849,6 +12014,7 @@ package typecheck {
 
   func tc_check_function(node, owner) {
     let fields = node["fields"];
+    let fdnode = tc_diag_start(node);
     tc_validate_generic_fields(fields, node);
     if (owner == null) { tc_check_export_annotations(fields, node); }
     tc_check_decorators(node, owner);
@@ -11863,7 +12029,7 @@ package typecheck {
           if (std.dict.has(seen_params, pn) == 1) {
             tc_add_error("RNT0001",
                          "duplicate parameter " + pn +
-                         " in function " + fields["name"], node);
+                         " in function " + fields["name"], fdnode);
           } else {
             seen_params[pn] = true;
           }
@@ -11874,7 +12040,7 @@ package typecheck {
     let variadic_index = std.dict.get(fields, "variadic_index", -1);
     if (variadic_index >= 0) {
       if (variadic_index != (params).length() - 1) {
-        tc_add_error("RNT0001", "variadic parameter must be last", node);
+        tc_add_error("RNT0001", "variadic parameter must be last", fdnode);
       }
     }
     let pdefaults = std.dict.get(fields, "param_defaults", null);
@@ -11885,7 +12051,7 @@ package typecheck {
         let has_def = pi < (pdefaults).length() && pdefaults[pi] != null;
         if (pi == variadic_index && has_def) {
           tc_add_error("RNT0001",
-                       "variadic parameter cannot have a default value", node);
+                       "variadic parameter cannot have a default value", fdnode);
         }
         if (pi != variadic_index) {
           if (has_def) {
@@ -11894,7 +12060,7 @@ package typecheck {
             tc_add_error("RNT0001",
                          "parameter " + params[pi] +
                          " without default cannot follow a parameter with default",
-                         node);
+                         fdnode);
           }
         }
         pi += 1;
@@ -12327,6 +12493,7 @@ package typecheck {
     tc_defer_refs = [];
     tc_defer_seen = {};
     tc_defer_failed = false;
+    tc_pre_emitted_errors = {};
     tc_gen_active = false;
     tc_gen_yield_expected = null;
     tc_gen_send_expected = null;
@@ -12355,6 +12522,7 @@ package typecheck {
     tc_bound_imports = {};
     let items = program["fields"]["items"];
     tc_exports_map = tc_collect_exports(items);
+    tc_prescan_node(program);
     tc_validate_defers(items);
     tc_defer_failed = false;
     tc_collect(items);

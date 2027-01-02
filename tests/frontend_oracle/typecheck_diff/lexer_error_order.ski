@@ -1,0 +1,5 @@
+let x: int = "s";
+let s = "unterminated
+let c: int = 1;
+let ch = 'a;
+let b = b'a;
