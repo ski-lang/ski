@@ -80,12 +80,23 @@ package typecheck {
   let tc_hashable_seen = {};
   let tc_narrowed = {};
   let tc_narrow_stack = [];
+  let tc_narrow_cow = false;
+  let tc_narrow_rev = 1;
+  let tc_narrow_rev_seq = 1;
+  let tc_scope_cow: list<any> = [false];
+  let tc_scope_rev: list<any> = [1];
+  let tc_scope_rev_seq = 1;
   let tc_no_union_narrow = 0;
   let tc_force_element_depth = 0;
   let tc_decl_init_depth = 0;
   let tc_index_write_depth = 0;
   let tc_deferred_lambdas = {};
   let tc_pre_emitted_errors = {};
+  let tc_profile_enabled = false;
+  let tc_profile_counts = {};
+  let tc_profile_times = {};
+  let tc_profile_phases = {};
+  let tc_profile_kinds = {};
 
   export func register_import_module(source_file, start_offset, path,
                                       module_name) {
@@ -119,6 +130,26 @@ package typecheck {
       "span": sp,
       "notes": []
     });
+  }
+
+  func tc_prof_inc(key) {
+    let cur = std.dict.get(tc_profile_counts, key, 0);
+    tc_profile_counts[key] = cur + 1;
+  }
+
+  func tc_prof_add_ms(key, dt) {
+    let cur = std.dict.get(tc_profile_times, key, 0);
+    tc_profile_times[key] = cur + dt;
+  }
+
+  export func get_profile_stats() {
+    return {
+      "enabled": tc_profile_enabled,
+      "counts": tc_profile_counts,
+      "times_ms": tc_profile_times,
+      "phases_ms": tc_profile_phases,
+      "node_kinds": tc_profile_kinds
+    };
   }
 
   func tc_diag_point_span(sp, line, col, off) {
@@ -172,25 +203,77 @@ package typecheck {
     return node;
   }
 
+  func tc_narrow_prepare() {
+    if (tc_narrow_cow) {
+      tc_narrowed = tc_meta_copy_dict(tc_narrowed);
+      tc_narrow_cow = false;
+    }
+    tc_narrow_rev_seq += 1;
+    tc_narrow_rev = tc_narrow_rev_seq;
+  }
+
+  func tc_narrow_snapshot_state() {
+    let out = {"dict": tc_narrowed, "rev": tc_narrow_rev};
+    tc_narrow_cow = true;
+    return out;
+  }
+
+  func tc_narrow_restore_state(snap) {
+    tc_narrowed = snap["dict"];
+    tc_narrow_rev = snap["rev"];
+    tc_narrow_cow = true;
+  }
+
+  func tc_scope_prepare(idx) {
+    if (idx < (tc_scope_cow).length() && tc_scope_cow[idx] == true) {
+      tc_scopes[idx] = tc_meta_copy_dict(tc_scopes[idx]);
+      tc_scope_cow[idx] = false;
+    }
+    tc_scope_rev_seq += 1;
+    tc_scope_rev[idx] = tc_scope_rev_seq;
+  }
+
   func tc_push_scope() {
+    let prof_t = 0;
+    if (tc_profile_enabled) {
+      tc_prof_inc("scope_push");
+      prof_t = std.time.monotonic_ms();
+    }
     tc_scopes.append_in_place({});
+    tc_scope_cow.append_in_place(false);
+    tc_scope_rev_seq += 1;
+    tc_scope_rev.append_in_place(tc_scope_rev_seq);
     tc_field_scopes.append_in_place({});
-    tc_narrow_stack.append_in_place(tc_meta_copy_dict(tc_narrowed));
+    tc_narrow_stack.append_in_place(tc_narrow_snapshot_state());
+    if (tc_profile_enabled) {
+      tc_prof_add_ms("scope_push", std.time.monotonic_ms() - prof_t);
+    }
   }
 
   func tc_pop_scope() {
+    let prof_t = 0;
+    if (tc_profile_enabled) {
+      tc_prof_inc("scope_pop");
+      prof_t = std.time.monotonic_ms();
+    }
     tc_scopes.remove_at_in_place((tc_scopes).length() - 1);
+    tc_scope_cow.remove_at_in_place((tc_scope_cow).length() - 1);
+    tc_scope_rev.remove_at_in_place((tc_scope_rev).length() - 1);
     tc_field_scopes.remove_at_in_place((tc_field_scopes).length() - 1);
     let at = (tc_narrow_stack).length() - 1;
     if (at >= 0) {
       let snap = tc_narrow_stack[at];
       tc_narrow_stack.remove_at_in_place(at);
-      tc_narrowed = snap;
+      tc_narrow_restore_state(snap);
+    }
+    if (tc_profile_enabled) {
+      tc_prof_add_ms("scope_pop", std.time.monotonic_ms() - prof_t);
     }
   }
 
   func tc_define_var(name, ty, node, annotated) {
     let idx = (tc_scopes).length() - 1;
+    tc_scope_prepare(idx);
     if (annotated) {
       tc_scopes[idx][name] = ty;
     } else {
@@ -200,11 +283,13 @@ package typecheck {
       tc_field_scopes[idx][name] = {};
     }
     if (std.dict.has(tc_narrowed, name) == 1) {
+      tc_narrow_prepare();
       std.dict.delete_in_place(tc_narrowed, name);
     }
   }
 
   func tc_set_global(name, ty) {
+    tc_scope_prepare(0);
     tc_scopes[0][name] = ty;
   }
 
@@ -235,6 +320,7 @@ package typecheck {
     while (i >= 0) {
       let sc = tc_scopes[i];
       if (std.dict.has(sc, name) == 1) {
+        tc_scope_prepare(i);
         tc_scopes[i][name] = raw;
         return;
       }
@@ -1760,6 +1846,8 @@ package typecheck {
   func tc_narrow_apply_map(map) {
     if (map == null) { return; }
     let keys = std.dict.keys(map);
+    if ((keys).length() == 0) { return; }
+    tc_narrow_prepare();
     let i = 0;
     while (i < (keys).length()) {
       tc_narrowed[keys[i]] = map[keys[i]];
@@ -1784,41 +1872,93 @@ package typecheck {
            node["fields"]["value"] == "null";
   }
 
-  func tc_flow_copy_scopes(scopes) {
-    let out = [];
+  func tc_flow_snapshot() {
+    let prof_t = 0;
+    if (tc_profile_enabled) {
+      tc_prof_inc("flow_snapshot");
+      prof_t = std.time.monotonic_ms();
+    }
+    let scopes = [];
+    let revs = [];
     let i = 0;
-    while (i < (scopes).length()) {
-      out.append_in_place(tc_meta_copy_dict(scopes[i]));
+    while (i < (tc_scopes).length()) {
+      scopes.append_in_place(tc_scopes[i]);
+      revs.append_in_place(tc_scope_rev[i]);
+      tc_scope_cow[i] = true;
       i += 1;
+    }
+    let out = {"scopes": scopes, "scope_revs": revs,
+               "narrow": tc_narrowed, "narrow_rev": tc_narrow_rev};
+    tc_narrow_cow = true;
+    if (tc_profile_enabled) {
+      tc_prof_add_ms("flow_snapshot", std.time.monotonic_ms() - prof_t);
     }
     return out;
   }
 
-  func tc_flow_snapshot() {
-    return {"scopes": tc_flow_copy_scopes(tc_scopes),
-            "narrow": tc_meta_copy_dict(tc_narrowed)};
-  }
-
   func tc_flow_restore(snap) {
+    let prof_t = 0;
+    if (tc_profile_enabled) {
+      tc_prof_inc("flow_restore");
+      prof_t = std.time.monotonic_ms();
+    }
     let ss = snap["scopes"];
+    let rs = snap["scope_revs"];
     let i = 0;
     while (i < (tc_scopes).length() && i < (ss).length()) {
-      tc_scopes[i] = tc_meta_copy_dict(ss[i]);
+      tc_scopes[i] = ss[i];
+      if (i < (tc_scope_rev).length()) { tc_scope_rev[i] = rs[i]; }
+      tc_scope_cow[i] = true;
       i += 1;
     }
-    tc_narrowed = tc_meta_copy_dict(snap["narrow"]);
+    tc_narrowed = snap["narrow"];
+    tc_narrow_rev = snap["narrow_rev"];
+    tc_narrow_cow = true;
+    if (tc_profile_enabled) {
+      tc_prof_add_ms("flow_restore", std.time.monotonic_ms() - prof_t);
+    }
   }
 
   func tc_flow_merge(base, branches, include_base) {
+    let prof_t = 0;
+    if (tc_profile_enabled) {
+      tc_prof_inc("flow_merge");
+      prof_t = std.time.monotonic_ms();
+    }
     let bscopes = base["scopes"];
+    let brevs = base["scope_revs"];
     let bnarrow = base["narrow"];
+    let bnrev = base["narrow_rev"];
     if ((branches).length() == 0) {
       tc_flow_restore(base);
+      if (tc_profile_enabled) {
+        tc_prof_add_ms("flow_merge", std.time.monotonic_ms() - prof_t);
+      }
       return;
     }
     let out_scopes = [];
+    let out_revs = [];
+    let out_shared = [];
     let si = 0;
     while (si < (bscopes).length()) {
+      let same = true;
+      let bri = 0;
+      while (bri < (branches).length()) {
+        let brs = branches[bri]["scopes"];
+        let brv = branches[bri]["scope_revs"];
+        if (si >= (brs).length() || si >= (brv).length() ||
+            brv[si] != brevs[si]) {
+          same = false;
+        }
+        bri += 1;
+      }
+      if (same) {
+        out_scopes.append_in_place(bscopes[si]);
+        out_revs.append_in_place(brevs[si]);
+        out_shared.append_in_place(true);
+        si += 1;
+        continue;
+      }
       let base_sc = bscopes[si];
       let keys = [];
       let seen = {};
@@ -1892,50 +2032,74 @@ package typecheck {
         }
         kix += 1;
       }
+      tc_scope_rev_seq += 1;
       out_scopes.append_in_place(out);
+      out_revs.append_in_place(tc_scope_rev_seq);
+      out_shared.append_in_place(false);
       si += 1;
     }
-    let out_narrow = {};
-    let bkeys = std.dict.keys(bnarrow);
-    let nk = 0;
-    while (nk < (bkeys).length()) {
-      let key = bkeys[nk];
-      let val = bnarrow[key];
-      let keep = true;
-      let ci = 0;
-      while (ci < (branches).length()) {
-        let bv = std.dict.get(branches[ci]["narrow"], key, null);
-        if (bv == null || bv != val) { keep = false; }
-        ci += 1;
-      }
-      if (keep) { out_narrow[key] = val; }
-      nk += 1;
+    let nsame = true;
+    let nsi = 0;
+    while (nsi < (branches).length()) {
+      if (branches[nsi]["narrow_rev"] != bnrev) { nsame = false; }
+      nsi += 1;
     }
-    if (!include_base && (branches).length() > 0) {
-      let bk0 = std.dict.keys(branches[0]["narrow"]);
-      let ki = 0;
-      while (ki < (bk0).length()) {
-        let key = bk0[ki];
-        if (std.string.contains(key, ".") == 0) {
-          let val = branches[0]["narrow"][key];
-          let same = true;
-          let ci = 0;
-          while (ci < (branches).length()) {
-            let bv = std.dict.get(branches[ci]["narrow"], key, null);
-            if (bv == null || bv != val) { same = false; }
-            ci += 1;
-          }
-          if (same) { out_narrow[key] = val; }
+    let out_narrow = bnarrow;
+    let out_narrow_rev = bnrev;
+    let out_narrow_shared = true;
+    if (!nsame) {
+      out_narrow = {};
+      let bkeys = std.dict.keys(bnarrow);
+      let nk = 0;
+      while (nk < (bkeys).length()) {
+        let key = bkeys[nk];
+        let val = bnarrow[key];
+        let keep = true;
+        let ci = 0;
+        while (ci < (branches).length()) {
+          let bv = std.dict.get(branches[ci]["narrow"], key, null);
+          if (bv == null || bv != val) { keep = false; }
+          ci += 1;
         }
-        ki += 1;
+        if (keep) { out_narrow[key] = val; }
+        nk += 1;
       }
+      if (!include_base && (branches).length() > 0) {
+        let bk0 = std.dict.keys(branches[0]["narrow"]);
+        let ki = 0;
+        while (ki < (bk0).length()) {
+          let key = bk0[ki];
+          if (std.string.contains(key, ".") == 0) {
+            let val = branches[0]["narrow"][key];
+            let same = true;
+            let ci = 0;
+            while (ci < (branches).length()) {
+              let bv = std.dict.get(branches[ci]["narrow"], key, null);
+              if (bv == null || bv != val) { same = false; }
+              ci += 1;
+            }
+            if (same) { out_narrow[key] = val; }
+          }
+          ki += 1;
+        }
+      }
+      tc_narrow_rev_seq += 1;
+      out_narrow_rev = tc_narrow_rev_seq;
+      out_narrow_shared = false;
     }
     let idx = 0;
     while (idx < (tc_scopes).length() && idx < (out_scopes).length()) {
       tc_scopes[idx] = out_scopes[idx];
+      if (idx < (tc_scope_rev).length()) { tc_scope_rev[idx] = out_revs[idx]; }
+      tc_scope_cow[idx] = out_shared[idx];
       idx += 1;
     }
     tc_narrowed = out_narrow;
+    tc_narrow_rev = out_narrow_rev;
+    tc_narrow_cow = out_narrow_shared;
+    if (tc_profile_enabled) {
+      tc_prof_add_ms("flow_merge", std.time.monotonic_ms() - prof_t);
+    }
   }
 
   func tc_path_type_from_parts(parts) {
@@ -1970,6 +2134,19 @@ package typecheck {
   }
 
   func tc_narrow_condition(node) {
+    let prof_t = 0;
+    if (tc_profile_enabled) {
+      tc_prof_inc("narrow_condition");
+      prof_t = std.time.monotonic_ms();
+    }
+    let out = tc_narrow_condition_inner(node);
+    if (tc_profile_enabled) {
+      tc_prof_add_ms("narrow_condition", std.time.monotonic_ms() - prof_t);
+    }
+    return out;
+  }
+
+  func tc_narrow_condition_inner(node) {
     let out: dict<string, any> = {"then": {}, "else": {}};
     if (node == null) { return out; }
     let kind = node["kind"];
@@ -1987,20 +2164,20 @@ package typecheck {
       let op = fields["op"];
       if (op == "&&") {
         let a = tc_narrow_condition(fields["left"]);
-        let saved = tc_meta_copy_dict(tc_narrowed);
+        let saved = tc_narrow_snapshot_state();
         tc_narrow_apply_map(a["then"]);
         let b = tc_narrow_condition(fields["right"]);
-        tc_narrowed = saved;
+        tc_narrow_restore_state(saved);
         out["then"] = tc_narrow_merge_into({}, a["then"]);
         out["then"] = tc_narrow_merge_into(out["then"], b["then"]);
         return out;
       }
       if (op == "||") {
         let a = tc_narrow_condition(fields["left"]);
-        let saved = tc_meta_copy_dict(tc_narrowed);
+        let saved = tc_narrow_snapshot_state();
         tc_narrow_apply_map(a["else"]);
         let b = tc_narrow_condition(fields["right"]);
-        tc_narrowed = saved;
+        tc_narrow_restore_state(saved);
         out["else"] = tc_narrow_merge_into({}, a["else"]);
         out["else"] = tc_narrow_merge_into(out["else"], b["else"]);
         return out;
@@ -2115,11 +2292,13 @@ package typecheck {
   func tc_narrow_invalidate_path(path: string) {
     if (path == null || path == "") { return; }
     let keys = std.dict.keys(tc_narrowed);
+    let prepared = false;
     let i = 0;
     while (i < (keys).length()) {
       let key = keys[i];
       if (key == path ||
           std.string.starts_with(key, path + ".") == 1) {
+        if (!prepared) { tc_narrow_prepare(); prepared = true; }
         std.dict.delete_in_place(tc_narrowed, key);
       }
       i += 1;
@@ -2129,6 +2308,7 @@ package typecheck {
   func tc_narrow_invalidate_root(root: string, include_simple: bool) {
     if (root == null || root == "") { return; }
     let keys = std.dict.keys(tc_narrowed);
+    let prepared = false;
     let i = 0;
     while (i < (keys).length()) {
       let key = keys[i];
@@ -2136,6 +2316,7 @@ package typecheck {
       let match_root = key == root ||
                        std.string.starts_with(key, root + ".") == 1;
       if (match_root && (include_simple || has_dot)) {
+        if (!prepared) { tc_narrow_prepare(); prepared = true; }
         std.dict.delete_in_place(tc_narrowed, key);
       }
       i += 1;
@@ -6393,14 +6574,14 @@ package typecheck {
     let right = "any";
     if (op == "&&" || op == "||") {
       let maps = tc_narrow_condition(fields["left"]);
-      let saved = tc_meta_copy_dict(tc_narrowed);
+      let saved = tc_narrow_snapshot_state();
       if (op == "&&") {
         tc_narrow_apply_map(maps["then"]);
       } else {
         tc_narrow_apply_map(maps["else"]);
       }
       right = tc_check_node(fields["right"]);
-      tc_narrowed = saved;
+      tc_narrow_restore_state(saved);
     } else {
       right = tc_check_node(fields["right"]);
     }
@@ -6575,13 +6756,13 @@ package typecheck {
     let fields = node["fields"];
     tc_check_node(fields["cond"]);
     let maps = tc_narrow_condition(fields["cond"]);
-    let saved = tc_meta_copy_dict(tc_narrowed);
+    let saved = tc_narrow_snapshot_state();
     tc_narrow_apply_map(maps["then"]);
     let a = tc_check_node(fields["then"]);
-    tc_narrowed = tc_meta_copy_dict(saved);
+    tc_narrow_restore_state(saved);
     tc_narrow_apply_map(maps["else"]);
     let b = tc_check_node(fields["else"]);
-    tc_narrowed = saved;
+    tc_narrow_restore_state(saved);
     if (a == b) { return a; }
     return tc_join_types(a, b);
   }
@@ -9691,6 +9872,7 @@ package typecheck {
         narrowed = tc_narrow_include(narrowed, target);
       }
       if (subj_path != "" && narrowed != subj_ty) {
+        tc_narrow_prepare();
         tc_narrowed[subj_path] = narrowed;
       }
       tc_push_scope();
@@ -10650,6 +10832,11 @@ package typecheck {
   func tc_check_node(node) {
     if (node == null) { return "any"; }
     let kind = std.dict.get(node, "kind", "");
+    if (tc_profile_enabled) {
+      tc_prof_inc("check_node");
+      let pcount = std.dict.get(tc_profile_kinds, kind, 0);
+      tc_profile_kinds[kind] = pcount + 1;
+    }
     if (kind == "generic_value") { return tc_generic_value_type(node); }
     if (kind == "do_block") { return tc_check_do_block_expr(node); }
     if (kind == "yield") {
@@ -11061,7 +11248,6 @@ package typecheck {
       tc_check_node(fields["cond"]);
       let maps = tc_narrow_condition(fields["cond"]);
       let base = tc_flow_snapshot();
-      tc_flow_restore(base);
       tc_narrow_apply_map(maps["then"]);
       tc_check_node(fields["then"]);
       let then_snap = tc_flow_snapshot();
@@ -11094,7 +11280,6 @@ package typecheck {
       tc_check_node(fields["cond"]);
       let maps = tc_narrow_condition(fields["cond"]);
       let base = tc_flow_snapshot();
-      tc_flow_restore(base);
       tc_narrow_apply_map(maps["then"]);
       tc_check_node(fields["body"]);
       let body_snap = tc_flow_snapshot();
@@ -12473,6 +12658,13 @@ package typecheck {
   }
 
   export func typecheck_program(program, module_name = "") {
+    tc_profile_enabled = std.env.get("SKI_TC_PROFILE", "") != "";
+    tc_profile_counts = {};
+    tc_profile_times = {};
+    tc_profile_phases = {};
+    tc_profile_kinds = {};
+    let prof_t0 = 0;
+    if (tc_profile_enabled) { prof_t0 = std.time.monotonic_ms(); }
     tc_current_source = std.dict.get(program["span"], "file", "");
     tc_current_module = module_name;
     if (tc_current_module == "") { tc_current_module = "main"; }
@@ -12518,21 +12710,52 @@ package typecheck {
     tc_field_scopes = [{}];
     tc_hashable_seen = {};
     tc_narrowed = {};
+    tc_narrow_cow = false;
+    tc_narrow_rev_seq = 1;
+    tc_narrow_rev = 1;
     tc_narrow_stack = [];
+    tc_scope_cow = [false];
+    tc_scope_rev_seq = 1;
+    tc_scope_rev = [1];
     tc_import_aliases = {};
     tc_type_aliases = {};
     tc_import_selected = {};
     tc_bound_imports = {};
+    let prof_t = prof_t0;
     let items = program["fields"]["items"];
     tc_exports_map = tc_collect_exports(items);
+    if (tc_profile_enabled) {
+      let now = std.time.monotonic_ms();
+      tc_profile_phases["exports"] = now - prof_t;
+      prof_t = now;
+    }
     tc_prescan_node(program);
+    if (tc_profile_enabled) {
+      let now = std.time.monotonic_ms();
+      tc_profile_phases["prescan"] = now - prof_t;
+      prof_t = now;
+    }
     tc_validate_defers(items);
     tc_defer_failed = false;
+    if (tc_profile_enabled) {
+      let now = std.time.monotonic_ms();
+      tc_profile_phases["defers"] = now - prof_t;
+      prof_t = now;
+    }
     tc_collect(items);
+    if (tc_profile_enabled) {
+      let now = std.time.monotonic_ms();
+      tc_profile_phases["collect"] = now - prof_t;
+      prof_t = now;
+    }
     let i = 0;
     while (i < (items).length()) {
       tc_check_node(items[i]);
       i += 1;
+    }
+    if (tc_profile_enabled) {
+      let now = std.time.monotonic_ms();
+      tc_profile_phases["check"] = now - prof_t;
     }
     let globals = {};
     let gnames = std.dict.keys(tc_exports_map["globals"]);

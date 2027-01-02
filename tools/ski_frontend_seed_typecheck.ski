@@ -13,3 +13,6 @@ let toks = parser.lex_parse_tokens(path, text);
 let program = parser.parse_program(toks);
 let diags = typecheck.typecheck_program(program);
 std.console.write_line(std.json.stringify(diags));
+if (std.env.get("SKI_TC_PROFILE", "") != "") {
+  std.console.write_line(std.json.stringify(typecheck.get_profile_stats()));
+}
