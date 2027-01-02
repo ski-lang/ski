@@ -235,6 +235,36 @@ package lexer {
           kind = "keyword";
         }
         out.push(emit_token(source_name, kind, word, so, pos, sl, sc, line, col));
+      } else if (c == b'.' && pos + 1 < n && is_digit(data[pos + 1])) {
+        pos += 1;
+        col += 1;
+        let kind = "float";
+        while (pos < n && is_digit(data[pos])) {
+          pos += 1;
+          col += 1;
+        }
+        if (pos < n && (data[pos] == b'e' || data[pos] == b'E')) {
+          let n1 = -1;
+          let n2 = -1;
+          if (pos + 1 < n) { n1 = data[pos + 1]; }
+          if (pos + 2 < n) { n2 = data[pos + 2]; }
+          let has_exp = is_digit(n1) ||
+                        ((n1 == b'+' || n1 == b'-') && is_digit(n2));
+          if (has_exp) {
+            pos += 1;
+            col += 1;
+            if (n1 == b'+' || n1 == b'-') {
+              pos += 1;
+              col += 1;
+            }
+            while (pos < n && is_digit(data[pos])) {
+              pos += 1;
+              col += 1;
+            }
+          }
+        }
+        out.push(emit_token(source_name, kind, text_slice(data, so, pos),
+                            so, pos, sl, sc, line, col));
       } else if (is_digit(c)) {
         let kind = "int";
         if (c == b'0' && pos + 1 < n &&

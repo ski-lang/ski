@@ -1,0 +1,6 @@
+let b = 1;
+let c = b.;
+let d = b?.;
+let a = [1];
+let e = a[];
+let f = a[1 + ];

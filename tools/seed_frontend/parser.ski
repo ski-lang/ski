@@ -21,6 +21,12 @@ package parser {
   let parse_struct_methods = {};
   let parse_proto_methods = {};
   let parse_pending_errors = [];
+  let parse_recovering = false;
+  let parse_error_line = 0;
+  let parse_token_depths = [];
+  let parse_top_level_stmt = false;
+  let parse_type_fail_index = -1;
+  let parse_semantic_tmp = [];
 
   let mp_param_prefix = "$mp$p$";
   let mp_arg_prefix = "$mp$a$";
@@ -179,34 +185,308 @@ package parser {
             "endCol": col};
   }
 
-  func parse_expected_token_sp(toks, j) {
-    let cur = tok(toks, j);
-    let prev = tok(toks, j - 1);
-    if (cur["kind"] != "eof" &&
-        cur["span"]["startLine"] == prev["span"]["endLine"]) {
-      let s = cur["span"];
-      return parse_zero_span(s["file"], s["startOffset"],
-                             s["startLine"], s["startCol"]);
-    }
-    let s = prev["span"];
-    return parse_zero_span(s["file"], s["endOffset"],
-                           s["endLine"], s["endCol"]);
+  func parse_depth_at(toks, j) {
+    if (j < 0 || j >= (parse_token_depths).length()) { return 0; }
+    return parse_token_depths[j];
   }
 
-  func parse_semi_token_text(toks, j) {
+  func parse_token_is_eol_at(toks, j) {
+    if (j <= 0) { return false; }
+    if (parse_depth_at(toks, j) != 0) { return false; }
     let cur = tok(toks, j);
-    if (cur["kind"] == "eof") { return "end of line"; }
-    return "'" + cur["text"] + "'";
+    let prev = tok(toks, j - 1);
+    return cur["span"]["startLine"] > prev["span"]["endLine"];
+  }
+
+  func parse_question_scan_colon(toks, start) {
+    let depth = 0;
+    let pending = 0;
+    let j = start;
+    let count = (toks).length();
+    while (j < count) {
+      let t = toks[j];
+      let k = t["kind"];
+      if (k == "eof") { return false; }
+      if (k == "lparen" || k == "lbracket" || k == "lbrace") {
+        depth += 1;
+      } else if (k == "rparen" || k == "rbracket" || k == "rbrace") {
+        if (depth == 0) { return false; }
+        depth -= 1;
+      } else if (k == "question") {
+        pending += 1;
+      } else if (k == "colon") {
+        if (pending > 0) {
+          pending -= 1;
+        } else if (depth == 0) {
+          return true;
+        }
+      } else if (k == "semi" && depth == 0) {
+        return false;
+      }
+      j += 1;
+    }
+    return false;
+  }
+
+  func parse_question_is_ternary(toks, i) {
+    let nxt = tok(toks, i + 1);
+    let k = nxt["kind"];
+    if (k == "eof") { return false; }
+    if (k == "arrow") { return false; }
+    if ((k == "ident" || k == "keyword") &&
+        (nxt["text"] == "on" || nxt["text"] == "in" ||
+         nxt["text"] == "as" || nxt["text"] == "is")) {
+      return false;
+    }
+    if (k == "lbracket" || k == "lparen" || k == "minus" ||
+        k == "plus") {
+      return parse_question_scan_colon(toks, i + 1);
+    }
+    if (k == "int" || k == "float" || k == "string" ||
+        k == "char" || k == "byte_char" || k == "ident" ||
+        k == "keyword" || k == "lbrace" || k == "bang" ||
+        k == "tilde" || k == "dot" || k == "plusplus" ||
+        k == "minusminus") {
+      return true;
+    }
+    return false;
+  }
+
+  func parse_token_display(toks, j) {
+    let t = tok(toks, j);
+    let k = t["kind"];
+    if (k == "eof") { return "end of file"; }
+    if (k == "int") { return "integer"; }
+    if (k == "float") { return "float"; }
+    if (k == "string") { return "string"; }
+    if (k == "char") { return "character"; }
+    if (k == "byte_char") { return "byte character"; }
+    if (k == "ident") { return "identifier"; }
+    if (k == "keyword") { return t["text"]; }
+    if (k == "macro_nullable") { return "macro type ?"; }
+    if (k == "question") {
+      if (parse_question_is_ternary(toks, j)) { return "'?'"; }
+      return "type ?";
+    }
+    if (k == "eqeq" || k == "neq" || k == "lte" || k == "gte" ||
+        k == "lt" || k == "gt") {
+      return "CMP";
+    }
+    if (k == "pow") { return "**"; }
+    if (k == "question_dot") { return "?."; }
+    if (k == "plusplus") { return "++"; }
+    if (k == "minusminus") { return "--"; }
+    if (k == "shl") { return "<<"; }
+    if (k == "shr") { return ">>"; }
+    if (k == "andand") { return "&&"; }
+    if (k == "oror") { return "||"; }
+    if (k == "pipe_arrow") { return "|>"; }
+    if (k == "arrow") { return "->"; }
+    if (k == "fat_arrow") { return "=>"; }
+    if (k == "ellipsis") { return "..."; }
+    if (k == "dotdot") { return ".."; }
+    if (k == "coloncolon") { return "::"; }
+    if (k == "pluseq") { return "+="; }
+    if (k == "minuseq") { return "-="; }
+    if (k == "stareq") { return "*="; }
+    if (k == "slasheq") { return "/="; }
+    if (k == "percenteq") { return "%="; }
+    if (k == "ampeq") { return "&="; }
+    if (k == "pipeeq") { return "|="; }
+    if (k == "careteq") { return "^="; }
+    if (k == "shl_eq") { return "<<="; }
+    if (k == "shr_eq") { return ">>="; }
+    return "'" + t["text"] + "'";
+  }
+
+  func parse_expected_expr_text() {
+    return "float, integer, identifier, built-in function, string, character, ...";
+  }
+
+  func parse_expected_cont_text() {
+    return "**, **=, ?., on, and, or, ...";
+  }
+
+  func parse_expected_type_text() {
+    return "identifier, built-in function, func, ref, weak, null, ...";
+  }
+
+  func parse_expected_member_text(optional) {
+    if (optional) {
+      return "identifier, built-in function, yield, struct, enum or match";
+    }
+    return "identifier, built-in function, yield, struct, enum, match, ...";
+  }
+
+  func parse_expected_stmt_text() {
+    return "end of file, float, integer, identifier, built-in function, string, ...";
+  }
+
+  func parse_token_can_start_expr(t) {
+    let k = t["kind"];
+    if (k == "ident" || k == "int" || k == "float" ||
+        k == "string" || k == "char" || k == "byte_char" ||
+        k == "lparen" || k == "lbracket" || k == "lbrace" ||
+        k == "bang" || k == "tilde" || k == "minus" ||
+        k == "plus" || k == "plusplus" || k == "minusminus") {
+      return true;
+    }
+    if (k == "keyword") {
+      let w = t["text"];
+      if (w == "do" || w == "func" || w == "match" ||
+          w == "true" || w == "false" || w == "null" ||
+          w == "yield" || w == "await") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  func parse_token_ends_expr(t) {
+    let k = t["kind"];
+    if (k == "ident" || k == "int" || k == "float" ||
+        k == "string" || k == "char" || k == "byte_char" ||
+        k == "rparen" || k == "rbracket" || k == "rbrace" ||
+        k == "semi" || k == "plusplus" || k == "minusminus") {
+      return true;
+    }
+    if (k == "keyword") {
+      let w = t["text"];
+      if (w == "true" || w == "false" || w == "null") { return true; }
+    }
+    return false;
+  }
+
+  func parse_is_member_name(t) {
+    let k = t["kind"];
+    if (k == "ident") { return true; }
+    if (k == "keyword") {
+      let w = t["text"];
+      if (w == "yield" || w == "match" || w == "enum" ||
+          w == "struct") {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  func parse_record_syntax_error(sp, message, token) {
+    let en = node("error", sp, {"message": message, "token": token,
+                                "pending": true});
+    if (!parse_recovering) {
+      parse_pending_errors.append_in_place(en);
+      parse_recovering = true;
+      parse_error_line = sp["startLine"];
+    }
+    return en;
+  }
+
+  func parse_collect_semantic_errors(v) {
+    if (v == null) { return; }
+    let tk = std.type.kind_of(v);
+    if (tk == "list") {
+      let i = 0;
+      while (i < (v).length()) {
+        parse_collect_semantic_errors(v[i]);
+        i += 1;
+      }
+      return;
+    }
+    if (tk != "dict") { return; }
+    if (std.dict.has(v, "kind") == 0 ||
+        std.dict.has(v, "fields") == 0) {
+      let ks = std.dict.keys(v);
+      let i = 0;
+      while (i < (ks).length()) {
+        parse_collect_semantic_errors(v[ks[i]]);
+        i += 1;
+      }
+      return;
+    }
+    let kind = v["kind"];
+    let fields = v["fields"];
+    if (kind == "error") {
+      if (std.dict.get(fields, "pending", false) != true) {
+        parse_semantic_tmp.append_in_place(v);
+      }
+      return;
+    }
+    let ks = std.dict.keys(fields);
+    let i = 0;
+    while (i < (ks).length()) {
+      parse_collect_semantic_errors(fields[ks[i]]);
+      i += 1;
+    }
+  }
+
+  func parse_fail_expected(toks, j, expected_text, allow_eol) {
+    let cur = tok(toks, j);
+    let prev = tok(toks, j - 1);
+    let at_eol = false;
+    if (allow_eol && parse_token_is_eol_at(toks, j)) {
+      at_eol = true;
+    }
+    if (at_eol) {
+      let s = prev["span"];
+      let sp = parse_zero_span(s["file"], s["endOffset"],
+                               s["endLine"], s["endCol"]);
+      return parse_record_syntax_error(
+        sp, "unexpected end of line, expecting " + expected_text,
+        cur["text"]);
+    }
+    let s = cur["span"];
+    let sp = parse_zero_span(s["file"], s["startOffset"],
+                             s["startLine"], s["startCol"]);
+    return parse_record_syntax_error(
+      sp, "unexpected " + parse_token_display(toks, j) +
+          ", expecting " + expected_text, cur["text"]);
+  }
+
+  func parse_require_type(toks, start) {
+    let tr = parse_type_name(toks, start);
+    if (tr[0] != "") {
+      return {"ok": true, "type": tr[0], "next": tr[1], "error": null};
+    }
+    let fail_j = parse_type_fail_index;
+    if (fail_j < 0) { fail_j = start; }
+    let en = parse_fail_expected(toks, fail_j, parse_expected_type_text(),
+                                 true);
+    return {"ok": false, "type": "", "next": start, "error": en};
+  }
+
+  func parse_type_can_start(t) {
+    let k = t["kind"];
+    if (k == "ident" || k == "lparen") { return true; }
+    if (k == "keyword") {
+      let w = t["text"];
+      if (w == "func" || w == "null") { return true; }
+    }
+    return false;
+  }
+
+  func parse_expected_token_sp(toks, j) {
+    if (parse_token_is_eol_at(toks, j)) {
+      let s = tok(toks, j - 1)["span"];
+      return parse_zero_span(s["file"], s["endOffset"],
+                             s["endLine"], s["endCol"]);
+    }
+    let s = tok(toks, j)["span"];
+    return parse_zero_span(s["file"], s["startOffset"],
+                           s["startLine"], s["startCol"]);
   }
 
   func parse_semi_message(toks, j, kind) {
     let cur = tok(toks, j);
-    let at_eol = cur["kind"] == "eof" ||
-                 cur["span"]["startLine"] >
-                 tok(toks, j - 1)["span"]["endLine"];
-    let got = parse_semi_token_text(toks, j);
+    let at_eol = parse_token_is_eol_at(toks, j);
+    let got = parse_token_display(toks, j);
     if (kind == "expr" || kind == "assign") {
-      return "missing ';' after expression";
+      if (at_eol) { return "missing ';' after expression"; }
+      if (parse_top_level_stmt) {
+        return "unexpected " + got +
+               ", expecting end of line, **, **=, ?., on, and, ...";
+      }
+      return "unexpected " + got +
+             ", expecting **, **=, ?., on, and, or, ...";
     }
     if (kind == "import") {
       if (at_eol) {
@@ -215,7 +495,7 @@ package parser {
       return "unexpected " + got + ", expecting as, '.' or ';'";
     }
     if (kind == "break" || kind == "continue") {
-      if (cur["kind"] == "eof") {
+      if (at_eol) {
         return "unexpected end of line, expecting identifier or ';'";
       }
       return "unexpected " + got + ", expecting identifier or ';'";
@@ -234,18 +514,10 @@ package parser {
   func parse_require_semi(toks, j, kind) {
     if (tok(toks, j)["kind"] == "semi") { return j + 1; }
     if (parse_template_depth > 0) { return j; }
-    let cur = tok(toks, j);
+    if (parse_recovering) { return j; }
     let sp = parse_expected_token_sp(toks, j);
-    if ((kind == "break" || kind == "continue") &&
-        cur["kind"] != "eof") {
-      let s = cur["span"];
-      sp = parse_zero_span(s["file"], s["startOffset"],
-                           s["startLine"], s["startCol"]);
-    }
     let msg = parse_semi_message(toks, j, kind);
-    parse_pending_errors.append_in_place(
-      node("error", sp, {"message": msg,
-                         "token": tok(toks, j)["text"]}));
+    parse_record_syntax_error(sp, msg, tok(toks, j)["text"]);
     return j;
   }
 
@@ -397,6 +669,7 @@ package parser {
   }
 
   func parse_type_name(toks, i) {
+    parse_type_fail_index = -1;
     let j = i;
     let prefix = "";
     let t = tok(toks, i);
@@ -438,7 +711,10 @@ package parser {
         out = "(" + inner + ") -> " + ret[0];
         j = ret[1];
       } else {
-        if (param_count == 0) { return ["", i]; }
+        if (param_count == 0) {
+          parse_type_fail_index = j;
+          return ["", i];
+        }
         out = params.build()[0];
       }
     } else {
@@ -452,6 +728,7 @@ package parser {
         out = prefix + t["text"];
         j += 1;
       } else {
+        parse_type_fail_index = j;
         return ["", i];
       }
       while (tok(toks, j)["kind"] == "dot") {
@@ -629,31 +906,38 @@ package parser {
         } else {
         j += 1;
         let args = std.list.builder();
-        if (tok(toks, j)["kind"] != "rparen") {
-          let adone = false;
-          while (!adone) {
-            let at = tok(toks, j);
-            if (at["kind"] == "ellipsis") {
-              let sp = at["span"];
-              j += 1;
-              let ar = parse_expr(toks, j);
-              args.push(node("spread",
-                             span_dict(sp, ar[0]["span"]),
-                             {"value": ar[0]}));
-              j = ar[1];
-            } else {
-              let ar = parse_expr(toks, j);
-              args.push(ar[0]);
-              j = ar[1];
-            }
-            if (tok(toks, j)["kind"] == "comma") {
-              j += 1;
-            } else {
-              adone = true;
-            }
+        let adone = false;
+        while (!adone && !parse_recovering &&
+               tok(toks, j)["kind"] != "rparen") {
+          let at = tok(toks, j);
+          if (at["kind"] == "ellipsis") {
+            let sp = at["span"];
+            j += 1;
+            let ar = parse_expr(toks, j);
+            args.push(node("spread",
+                           span_dict(sp, ar[0]["span"]),
+                           {"value": ar[0]}));
+            j = ar[1];
+          } else {
+            let ar = parse_expr(toks, j);
+            args.push(ar[0]);
+            j = ar[1];
+          }
+          if (parse_recovering) {
+            adone = true;
+          } else if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+            if (tok(toks, j)["kind"] == "rparen") { adone = true; }
+          } else if (tok(toks, j)["kind"] == "rparen") {
+            adone = true;
+          } else {
+            parse_fail_expected(toks, j, parse_expected_cont_text(), true);
+            adone = true;
           }
         }
-        if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+        if (!parse_recovering && tok(toks, j)["kind"] == "rparen") {
+          j += 1;
+        }
         let call_fields = {"callee": out, "args": args.build()};
         if ((pending_types).length() > 0) {
           call_fields["type_args"] = pending_types;
@@ -664,6 +948,11 @@ package parser {
         }
       } else if (t["kind"] == "question_dot") {
         let name = tok(toks, j + 1);
+        if (!parse_is_member_name(name)) {
+          let en = parse_fail_expected(
+            toks, j + 1, parse_expected_member_text(true), true);
+          return [en, j + 1];
+        }
         j += 2;
         out = node("optional_chain",
                    span_dict(out["span"], name["span"]),
@@ -674,6 +963,12 @@ package parser {
           out = node("ref_target", span_dict(out["span"], star["span"]),
                      {"target": out});
           j += 2;
+        } else if (!parse_is_member_name(tok(toks, j + 1)) && parse_recovering == false) {
+          let en = parse_fail_expected(
+            toks, j + 1, parse_expected_member_text(false), true);
+          return [en, j + 1];
+        } else if (parse_recovering) {
+          return [out, j];
         } else {
         let base = out;
         let name = tok(toks, j + 1);
@@ -725,11 +1020,32 @@ package parser {
         }
         }
       } else if (t["kind"] == "lbracket") {
-        let index = parse_expr(toks, j + 1);
-        j = index[1];
-        if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
-        out = node("index", span_dict(out["span"], tok(toks, j - 1)["span"]),
-                   {"target": out, "index": index[0]});
+        let idx_start = j + 1;
+        if (tok(toks, idx_start)["kind"] == "rbracket") {
+          let rb = tok(toks, idx_start);
+          let s = rb["span"];
+          let sp = parse_zero_span(s["file"], s["startOffset"],
+                                   s["startLine"], s["startCol"]);
+          out = node("error", sp, {"message": "empty index",
+                                   "token": "]", "code": "RNT0001"});
+          j = idx_start + 1;
+        } else {
+          let index = parse_expr(toks, idx_start);
+          j = index[1];
+          if (parse_recovering) {
+            out = index[0];
+            return [out, j];
+          }
+          if (tok(toks, j)["kind"] != "rbracket") {
+            let en = parse_fail_expected(toks, j, parse_expected_cont_text(),
+                                         true);
+            out = en;
+            return [out, j];
+          }
+          j += 1;
+          out = node("index", span_dict(out["span"], tok(toks, j - 1)["span"]),
+                     {"target": out, "index": index[0]});
+        }
       } else if (t["kind"] == "plusplus" || t["kind"] == "minusminus") {
         let op = "++";
         if (t["kind"] == "minusminus") { op = "--"; }
@@ -1403,9 +1719,12 @@ package parser {
             let ptype = "";
             if (tok(toks, j)["kind"] == "colon") {
               j += 1;
-              let tr = parse_type_name(toks, j);
-              ptype = tr[0];
-              j = tr[1];
+              let tr = parse_require_type(toks, j);
+              if (!tr["ok"]) {
+                return [tr["error"], tr["next"]];
+              }
+              ptype = tr["type"];
+              j = tr["next"];
               any_typed = true;
             }
             param_types.push(ptype);
@@ -1429,9 +1748,12 @@ package parser {
     }
     let ret = "";
     if (tok(toks, j)["kind"] == "colon") {
-      let tr = parse_type_name(toks, j + 1);
-      ret = tr[0];
-      j = tr[1];
+      let tr = parse_require_type(toks, j + 1);
+      if (!tr["ok"]) {
+        return [tr["error"], tr["next"]];
+      }
+      ret = tr["type"];
+      j = tr["next"];
     }
     let body_node = null;
     let gen = false;
@@ -1607,11 +1929,16 @@ package parser {
       }
       let r = parse_expr(toks, i + 1);
       let j = r[1];
+      if (parse_recovering) {
+        parse_no_struct = saved_ns;
+        return [r[0], j];
+      }
       if (tok(toks, j)["kind"] == "comma") {
         let items = std.list.builder();
         items.push(r[0]);
         let tdone = false;
-        while (!tdone && tok(toks, j)["kind"] == "comma") {
+        while (!tdone && !parse_recovering &&
+               tok(toks, j)["kind"] == "comma") {
           j += 1;
           if (tok(toks, j)["kind"] == "rparen") {
             tdone = true;
@@ -1619,9 +1946,23 @@ package parser {
             let nr = parse_expr(toks, j);
             items.push(nr[0]);
             j = nr[1];
+            if (parse_recovering) { tdone = true; }
           }
         }
-        if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+        if (parse_recovering) {
+          parse_no_struct = saved_ns;
+          return [node("tuple",
+                       span_dict(t["span"], tok(toks, j - 1)["span"]),
+                       {"items": items.build()}), j];
+        }
+        if (tok(toks, j)["kind"] == "rparen") {
+          j += 1;
+        } else {
+          let en = parse_fail_expected(toks, j, parse_expected_cont_text(),
+                                       true);
+          parse_no_struct = saved_ns;
+          return [en, j];
+        }
         parse_no_struct = saved_ns;
         let tup = node("tuple",
                        span_dict(t["span"], tok(toks, j - 1)["span"]),
@@ -1629,53 +1970,114 @@ package parser {
         return parse_postfix(toks, j, tup);
       }
       parse_no_struct = saved_ns;
-      if (tok(toks, j)["kind"] == "rparen") { j += 1; }
+      if (tok(toks, j)["kind"] != "rparen") {
+        let en = parse_fail_expected(toks, j, parse_expected_cont_text(),
+                                     true);
+        return [en, j];
+      }
+      j += 1;
       let g = node("group", span_dict(t["span"], tok(toks, j - 1)["span"]), {"expr": r[0]});
       return parse_postfix(toks, j, g);
     }
     if (t["kind"] == "lbracket") {
       let j = i + 1;
       let items = std.list.builder();
-      if (tok(toks, j)["kind"] != "rbracket") {
-        let done = false;
-        while (!done) {
+      let done = false;
+      while (!done && !parse_recovering) {
+        if (tok(toks, j)["kind"] == "rbracket") {
+          done = true;
+        } else {
           let item = parse_expr(toks, j);
           items.push(item[0]);
           j = item[1];
-          if (tok(toks, j)["kind"] == "comma") { j += 1; } else { done = true; }
+          if (parse_recovering) {
+            done = true;
+          } else if (tok(toks, j)["kind"] == "comma") {
+            j += 1;
+            if (tok(toks, j)["kind"] == "rbracket") { done = true; }
+          } else if (tok(toks, j)["kind"] == "rbracket") {
+            done = true;
+          } else {
+            parse_fail_expected(toks, j, parse_expected_cont_text(), true);
+            done = true;
+          }
         }
       }
-      if (tok(toks, j)["kind"] == "rbracket") { j += 1; }
+      if (!parse_recovering && tok(toks, j)["kind"] == "rbracket") {
+        j += 1;
+      }
       let lst = node("list", span_dict(t["span"], tok(toks, j - 1)["span"]),
                      {"items": items.build()});
+      if (parse_recovering) { return [lst, j]; }
       return parse_postfix(toks, j, lst);
     }
     if (t["kind"] == "lbrace") {
       let j = i + 1;
       let fields = std.list.builder();
-      while (tok(toks, j)["kind"] != "rbrace" &&
+      let done = false;
+      while (!done && !parse_recovering &&
+             tok(toks, j)["kind"] != "rbrace" &&
              tok(toks, j)["kind"] != "eof") {
         let kr = parse_expr(toks, j);
         j = kr[1];
-        if (tok(toks, j)["kind"] == "colon") { j += 1; }
-        let value = parse_expr(toks, j);
-        fields.push({"key": kr[0], "value": value[0]});
-        j = value[1];
-        if (tok(toks, j)["kind"] == "comma" ||
-            tok(toks, j)["kind"] == "semi") {
+        if (parse_recovering) {
+          done = true;
+        } else if (tok(toks, j)["kind"] == "colon") {
           j += 1;
+        } else {
+          parse_fail_expected(toks, j, parse_expected_cont_text(), true);
+          done = true;
+        }
+        if (!done) {
+          let value = parse_expr(toks, j);
+          j = value[1];
+          if (parse_recovering) {
+            done = true;
+          } else {
+            fields.push({"key": kr[0], "value": value[0]});
+            let nk = tok(toks, j)["kind"];
+            if (nk == "comma") {
+              j += 1;
+              if (tok(toks, j)["kind"] == "rbrace") {
+                parse_fail_expected(toks, j, parse_expected_expr_text(),
+                                    true);
+                done = true;
+              } else if (tok(toks, j)["kind"] == "eof") {
+                done = true;
+              }
+            } else if (nk == "rbrace") {
+              done = true;
+            } else {
+              parse_fail_expected(toks, j, parse_expected_cont_text(), true);
+              done = true;
+            }
+          }
         }
       }
-      if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+      if (!parse_recovering && tok(toks, j)["kind"] == "rbrace") {
+        j += 1;
+      }
       let d = node("dict", span_dict(t["span"], tok(toks, j - 1)["span"]),
                    {"fields": fields.build()});
+      if (parse_recovering) { return [d, j]; }
       return parse_postfix(toks, j, d);
     }
-    return [node("error", t["span"], {"message": "unexpected token", "token": t["text"]}), i + 1];
+    return [parse_fail_expected(toks, i, parse_expected_expr_text(), false),
+            i + 1];
   }
 
   func parse_unary(toks, i) {
     let t = tok(toks, i);
+    if (parse_recovering) {
+      return [node("error", t["span"], {"message": "", "token": "",
+                                        "pending": true}), i + 1];
+    }
+    if (i > 0 && parse_depth_at(toks, i) == 0 &&
+        t["span"]["startLine"] > tok(toks, i - 1)["span"]["endLine"] &&
+        !parse_token_ends_expr(tok(toks, i - 1))) {
+      return [parse_fail_expected(toks, i, parse_expected_expr_text(), true),
+              i];
+    }
     if (t["kind"] == "ident" && t["text"] == "not" &&
         parse_token_starts_unary_operand(tok(toks, i + 1)["kind"])) {
       let r = parse_unary(toks, i + 1);
@@ -1781,14 +2183,17 @@ package parser {
     let r = parse_primary(toks, i);
     let out = r[0];
     let j = r[1];
-    while (tok(toks, j)["text"] == "as" &&
+    while (!parse_recovering && tok(toks, j)["text"] == "as" &&
            (tok(toks, j)["kind"] == "ident" ||
             tok(toks, j)["kind"] == "keyword")) {
-      let tr = parse_type_name(toks, j + 1);
-      if (tr[0] == "") { break; }
-      out = node("cast", span_dict(out["span"], tok(toks, tr[1] - 1)["span"]),
-                 {"expr": out, "type": tr[0]});
-      j = tr[1];
+      let tr = parse_require_type(toks, j + 1);
+      if (!tr["ok"]) {
+        return [tr["error"], tr["next"]];
+      }
+      out = node("cast", span_dict(out["span"],
+                                   tok(toks, tr["next"] - 1)["span"]),
+                 {"expr": out, "type": tr["type"]});
+      j = tr["next"];
     }
     return [out, j];
   }
@@ -1897,8 +2302,22 @@ package parser {
       j = rhs[1];
       t = tok(toks, j);
     }
+    let is_next = tok(toks, j + 1);
+    let is_operator = false;
     if ((t["kind"] == "ident" || t["kind"] == "keyword") &&
         t["text"] == "is") {
+      if ((is_next["kind"] == "ident" || is_next["kind"] == "keyword") &&
+          is_next["text"] == "not") {
+        is_operator = true;
+      } else if ((is_next["kind"] == "ident" ||
+                  is_next["kind"] == "keyword") &&
+                 (is_next["text"] == "as" || is_next["text"] == "is")) {
+        is_operator = false;
+      } else if (parse_type_can_start(is_next)) {
+        is_operator = true;
+      }
+    }
+    if (is_operator) {
       let k = j + 1;
       let negated = false;
       if ((tok(toks, k)["kind"] == "ident" ||
@@ -1907,29 +2326,30 @@ package parser {
         negated = true;
         k += 1;
       }
-      let tr = parse_type_name(toks, k);
-      if (tr[0] == "") {
-        return [node("error", span_dict(left["span"], t["span"]),
-                     {"message": "expected a type after 'is'",
-                      "token": "is"}), j + 1];
+      let tr = parse_require_type(toks, k);
+      if (!tr["ok"]) {
+        return [tr["error"], tr["next"]];
       }
-      if (std.string.contains(tr[0], "->") == 1) {
+      if (std.string.contains(tr["type"], "->") == 1) {
         return [node("error",
-                     span_dict(left["span"], tok(toks, tr[1] - 1)["span"]),
+                     span_dict(left["span"],
+                               tok(toks, tr["next"] - 1)["span"]),
                      {"message":
                       "function type signatures are not allowed in 'is'",
-                      "token": "is"}), tr[1]];
+                      "token": "is"}), tr["next"]];
       }
       let checked = node("is",
-                         span_dict(left["span"], tok(toks, tr[1] - 1)["span"]),
-                         {"value": left, "type": tr[0]});
+                         span_dict(left["span"],
+                                   tok(toks, tr["next"] - 1)["span"]),
+                         {"value": left, "type": tr["type"]});
       if (negated) {
         checked = node("unary",
-                       span_dict(left["span"], tok(toks, tr[1] - 1)["span"]),
+                       span_dict(left["span"],
+                                 tok(toks, tr["next"] - 1)["span"]),
                        {"op": "!", "expr": checked});
       }
       left = checked;
-      j = tr[1];
+      j = tr["next"];
     }
     return [left, j];
   }
@@ -2083,11 +2503,20 @@ package parser {
     let r = parse_or(toks, i);
     let cond = r[0];
     let j = r[1];
-    if (tok(toks, j)["kind"] == "question") {
+    if (!parse_recovering && tok(toks, j)["kind"] == "question" &&
+        parse_question_is_ternary(toks, j)) {
       let then_r = parse_expr(toks, j + 1);
+      if (parse_recovering) { return [then_r[0], then_r[1]]; }
       let k = then_r[1];
-      if (tok(toks, k)["kind"] == "colon") { k += 1; }
+      if (tok(toks, k)["kind"] == "colon") {
+        k += 1;
+      } else {
+        let en = parse_fail_expected(toks, k, parse_expected_cont_text(),
+                                     true);
+        return [en, k];
+      }
       let else_r = parse_expr(toks, k);
+      if (parse_recovering) { return [else_r[0], else_r[1]]; }
       return [node("ternary", span_dict(cond["span"], else_r[0]["span"]),
                    {"cond": cond, "then": then_r[0], "else": else_r[0]}),
               else_r[1]];
@@ -2110,9 +2539,16 @@ package parser {
 
   func parse_block(toks, i) {
     let t = tok(toks, i);
+    parse_top_level_stmt = false;
+    if (parse_recovering) {
+      return [node("block", t["span"], {"items": []}), i];
+    }
     if (t["kind"] != "lbrace") {
       let before = (parse_pending_errors).length();
       let s = parse_stmt(toks, i);
+      if (parse_recovering) {
+        return [node("block", s[0]["span"], {"items": []}), s[1]];
+      }
       let single = std.list.builder();
       parse_append_item(single, s[0]);
       parse_drain_errors_into(single, before);
@@ -2120,15 +2556,19 @@ package parser {
     }
     let j = i + 1;
     let items = std.list.builder();
-    while (tok(toks, j)["kind"] != "rbrace" &&
+    while (!parse_recovering && tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
       let before = (parse_pending_errors).length();
       let r = parse_stmt(toks, j);
+      if (parse_recovering) {
+        return [node("block", span_dict(t["span"], tok(toks, j)["span"]),
+                     {"items": items.build()}), r[1]];
+      }
       parse_append_item(items, r[0]);
       parse_drain_errors_into(items, before);
       if (r[1] == j) { j = j + 1; } else { j = r[1]; }
     }
-    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+    if (!parse_recovering && tok(toks, j)["kind"] == "rbrace") { j += 1; }
     return [node("block", span_dict(t["span"], tok(toks, j - 1)["span"]),
                  {"items": items.build()}), j];
   }
@@ -2194,9 +2634,12 @@ package parser {
             pcount += 1;
             if (tok(toks, j)["kind"] == "colon") {
               j += 1;
-              let tr = parse_type_name(toks, j);
-              ptype = tr[0];
-              j = tr[1];
+              let tr = parse_require_type(toks, j);
+              if (!tr["ok"]) {
+                return [tr["error"], tr["next"]];
+              }
+              ptype = tr["type"];
+              j = tr["next"];
               any_typed = true;
             }
             param_types.push(ptype);
@@ -2220,9 +2663,12 @@ package parser {
     }
     let ret = "";
     if (tok(toks, j)["kind"] == "colon") {
-      let tr = parse_type_name(toks, j + 1);
-      ret = tr[0];
-      j = tr[1];
+      let tr = parse_require_type(toks, j + 1);
+      if (!tr["ok"]) {
+        return [tr["error"], tr["next"]];
+      }
+      ret = tr["type"];
+      j = tr["next"];
     }
     let body_node = null;
     let gen = false;
@@ -2828,17 +3274,21 @@ package parser {
   }
 
   func parse_decl_block_items(toks, j) {
+    parse_top_level_stmt = false;
     if (tok(toks, j)["kind"] == "lbrace") { j += 1; }
     let items = std.list.builder();
-    while (tok(toks, j)["kind"] != "rbrace" &&
+    while (!parse_recovering && tok(toks, j)["kind"] != "rbrace" &&
            tok(toks, j)["kind"] != "eof") {
       let before = (parse_pending_errors).length();
       let r = parse_stmt(toks, j);
+      if (parse_recovering) {
+        return [items.build(), r[1]];
+      }
       parse_append_item(items, r[0]);
       parse_drain_errors_into(items, before);
       if (r[1] == j) { j = j + 1; } else { j = r[1]; }
     }
-    if (tok(toks, j)["kind"] == "rbrace") { j += 1; }
+    if (!parse_recovering && tok(toks, j)["kind"] == "rbrace") { j += 1; }
     return [items.build(), j];
   }
 
@@ -2856,9 +3306,12 @@ package parser {
     let j = i + 2;
     let typ = "";
     if (tok(toks, j)["kind"] == "colon") {
-      let tr = parse_type_name(toks, j + 1);
-      typ = tr[0];
-      j = tr[1];
+      let tr = parse_require_type(toks, j + 1);
+      if (!tr["ok"]) {
+        return [tr["error"], tr["next"]];
+      }
+      typ = tr["type"];
+      j = tr["next"];
     }
     if (tok(toks, j)["kind"] == "eq") { j += 1; }
     let rhs = parse_expr(toks, j);
@@ -3799,6 +4252,9 @@ package parser {
 
   func parse_stmt(toks, i) {
     let t = tok(toks, i);
+    if (parse_recovering) {
+      return [node("empty", t["span"], {}), i + 1];
+    }
     if (t["kind"] == "semi") {
       return [node("empty", t["span"], {}), i + 1];
     }
@@ -3862,9 +4318,12 @@ package parser {
       let j = i + 2;
       let typ = "";
       if (tok(toks, j)["kind"] == "colon") {
-        let tr = parse_type_name(toks, j + 1);
-        typ = tr[0];
-        j = tr[1];
+        let tr = parse_require_type(toks, j + 1);
+        if (!tr["ok"]) {
+          return [tr["error"], tr["next"]];
+        }
+        typ = tr["type"];
+        j = tr["next"];
       }
       if (tok(toks, j)["kind"] == "eq") { j = j + 1; }
       let rhs = parse_expr(toks, j);
@@ -4038,6 +4497,14 @@ package parser {
       if (op != "=") { fields["op"] = op; }
       return [node("assign", span_dict(t["span"], tok(toks, j - 1)["span"]), fields), j];
     }
+    if (!parse_token_can_start_expr(t)) {
+      if (parse_top_level_stmt) {
+        return [parse_fail_expected(toks, i, parse_expected_stmt_text(),
+                                    false), i + 1];
+      }
+      return [parse_fail_expected(toks, i, parse_expected_expr_text(),
+                                  false), i + 1];
+    }
     let ex = parse_expr(toks, i);
     let j = ex[1];
     let ak = tok(toks, j)["kind"];
@@ -4098,6 +4565,23 @@ package parser {
   export func parse_program(toks) {
     parse_hidden_counter = 0;
     parse_pending_errors = [];
+    parse_recovering = false;
+    parse_error_line = 0;
+    parse_token_depths = [];
+    let parse_dep = 0;
+    let parse_di = 0;
+    while (parse_di < (toks).length()) {
+      let parse_dk = toks[parse_di]["kind"];
+      parse_token_depths.append_in_place(parse_dep);
+      if (parse_dk == "lparen" || parse_dk == "lbracket" ||
+          parse_dk == "lbrace") {
+        parse_dep += 1;
+      } else if (parse_dk == "rparen" || parse_dk == "rbracket" ||
+                 parse_dk == "rbrace") {
+        if (parse_dep > 0) { parse_dep -= 1; }
+      }
+      parse_di += 1;
+    }
     parse_type_extra_gt = 0;
     parse_macros = {};
     parse_template_depth = 0;
@@ -4111,10 +4595,32 @@ package parser {
     let items = std.list.builder();
     while (tok(toks, i)["kind"] != "eof") {
       let before = (parse_pending_errors).length();
+      parse_top_level_stmt = true;
       let r = parse_stmt(toks, i);
-      parse_append_item(items, r[0]);
-      parse_drain_errors_into(items, before);
-      if (r[1] == i) { i = i + 1; } else { i = r[1]; }
+      if (parse_recovering) {
+        parse_semantic_tmp = [];
+        parse_collect_semantic_errors(r[0]);
+        let sei = 0;
+        while (sei < (parse_semantic_tmp).length()) {
+          items.push(parse_semantic_tmp[sei]);
+          sei += 1;
+        }
+        parse_drain_errors_into(items, before);
+        let skip_line = parse_error_line;
+        let k = i;
+        while (tok(toks, k)["kind"] != "eof" &&
+               tok(toks, k)["span"]["startLine"] <= skip_line) {
+          k += 1;
+        }
+        if (k == i) { k += 1; }
+        i = k;
+        parse_recovering = false;
+        parse_error_line = 0;
+      } else {
+        parse_append_item(items, r[0]);
+        parse_drain_errors_into(items, before);
+        if (r[1] == i) { i = i + 1; } else { i = r[1]; }
+      }
     }
     let start = tok(toks, 0)["span"];
     let end = tok(toks, (toks).length() - 1)["span"];

@@ -33,8 +33,15 @@ Known differences being tracked separately:
 - `GEN0001` unused-label warnings now match C++ (`label X is never used`), and
   parser semicolon diagnostics / multi-error recovery cover missing statement
   semicolons with C++-compatible line/column spans (`missing_semicolon_*`
-  fixtures). Broader partial diagnostic recovery, expression-level recovery,
-  and exact expected-token lists for every context still lag the C++ parser.
+  fixtures). Expression-level parsing now mirrors C++ expected-token common
+  lists (`float, integer, identifier, built-in function, string, character,
+  ...`; continuation operators; member-field and type-start lists), `EOL`
+  versus EOF handling for top-level continuation, trailing comma acceptance
+  for calls / lists / tuples, dict trailing-comma rejection, empty-index
+  `RNT0001`, contextual `is` / `as` parsing, and line-granularity top-level
+  statement recovery (`expr_error_*` fixtures). Exact expected-token lists for
+  every less-common construct and some parser-side semantic diagnostics still
+  lag the C++ parser.
 - Imported module metadata now covers aliases, relative and nested package
   paths, exported structs / enums / protos / functions / globals, imported
   protocol conformance and default methods, cross-module generic constraints,
@@ -94,5 +101,6 @@ Known differences being tracked separately:
   slices. Stage1 driver and parser parity now also covers cross-module type
   resolution (aliases, relative / nested package paths, exported types /
   functions / globals, imported protocol conformance and default methods),
-  missing-semicolon diagnostics and multi-error statement recovery, and
+  missing-semicolon diagnostics, expression-level expected-token diagnostics,
+  trailing-comma and empty-index parity, multi-error statement recovery, and
   `GEN0001` unused-label warnings.

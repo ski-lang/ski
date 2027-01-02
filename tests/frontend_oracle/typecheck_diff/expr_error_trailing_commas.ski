@@ -1,0 +1,6 @@
+func f(a: int) {}
+f(1,);
+let xs = [1,];
+let t = (1,);
+let t2 = (1, 2,);
+let d = {"a": 1,};
