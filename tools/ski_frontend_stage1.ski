@@ -13,6 +13,10 @@ let drv_diags = [];
 let drv_entry_dir = ".";
 let drv_char_literals = {};
 let drv_ctor_calls = {};
+let drv_binding_types = {};
+let drv_field_types = {};
+let drv_literal_type_args = {};
+let drv_ref_snapshots = {};
 let drv_type_aliases = {};
 let drv_manifest_cache = {};
 let drv_root_seen = {};
@@ -1126,6 +1130,22 @@ func drv_collect_file(path: string, dotted: string) {
   for (let ctor_key in std.dict.keys(ctor_keys)) {
     drv_ctor_calls[ctor_key] = ctor_keys[ctor_key];
   }
+  let binding_keys = typecheck.get_binding_types();
+  for (let binding_key in std.dict.keys(binding_keys)) {
+    drv_binding_types[binding_key] = binding_keys[binding_key];
+  }
+  let field_keys = typecheck.get_field_types();
+  for (let field_key in std.dict.keys(field_keys)) {
+    drv_field_types[field_key] = field_keys[field_key];
+  }
+  let lit_arg_keys = typecheck.get_literal_type_args();
+  for (let lit_arg_key in std.dict.keys(lit_arg_keys)) {
+    drv_literal_type_args[lit_arg_key] = lit_arg_keys[lit_arg_key];
+  }
+  let snap_keys = typecheck.get_ref_snapshot_keys();
+  for (let snap_key in std.dict.keys(snap_keys)) {
+    drv_ref_snapshots[snap_key] = true;
+  }
   let alias_keys = typecheck.get_type_aliases();
   let alias_prefix = str(path) + "\x1f";
   for (let alias_key in std.dict.keys(alias_keys)) {
@@ -1162,6 +1182,10 @@ drv_entry_program = null;
 drv_diags = [];
 drv_char_literals = {};
 drv_ctor_calls = {};
+drv_binding_types = {};
+drv_field_types = {};
+drv_literal_type_args = {};
+drv_ref_snapshots = {};
 drv_type_aliases = {};
 drv_manifest_cache = {};
 drv_root_seen = {};
@@ -1171,6 +1195,10 @@ drv_project_root_dir = drv_find_project_root(drv_entry_dir);
 drv_collect_file(input, "");
 codegen.set_char_literals(drv_char_literals);
 codegen.set_ctor_calls(drv_ctor_calls);
+codegen.set_binding_types(drv_binding_types);
+codegen.set_field_types(drv_field_types);
+codegen.set_literal_type_args(drv_literal_type_args);
+codegen.set_ref_snapshots(drv_ref_snapshots);
 codegen.set_type_aliases(drv_type_aliases);
 
 let image_modules = [];

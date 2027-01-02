@@ -101,11 +101,16 @@ Known differences being tracked separately:
   narrowing warnings, and the distinct variable-store vs call/return messages
   (`implicit_any_boundaries.ski`, `implicit_any_elements.ski`,
   `strict_union_narrowing_messages.ski`). Complete generic callable
-  inference through every higher-order stdlib container and complete
-  `ref` / `weak` writeback / container conversion lowering remain future
-  slices. Stage1 driver and parser parity now also covers cross-module type
+  inference through every higher-order stdlib container remains a future
+  slice. Stage1 driver and parser parity now also covers cross-module type
   resolution (aliases, relative / nested package paths, exported types /
   functions / globals, imported protocol conformance and default methods),
   missing-semicolon diagnostics, expression-level expected-token diagnostics,
   trailing-comma and empty-index parity, multi-error statement recovery, and
-  `GEN0001` unused-label warnings.
+  `GEN0001` unused-label warnings. Stage1 ref / weak lowering now also covers
+  typed ref / weak slot and field storage, implicit value / ref wrapping and
+  snapshot unwrapping, container literal and index-assignment element
+  conversion, append / push element snapshots, generic struct literal
+  type-argument inference, nested `ref.*` and place receiver `&self`
+  write-back, weak read-only runtime errors, and slice syntax / read / assign /
+  write-back lowering.

@@ -69,6 +69,10 @@ package codegen {
   let cg_hidden_counter = 0;
   let cg_char_literals = {};
   let cg_ctor_calls = {};
+  let cg_binding_types = {};
+  let cg_field_types = {};
+  let cg_literal_type_args = {};
+  let cg_ref_snapshots = {};
   let cg_type_aliases = {};
   let cg_module_aliases: list<any> = [];
   let cg_generic_names: list<any> = [];
@@ -89,6 +93,22 @@ package codegen {
 
   export func set_ctor_calls(calls) {
     cg_ctor_calls = calls;
+  }
+
+  export func set_binding_types(types) {
+    cg_binding_types = types;
+  }
+
+  export func set_field_types(types) {
+    cg_field_types = types;
+  }
+
+  export func set_literal_type_args(args) {
+    cg_literal_type_args = args;
+  }
+
+  export func set_ref_snapshots(keys) {
+    cg_ref_snapshots = keys;
   }
 
   export func set_type_aliases(aliases) {
@@ -520,19 +540,57 @@ package codegen {
     return (cg_ir["params"]).length() - 1;
   }
 
-  func cg_add_slot(name, is_const) {
-    cg_ir["slots"].append_in_place({"name": name, "is_const": is_const});
+  func cg_add_slot_typed(name, is_const, type_desc) {
+    cg_ir["slots"].append_in_place({
+      "name": name,
+      "is_const": is_const,
+      "type": type_desc
+    });
     cg_ir["uses_slots"] = true;
     return (cg_ir["slots"]).length() - 1;
   }
 
-  func cg_add_decl(name, exported, is_const) {
+  func cg_add_slot(name, is_const) {
+    return cg_add_slot_typed(name, is_const, null);
+  }
+
+  func cg_add_decl_typed(name, exported, is_const, type_desc) {
     cg_ir["decls"].append_in_place({
       "name": name,
       "exported": exported,
-      "is_const": is_const
+      "is_const": is_const,
+      "type": type_desc
     });
     return (cg_ir["decls"]).length() - 1;
+  }
+
+  func cg_add_decl(name, exported, is_const) {
+    return cg_add_decl_typed(name, exported, is_const, null);
+  }
+
+  func cg_binding_type_desc(node) {
+    if (node == null) { return null; }
+    let fields = node["fields"];
+    let key = cg_node_key(node);
+    let text = std.dict.get(cg_binding_types, key, null);
+    if (text == null || text == "" || text == "any") {
+      text = std.dict.get(fields, "type", null);
+    }
+    if (text == null || text == "" || text == "any") { return null; }
+    return cg_type_from_text(str(text), cg_source);
+  }
+
+  func cg_field_type_desc(owner_key, variant, name, fallback) {
+    let key = owner_key + "\x1f" + name;
+    if (variant != "") {
+      key = owner_key + "\x1f" + variant + "\x1f" + name;
+    }
+    let text = std.dict.get(cg_field_types, key, null);
+    if (text == null || text == "" || text == "any") {
+      text = fallback;
+    }
+    if (text == null || text == "" || text == "any") { return null; }
+    return cg_type_from_text(str(text), cg_source);
   }
 
   func cg_push_scope() {
@@ -731,10 +789,14 @@ package codegen {
     let nf = node["fields"];
     let name = nf["name"];
     let variants = nf["variants"];
+    let saved_generic_names = cg_generic_names;
+    cg_generic_names = std.dict.get(nf, "generic_params", []);
+    let owner_key = cg_node_key(node);
     let decl_variants = [];
     let i = 0;
     while (i < (variants).length()) {
       let variant = variants[i];
+      let variant_name = variant["name"];
       let vfields = variant["fields"];
       let decl_fields = [];
       let k = 0;
@@ -745,14 +807,21 @@ package codegen {
           default_payload = cg_compile_expr_payload(
             field["default"], "$enumdefault");
         }
+        let fdesc = cg_field_type_desc(
+          owner_key, variant_name, field["name"],
+          std.dict.get(field, "type", "any"));
         decl_fields.append_in_place({
           "name": field["name"],
+          "type": fdesc,
+          "implicit_default":
+            std.dict.get(field, "implicit_default", false),
+          "type_omitted": std.dict.get(field, "type_omitted", false),
           "default": default_payload
         });
         k += 1;
       }
       decl_variants.append_in_place({
-        "name": variant["name"],
+        "name": variant_name,
         "fields": decl_fields
       });
       i += 1;
@@ -767,6 +836,7 @@ package codegen {
       "generic_defaults": std.dict.get(nf, "generic_defaults", []),
       "variants": decl_variants
     });
+    cg_generic_names = saved_generic_names;
     let idx = (cg_ir["enum_decls"]).length() - 1;
     cg_emit(93, 0, 0, idx);
     cg_emit(29, 0, 0, 0);
@@ -1080,6 +1150,9 @@ package codegen {
     let name = node_fields["name"];
     let fields = node_fields["fields"];
     let methods = node_fields["methods"];
+    let saved_generic_names = cg_generic_names;
+    cg_generic_names = std.dict.get(node_fields, "generic_params", []);
+    let owner_key = cg_node_key(node);
     let decl_fields = [];
     let i = 0;
     while (i < (fields).length()) {
@@ -1089,8 +1162,14 @@ package codegen {
         default_payload = cg_compile_expr_payload(
           field["default"], "$fielddefault");
       }
+      let fdesc = cg_field_type_desc(
+        owner_key, "", field["name"],
+        std.dict.get(field, "type", "any"));
       decl_fields.append_in_place({
         "name": field["name"],
+        "type": fdesc,
+        "implicit_default": std.dict.get(field, "implicit_default", false),
+        "type_omitted": std.dict.get(field, "type_omitted", false),
         "default": default_payload
       });
       i += 1;
@@ -1106,6 +1185,7 @@ package codegen {
       "generic_defaults": std.dict.get(node_fields, "generic_defaults", []),
       "fields": decl_fields
     });
+    cg_generic_names = saved_generic_names;
     let idx = (cg_ir["struct_decls"]).length() - 1;
     cg_emit(92, 0, 0, idx);
     cg_emit(29, 0, 0, 0);
@@ -1244,6 +1324,16 @@ package codegen {
     }
   }
 
+  func cg_is_slice_call(node) {
+    if (node == null || node["kind"] != "call") { return false; }
+    let fields = node["fields"];
+    let callee = std.dict.get(fields, "callee", null);
+    if (callee == null || callee["kind"] != "builtin") { return false; }
+    if (callee["fields"]["id"] != 490) { return false; }
+    let args = std.dict.get(fields, "args", null);
+    return args != null && (args).length() == 4;
+  }
+
   func cg_chain_base_name(node) {
     let cur = node;
     while (cur != null && cur["kind"] == "index") {
@@ -1286,10 +1376,15 @@ package codegen {
 
   func cg_place_base_name(node) {
     let cur = node;
-    while (cur != null &&
-           (cur["kind"] == "index" || cur["kind"] == "member")) {
-      if (cg_is_enum_variant_member(cur)) { return ""; }
-      cur = cur["fields"]["target"];
+    while (cur != null) {
+      if (cur["kind"] == "index" || cur["kind"] == "member") {
+        if (cg_is_enum_variant_member(cur)) { return ""; }
+        cur = cur["fields"]["target"];
+      } else if (cg_is_slice_call(cur)) {
+        cur = cur["fields"]["args"][0];
+      } else {
+        break;
+      }
     }
     if (cur != null && cur["kind"] == "ident") {
       return cur["fields"]["value"];
@@ -1299,6 +1394,21 @@ package codegen {
 
   func cg_collect_place_steps(node) {
     if (node == null) { return null; }
+    if (cg_is_slice_call(node)) {
+      let args = node["fields"]["args"];
+      let inner = cg_collect_place_steps(args[0]);
+      if (inner == null) { return null; }
+      inner.append_in_place({
+        "field": 0,
+        "expr": null,
+        "name": "",
+        "slice": 1,
+        "start": args[1],
+        "stop": args[2],
+        "step": args[3]
+      });
+      return inner;
+    }
     let kind = node["kind"];
     if (kind != "index" && kind != "member") {
       if (kind == "ident") { return []; }
@@ -1342,12 +1452,20 @@ package codegen {
     let i = 0;
     while (i < (steps).length()) {
       field_flags.append_in_place(steps[i]["field"]);
-      slice_flags.append_in_place(0);
+      slice_flags.append_in_place(
+        std.dict.get(steps[i], "slice", 0));
       i += 1;
     }
     return cg_add_index_desc(
       info["base_name"], info["base_kind"], info["base_index"],
       field_flags, slice_flags);
+  }
+
+  func cg_compile_place_slice_bounds(s) {
+    cg_compile_expr(s["start"]);
+    cg_compile_expr(s["stop"]);
+    cg_compile_expr(s["step"]);
+    cg_emit(58, 0, 0, 3);
   }
 
   func cg_compile_place_keys(place) {
@@ -1358,6 +1476,8 @@ package codegen {
       if (s["field"] == 1) {
         let idx = cg_add_const({"kind": 0, "tag": 6, "value": s["name"]});
         cg_emit(2, 0, 0, idx);
+      } else if (std.dict.get(s, "slice", 0) == 1) {
+        cg_compile_place_slice_bounds(s);
       } else {
         cg_compile_expr(s["expr"]);
       }
@@ -2361,6 +2481,17 @@ package codegen {
   }
 
   func cg_compile_expr(node) {
+    cg_compile_expr_inner(node);
+    if (node != null &&
+        std.dict.has(cg_ref_snapshots, cg_node_key(node)) == 1) {
+      let bi = cg_add_const({"kind": 0, "tag": 14, "value": 502});
+      cg_emit(2, 0, 0, bi);
+      cg_emit(31, 0, 0, 0);
+      cg_emit(102, 0, 1, 1);
+    }
+  }
+
+  func cg_compile_expr_inner(node) {
     if (node == null) {
       cg_emit(1, 0, 0, 0);
       return;
@@ -2561,6 +2692,9 @@ package codegen {
         i += 1;
       }
       let type_args = std.dict.get(fields, "type_args", []);
+      let inferred_args = std.dict.get(
+        cg_literal_type_args, cg_node_key(node), null);
+      if (inferred_args != null) { type_args = inferred_args; }
       let struct_name = cg_type_alias_for(cg_node_source(node),
                                           fields["name"]);
       let cons = cg_add_construct(
@@ -2581,6 +2715,9 @@ package codegen {
         i += 1;
       }
       let type_args = std.dict.get(fields, "type_args", []);
+      let inferred_args = std.dict.get(
+        cg_literal_type_args, cg_node_key(node), null);
+      if (inferred_args != null) { type_args = inferred_args; }
       let enum_type = cg_type_alias_for(cg_node_source(node),
                                         fields["type"]);
       let cons = cg_add_construct(
@@ -2825,7 +2962,7 @@ package codegen {
       }
       return;
     }
-    if (kind == "index" || kind == "member") {
+    if (kind == "index" || kind == "member" || cg_is_slice_call(receiver)) {
       let place = cg_place(receiver);
       if (place != null) {
         let is_ns = kind == "member" && cg_is_namespace_node(receiver);
@@ -2841,6 +2978,8 @@ package codegen {
             let key_idx = cg_add_const(
               {"kind": 0, "tag": 6, "value": s["name"]});
             cg_emit(2, 0, 0, key_idx);
+          } else if (std.dict.get(s, "slice", 0) == 1) {
+            cg_compile_place_slice_bounds(s);
           } else {
             cg_compile_expr(s["expr"]);
           }
@@ -2851,10 +2990,27 @@ package codegen {
         cg_load_base(base_name);
         i = 0;
         while (i < (steps).length()) {
-          cg_emit(18, 0, 0, index_slots[i]);
-          if (steps[i]["field"] == 1) {
+          let step = steps[i];
+          if (step["field"] == 1) {
+            cg_emit(18, 0, 0, index_slots[i]);
             cg_emit(63, 0, 0, 0);
+          } else if (std.dict.get(step, "slice", 0) == 1) {
+            let slice_idx = cg_add_const(
+              {"kind": 0, "tag": 14, "value": 490});
+            cg_emit(2, 0, 0, slice_idx);
+            cg_emit(31, 0, 0, 0);
+            let bk = 0;
+            while (bk < 3) {
+              cg_emit(18, 0, 0, index_slots[i]);
+              let off_idx = cg_add_const(
+                {"kind": 0, "tag": 2, "value": bk});
+              cg_emit(2, 0, 0, off_idx);
+              cg_emit(60, 0, 0, 0);
+              bk += 1;
+            }
+            cg_emit(102, 0, 4, 4);
           } else {
+            cg_emit(18, 0, 0, index_slots[i]);
             cg_emit(60, 0, 0, 0);
           }
           i += 1;
@@ -2876,6 +3032,49 @@ package codegen {
         }
         return;
       }
+    }
+    if (kind == "ref_target") {
+      let ref_slot = cg_hidden_slot();
+      let res_slot = cg_hidden_slot();
+      cg_emit(1, 0, 0, 0);
+      cg_emit(17, 1, 0, ref_slot);
+      cg_emit(29, 0, 0, 0);
+      cg_emit(1, 0, 0, 0);
+      cg_emit(17, 1, 0, res_slot);
+      cg_emit(29, 0, 0, 0);
+      cg_compile_expr(receiver["fields"]["target"]);
+      cg_emit(19, 0, 0, ref_slot);
+      cg_emit(29, 0, 0, 0);
+      cg_emit(18, 0, 0, ref_slot);
+      let snap_idx = cg_add_const(
+        {"kind": 0, "tag": 14, "value": 502});
+      cg_emit(2, 0, 0, snap_idx);
+      cg_emit(31, 0, 0, 0);
+      cg_emit(102, 0, 1, 1);
+      let i = 0;
+      while (i < (args).length()) {
+        cg_compile_expr(args[i]);
+        i += 1;
+      }
+      let name_idx = cg_add_name(method_name);
+      cg_emit(103, 1, (args).length(), name_idx);
+      cg_emit(104, 0, 0, res_slot);
+      cg_emit(18, 0, 0, res_slot);
+      let null_const = cg_add_type_const("null");
+      cg_emit(53, 0, 0, null_const);
+      let skip = cg_emit(57, 0, 0, 0);
+      cg_emit(18, 0, 0, ref_slot);
+      let set_idx = cg_add_const(
+        {"kind": 0, "tag": 14, "value": 500});
+      cg_emit(2, 0, 0, set_idx);
+      cg_emit(31, 0, 0, 0);
+      cg_emit(18, 0, 0, res_slot);
+      cg_emit(102, 0, 2, 2);
+      cg_emit(29, 0, 0, 0);
+      cg_patch(skip, cg_code_length());
+      cg_emit(30, 0, 0, 0);
+      cg_emit(29, 0, 0, 0);
+      return;
     }
     cg_compile_expr(receiver);
     let i = 0;
@@ -2955,7 +3154,7 @@ package codegen {
       }
       return;
     }
-    if (kind == "index" || kind == "member") {
+    if (kind == "index" || kind == "member" || cg_is_slice_call(receiver)) {
       let place = cg_place(receiver);
       if (place != null) {
         let is_ns = kind == "member" && cg_is_namespace_node(receiver);
@@ -2971,6 +3170,8 @@ package codegen {
             let key_idx = cg_add_const(
               {"kind": 0, "tag": 6, "value": s["name"]});
             cg_emit(2, 0, 0, key_idx);
+          } else if (std.dict.get(s, "slice", 0) == 1) {
+            cg_compile_place_slice_bounds(s);
           } else {
             cg_compile_expr(s["expr"]);
           }
@@ -2981,10 +3182,27 @@ package codegen {
         cg_load_base(base_name);
         i = 0;
         while (i < (steps).length()) {
-          cg_emit(18, 0, 0, index_slots[i]);
-          if (steps[i]["field"] == 1) {
+          let step = steps[i];
+          if (step["field"] == 1) {
+            cg_emit(18, 0, 0, index_slots[i]);
             cg_emit(63, 0, 0, 0);
+          } else if (std.dict.get(step, "slice", 0) == 1) {
+            let slice_idx = cg_add_const(
+              {"kind": 0, "tag": 14, "value": 490});
+            cg_emit(2, 0, 0, slice_idx);
+            cg_emit(31, 0, 0, 0);
+            let bk = 0;
+            while (bk < 3) {
+              cg_emit(18, 0, 0, index_slots[i]);
+              let off_idx = cg_add_const(
+                {"kind": 0, "tag": 2, "value": bk});
+              cg_emit(2, 0, 0, off_idx);
+              cg_emit(60, 0, 0, 0);
+              bk += 1;
+            }
+            cg_emit(102, 0, 4, 4);
           } else {
+            cg_emit(18, 0, 0, index_slots[i]);
             cg_emit(60, 0, 0, 0);
           }
           i += 1;
@@ -4148,14 +4366,15 @@ package codegen {
   func cg_compile_binding(node, is_const, exported) {
     let fields = node["fields"];
     let name = fields["name"];
+    let type_desc = cg_binding_type_desc(node);
     cg_compile_expr(fields["value"]);
     if (cg_in_function || (cg_scopes).length() > 0) {
-      let slot = cg_add_slot(name, is_const);
+      let slot = cg_add_slot_typed(name, is_const, type_desc);
       cg_bind_local(name, "slot", slot);
       cg_emit(17, 1, 0, slot);
       cg_emit(29, 0, 0, 0);
     } else {
-      let decl = cg_add_decl(name, exported, is_const);
+      let decl = cg_add_decl_typed(name, exported, is_const, type_desc);
       cg_emit(11, 1, 0, decl);
       cg_emit(29, 0, 0, 0);
     }
@@ -4246,7 +4465,8 @@ package codegen {
       if (!keep_value) { cg_emit(29, 0, 0, 0); }
       return;
     }
-    if (target["kind"] == "index" || target["kind"] == "member") {
+    if (target["kind"] == "index" || target["kind"] == "member" ||
+        cg_is_slice_call(target)) {
       cg_compile_place_assign(target, value_node, op, node, keep_value);
       return;
     }

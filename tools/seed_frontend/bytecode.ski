@@ -616,7 +616,7 @@ package bytecode {
     while (i < (slots).length()) {
       let slot = slots[i];
       enc_str(out, slot["name"]);
-      enc_u8(out, 0);
+      enc_type_constraint(out, std.dict.get(slot, "type", null));
       enc_flag(out, slot["is_const"]);
       i += 1;
     }
@@ -627,7 +627,7 @@ package bytecode {
     while (i < (decls).length()) {
       let decl = decls[i];
       enc_str(out, decl["name"]);
-      enc_u8(out, 0);
+      enc_type_constraint(out, std.dict.get(decl, "type", null));
       enc_flag(out, decl["exported"]);
       enc_flag(out, decl["is_const"]);
       i += 1;
@@ -711,8 +711,15 @@ package bytecode {
       while (sk < (dfields).length()) {
         let field = dfields[sk];
         enc_str(out, field["name"]);
-        enc_u8(out, 0);  // field type: any
-        enc_u8(out, 0);  // field flags
+        enc_type_constraint(out, std.dict.get(field, "type", null));
+        let fflags = 0;
+        if (std.dict.get(field, "implicit_default", false)) {
+          fflags += 1;
+        }
+        if (std.dict.get(field, "type_omitted", false)) {
+          fflags += 2;
+        }
+        enc_u8(out, fflags);
         let default_payload = field["default"];
         if (default_payload == null) {
           enc_u8(out, 0);
@@ -763,10 +770,18 @@ package bytecode {
         enc_u32(out, (vfields).length());
         let k = 0;
         while (k < (vfields).length()) {
-          enc_str(out, vfields[k]["name"]);
-          enc_u8(out, 0);  // field type: any
-          enc_u8(out, 0);  // field flags
-          let default_payload = vfields[k]["default"];
+          let vfield = vfields[k];
+          enc_str(out, vfield["name"]);
+          enc_type_constraint(out, std.dict.get(vfield, "type", null));
+          let vflags = 0;
+          if (std.dict.get(vfield, "implicit_default", false)) {
+            vflags += 1;
+          }
+          if (std.dict.get(vfield, "type_omitted", false)) {
+            vflags += 2;
+          }
+          enc_u8(out, vflags);
+          let default_payload = vfield["default"];
           if (default_payload == null) {
             enc_u8(out, 0);
           } else {

@@ -2178,6 +2178,132 @@ println(str(r.x) + ":" + str(arr[0].x));
         "[1, 2]:[(0, a)]\n[1, 2]:[2, 3]\n5.0:7.0\n",
     ),
     (
+        "ref_weak_conversions_and_containers",
+        '''import std;
+struct Point { x: float; }
+struct Node { value: int; next: ref Node? = null; }
+struct Holder { p: ref Point; w: weak Node; }
+struct Box<T any> { value: T; }
+enum E { A { p: ref Point; q: Point; }; }
+let p0 = Point { x: 1.0 };
+let a: ref Point = p0;
+let b = a;
+b.x = 4.0;
+std.console.write_line(str(a.x) + ":" + str(p0.x));
+let r = ref(Point { x: 1.0 });
+let s: Point = r;
+s.x = 5.0;
+std.console.write_line(str(r.x) + ":" + str(s.x) + ":" +
+                       std.type.kind_of(s));
+let pts: list<Point> = [r];
+let d: dict<string, Point> = {"k": r};
+let nested: list<list<Point>> = [[r]];
+r.x = 7.0;
+std.console.write_line(str(pts[0].x) + ":" + str(d["k"].x) + ":" +
+                       str(nested[0][0].x));
+pts[0] = r;
+d["k"] = r;
+std.console.write_line(str(std.type.kind_of(pts[0])) + ":" +
+                       str(std.type.kind_of(d["k"])));
+let kept: list<ref Point> = [r];
+let appended = std.list.append(kept, r);
+std.console.write_line(str(appended.length()) + ":" +
+                       str(appended[1].x));
+let n = ref Node { value: 3 };
+let h = Holder { p: Point { x: 2.0 }, w: n };
+let up = h.w.upgrade();
+std.console.write_line(str(std.type.kind_of(h.p)) + ":" +
+                       str(h.p.x) + ":" + str(up != null));
+if (up != null) { std.console.write_line(str(up.value)); }
+let e = E.A { p: Point { x: 6.0 }, q: r };
+std.console.write_line(str(std.type.kind_of(e.p)) + ":" +
+                       str(e.p.x) + ":" + str(e.q.x));
+let inferred = Point { x: 1.0 };
+inferred = r;
+std.console.write_line(str(std.type.kind_of(inferred)) + ":" +
+                       str(inferred.x));
+let box: Box<string> = Box { value: "ok" };
+std.console.write_line(box.value);
+''',
+        "4.0:1.0\n1.0:5.0:struct\n1.0:1.0:1.0\nstruct:struct\n"
+        "2:7.0\nuserdata:2.0:true\n3\nuserdata:6.0:7.0\n"
+        "struct:7.0\nok\n",
+    ),
+    (
+        "ref_writeback_and_slices",
+        '''import std;
+struct Counter {
+  n: int = 0;
+  func bump(&self) { self.n += 1; }
+  func add(&self, d: int): int { self.n += d; return self.n; }
+}
+struct Holder { inner: Counter; boxes: dict; items: list; r: ref Counter; }
+let r = ref Counter {};
+r.bump();
+r.*.bump();
+let out = r.*.add(3);
+std.console.write_line(str(out) + ":" + str(r.n));
+let h = Holder {
+  inner: Counter { n: 0 },
+  boxes: {"a": Counter { n: 0 }},
+  items: [Counter {}],
+  r: ref Counter { n: 1 }
+};
+h.inner.bump();
+h.boxes["a"].bump();
+h.items[0].bump();
+h.r.bump();
+h.r.*.add(2);
+std.console.write_line(str(h.inner.n) + ":" +
+                       str(h.boxes["a"].n) + ":" +
+                       str(h.items[0].n) + ":" + str(h.r.n));
+let xs = [3, 1, 2];
+xs[0:2].sort_in_place();
+std.console.write_line(str(xs));
+let seq = [0, 1, 2, 3, 4];
+std.console.write_line(str(seq[1:4]) + ":" + str(seq[:-1]) + ":" +
+                       str(seq[::-1]) + ":" + str(seq[3:0:-2]));
+seq[1:4] = [9, 8, 7];
+std.console.write_line(str(seq));
+struct SliceBox {
+  items: list;
+  func length(self): int { return self.items.length(); }
+  func slice_range(self, start: int?, stop: int?, step: int?): list {
+    let first = start == null ? 0 : start;
+    let last = stop == null ? self.items.length() : stop;
+    return self.items[first:last];
+  }
+  func set_slice_range(self, start: int?, stop: int?, step: int?,
+                       value: list): SliceBox {
+    let first = start == null ? 0 : start;
+    let last = stop == null ? self.items.length() : stop;
+    self.items[first:last] = value;
+    return self;
+  }
+}
+let sb = SliceBox { items: [Counter { n: 1 }] };
+sb[0:1][0].bump();
+std.console.write_line(str(sb.items[0].n) + ":" +
+                       str(sb[0:1].length()));
+sb[0:1] = [Counter { n: 5 }];
+std.console.write_line(str(sb.items[0].n));
+struct Fail {
+  n: int = 0;
+  func fail_after(&self) { self.n = 99; std.error.fail!("boom"); }
+}
+let f = Fail {};
+let caught = false;
+f.fail_after() on error(e) {
+  caught = true;
+  std.error.recover!(null);
+};
+std.console.write_line(str(caught) + ":" + str(f.n));
+''',
+        "5:5\n1:1:1:4\n[1, 3, 2]\n"
+        "[1, 2, 3]:[0, 1, 2, 3]:[4, 3, 2, 1, 0]:[3, 1]\n"
+        "[0, 9, 8, 7, 4]\n2:1\n5\ntrue:0\n",
+    ),
+    (
         "optional_chaining_and_nullable_ops",
         '''
 import std;
@@ -4128,6 +4254,24 @@ RUNTIME_ERROR_CASES = [
         'defer println("root");\n'
         'println("body");\n',
         "defer is only allowed inside a function or block",
+    ),
+    (
+        "weak_read_only_field",
+        "import std;\n"
+        "struct Node { value: int; }\n"
+        "let n = ref Node { value: 1 };\n"
+        "let w: weak Node = n;\n"
+        "println(str(w.value));\n",
+        "weak values only support upgrade(), not .value",
+    ),
+    (
+        "weak_write_through",
+        "import std;\n"
+        "struct Node { value: int; }\n"
+        "let n = ref Node { value: 1 };\n"
+        "let w: weak Node = n;\n"
+        "w.value = 2;\n",
+        "cannot write through a weak reference; upgrade it first",
     ),
     (
         "spread_expects_list",
