@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -5480,35 +5482,76 @@ def check_ffi_runtime_error_case(ski: str, case: dict, shim: str) -> None:
     print(f"ok: stage1 ffi runtime error {name}")
 
 
+def test_jobs(requested: int, count: int) -> int:
+    if requested > 0:
+        return min(requested, count)
+    raw = os.environ.get("SKI_TEST_JOBS", "").strip()
+    if raw:
+        try:
+            return max(1, min(int(raw), count))
+        except ValueError:
+            pass
+    return max(1, min(count, 8, os.cpu_count() or 1))
+
+
+def run_parallel(tasks: list, requested_jobs: int = 0) -> None:
+    if not tasks:
+        return
+    jobs = test_jobs(requested_jobs, len(tasks))
+    if jobs <= 1 or len(tasks) == 1:
+        for task in tasks:
+            task()
+        return
+    failure = None
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(task) for task in tasks]
+        for future in as_completed(futures):
+            error = future.exception()
+            if error is not None:
+                failure = error
+                for pending in futures:
+                    pending.cancel()
+                break
+    if failure is not None:
+        raise failure
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", default=str(ROOT / "build-wsl-jit" / "ski"))
     parser.add_argument("--case", action="append", default=None)
     parser.add_argument("--shim", default=None)
+    parser.add_argument("--jobs", type=int, default=0,
+                        help="parallel case workers (default: CPU count, max 8)")
     args = parser.parse_args()
+    if os.path.exists(args.bin):
+        args.bin = str(Path(args.bin).resolve())
     selected = set(args.case or [])
+    tasks = []
     for name, source, expected in CASES:
         if selected and name not in selected:
             continue
-        check_case(args.bin, name, source, expected)
+        tasks.append(partial(check_case, args.bin, name, source, expected))
     for case in ERROR_CASES:
         name, source, code = case[0], case[1], case[2]
         if selected and name not in selected:
             continue
         message = case[3] if len(case) > 3 else None
-        check_error_case(args.bin, name, source, code, message)
+        tasks.append(partial(check_error_case, args.bin, name, source, code,
+                             message))
     for name, source, message in RUNTIME_ERROR_CASES:
         if selected and name not in selected:
             continue
-        check_runtime_error_case(args.bin, name, source, message)
+        tasks.append(partial(check_runtime_error_case, args.bin, name,
+                             source, message))
     for case in INCLUDE_CASES:
         if selected and case["name"] not in selected:
             continue
-        check_include_case(args.bin, case)
+        tasks.append(partial(check_include_case, args.bin, case))
     for case in INCLUDE_ERROR_CASES:
         if selected and case["name"] not in selected:
             continue
-        check_include_error_case(args.bin, case)
+        tasks.append(partial(check_include_error_case, args.bin, case))
     shim = args.shim or default_ffi_shim(args.bin)
     if shim is None:
         print("skip: ffi cases (no libski_ffi_shim next to --bin)")
@@ -5516,17 +5559,19 @@ def main() -> int:
         for case in FFI_CASES:
             if selected and case["name"] not in selected:
                 continue
-            check_ffi_case(args.bin, case, shim)
+            tasks.append(partial(check_ffi_case, args.bin, case, shim))
         for case in FFI_ERROR_CASES:
             if selected and case["name"] not in selected:
                 continue
-            check_ffi_error_case(args.bin, case, shim)
+            tasks.append(partial(check_ffi_error_case, args.bin, case, shim))
         for case in FFI_RUNTIME_ERROR_CASES:
             if selected and case["name"] not in selected:
                 continue
-            check_ffi_runtime_error_case(args.bin, case, shim)
+            tasks.append(partial(check_ffi_runtime_error_case, args.bin, case,
+                                 shim))
     if not selected or "include_image_isolation" in selected:
-        check_include_image_isolation(args.bin)
+        tasks.append(partial(check_include_image_isolation, args.bin))
+    run_parallel(tasks, args.jobs)
     ffi_suffix = ""
     if shim is not None:
         ffi_suffix = (f", {len(FFI_CASES)} ffi, "
