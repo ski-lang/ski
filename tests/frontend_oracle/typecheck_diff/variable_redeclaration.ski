@@ -1,0 +1,11 @@
+let x: int = 1;
+let x: string = "a";
+let wrong: int = x;
+func f() {
+  let y: int = 1;
+  let y: string = "b";
+  let bad: bool = y;
+  return 0;
+}
+let [a, b] = [1, 2];
+let [a, d] = [3, 4];

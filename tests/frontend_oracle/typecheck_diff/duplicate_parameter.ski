@@ -1,0 +1,4 @@
+func f(a: int, a: int): int { return a; }
+struct S { x: int; }
+impl S { func m(self, a: int, a: int): int { return a; } }
+let l = func(a: int, a: int): int { return a; };

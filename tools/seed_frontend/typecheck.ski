@@ -139,11 +139,6 @@ package typecheck {
 
   func tc_define_var(name, ty, node, annotated) {
     let idx = (tc_scopes).length() - 1;
-    let cur = tc_scopes[idx];
-    if (std.dict.has(cur, name) == 1) {
-      tc_add_error("TYP0001", "redefinition of '" + name + "'", node);
-      return;
-    }
     if (annotated) {
       tc_scopes[idx][name] = ty;
     } else {
@@ -11858,6 +11853,24 @@ package typecheck {
     if (owner == null) { tc_check_export_annotations(fields, node); }
     tc_check_decorators(node, owner);
     let params = fields["params"];
+    if (owner == null) {
+      let seen_params = {};
+      let spi = 0;
+      while (spi < (params).length()) {
+        let pn = params[spi];
+        if (pn != "" && pn != "self" &&
+            std.string.starts_with(pn, "#pat") != 1) {
+          if (std.dict.has(seen_params, pn) == 1) {
+            tc_add_error("RNT0001",
+                         "duplicate parameter " + pn +
+                         " in function " + fields["name"], node);
+          } else {
+            seen_params[pn] = true;
+          }
+        }
+        spi += 1;
+      }
+    }
     let variadic_index = std.dict.get(fields, "variadic_index", -1);
     if (variadic_index >= 0) {
       if (variadic_index != (params).length() - 1) {

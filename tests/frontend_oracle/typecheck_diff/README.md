@@ -27,9 +27,13 @@ valid named/inline/local decorators, valid `do` block expressions / `do ... whil
 
 Known differences being tracked separately:
 
-- Seed currently reports earlier diagnostics for undefined names, duplicate
-  declarations, unknown fields/members, some operator mismatches, and too few
-  arguments where the C++ strict typechecker defers to runtime or stays silent.
+- Seed currently reports earlier diagnostics for undefined names, unknown
+  fields/members, some operator mismatches, and too few arguments where the C++
+  strict typechecker defers to runtime or stays silent. Variable redeclaration
+  now follows C++ strict lint (`variable_redeclaration.ski`) and free-function
+  duplicate parameters match `duplicate parameter ... in function ...`
+  (`duplicate_parameter.ski`), while duplicate function/type/field/method/enum
+  variant diagnostics are not yet matched.
 - `GEN0001` unused-label warnings now match C++ (`label X is never used`), and
   parser semicolon diagnostics / multi-error recovery cover missing statement
   semicolons with C++-compatible line/column spans (`missing_semicolon_*`

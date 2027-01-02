@@ -3207,11 +3207,6 @@ ERROR_CASES = [
         "TYP0001",
     ),
     (
-        "destructure_redefinition",
-        'let [a, b] = [1, 2];\nlet [a, d] = [3, 4];\n',
-        "TYP0001",
-    ),
-    (
         "multi_target_undefined",
         "a, b = (1, 2);\n",
         "TYP0001",
@@ -4277,6 +4272,11 @@ ERROR_CASES = [
 
 # (name, source, expected runtime error message)
 RUNTIME_ERROR_CASES = [
+    (
+        "destructure_redefinition",
+        'let [a, b] = [1, 2];\nlet [a, d] = [3, 4];\n',
+        "symbol repeated a",
+    ),
     (
         "match_non_exhaustive",
         'enum E { A; B; }\nlet e = E.A;\n'
