@@ -85,7 +85,16 @@ package lexer {
   func three_char_kind(c1, c2, c3) {
     if (c1 == b'<' && c2 == b'<' && c3 == b'=') { return "shl_eq"; }
     if (c1 == b'>' && c2 == b'>' && c3 == b'=') { return "shr_eq"; }
+    if (c1 == b'>' && c2 == b'>' && c3 == b'>') { return "ushr"; }
+    if (c1 == b'*' && c2 == b'*' && c3 == b'=') { return "pow_eq"; }
     if (c1 == b'.' && c2 == b'.' && c3 == b'.') { return "ellipsis"; }
+    return "";
+  }
+
+  func four_char_kind(c1, c2, c3, c4) {
+    if (c1 == b'>' && c2 == b'>' && c3 == b'>' && c4 == b'=') {
+      return "ushr_eq";
+    }
     return "";
   }
 
@@ -467,25 +476,35 @@ package lexer {
         if (pos + 1 < n) { c2 = data[pos + 1]; }
         let c3 = -1;
         if (pos + 2 < n) { c3 = data[pos + 2]; }
-        let k3 = three_char_kind(c, c2, c3);
-        if (k3 != "") {
-          pos += 3;
-          col += 3;
-          out.push(emit_token(source_name, k3, text_slice(data, so, pos),
+        let c4 = -1;
+        if (pos + 3 < n) { c4 = data[pos + 3]; }
+        let k4 = four_char_kind(c, c2, c3, c4);
+        if (k4 != "") {
+          pos += 4;
+          col += 4;
+          out.push(emit_token(source_name, k4, text_slice(data, so, pos),
                               so, pos, sl, sc, line, col));
         } else {
-          let k2 = two_char_kind(c, c2);
-          if (k2 != "") {
-            pos += 2;
-            col += 2;
-            out.push(emit_token(source_name, k2, text_slice(data, so, pos),
+          let k3 = three_char_kind(c, c2, c3);
+          if (k3 != "") {
+            pos += 3;
+            col += 3;
+            out.push(emit_token(source_name, k3, text_slice(data, so, pos),
                                 so, pos, sl, sc, line, col));
           } else {
-            pos += 1;
-            col += 1;
-            out.push(emit_token(source_name, one_char_kind(c),
-                                text_slice(data, so, pos),
-                                so, pos, sl, sc, line, col));
+            let k2 = two_char_kind(c, c2);
+            if (k2 != "") {
+              pos += 2;
+              col += 2;
+              out.push(emit_token(source_name, k2, text_slice(data, so, pos),
+                                  so, pos, sl, sc, line, col));
+            } else {
+              pos += 1;
+              col += 1;
+              out.push(emit_token(source_name, one_char_kind(c),
+                                  text_slice(data, so, pos),
+                                  so, pos, sl, sc, line, col));
+            }
           }
         }
       }

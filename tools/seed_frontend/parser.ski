@@ -279,6 +279,9 @@ package parser {
     if (k == "minusminus") { return "--"; }
     if (k == "shl") { return "<<"; }
     if (k == "shr") { return ">>"; }
+    if (k == "ushr") { return ">>>"; }
+    if (k == "pow_eq") { return "**="; }
+    if (k == "ushr_eq") { return ">>>="; }
     if (k == "andand") { return "&&"; }
     if (k == "oror") { return "||"; }
     if (k == "pipe_arrow") { return "|>"; }
@@ -560,7 +563,8 @@ package parser {
     if (kind == "eq" || kind == "pluseq" || kind == "minuseq" ||
         kind == "stareq" || kind == "slasheq" || kind == "percenteq" ||
         kind == "ampeq" || kind == "pipeeq" || kind == "careteq" ||
-        kind == "shl_eq" || kind == "shr_eq") {
+        kind == "shl_eq" || kind == "shr_eq" || kind == "ushr_eq" ||
+        kind == "pow_eq") {
       return true;
     }
     return false;
@@ -2290,6 +2294,10 @@ package parser {
       return [node("unary", span_dict(t["span"], r[0]["span"]),
                    {"op": t["text"], "expr": r[0]}), r[1]];
     }
+    return parse_pow(toks, i);
+  }
+
+  func parse_unary_primary(toks, i) {
     let r = parse_primary(toks, i);
     let out = r[0];
     let j = r[1];
@@ -2309,11 +2317,11 @@ package parser {
   }
 
   func parse_pow(toks, i) {
-    let r = parse_unary(toks, i);
+    let r = parse_unary_primary(toks, i);
     let left = r[0];
     let j = r[1];
     if (tok(toks, j)["kind"] == "pow") {
-      let rhs = parse_pow(toks, j + 1);
+      let rhs = parse_unary(toks, j + 1);
       left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                   {"op": "**", "left": left, "right": rhs[0]});
       j = rhs[1];
@@ -2322,7 +2330,7 @@ package parser {
   }
 
   func parse_mul(toks, i) {
-    let r = parse_pow(toks, i);
+    let r = parse_unary(toks, i);
     let left = r[0];
     let j = r[1];
     let done = false;
@@ -2330,7 +2338,7 @@ package parser {
       let t = tok(toks, j);
       if (t["kind"] == "star" || t["kind"] == "slash" ||
           t["kind"] == "percent") {
-        let rhs = parse_pow(toks, j + 1);
+        let rhs = parse_unary(toks, j + 1);
         left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                     {"op": t["text"], "left": left, "right": rhs[0]});
         j = rhs[1];
@@ -2367,7 +2375,8 @@ package parser {
     let done = false;
     while (!done) {
       let t = tok(toks, j);
-      if (t["kind"] == "shl" || t["kind"] == "shr") {
+      if (t["kind"] == "shl" || t["kind"] == "shr" ||
+          t["kind"] == "ushr") {
         let rhs = parse_add(toks, j + 1);
         left = node("binary", span_dict(left["span"], rhs[0]["span"]),
                     {"op": t["text"], "left": left, "right": rhs[0]});

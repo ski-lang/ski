@@ -6417,12 +6417,13 @@ package typecheck {
     }
     if (tc_gen_active &&
         (op == "&" || op == "|" || op == "^" || op == "<<" ||
-         op == ">>")) {
+         op == ">>" || op == ">>>")) {
       let opname = "BitAnd<any, any>";
       if (op == "|") { opname = "BitOr<any, any>"; }
       if (op == "^") { opname = "BitXor<any, any>"; }
       if (op == "<<") { opname = "Shl<any, any>"; }
       if (op == ">>") { opname = "Shr<any, any>"; }
+      if (op == ">>>") { opname = "Ushr<any, any>"; }
       if (fields["left"] != null && fields["left"]["kind"] == "ident" &&
           left == "any") {
         tc_refine_gen_send(fields["left"]["fields"]["value"], opname);
@@ -6433,12 +6434,13 @@ package typecheck {
       }
     }
     if (op == "&" || op == "|" || op == "^" || op == "<<" ||
-        op == ">>") {
+        op == ">>" || op == ">>>") {
       let opname = "BitAnd";
       if (op == "|") { opname = "BitOr"; }
       if (op == "^") { opname = "BitXor"; }
       if (op == "<<") { opname = "Shl"; }
       if (op == ">>") { opname = "Shr"; }
+      if (op == ">>>") { opname = "Ushr"; }
       let lfirst = "any";
       if (right != "any") { lfirst = right; }
       let rfirst = "any";
@@ -6543,7 +6545,8 @@ package typecheck {
                    left + " and " + right, node);
       return "any";
     }
-    if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>") {
+    if (op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" ||
+        op == ">>>") {
       if (tc_is_nullable_type(left) || tc_is_nullable_type(right)) {
         return "any";
       }

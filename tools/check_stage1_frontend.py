@@ -3173,6 +3173,55 @@ println(str(q.to_list()));
         "true\n"
         "[1, 2, 3]\n",
     ),
+    (
+        "package_main_blocks",
+        '''println("start");
+{
+  package main {
+    enum E { A; B; }
+    struct P { x: int; }
+    func f(): int { return 7; }
+    let p = P { x: 5 };
+    println(str(E.A) + ":" + str(p.x) + ":" + str(f()));
+  }
+}
+println("done");
+''',
+        "start\nE.A:5:7\ndone\n",
+    ),
+    (
+        "package_main_in_function",
+        '''func run_pkg() {
+  package main {
+    println("fn-pkg");
+  }
+}
+println("before");
+run_pkg();
+println("after");
+''',
+        "before\nfn-pkg\nafter\n",
+    ),
+    (
+        "logical_shift_power_assign",
+        '''let a = 16;
+a >>>= 2;
+let b = -1;
+let c = b >>> 1;
+let p = 2;
+p **= 3;
+let x = 2.0;
+x **= 3.0;
+struct P { v: int; }
+let s = P { v: 3 };
+s.v **= 2;
+let xs = [2];
+xs[0] **= 3;
+let pre = -2 ** 2;
+println(str(a) + ":" + str(c) + ":" + str(p) + ":" + str(x) + ":" + str(s.v) + ":" + str(xs[0]) + ":" + str(pre));
+''',
+        "4:9223372036854775807:8:8.0:9:8:-4\n",
+    ),
 ]
 
 # (name, source, expected diagnostic code)
@@ -4592,6 +4641,11 @@ RUNTIME_ERROR_CASES = [
         "membership_unhashable_dict_key",
         'import std;\nstd.console.write_line(str([] in {"a": 1}));\n',
         "operator in: dict key must be",
+    ),
+    (
+        "package_entry_name_mismatch",
+        'package other { println("o"); }\n',
+        'entry package must be "main"; got "other"',
     ),
 ]
 
